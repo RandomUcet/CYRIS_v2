@@ -102,6 +102,18 @@ export const EvidenceCustodyTransferResponseSchema = z.object({
 
 export type EvidenceCustodyTransferResponse = z.infer<typeof EvidenceCustodyTransferResponseSchema>;
 
+/** v2.5.4 opt-in projection for a dispatched but not yet received physical item.
+ * The existing currentHolder fields remain authoritative until receipt.
+ * This contract does not enable dispatch or receipt mutations. */
+export const PendingEvidenceCustodySchema = z.object({
+  dispatchId: z.string().uuid(),
+  dispatchedAt: z.string().datetime({ offset: true }),
+  dispatchedByUserId: z.string().uuid(),
+  toHolderType: z.enum(['USER', 'UNIT']),
+  toHolderId: z.string().uuid(),
+}).strict();
+export type PendingEvidenceCustody = z.infer<typeof PendingEvidenceCustodySchema>;
+
 export const EvidenceResponseSchema = z.object({
   id: z.string().uuid(),
   eventId: z.string().uuid(),
@@ -121,6 +133,7 @@ export const EvidenceResponseSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   custodyHistory: z.array(EvidenceCustodyTransferResponseSchema).optional(),
+  pendingCustody: PendingEvidenceCustodySchema.nullable().optional(),
   collectionChecklist:EvidenceChecklistReceiptSchema.nullable().optional(),
 });
 
