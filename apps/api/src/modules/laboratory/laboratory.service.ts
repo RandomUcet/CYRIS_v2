@@ -11,7 +11,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
-  evidence,evidenceCustodyTransfers,events,
+  evidence,evidenceCustodyTransfers,evidenceCustodyDispatches,events,
   labAnalyses,
   labAnalysisEvidence,notifications,auditEvents,
   resources,
@@ -452,6 +452,15 @@ export class LaboratoryService {
     // never the sender's full custody history or other units' transfers.
     if(record.assignedUnitId){
       for(const item of manifest){
+        const [pending]=await this.db.select().from(evidenceCustodyDispatches)
+          .where(and(eq(evidenceCustodyDispatches.evidenceId,item.id),eq(evidenceCustodyDispatches.status,'PENDING'))).limit(1);
+        if(pending){
+          if(pending.toHolderType==='UNIT'&&pending.toHolderId===record.assignedUnitId&&
+            record.assignedToUserId===user.id&&pending.dispatchedByUserId!==user.id&&
+            ['REQUESTED','ACCEPTED'].includes(record.status)&&accept)
+            item.pendingReceiptTransferId=pending.id;
+          continue;
+        }
         const [dispatch]=await this.db.select().from(evidenceCustodyTransfers).where(eq(evidenceCustodyTransfers.evidenceId,item.id))
           .orderBy(desc(evidenceCustodyTransfers.occurredAt),desc(evidenceCustodyTransfers.id)).limit(1);
         if(!dispatch||dispatch.toHolderType!=='UNIT'||dispatch.toHolderId!==record.assignedUnitId)continue;
@@ -506,6 +515,46 @@ export class LaboratoryService {
       if(!sample)throw new BadRequestException('Sample is not linked to this request');
       if((await this.resourceAccessService.getModuleImpacts(eventId,user)).get('evidence')==='UNAVAILABLE')throw new ForbiddenException('Evidence module unavailable');
       if(sample.visibility!=='EVENT'&&!await this.resourceAccessService.canAccessResource(user,data.evidenceId,Permissions.EVIDENCE_READ,tx))throw new ForbiddenException('Sample requires explicit access');
+      // Pending two-phase dispatches take precedence over legacy history.
+      // The laboratory's assigned receiver has a narrowly scoped intake
+      // authority for EVENT-visible samples, not a general evidence grant.
+      const [pending]=await tx.select().from(evidenceCustodyDispatches).where(and(
+        eq(evidenceCustodyDispatches.evidenceId,data.evidenceId),eq(evidenceCustodyDispatches.status,'PENDING'))).for('update').limit(1);
+      if(pending){
+        if(pending.id!==data.transferId||pending.toHolderType!=='UNIT'||pending.toHolderId!==current.assignedUnitId||
+          pending.fromHolderType!==sample.ev.currentHolderType||pending.fromHolderId!==sample.ev.currentHolderId)
+          throw new ConflictException('Dispatch changed; reload the sample');
+        if(pending.dispatchedByUserId===user.id)throw new ForbiddenException('Sender cannot confirm their own dispatch');
+        if(['DISPOSED','RELEASED'].includes(sample.ev.status))throw new ConflictException('Evidence is no longer in active custody');
+        const [active]=await tx.select({id:users.id}).from(eventMemberships)
+          .innerJoin(users,eq(users.id,eventMemberships.userId))
+          .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+          .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+          .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+          .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,MembershipStatus.ACTIVE),
+            eq(users.id,user.id),eq(users.status,UserStatus.ACTIVE),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+            eq(organizationalUnits.id,current.assignedUnitId),eq(organizationalUnits.eventId,eventId),
+            isNull(organizationalUnits.archivedAt),isNull(previewTeamAccounts.userId))).for('share',{of:[users,eventMemberships,organizationalUnits,membershipUnitAssignments]}).limit(1);
+        if(!active)throw new ForbiddenException('Receiving analyst is no longer eligible');
+        const now=new Date();
+        await tx.insert(evidenceCustodyTransfers).values({id:pending.id,evidenceId:data.evidenceId,occurredAt:now,
+          transferredByUserId:user.id,fromHolderType:pending.fromHolderType,fromHolderId:pending.fromHolderId,
+          toHolderType:pending.toHolderType,toHolderId:pending.toHolderId,reason:pending.reason,notes:pending.notes});
+        await tx.update(evidence).set({currentHolderType:'UNIT',currentHolderId:pending.toHolderId,status:'SECURED',updatedAt:now})
+          .where(eq(evidence.id,data.evidenceId));
+        await tx.update(evidenceCustodyDispatches).set({status:'ACCEPTED',resolvedAt:now,resolvedByUserId:user.id})
+          .where(eq(evidenceCustodyDispatches.id,pending.id));
+        const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition};
+        await this.auditService.record({action:'evidence.custody.accepted',category:'evidence',eventId,resourceType:'evidence',
+          resourceId:data.evidenceId,actorUserId:user.id,metadata:{dispatchId:pending.id,dispatchedByUserId:pending.dispatchedByUserId,
+            fromHolderType:pending.fromHolderType,fromHolderId:pending.fromHolderId,toHolderType:pending.toHolderType,toHolderId:pending.toHolderId},txClient:tx});
+        await this.auditService.record({action:'evidence.lab_received',category:'evidence',eventId,resourceType:'evidence',
+          resourceId:data.evidenceId,actorUserId:user.id,metadata:{...receipt,analysisId,unitId:current.assignedUnitId},txClient:tx});
+        await this.activityService.recordActivity({eventId,resourceId:data.evidenceId,activityType:'evidence.lab_received',actorUserId:user.id,
+          title:'Laboratory confirmed physical receipt',visibility:sample.visibility as ResourceVisibilityValue},tx);
+        await this.searchIndexerService.emitSearchUpsert('evidence',data.evidenceId,tx);
+        return receipt;
+      }
       const [dispatch]=await tx.select().from(evidenceCustodyTransfers).where(eq(evidenceCustodyTransfers.evidenceId,data.evidenceId))
         .orderBy(desc(evidenceCustodyTransfers.occurredAt),desc(evidenceCustodyTransfers.id)).limit(1);
       if(!dispatch||dispatch.id!==data.transferId||dispatch.toHolderType!=='UNIT'||dispatch.toHolderId!==current.assignedUnitId||

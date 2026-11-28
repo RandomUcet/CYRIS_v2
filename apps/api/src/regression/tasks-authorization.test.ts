@@ -545,6 +545,30 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
       await lab.updateAnalysis(eventA,row.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},analyst);
     });
+    await t.test('laboratory receipt completes pending two-phase custody without granting source access',async()=>{
+      const sample=await evidenceService.createEvidence(eventA,CreateEvidenceRequestSchema.parse({title:'Pending laboratory receipt fixture',evidenceType:'FINGERPRINT',currentHolderType:'USER',currentHolderId:requester.id}),requester);
+      const dispatch={dispatchId:generateId(),toHolderType:'UNIT' as const,toHolderId:unitA,reason:'Synthetic two-phase laboratory dispatch'};
+      await evidenceService.dispatchCustody(eventA,sample.id,dispatch,requester);
+      const row=await lab.createAnalysis(eventA,{analysisType:'Physical two-phase receipt fixture',evidenceIds:[sample.id],assignedUnitId:unitA,visibility:'EVENT'},requester);
+      const analyst=row.assignedToUserId===worker.id?worker:secondWorker,other=analyst.id===worker.id?secondWorker:worker;
+      const input={evidenceId:sample.id,transferId:dispatch.dispatchId,condition:'Synthetic intact package'};
+      assert.equal((await evidenceService.getEvidence(eventA,sample.id,requester)).currentHolderId,requester.id);
+      assert.equal((await lab.getAnalysisDetail(eventA,row.id,analyst)).evidenceItems.find(i=>i.id===sample.id)?.pendingReceiptTransferId,dispatch.dispatchId);
+      assert.equal(await access.canAccessResource(analyst,sample.id,Permissions.EVIDENCE_READ),false);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,other),ForbiddenException);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,{...input,transferId:generateId()},analyst),ConflictException);
+      assert.equal((await lab.confirmSampleReceipt(eventA,row.id,input,analyst)).transferId,dispatch.dispatchId);
+      const received=await evidenceService.getEvidence(eventA,sample.id,requester);
+      assert.equal(received.currentHolderType,'UNIT');assert.equal(received.currentHolderId,unitA);
+      assert.equal(received.pendingCustody,null);assert.equal(received.status,'SECURED');
+      assert.equal(received.custodyHistory?.length,2);
+      assert.equal((await lab.getAnalysisDetail(eventA,row.id,requester)).evidenceItems.find(i=>i.id===sample.id)?.receipt?.condition,input.condition);
+      assert.equal(await access.canAccessResource(analyst,sample.id,Permissions.EVIDENCE_READ),false);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,analyst),ConflictException);
+      await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},analyst);
+    });
     let labId = '';
     await t.test('concurrent lab requests assign real eligible workers with balanced workload', async () => {
       const created = await Promise.all(Array.from({ length: 4 }, () => lab.createAnalysis(eventA, { analysisType: 'chemical', evidenceIds: [evidenceId], requestedFromUnitId: unitA, visibility: 'EVENT' }, requester)));

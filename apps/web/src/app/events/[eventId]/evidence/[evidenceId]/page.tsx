@@ -447,14 +447,14 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                       Unbroken provenance verification from initial scene seizure through forensic custody transfers.
                     </p>
                   </div>
-                  {canTransfer && (
+                  {canTransfer && !pending && (
                     <button
                       onClick={() => setShowTransferModal(true)}
                       className="btn btn-primary"
                       style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                     >
                       <ArrowRightLeft size={13} />
-                      Log Custody Transfer
+                      {cs?'Předat důkaz':'Dispatch evidence'}
                     </button>
                   )}
                 </div>
@@ -582,13 +582,13 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   <Printer size={13} style={{ marginRight: '6px' }} />
                   Print Forensic Label
                 </button>
-                {canTransfer && (
+                {canTransfer && !pending && (
                   <button
                     onClick={() => setShowTransferModal(true)}
                     className="btn btn-primary"
                     style={{ width: '100%', justifyContent: 'center' }}
                   >
-                    Transfer Custody
+                    {cs?'Předat důkaz':'Dispatch evidence'}
                   </button>
                 )}
               </div>
