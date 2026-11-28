@@ -2333,3 +2333,34 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
 .record-meta-item{min-width:0;max-width:100%;align-items:baseline;flex-wrap:wrap}
 .record-meta-item dd{margin:0;min-width:0;overflow-wrap:anywhere}
 @media(max-width:700px){.record-header{padding:14px}.record-title-group{flex-basis:100%}.record-title-group>.record-title{flex-basis:100%}.record-header-actions{width:100%}.record-header-actions .btn{min-height:44px}.record-meta-strip{gap:8px 12px}.record-meta-item{flex-basis:100%}}
+
+.resource-picker { position: relative; min-width: 0; }
+.resource-picker__search, .resource-picker__selection { display: flex; align-items: center; gap: 8px; }
+.resource-picker__search > svg { flex: none; color: var(--text-muted); }
+.resource-picker__search input { min-width: 0; }
+.resource-picker__selection {
+  justify-content: space-between; min-height: 34px; padding: 6px 8px;
+  border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: var(--radius-xs);
+  font-size: 12px; overflow-wrap: anywhere;
+}
+.resource-picker__selection > button { flex: none; }
+.resource-picker__status, .resource-picker__error { font-size: 12px; margin: 4px 0 0; }
+.resource-picker__status { color: var(--text-muted); }
+.resource-picker__status:empty { margin: 0; }
+.resource-picker__error { color: var(--status-danger); }
+.resource-picker__options {
+  position: absolute; z-index: 40; inset: 100% 0 auto;
+  max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+  list-style: none; margin: 4px 0 0; padding: 0;
+  background: var(--bg-panel); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs); box-shadow: 0 5px 14px rgba(0,0,0,.15);
+}
+.resource-picker__options [role="option"] {
+  padding: 8px 10px; min-height: 36px; cursor: pointer; font-size: 12px; overflow-wrap: anywhere;
+}
+.resource-picker__options [role="option"] + [role="option"] { border-top: 1px solid var(--border-subtle); }
+.resource-picker__options [role="option"]:hover { background: var(--bg-surface-hover); }
+.resource-picker__options [aria-selected="true"] {
+  background: var(--bg-active); outline: 2px solid var(--border-focus); outline-offset: -2px;
+}
+.resource-picker__options span { display: block; color: var(--text-muted); font-size: 12px; }
