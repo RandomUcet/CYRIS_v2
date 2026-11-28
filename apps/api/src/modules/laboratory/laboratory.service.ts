@@ -468,8 +468,11 @@ export class LaboratoryService {
           eq(auditEvents.resourceId,item.id),eq(auditEvents.resourceType,'evidence'),eq(auditEvents.action,'evidence.lab_received'),
           sql`${auditEvents.metadata}->>'transferId' = ${dispatch.id}`)).limit(1);
         const parsed=LabSampleReceiptSchema.safeParse(receipt?.metadata);
-        if(parsed.success)item.receipt=parsed.data;
-        else if(item.status==='IN_TRANSIT'&&record.assignedToUserId===user.id&&dispatch.transferredByUserId!==user.id&&
+        if(parsed.success){item.receipt=parsed.data;continue;}
+        const [resolvedDispatch]=await this.db.select({id:evidenceCustodyDispatches.id}).from(evidenceCustodyDispatches)
+          .where(and(eq(evidenceCustodyDispatches.id,dispatch.id),eq(evidenceCustodyDispatches.evidenceId,item.id))).limit(1);
+        if(resolvedDispatch)continue;
+        if(item.status==='IN_TRANSIT'&&record.assignedToUserId===user.id&&dispatch.transferredByUserId!==user.id&&
           ['REQUESTED','ACCEPTED'].includes(record.status)&&accept)item.pendingReceiptTransferId=dispatch.id;
       }
     }
@@ -559,6 +562,11 @@ export class LaboratoryService {
         .orderBy(desc(evidenceCustodyTransfers.occurredAt),desc(evidenceCustodyTransfers.id)).limit(1);
       if(!dispatch||dispatch.id!==data.transferId||dispatch.toHolderType!=='UNIT'||dispatch.toHolderId!==current.assignedUnitId||
         sample.ev.currentHolderType!=='UNIT'||sample.ev.currentHolderId!==current.assignedUnitId)throw new ConflictException('Dispatch changed; reload the sample');
+      // In the two-phase ledger the transfer actor is the receiver, not the
+      // dispatcher. A resolved dispatch must never be treated as legacy intake.
+      const [resolvedDispatch]=await tx.select({id:evidenceCustodyDispatches.id}).from(evidenceCustodyDispatches)
+        .where(and(eq(evidenceCustodyDispatches.id,dispatch.id),eq(evidenceCustodyDispatches.evidenceId,data.evidenceId))).limit(1);
+      if(resolvedDispatch)throw new ConflictException('Dispatch already resolved');
       if(dispatch.transferredByUserId===user.id)throw new ForbiddenException('Sender cannot confirm their own dispatch');
       const [old]=await tx.select({id:auditEvents.id}).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),eq(auditEvents.resourceId,data.evidenceId),
         eq(auditEvents.action,'evidence.lab_received'),sql`${auditEvents.metadata}->>'transferId' = ${dispatch.id}`)).limit(1);

@@ -565,6 +565,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal((await lab.getAnalysisDetail(eventA,row.id,requester)).evidenceItems.find(i=>i.id===sample.id)?.receipt?.condition,input.condition);
       assert.equal(await access.canAccessResource(analyst,sample.id,Permissions.EVIDENCE_READ),false);
       await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,analyst),ConflictException);
+      assert.equal((await lab.getAnalysisDetail(eventA,row.id,analyst)).evidenceItems.find(i=>i.id===sample.id)?.pendingReceiptTransferId,undefined);
+      assert.equal((await evidenceService.getEvidence(eventA,sample.id,requester)).custodyHistory?.length,2);
       await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},analyst);
       await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
       await lab.updateAnalysis(eventA,row.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},analyst);
