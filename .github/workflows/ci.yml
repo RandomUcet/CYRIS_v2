@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   validate:
+    outputs:
+      recovery_sha256: ${{ steps.recovery.outputs.sha256 }}
+      recovery_source_boot: ${{ steps.recovery.outputs.source_boot }}
     # Optional isolated Linux runner for private-repo Actions budget/runner incidents.
     # GitHub variable CYRIS_CI_RUNNER defaults to Ubuntu 24.04 LTS (supported by the pinned Chromium).
     # Do not execute untrusted PR code on a production or long-lived host.
@@ -227,8 +230,42 @@ jobs:
           python3 ./deploy/cyrisctl --help
           docker compose -f deploy/compose.prod.yml config > /dev/null
 
-      - name: Restore encrypted backup on an isolated Compose project
-        run: sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" bash deploy/tests/recovery-smoke.sh
+      - name: Restore encrypted backup on an isolated Compose project and prepare the recovery artifact
+        id: recovery
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 "$RUNNER_TEMP/cyris-recovery-handoff"
+          sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" bash deploy/tests/recovery-smoke.sh snapshot
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/cyris-recovery-handoff/fixture.tar.gz.gpg" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "source_boot=$(sha256sum /proc/sys/kernel/random/boot_id | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Transfer the encrypted synthetic snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyris-disposable-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/cyris-recovery-handoff/fixture.tar.gz.gpg
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+
+  independent-recovery:
+    needs: validate
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cyris-disposable-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/cyris-recovery-handoff
+      - name: Recover all four stores on a fresh hosted runner
+        env:
+          ARCHIVE_SHA256: ${{ needs.validate.outputs.recovery_sha256 }}
+          SOURCE_BOOT_HASH: ${{ needs.validate.outputs.recovery_source_boot }}
+        run: sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" ARCHIVE_SHA256="$ARCHIVE_SHA256" SOURCE_BOOT_HASH="$SOURCE_BOOT_HASH" bash deploy/tests/recovery-smoke.sh recover
 
   upgrade-images:
     permissions:

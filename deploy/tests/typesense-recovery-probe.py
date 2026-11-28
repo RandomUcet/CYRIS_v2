@@ -30,11 +30,13 @@ def request_with_readiness_retry(send, *, retryable, clock=time.monotonic, sleep
 def main():
     if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("CI-only recovery probe")
-    if len(sys.argv) != 4:
-        raise SystemExit("Expected project, container ID and fixture action")
-    project, container, action = sys.argv[1:]
-    if not re.fullmatch(r"recovery-[0-9]+", project):
+    if len(sys.argv) != 5:
+        raise SystemExit("Expected project, container ID, fixture action and run marker")
+    project, container, action, fixture = sys.argv[1:]
+    if not re.fullmatch(r"recovery-[1-9][0-9]*(?:-restore)?", project):
         raise SystemExit("Unexpected recovery project")
+    if not re.fullmatch(r"[1-9][0-9]*-[a-f0-9]{40}", fixture):
+        raise SystemExit("Invalid synthetic recovery marker")
     if not re.fullmatch(r"[a-f0-9]{12,64}", container):
         raise SystemExit("Unexpected container ID")
     if action not in {"seed", "mutate", "assert-before", "assert-after"}:
@@ -70,14 +72,16 @@ def main():
         return request_with_readiness_retry(send, retryable=retryable)
 
     if action == "seed":
-        request("POST", "/collections", {"name": "recovery_check", "fields": [{"name": "value", "type": "string"}]})
-        request("POST", documents, {"id": "probe", "value": "before"})
+        request("POST", "/collections", {"name": "recovery_check", "fields": [
+            {"name": "value", "type": "string"}, {"name": "fixture", "type": "string"}
+        ]})
+        request("POST", documents, {"id": "probe", "value": "before", "fixture": fixture})
     elif action == "mutate":
-        request("POST", documents + "?action=upsert", {"id": "probe", "value": "after"})
+        request("POST", documents + "?action=upsert", {"id": "probe", "value": "after", "fixture": fixture})
     else:
         expected = action.removeprefix("assert-")
         found = request("GET", documents + "/probe")
-        if found.get("id") != "probe" or found.get("value") != expected:
+        if found.get("id") != "probe" or found.get("value") != expected or found.get("fixture") != fixture:
             raise SystemExit("Typesense fixture recovery mismatch")
         search = request("GET", documents + "/search?q=" + expected + "&query_by=value")
         if search.get("found") != 1 or search["hits"][0]["document"].get("id") != "probe":

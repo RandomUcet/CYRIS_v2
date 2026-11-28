@@ -114,9 +114,10 @@ test('upgrade evidence records checkout identity and per-baseline timings withou
 test('isolated encrypted recovery checks Typesense data and search before mutation and after restore',()=>{
  const script=readFileSync(new URL('../deploy/tests/recovery-smoke.sh',import.meta.url),'utf8');
  const probe=readFileSync(new URL('../deploy/tests/typesense-recovery-probe.py',import.meta.url),'utf8');
- const backup=script.indexOf('deploy/cyrisctl backup');
- const restore=script.indexOf('deploy/cyrisctl restore');
- assert.ok(script.indexOf('typesense_fixture seed')<backup);
+ const seed=script.indexOf('typesense_fixture seed');
+ const backup=script.indexOf('deploy/cyrisctl backup',seed);
+ const restore=script.indexOf('deploy/cyrisctl restore',backup);
+ assert.ok(seed>0 && backup>seed && restore>backup);
  assert.ok(script.indexOf('typesense_fixture assert-after')>backup&&script.indexOf('typesense_fixture assert-after')<restore);
  assert.ok(script.lastIndexOf('typesense_fixture assert-before')>restore);
  assert.ok(probe.includes('com.docker.compose.project'));
@@ -124,4 +125,20 @@ test('isolated encrypted recovery checks Typesense data and search before mutati
  assert.ok(probe.includes('ProxyHandler({})'));
  assert.ok(probe.includes('/search?q='));
  assert.ok(probe.includes('GITHUB_ACTIONS'));
+});
+
+test('fresh hosted runner consumes only the encrypted fixture and validates the producing host and checksum',()=>{
+ const ci=readFileSync(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
+ const script=readFileSync(new URL('../deploy/tests/recovery-smoke.sh',import.meta.url),'utf8');
+ const transfer=ci.slice(ci.indexOf('      - name: Transfer the encrypted synthetic snapshot'),ci.indexOf('  independent-recovery:'));
+ assert.match(transfer,/path: \$\{\{ runner.temp \}\}\/cyris-recovery-handoff\/fixture\.tar\.gz\.gpg\n/);
+ const job=ci.slice(ci.indexOf('  independent-recovery:'),ci.indexOf('  upgrade-images:'));
+ assert.match(job,/needs: validate/);
+ assert.match(job,/runs-on: ubuntu-24\.04/);
+ assert.match(job,/actions\/download-artifact@/);
+ assert.match(job,/needs\.validate\.outputs\.recovery_sha256/);
+ assert.match(job,/needs\.validate\.outputs\.recovery_source_boot/);
+ assert.doesNotMatch(job,/continue-on-error|secrets\./);
+ assert.ok(script.includes('$SOURCE_BOOT_HASH != "$boot"'));
+ assert.ok(script.includes('== "$ARCHIVE_SHA256"'));
 });
