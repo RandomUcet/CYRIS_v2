@@ -176,11 +176,27 @@ try{
   assert.equal(registration.status(),201);
   const registrationPayload=await registration.json(),sampleRecord=registrationPayload.data??registrationPayload;
   assert.ok(sampleRecord.id);assert.equal(sampleRecord.currentHolderId,fixture.requesterId);
-  const dispatch=await requester.context.request.post(apiRoot+'/evidence/'+sampleRecord.id+'/transfers',{data:{toHolderType:'UNIT',toHolderId:fixture.chemicalUnit,reason:'Synthetic sample dispatch to laboratory',newStatus:'IN_TRANSIT'}});
-  assert.equal(dispatch.status(),201);
-  const dispatchedPayload=await dispatch.json(),dispatched=dispatchedPayload.data??dispatchedPayload;
-  assert.equal(dispatched.currentHolderId,fixture.chemicalUnit);assert.equal(dispatched.owningUnitId,fixture.bpsUnit);
-  assert.equal(dispatched.custodyHistory.length,2);
+  const evidenceEndpoint=apiRoot+'/evidence/'+sampleRecord.id,evidenceDetail=eventRoot+'/evidence/'+sampleRecord.id;
+  const readEvidence=async()=>{const r=await requester.context.request.get(evidenceEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
+  await requester.page.goto(evidenceDetail);
+  await requester.page.getByRole('button',{name:'Dispatch evidence',exact:true}).first().click();
+  await requester.page.getByLabel('Reason for transfer (required)',{exact:false}).fill('Synthetic sample dispatch to laboratory');
+  await requester.page.getByText('Recipient type',{exact:true}).locator('select').selectOption('UNIT');
+  await requester.page.getByLabel('Recipient team',{exact:true}).fill('Chem');
+  await requester.page.getByRole('button',{name:/chem/i}).filter({hasText:/chem/i}).last().click();
+  const [dispatchedResponse]=await Promise.all([
+    requester.page.waitForResponse(r=>r.url().endsWith('/evidence/'+sampleRecord.id+'/dispatches')&&r.request().method()==='POST'),
+    requester.page.getByRole('button',{name:'Dispatch for receipt',exact:true}).click(),
+  ]);
+  assert.equal(dispatchedResponse.status(),201);
+  await requester.page.getByText('Awaiting receipt',{exact:true}).waitFor();
+  const dispatched=await readEvidence();
+  assert.equal(dispatched.currentHolderId,fixture.requesterId);assert.equal(dispatched.owningUnitId,fixture.bpsUnit);
+  assert.equal(dispatched.custodyHistory.length,1);
+  assert.equal(dispatched.pendingCustody.toHolderId,fixture.chemicalUnit);
+  assert.equal(dispatched.pendingCustody.canAccept,false);
+  assert.equal(await requester.page.getByRole('button',{name:'Confirm physical receipt',exact:true}).count(),0);
+  await requester.page.screenshot({path:join(output,'specialist-evidence-dispatched.png'),fullPage:true});
   const labSubmission=await requester.context.request.post(apiRoot+'/lab',{data:{
     analysisType:'Fingerprint comparison',purpose:labPurpose,evidenceIds:[sampleRecord.id],
     requestedFromUnitId:fixture.bpsUnit,assignedUnitId:fixture.chemicalUnit,visibility:'EVENT',
@@ -211,6 +227,11 @@ try{
   await cp.getByLabel('Observed condition of received sample').fill('Synthetic intact package');
   await cp.getByRole('button',{name:'Confirm physical receipt',exact:true}).click();
   await cp.getByText('Physical receipt confirmed',{exact:true}).waitFor();
+  const received=await readEvidence();
+  assert.equal(received.currentHolderType,'UNIT');assert.equal(received.currentHolderId,fixture.chemicalUnit);
+  assert.equal(received.custodyHistory.length,2);assert.equal(received.pendingCustody,null);
+  assert.equal(received.custodyHistory.find(x=>x.id===dispatched.pendingCustody.dispatchId)?.transferredByUserId,fixture.labAnalyst);
+  assert.equal((await chem.context.request.get(evidenceEndpoint)).status(),403);
   assert.equal((await readLab(requester.context)).evidenceItems.find(e=>e.id===sampleRecord.id)?.receipt?.condition,'Synthetic intact package');
   await cp.screenshot({path:join(output,'specialist-lab-input.png'),fullPage:true});
   await cp.getByRole('button',{name:'Accept request',exact:true}).click();
@@ -345,5 +366,5 @@ try{
   await unrelated.context.close();
   await medical.context.close();
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 17 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 18 screenshots captured.');
 }finally{await browser.close();}

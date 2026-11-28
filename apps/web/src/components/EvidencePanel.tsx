@@ -1,8 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import type { TransferEvidenceRequest, CustodyHolderType } from '@cyris/contracts';
-import { CustodyRecipientPicker } from '@/app/events/[eventId]/evidence/[evidenceId]/CustodyRecipientPicker';
+import Link from 'next/link';
 import { apiClient } from '@/lib/api-client';
 import { usePreferences } from '@/contexts/PreferencesContext';
 
@@ -28,13 +27,6 @@ export function EvidencePanel({ eventId }: EvidencePanelProps) {
     condition: 'INTACT',
     currentHolderType: 'USER',
     currentHolderId: '',
-  });
-
-  const [transferForm, setTransferForm] = useState<TransferEvidenceRequest>({
-    toHolderType: 'UNIT',
-    toHolderId: '',
-    reason: '',
-    notes: '',
   });
 
   const loadEvidence = async () => {
@@ -86,19 +78,6 @@ export function EvidencePanel({ eventId }: EvidencePanelProps) {
       await loadEvidence();
     } else {
       setError(res.error || 'Failed to register evidence');
-    }
-  };
-
-  const handleTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedId || !transferForm.toHolderId || !transferForm.reason.trim()) return;
-    const res = await apiClient.transferEvidence(eventId, selectedId, transferForm);
-    if (res.ok) {
-      setTransferForm({ toHolderType: 'UNIT', toHolderId: '', reason: '', notes: '' });
-      await loadDetail(selectedId);
-      await loadEvidence();
-    } else {
-      setError(res.error || 'Failed to transfer evidence');
     }
   };
 
@@ -188,32 +167,10 @@ export function EvidencePanel({ eventId }: EvidencePanelProps) {
               </div>
             </div>
 
-            {/* Transfer Custody Form */}
-            <form onSubmit={handleTransfer} style={{ padding: '1rem', border: '1px solid #e5e7eb', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <h4>Transfer Chain of Custody</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                <select
-                  value={transferForm.toHolderType}
-                  onChange={(e) => setTransferForm({ ...transferForm, toHolderType: e.target.value as CustodyHolderType,toHolderId:'' })}
-                >
-                  <option value="USER">USER</option>
-                  <option value="UNIT">UNIT</option>
-                  <option value="STORAGE">STORAGE</option>
-                </select>
-                {transferForm.toHolderType==='STORAGE'?<input placeholder="Storage location" maxLength={255} value={transferForm.toHolderId} onChange={e=>setTransferForm(old=>({...old,toHolderId:e.target.value}))} required/>:<CustodyRecipientPicker key={selectedId+':'+transferForm.toHolderType} eventId={eventId} evidenceId={selectedId!} type={transferForm.toHolderType} value={transferForm.toHolderId} disabled={false} onChange={id=>setTransferForm(old=>({...old,toHolderId:id}))}/>} 
-              </div>
-              <input
-                placeholder="Reason for Transfer" required
-                value={transferForm.reason}
-                onChange={(e) => setTransferForm({ ...transferForm, reason: e.target.value })}
-              />
-              <input
-                placeholder="Notes / Condition check"
-                value={transferForm.notes}
-                onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
-              />
-              <button type="submit">Record Custody Transfer</button>
-            </form>
+            <Link className="btn btn-primary" href={`/events/${eventId}/evidence/${selectedItem.id}`}>
+              Open custody workspace
+            </Link>
+            {selectedItem.pendingCustody&&<p role="status">Awaiting receipt — current custody is unchanged.</p>}
 
             {/* Custody History */}
             <div>
