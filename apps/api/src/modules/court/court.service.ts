@@ -5,7 +5,7 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
-import { eq, and, desc, asc, sql } from 'drizzle-orm';
+import { eq, and, desc, asc, sql, inArray, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from '../resources/activity.service.js';
@@ -1020,31 +1020,25 @@ export class CourtService {
       throw new NotFoundException(`Court case '${courtCaseId}' not found`);
     }
 
-    const relevantResourceIds = [courtCaseId];
-    if (courtCase.originatingCaseId) {
-      relevantResourceIds.push(courtCase.originatingCaseId);
-    }
-
-    // Get linked exhibits
-    const exhibits = await this.db
-      .select({ evidenceId: courtExhibits.evidenceId })
-      .from(courtExhibits)
-      .where(eq(courtExhibits.courtCaseId, courtCaseId));
-
-    for (const e of exhibits) {
-      relevantResourceIds.push(e.evidenceId);
-    }
-
+    // Court access is not a grant to read investigation or evidence activity.
+    // Legacy exhibit/filing rows have no reliable source reference and may embed
+    // source identifiers in free text. Keep only direct, case-local lifecycle
+    // activity here until explicit source-linked disclosure is implemented.
     const rows = await this.db
       .select()
       .from(activityEvents)
-      .where(
-        and(
-          eq(activityEvents.eventId, courtCase.eventId),
-          sql`(${activityEvents.resourceId} IN ${relevantResourceIds} OR ${activityEvents.relatedResourceIds} && ${relevantResourceIds})`
-        )
-      )
-      .orderBy(asc(activityEvents.occurredAt))
+      .where(and(
+        eq(activityEvents.eventId, courtCase.eventId),
+        eq(activityEvents.resourceId, courtCaseId),
+        eq(activityEvents.visibility, 'EVENT'),
+        isNull(activityEvents.relatedResourceIds),
+        isNull(activityEvents.metadata),
+        inArray(activityEvents.activityType, [
+          'court.case.created', 'court.case.status_updated', 'court.charge.added',
+          'court.hearing.scheduled', 'court.decision.issued',
+        ]),
+      ))
+      .orderBy(asc(activityEvents.occurredAt), asc(activityEvents.id))
       .limit(100);
 
     return rows.map((r) => ({
