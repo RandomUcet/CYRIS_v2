@@ -8,9 +8,13 @@ import type { CourtCaseDetail, CourtRequestItem } from '@cyris/contracts';
 const at = (date: string | null | undefined) => date ? new Date(date).toLocaleString('cs-CZ') : '—';
 export default function PrintableCourtMatter() {
   const p = useParams(); const eventId = p.eventId as string; const id = p.courtCaseId as string;
+  return <CourtPrintRecord key={eventId+':'+id} eventId={eventId} id={id}/>;
+}
+function CourtPrintRecord({eventId,id}:{eventId:string;id:string}) {
   const [caseFile,setCaseFile] = useState<CourtCaseDetail|null>(null);
   const [requests,setRequests] = useState<CourtRequestItem[]>([]);
   const [error,setError] = useState('');
+  const [requestsUnavailable,setRequestsUnavailable] = useState(false);
   useEffect(()=>{
     let active = true;
     void Promise.all([apiClient.getCourtCase(eventId,id), apiClient.listCourtRequests(eventId,id)])
@@ -19,6 +23,7 @@ export default function PrintableCourtMatter() {
         if(!matter.ok || !matter.data)throw new Error(matter.error || 'Nedostatečné oprávnění ke spisu');
         setCaseFile(matter.data);
         if(requested.ok && requested.data) setRequests(requested.data);
+        else setRequestsUnavailable(true);
       }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Chyba načítání')});
     return ()=>{active=false};
   },[eventId,id]);
@@ -56,6 +61,9 @@ export default function PrintableCourtMatter() {
       {caseFile.decisions.map(x=><PrintField key={x.id} label={x.decisionType+' · '+at(x.decidedAt)}
         value={[x.summary,x.reasoning].filter(Boolean).join('\n')}/>)}
     </PrintSection>
+    {requestsUnavailable&&<PrintSection title="Žádosti a odpovědi / Requests and responses">
+      <p>Žádosti nejsou dostupné. Tento náhled nemusí obsahovat všechny části spisu. / Requests unavailable; this preview may be incomplete.</p>
+    </PrintSection>}
     {requests.length>0&&<PrintSection title={'Žádosti a odpovědi ('+requests.length+')'}>
       {requests.map(x=><PrintField key={x.id} label={x.kind+' · '+x.status}
         value={[x.subject,x.details,
