@@ -33,7 +33,9 @@ export class CourtRequestsService {
   private async assertCase(eventId: string, courtCaseId: string, user: AuthenticatedUser) {
     const [court] = await this.db.select({ id: courtCases.id, eventId: courtCases.eventId,
       status: courtCases.status }).from(courtCases)
-      .where(and(eq(courtCases.id, courtCaseId), eq(courtCases.eventId, eventId))).limit(1);
+      .innerJoin(resources,eq(resources.id,courtCases.id))
+      .where(and(eq(courtCases.id, courtCaseId), eq(courtCases.eventId, eventId),
+        eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
     if (!court) throw new NotFoundException('Legal matter not found in this exercise');
     await this.access.assertCanAccessResource(user, courtCaseId, Permissions.COURT_READ);
     return court;
@@ -120,8 +122,9 @@ export class CourtRequestsService {
     const memberships = await this.db.select({ unitId: membershipUnitAssignments.unitId })
       .from(eventMemberships).innerJoin(membershipUnitAssignments,
         eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+      .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
       .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
-        eq(eventMemberships.status,MembershipStatus.ACTIVE)));
+        eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
     const unitIds = new Set(memberships.map(x=>x.unitId));
     const accessible = [];
     for (const row of rows) {
@@ -225,8 +228,10 @@ export class CourtRequestsService {
       const [membership] = await this.db.select({ unitId: membershipUnitAssignments.unitId })
         .from(eventMemberships).innerJoin(membershipUnitAssignments,
           eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
         .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, user.id),
-          eq(eventMemberships.status, MembershipStatus.ACTIVE),
+          eq(eventMemberships.status, MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),
+          isNull(organizationalUnits.archivedAt),
           eq(membershipUnitAssignments.unitId, request.requestedFromUnitId))).limit(1);
       if (!membership) throw new ForbiddenException('Only the addressed team can respond');
     }
