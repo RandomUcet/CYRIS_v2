@@ -372,6 +372,21 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const submitted=await courtController.submitExhibit(eventA,row.id,{evidenceId},organizer);
       assert.equal(submitted.evidenceId,evidenceId);
       assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits.length,1);
+      await addRole('court-reader-without-source',worker,[[Permissions.COURT_READ,'EVENT'],[Permissions.COURT_EXHIBIT_DECIDE,'EVENT']]);
+      const readerDetail=await courtController.getDetail(eventA,row.id,worker);
+      assert.equal(readerDetail.id,row.id);
+      assert.equal(readerDetail.exhibits.length,0);
+      await assert.rejects(courtController.decideExhibit(eventA,row.id,submitted.id,{status:'ADMITTED',decisionReason:'Synthetic decision'},worker),ForbiddenException);
+      assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits[0]?.status,'SUBMITTED');
+      const [readerRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'court-reader-without-source')));
+      assert.ok(readerRole);
+      await db.insert(rolePermissions).values({roleId:readerRole.id,permissionKey:Permissions.EVIDENCE_READ,scope:'EVENT'});
+      try {
+        assert.equal((await courtController.getDetail(eventA,row.id,worker)).exhibits[0]?.evidenceId,evidenceId);
+      } finally {
+        await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,readerRole.id),eq(rolePermissions.permissionKey,Permissions.EVIDENCE_READ)));
+      }
+      assert.equal((await courtController.getDetail(eventA,row.id,worker)).exhibits.length,0);
     });
     await t.test('all controller mutations reject a task addressed through another event', async () => {
       const calls = [
