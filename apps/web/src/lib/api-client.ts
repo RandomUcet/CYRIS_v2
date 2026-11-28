@@ -503,6 +503,13 @@ export class CyrisApiClient {
     return this.postJson<any>(`/events/${eventId}/evidence/${evidenceId}/transfers`, data);
   }
 
+  async dispatchEvidence(eventId:string,evidenceId:string,data:import('@cyris/contracts').DispatchEvidenceRequest){
+    return this.postJson<import('@cyris/contracts').EvidenceCustodyDispatchResponse>(`/events/${eventId}/evidence/${evidenceId}/dispatches`,data);
+  }
+  async resolveEvidenceDispatch(eventId:string,evidenceId:string,dispatchId:string,data:import('@cyris/contracts').ResolveEvidenceDispatchRequest){
+    return this.postJson<import('@cyris/contracts').EvidenceCustodyDispatchResponse>(`/events/${eventId}/evidence/${evidenceId}/dispatches/${dispatchId}/resolve`,data);
+  }
+
   // Laboratory
   async getLabAnalyses(eventId: string,evidenceId?:string,signal?:AbortSignal) {
     return this.fetchJson<import('@cyris/contracts').LabAnalysisResponse[]>(`/events/${eventId}/lab${evidenceId?'?evidenceId='+encodeURIComponent(evidenceId):''}`,signal);

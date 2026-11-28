@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -63,6 +63,10 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [transferData, setTransferData] = useState<{type:'USER'|'UNIT'|'STORAGE';id:string;reason:string}>({type:'USER',id:'',reason:''});
   const [transferError,setTransferError]=useState('');
   const [transferring, setTransferring] = useState(false);
+  const retryDispatch=useRef<{key:string;id:string}|null>(null);
+  const [resolution,setResolution]=useState<'ACCEPT'|'CANCEL'|null>(null);
+  const [resolutionError,setResolutionError]=useState('');
+  const cs=locale==='cs';
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
@@ -123,11 +127,18 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
     setTransferring(true);
     try {
-      const res = await apiClient.transferEvidence(eventId, evidenceId, {
-        toHolderType:transferData.type,toHolderId:transferData.id.trim(),reason:transferData.reason.trim(),
-      });
+      const payload={toHolderId:transferData.id.trim(),reason:transferData.reason.trim()};
+      let res;
+      if(transferData.type==='STORAGE'){
+        res=await apiClient.transferEvidence(eventId,evidenceId,{...payload,toHolderType:'STORAGE'});
+      }else{
+        const key=JSON.stringify([transferData.type,payload]);
+        if(retryDispatch.current?.key!==key)retryDispatch.current={key,id:crypto.randomUUID()};
+        res=await apiClient.dispatchEvidence(eventId,evidenceId,{...payload,toHolderType:transferData.type,dispatchId:retryDispatch.current.id});
+      }
 
       if (res.ok) {
+        retryDispatch.current=null;
         setShowTransferModal(false);
         setTransferData({type:'USER',id:'',reason:''});
         fetchEvidenceDetails();
@@ -139,6 +150,17 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     } finally {
       setTransferring(false);
     }
+  };
+
+  const handleResolve=async(action:'ACCEPT'|'CANCEL',dispatchId:string)=>{
+    if(viewAs||resolution)return;
+    setResolution(action);setResolutionError('');
+    try {
+      const result=await apiClient.resolveEvidenceDispatch(eventId,evidenceId,dispatchId,{action});
+      if(!result.ok){setResolutionError(result.error||(cs?'Předání se nepodařilo vyřídit.':'Could not resolve the dispatch.'));return;}
+      await fetchEvidenceDetails();
+    } catch {setResolutionError(cs?'Předání se nepodařilo vyřídit. Zkuste to znovu.':'Could not resolve the dispatch. Please retry.');}
+    finally{setResolution(null);}
   };
 
   const handleAddRelationship = async (e: React.FormEvent) => {
@@ -198,6 +220,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
   const evidence = evidenceData.evidence || evidenceData;
   const custodyHistory = evidenceData.custodyHistory ?? evidenceData.custody ?? evidenceData.transfers ?? [];
+  const pending:import('@cyris/contracts').PendingEvidenceCustody|null=evidence.pendingCustody??null;
   const holderLabel=evidence.currentHolderName||(evidence.currentHolderType==='STORAGE'?(evidence.currentHolderId||'Storage'):'Unavailable holder');
   const linkedCase = evidenceData.case;
   const relationships = evidenceData.relationships || [];
@@ -235,14 +258,14 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 <Printer size={13} />
                 Print Label
               </button>
-              {canTransfer && (
+              {canTransfer && !pending && (
                 <button
                   onClick={() => setShowTransferModal(true)}
                   className="btn btn-primary"
                   style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
                   <ArrowRightLeft size={13} />
-                  Transfer Custody
+                  {cs?'Předat důkaz':'Dispatch evidence'}
                 </button>
               )}
               <button
@@ -256,6 +279,19 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             </div>
           }
         />
+
+        {pending&&<section aria-label={cs?'Čekající předání':'Pending custody dispatch'} style={{padding:'14px 20px',borderBottom:'1px solid var(--color-border-subtle)',background:'var(--color-bg-surface)'}}>
+          <strong>{cs?'Čeká na potvrzení převzetí':'Awaiting receipt'}</strong>
+          <p style={{margin:'6px 0'}}>{cs?'Aktuální držitel':'Current custodian'}: {holderLabel}</p>
+          <p style={{margin:'6px 0'}}>{cs?'Příjemce':'Recipient'}: {pending.recipientName||(cs?'Jméno není dostupné':'Name unavailable')} · {formatTime(pending.dispatchedAt)}</p>
+          <p style={{fontSize:13}}>{cs?'Držitel se změní až po nezávislém potvrzení příjemcem.':'Custody changes only after independent recipient confirmation.'}</p>
+          {!viewAs&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+            {pending.canAccept&&<button type="button" className="btn btn-primary" disabled={!!resolution} onClick={()=>void handleResolve('ACCEPT',pending.dispatchId)}>{cs?'Potvrdit fyzické převzetí':'Confirm physical receipt'}</button>}
+            {pending.canCancel&&<button type="button" className="btn btn-secondary" disabled={!!resolution} onClick={()=>void handleResolve('CANCEL',pending.dispatchId)}>{cs?'Zrušit předání':'Cancel dispatch'}</button>}
+          </div>}
+          {resolution&&<p role="status">{cs?'Ukládám…':'Saving…'}</p>}
+          {resolutionError&&<p role="alert">{resolutionError}</p>}
+        </section>}
 
         {/* Local Navigation Tabs */}
         <RecordTabs
@@ -599,7 +635,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <ArrowRightLeft size={16} color="var(--color-accent-ops)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Execute Custody Transfer
+                    {cs?'Předání důkazu':'Evidence custody dispatch'}
                   </span>
                 </div>
                 <button
@@ -611,14 +647,18 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               </div>
 
               <form onSubmit={handleTransfer} style={{ padding: '18px' }}>
+                <p style={{marginBottom:14,fontSize:13}}>{transferData.type==='STORAGE'?(cs?'Uložení do úložiště se zaznamená okamžitě.':'Storage placement is recorded immediately.'):(cs?'Odesláním se nezmění držitel. Příjemce musí potvrdit fyzické převzetí.':'Dispatch does not change the custodian. The recipient must confirm physical receipt.')}</p>
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Reason for Transfer (Mandatory) *
+                  <label htmlFor="custody-dispatch-reason" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                    {cs?'Důvod předání (povinný)':'Reason for transfer (required)'} *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Forensic image acquisition requested by DFIR"
+                    id="custody-dispatch-reason"
+                    maxLength={2000}
+                    disabled={transferring}
+                    placeholder={cs?'Důvod předání':'Reason for dispatch'}
                     value={transferData.reason}
                     onChange={(e) => setTransferData({ ...transferData, reason: e.target.value })}
                     className="input-field"
@@ -642,7 +682,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                     Cancel
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={transferring||!transferData.id.trim()||!transferData.reason.trim()}>
-                    {transferring ? 'Logging Transfer...' : 'Commit Transfer'}
+                    {transferring?(cs?'Ukládám…':'Saving…'):transferData.type==='STORAGE'?(cs?'Potvrdit uložení':'Confirm storage'):(cs?'Odeslat k převzetí':'Dispatch for receipt')}
                   </button>
                 </div>
               </form>
