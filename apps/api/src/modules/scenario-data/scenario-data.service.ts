@@ -3,7 +3,7 @@ import { writeChunks } from '../database/write-chunks.js';
 import { InferenceError, parseModelJson } from '../ai/structured-output.js';
 import { createHash } from 'node:crypto';
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, BadGatewayException, HttpException, ServiceUnavailableException, Logger } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { IdentifierAllocatorService } from '../resources/identifier-allocator.service.js';
@@ -580,38 +580,77 @@ export class ScenarioDataService {
         ['device', devices],
         ['weapon', weapons],
       ] as const;
+      const inconsistentOwnership = 'Dataset ownership is inconsistent. Cleanup cancelled.';
       const entityIds: Array<{ id: string; type: string }> = [];
       for (const [type, table] of entityTables) {
-        const rows = await db.select({ id: table.id }).from(table).where(and(eq(table.provenance, 'SYNTHETIC'), eq(table.generationBatchId, batchId)));
+        // Legacy batch markers are free text. The common resource owns the
+        // exercise and type. Lock both rows through the eventual deletion.
+        const rows = await db.select({ id: table.id, eventId: resources.eventId, resourceType: resources.resourceType })
+          .from(table).innerJoin(resources, eq(resources.id, table.id))
+          .where(and(eq(table.provenance, 'SYNTHETIC'), eq(table.generationBatchId, batchId)))
+          .orderBy(asc(table.id)).for('update');
+        if (rows.some(row => row.eventId !== eventId || row.resourceType !== type)) {
+          throw new ConflictException(inconsistentOwnership);
+        }
         entityIds.push(...rows.map((row) => ({ id: row.id, type })));
       }
       const ids = entityIds.map((entity) => entity.id);
       if (ids.length) {
-        const external = await db.select({ id: resourceRelationships.id }).from(resourceRelationships).where(and(
-          isNull(resourceRelationships.removedAt),
-          or(
-            and(inArray(resourceRelationships.sourceResourceId, ids), notInArray(resourceRelationships.targetResourceId, ids)),
-            and(inArray(resourceRelationships.targetResourceId, ids), notInArray(resourceRelationships.sourceResourceId, ids)),
-          ),
-        )).limit(1);
-        if (external[0]) throw new ForbiddenException('This dataset is currently referenced by operational records.');
+        const { sourceResourceId, targetResourceId } = resourceRelationships;
+        const touchesBatch = or(inArray(sourceResourceId, ids), inArray(targetResourceId, ids));
+        const activeExternal = and(isNull(resourceRelationships.removedAt),
+          or(notInArray(sourceResourceId, ids), notInArray(targetResourceId, ids)));
+        const [external] = await db.select({ eventId: resourceRelationships.eventId }).from(resourceRelationships)
+          .where(and(touchesBatch, or(ne(resourceRelationships.eventId, eventId), activeExternal))).limit(1);
+        if (external) {
+          if (external.eventId !== eventId) throw new ConflictException(inconsistentOwnership);
+          throw new ForbiddenException('This dataset is currently referenced by operational records.');
+        }
       }
 
-      // Removing a generated batch must also clean up its private S3 objects.
-      // Only delete objects after the enclosing DB transaction commits.
-      const staged = await tx.delete(scenarioDraftMedia).where(and(
-        eq(scenarioDraftMedia.eventId, eventId), eq(scenarioDraftMedia.batchId, batchId),
-      )).returning({ key: scenarioDraftMedia.objectKey, bucket: scenarioDraftMedia.bucket });
-      objectsToDelete.push(...staged);
-      if (ids.length) {
-        const storedMedia = await tx.select({ key: registryMedia.objectKey, bucket: registryMedia.bucket })
-          .from(registryMedia).where(inArray(registryMedia.resourceId, ids));
-        objectsToDelete.push(...storedMedia);
+      // Published draft images keep their original key; replacements use the registry key.
+      const draftPrefix = `scenario-drafts/${eventId}/${batchId}/`;
+      const bucket = this.storageService.bucket;
+      const staged = await tx.select({ eventId: scenarioDraftMedia.eventId, key: scenarioDraftMedia.objectKey,
+        bucket: scenarioDraftMedia.bucket }).from(scenarioDraftMedia)
+        .where(eq(scenarioDraftMedia.batchId, batchId)).for('update');
+      if (staged.some(image => image.eventId !== eventId || image.bucket !== bucket || !image.key.startsWith(draftPrefix))) {
+        throw new ConflictException(inconsistentOwnership);
       }
-
+      if (staged.length) {
+        await tx.delete(scenarioDraftMedia).where(and(eq(scenarioDraftMedia.eventId, eventId), eq(scenarioDraftMedia.batchId, batchId)));
+        objectsToDelete.push(...staged);
+      }
       if (ids.length) {
-        await tx.delete(resources).where(inArray(resources.id, ids));
-        await this.searchIndexerService.emitSearchBatch('delete',entityIds,tx);
+        const storedMedia = await tx.select({ resourceId: registryMedia.resourceId, key: registryMedia.objectKey, bucket: registryMedia.bucket })
+          .from(registryMedia).where(inArray(registryMedia.resourceId, ids)).for('update');
+        for (const image of storedMedia) {
+          if (image.bucket !== bucket || !(image.key.startsWith(draftPrefix) || image.key.startsWith(`registry/${image.resourceId}/`))) {
+            throw new ConflictException(inconsistentOwnership);
+          }
+          objectsToDelete.push(image);
+        }
+
+        const deleted = await tx.delete(resources).where(and(eq(resources.eventId, eventId), inArray(resources.id, ids)))
+          .returning({ id: resources.id });
+        if (deleted.length !== ids.length) throw new ConflictException(inconsistentOwnership);
+        await this.searchIndexerService.emitSearchBatch('delete', entityIds, tx);
+      }
+      if (objectsToDelete.length) {
+        // At this point only surviving rows can claim a candidate key. Any such
+        // reference rolls back the whole operation, including search tombstones.
+        const keys = [...new Set(objectsToDelete.map(object => object.key))];
+        const [shared] = await tx.execute(sql`
+          with pending(key) as (select jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb)),
+          retained(key) as (
+            select object_key from registry_media where bucket = ${bucket}
+            union all select object_key from scenario_draft_media where bucket = ${bucket}
+            union all select object_key from documents
+            union all select object_key from document_versions
+          )
+          select 1 from retained join pending using (key) limit 1
+        `);
+        if (shared) throw new ConflictException('A dataset image is used by a retained record. Cleanup cancelled.');
       }
       const settings = batch.configuration as Settings;
       await tx.update(scenarioDataBatches).set({

@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { closeDatabaseConnection, events, getDbClient, persons, registryMedia, resources, scenarioDraftMedia, users, outboxEvents } from '@cyris/db';
+import { closeDatabaseConnection, events, getDbClient, persons, registryMedia, resourceRelationships, resources, scenarioDraftMedia, users, outboxEvents } from '@cyris/db';
 import { generateId } from '@cyris/shared';
 import { localWorld, fullName, nameKey, samples } from '../modules/scenario-data/world.js';
 import { ScenarioGenerationService } from '../modules/scenario-data/scenario-generation.service.js';
@@ -74,6 +74,7 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
   const auth = { assertAuthorized: async ({ user: actor }: any) => { if (actor.id !== uid) throw Error('denied'); } };
   const objects = new Map<string, Buffer>();
   const storage = {
+    bucket: 'isolated-media',
     putObject: async (key: string, body: Uint8Array) => {
       objects.set(key, Buffer.from(body));
       return { key, bucket: 'isolated-media' };
@@ -105,7 +106,7 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     assert.equal(queued.length,10,'one canonical search job per generated record');
     assert.ok(queued.every(row=>(row.payload as {type:string}).type!=='resource'));
     await assert.rejects(() => svc.generate(a, req, user), /already exists/);
-    await svc.generate(b, req, user);
+    const localB = await svc.generate(b, req, user);
     const next = await Promise.all([17, 31].map(seed => svc.generate(a, { ...req, seed }, user)));
     const generated = await db.select({ name: persons.displayName }).from(persons).innerJoin(resources, eq(resources.id, persons.id)).where(eq(resources.eventId, a));
     assert.equal(new Set(generated.map(p => p.name)).size, 18);
@@ -140,6 +141,12 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     const attachment = (await db.select().from(scenarioDraftMedia)
       .where(eq(scenarioDraftMedia.batchId, draft.id)))[0]!;
     assert.equal(objects.has(attachment.objectKey), true);
+    // An old draft image may have a batch and exercise that disagree.
+    await db.update(scenarioDraftMedia).set({ eventId: b }).where(eq(scenarioDraftMedia.id, attachment.id));
+    await assert.rejects(() => svc.cleanup(a, draft.id, user), /ownership is inconsistent/);
+    assert.equal((await svc.get(a, draft.id, user)).status, 'DRAFT');
+    assert.ok(objects.has(attachment.objectKey));
+    await db.update(scenarioDraftMedia).set({ eventId: a }).where(eq(scenarioDraftMedia.id, attachment.id));
     const [pub, repeat] = await Promise.all([svc.publish(a, draft.id, user), svc.publish(a, draft.id, user)]);
     assert.equal(pub.id, repeat.id);
     assert.equal(pub.relationshipCount, 13);
@@ -219,6 +226,57 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     await assert.rejects(() => svc.startDraft(b, fastRequest, user), /read-only/);
     assert.equal((await svc.startDraft(b, submission, user)).status, 'CLEANED');
 
+    // The free-text marker alone cannot establish exercise ownership of an old record.
+    const [foreignPerson] = await db.select({ id: persons.id }).from(persons)
+      .where(eq(persons.generationBatchId, localB.id)).orderBy(persons.identifier).offset(1).limit(1);
+    const searchDeletes = () => db.select({ id: outboxEvents.id }).from(outboxEvents)
+      .where(eq(outboxEvents.eventType, 'search.delete')).orderBy(outboxEvents.id);
+    const initialDeletes = await searchDeletes();
+    await db.update(persons).set({ generationBatchId: pub.id }).where(eq(persons.id, foreignPerson!.id));
+    await assert.rejects(() => svc.cleanup(a, pub.id, user), /ownership is inconsistent/);
+    const [preserved] = await db.select({ eventId: resources.eventId }).from(resources).where(eq(resources.id, foreignPerson!.id));
+    assert.equal(preserved?.eventId, b);
+    await db.update(persons).set({ generationBatchId: localB.id }).where(eq(persons.id, foreignPerson!.id));
+
+    await db.update(resources).set({ resourceType: 'location' }).where(eq(resources.id, rows[0]!.id));
+    await assert.rejects(() => svc.cleanup(a, pub.id, user), /ownership is inconsistent/);
+    await db.update(resources).set({ resourceType: 'person' }).where(eq(resources.id, rows[0]!.id));
+
+    const [link] = await db.select({ id: resourceRelationships.id }).from(resourceRelationships)
+      .where(eq(resourceRelationships.sourceResourceId, rows[0]!.id)).limit(1);
+    await db.update(resourceRelationships).set({ eventId: b, removedAt: new Date() }).where(eq(resourceRelationships.id, link!.id));
+    await assert.rejects(() => svc.cleanup(a, pub.id, user), /ownership is inconsistent/);
+    await db.update(resourceRelationships).set({ eventId: a, removedAt: null }).where(eq(resourceRelationships.id, link!.id));
+
+    // The image row must point into this batch or the original record. A
+    // well-formed key is still shared if another exercise has retained a reference.
+    const [original] = await db.select().from(registryMedia).where(eq(registryMedia.resourceId, rows[0]!.id));
+    assert.ok(original);
+    for (const bad of [
+      { objectKey: `registry/${foreignPerson!.id}/photo`, bucket: original.bucket },
+      { objectKey: original.objectKey, bucket: 'other-bucket' },
+    ]) {
+      await db.update(registryMedia).set(bad).where(eq(registryMedia.id, original.id));
+      await assert.rejects(() => svc.cleanup(a, pub.id, user), /ownership is inconsistent/);
+    }
+    await db.update(registryMedia).set({ objectKey: original.objectKey, bucket: original.bucket }).where(eq(registryMedia.id, original.id));
+    const foreignMediaId = generateId();
+    await db.insert(registryMedia).values({ ...original, id: foreignMediaId, resourceId: foreignPerson!.id });
+    await assert.rejects(() => svc.cleanup(a, pub.id, user), /used by a retained record/);
+    assert.ok(objects.has(original.objectKey));
+    await db.delete(registryMedia).where(eq(registryMedia.id, foreignMediaId));
+
+    const outboxFailure = mock.method(index, 'emitSearchBatch', async () => { throw new Error('test outbox write failure'); });
+    try {
+      await assert.rejects(() => svc.cleanup(a, pub.id, user), /test outbox write failure/);
+    } finally {
+      outboxFailure.mock.restore();
+    }
+    assert.equal((await svc.get(a, pub.id, user)).status, 'COMPLETED');
+    assert.equal((await db.select({ id: persons.id }).from(persons).where(eq(persons.generationBatchId, pub.id))).length, 13);
+    assert.deepEqual(await searchDeletes(), initialDeletes);
+    assert.equal((await db.select({ id: registryMedia.id }).from(registryMedia).where(eq(registryMedia.resourceId, rows[0]!.id))).length, 1);
+    assert.ok(objects.has(attachment.objectKey));
     await svc.cleanup(a, draft.id, user);
     assert.equal(objects.has(attachment.objectKey), false);
     assert.equal((await db.select().from(persons).where(eq(persons.generationBatchId, pub.id))).length, 0);
