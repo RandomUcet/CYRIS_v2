@@ -76,6 +76,12 @@ export class CourtService {
     return this.databaseService.client;
   }
 
+  private async canReadSource(eventId: string, id: string, type: 'evidence' | 'document', user: AuthenticatedUser): Promise<boolean> {
+    const [row] = await this.db.select({id: resources.id}).from(resources)
+      .where(and(eq(resources.id,id),eq(resources.eventId,eventId),eq(resources.resourceType,type))).limit(1);
+    return !!row && await this.resourceAccessService.canAccessResource(user,id,type==='evidence'?Permissions.EVIDENCE_READ:Permissions.DOCUMENT_READ);
+  }
+
   /** A court permission must never substitute for canonical source access. */
   private async assertReadableSource(eventId: string, id: string, type: 'evidence' | 'document', user: AuthenticatedUser): Promise<void> {
     const [row] = await this.db.select({id: resources.id}).from(resources)
@@ -587,6 +593,8 @@ export class CourtService {
       throw new NotFoundException(`Court exhibit '${exhibitId}' not found`);
     }
 
+    await this.assertReadableSource(courtCase.eventId,exhibit.evidenceId,'evidence',user);
+    if (exhibit.documentId) await this.assertReadableSource(courtCase.eventId,exhibit.documentId,'document',user);
     const now = new Date();
     await this.db
       .update(courtExhibits)
@@ -1138,6 +1146,24 @@ export class CourtService {
       .where(eq(courtDecisions.courtCaseId, courtCaseId))
       .orderBy(desc(courtDecisions.decidedAt));
 
+    // The court case does not itself grant access to canonical evidence or documents.
+    // Filter previously linked sources too, including legacy cross-exercise links.
+    const visibleExhibits = [];
+    for (const row of exhibitRows) {
+      if (!await this.canReadSource(courtCase.c.eventId,row.ex.evidenceId,'evidence',user)) continue;
+      const documentVisible = !row.ex.documentId || await this.canReadSource(courtCase.c.eventId,row.ex.documentId,'document',user);
+      visibleExhibits.push({ ...row, documentVisible });
+    }
+    const visibleFilings = [];
+    for (const row of filingRows) {
+      if (await this.canReadSource(courtCase.c.eventId,row.f.documentId,'document',user)) visibleFilings.push(row);
+    }
+    const visibleDecisions = [];
+    for (const row of decisionRows) {
+      const documentVisible = !row.documentId || await this.canReadSource(courtCase.c.eventId,row.documentId,'document',user);
+      visibleDecisions.push({ ...row, documentId: documentVisible ? row.documentId : null });
+    }
+
     return {
       id: courtCase.c.id,
       eventId: courtCase.c.eventId,
@@ -1172,14 +1198,14 @@ export class CourtService {
         createdAt: ch.createdAt.toISOString(),
         updatedAt: ch.updatedAt.toISOString(),
       })),
-      exhibits: exhibitRows.map((row) => ({
+      exhibits: visibleExhibits.map((row) => ({
         id: row.ex.id,
         courtCaseId: row.ex.courtCaseId,
         evidenceId: row.ex.evidenceId,
         evidenceNumber: row.evidenceNumber,
         evidenceDescription: row.evidenceDescription || undefined,
-        documentId: row.ex.documentId,
-        documentTitle: row.documentTitle || undefined,
+        documentId: row.documentVisible ? row.ex.documentId : null,
+        documentTitle: row.documentVisible ? row.documentTitle || undefined : undefined,
         exhibitNumber: row.ex.exhibitNumber,
         status: row.ex.status,
         proposedByUserId: row.ex.proposedByUserId,
@@ -1204,7 +1230,7 @@ export class CourtService {
         createdAt: h.createdAt.toISOString(),
         updatedAt: h.updatedAt.toISOString(),
       })),
-      filings: filingRows.map((row) => ({
+      filings: visibleFilings.map((row) => ({
         id: row.f.id,
         courtCaseId: row.f.courtCaseId,
         documentId: row.f.documentId,
@@ -1216,7 +1242,7 @@ export class CourtService {
         notes: row.f.notes,
         createdAt: row.f.createdAt.toISOString(),
       })),
-      decisions: decisionRows.map((d) => ({
+      decisions: visibleDecisions.map((d) => ({
         id: d.id,
         courtCaseId: d.courtCaseId,
         decisionType: d.decisionType,
