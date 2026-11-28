@@ -98,6 +98,30 @@ try{
   const requester=await login(fixture.requesterEmail);
   await requester.page.waitForURL(/\/events\/.+\/my-work/);
   const eventRoot=base+'/events/'+fixture.event,apiRoot=base+'/api/events/'+fixture.event;
+  await requester.page.goto(eventRoot + '/forensics');
+  const requestButton = requester.page.getByRole('button', { name: 'Request Forensic Analysis', exact: true }).first();
+  await requestButton.click();
+  const requestForm = requester.page.getByRole('dialog', { name: 'Request Forensic Analysis' });
+  const picker = requestForm.getByRole('combobox', { name: 'Evidence item (optional)', exact: true });
+  await picker.fill('EV-BROWSER-USB');
+  const choice = requestForm.getByRole('option', { name: /Browser USB sample/ });
+  await choice.waitFor();
+  await picker.press('ArrowDown');
+  assert.equal(await picker.getAttribute('aria-activedescendant'), await choice.getAttribute('id'));
+  await picker.press('Escape');
+  await choice.waitFor({ state: 'hidden' });
+  assert.equal(await requestForm.isVisible(), true, 'Escape dismisses the list before the request dialog');
+  assert.equal(await picker.inputValue(), 'EV-BROWSER-USB');
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  const clearSelection = requestForm.getByRole('button', { name: /Clear Evidence item/ });
+  await clearSelection.waitFor();
+  assert.equal(await clearSelection.evaluate(button => button === document.activeElement), true);
+  await clearSelection.press('Enter');
+  assert.equal(await picker.evaluate(input => input === document.activeElement), true);
+  await picker.press('Escape');
+  await requestForm.waitFor({ state: 'hidden' });
+
   const purpose='Browser USB examination request',conclusion='Browser verified synthetic USB report';
   const submission=await requester.context.request.post(apiRoot+'/forensics',{data:{
     purpose,analysisType:'DISK_IMAGE',priority:'MEDIUM',visibility:'EVENT',
