@@ -376,6 +376,14 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const readerDetail=await courtController.getDetail(eventA,row.id,worker);
       assert.equal(readerDetail.id,row.id);
       assert.equal(readerDetail.exhibits.length,0);
+      await activity.recordActivity({eventId:eventA,resourceId:evidenceId,activityType:'evidence.synthetic',title:'Private evidence activity'});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Related private fixture',relatedResourceIds:[restrictedEvidence]});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Restricted timeline fixture',visibility:'RESTRICTED'});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Audience timeline fixture',metadata:{audience:{type:'USER',id:organizer.id}}});
+      const timeline=await courtController.getTimeline(eventA,row.id,worker);
+      assert.ok(timeline.some(item=>item.eventType==='court.case.created'),'Positive control: case lifecycle remains visible');
+      assert.ok(!timeline.some(item=>item.eventType==='court.exhibit.submitted'||/Private evidence activity|Related private fixture|Restricted timeline fixture|Audience timeline fixture|EV-TEST/.test(JSON.stringify(item))));
+
       await assert.rejects(courtController.decideExhibit(eventA,row.id,submitted.id,{status:'ADMITTED',decisionReason:'Synthetic decision'},worker),ForbiddenException);
       assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits[0]?.status,'SUBMITTED');
       const [readerRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'court-reader-without-source')));
