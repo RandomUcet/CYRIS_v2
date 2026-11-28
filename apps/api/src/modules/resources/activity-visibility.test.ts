@@ -65,3 +65,21 @@ test('a restricted activity on an event-visible resource still needs owner or ex
     eventId: 'exercise-a', resourceType: 'case', owningUnitId: 'team-b', ownerUserId: 'bob', explicitlyGranted: true,
   }) })), true);
 });
+
+test('court source notes require the original record and its current domain permission', async () => {
+  const note = { ...publicActivity, resourceId: 'docket', activityType: 'court.exhibit.submitted' };
+  const docket = { eventId: 'exercise-a', resourceType: 'court_case', owningUnitId: null, ownerUserId: null, explicitlyGranted: false };
+  const resource = async (id: string) => ({
+    ...docket, resourceType: id === 'docket' ? 'court_case' : id === 'sample' ? 'evidence' : 'document',
+  });
+  const signedIn = reader({ resource });
+  assert.equal(await canReadActivity(note, signedIn), false);
+  const linked = { ...note, relatedResourceIds: ['sample', 'filing'] };
+  assert.equal(await canReadActivity(linked, signedIn), true);
+  assert.equal(await canReadActivity({ ...note, relatedResourceIds: ['filing'] }, signedIn), false);
+  for (const permission of [Permissions.EVIDENCE_READ, Permissions.DOCUMENT_READ]) {
+    assert.equal(await canReadActivity(linked, reader({
+      resource, canReadResource: async (_, requested) => requested !== permission,
+    })), false);
+  }
+});

@@ -31,10 +31,10 @@ export default function PrintableCourtMatter() {
       <PrintField label="Založeno" value={at(caseFile.openedAt)}/>
       <PrintField label="Uzavřeno" value={at(caseFile.closedAt)}/>
       <PrintField label="Shrnutí" value={caseFile.summary}/>
-      <PrintField label="Zdrojový případ" value={caseFile.originatingCaseNumber ?? caseFile.originatingCaseId}/>
+      <PrintField label="Zdrojový případ" value={caseFile.originatingCaseNumber}/>
     </PrintSection>
     <PrintSection title={'Účastníci ('+caseFile.parties.length+')'}>
-      {caseFile.parties.map(x=><PrintField key={x.id} label={x.partyRole} value={x.partyName || x.partyResourceId}/>)}
+      {caseFile.parties.map(x=><PrintField key={x.id} label={x.partyRole} value={x.partyName || 'Jméno neuvedeno'}/>)}
     </PrintSection>
     <PrintSection title={'Obvinění ('+caseFile.charges.length+')'}>
       {caseFile.charges.map(x=><PrintField key={x.id} label={x.title+' · '+x.status}

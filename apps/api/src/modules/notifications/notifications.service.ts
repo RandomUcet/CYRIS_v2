@@ -18,6 +18,15 @@ import type {
   ServiceModule, RestrictedServiceMode,
 } from '@cyris/contracts';
 
+const analysisNotificationKeys = new Set([
+  'lab.request.status', 'lab.assigned', 'forensics.request.status', 'forensics.assigned',
+]);
+
+type NotificationTransaction = {
+  client: Pick<DatabaseService['client'], 'select' | 'insert'>;
+  afterCommit: (send: () => Promise<void>) => void;
+};
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -34,8 +43,8 @@ export class NotificationsService {
    * Emits an operational notification with deduplication, preferences evaluation,
    * and multi-provider dispatch (in-app, email).
    */
-  async emit(input: CreateNotificationInput): Promise<NotificationItem | null> {
-    const db = this.databaseService.client;
+  async emit(input: CreateNotificationInput, transaction?: NotificationTransaction): Promise<NotificationItem | null> {
+    const db = transaction?.client ?? this.databaseService.client;
 
     // 1. Deduplication check if sourceEventId provided
     if (input.sourceEventId) {
@@ -71,7 +80,7 @@ export class NotificationsService {
       return null;
     }
 
-    const preferences = await this.preferencesService.getUserPreferences(input.userId);
+    const preferences = await this.preferencesService.getUserPreferences(input.userId, !transaction, db);
 
     // 3. Evaluate channels and category filters
     const isMandatory = input.isMandatory ?? false;
@@ -95,26 +104,28 @@ export class NotificationsService {
     };
 
     // 4. In-App delivery
+    const context = { userEmail: recipient.email, userLocale: preferences.locale, isMandatory };
     if (canDeliverInApp) {
-      await this.inAppProvider.deliver(notificationItem, {
-        userEmail: recipient.email,
-        userLocale: preferences.locale,
-        isMandatory,
-      });
+      if (transaction) await this.inAppProvider.persist(notificationItem, db);
+      else await this.inAppProvider.deliver(notificationItem, context);
     }
 
     // Save the in-app row so it reappears after restoration. Do not mail details
     // to a recipient while the originating module is unavailable to them.
-    if (canDeliverEmail && await this.canShowModule(input.eventId, input.templateKey, input.userId,input.resourceId,input.sourceEventId)) {
-      this.emailProvider
-        .deliver(notificationItem, {
-          userEmail: recipient.email,
-          userLocale: preferences.locale,
-          isMandatory,
-        })
-        .catch((err) => {
+    if (canDeliverEmail) {
+      const send = async () => {
+        try {
+          if (!await this.canShowModule(input.eventId, input.templateKey, input.userId, input.resourceId, input.sourceEventId)) return;
+        } catch (err) {
+          this.logger.warn(`Email delivery skipped because recipient access could not be verified: ${(err as Error).message}`);
+          return;
+        }
+        this.emailProvider.deliver(notificationItem, context).catch((err) => {
           this.logger.warn(`Email provider background delivery failed: ${err.message}`);
         });
+      };
+      if (transaction) transaction.afterCommit(send);
+      else await send();
     }
 
     return notificationItem;
@@ -227,7 +238,7 @@ export class NotificationsService {
       if(['court.request.created','court.request.responded'].includes(group.templateKey)&&group.eventId&&group.resourceId&&group.sourceEventId){
         labGroups.push(and(eq(notifications.eventId,group.eventId),eq(notifications.templateKey,group.templateKey),eq(notifications.resourceId,group.resourceId),eq(notifications.sourceEventId,group.sourceEventId))!);continue;
       }
-      if(['lab.request.status','forensics.request.status','forensics.assigned','medical.handoff'].includes(group.templateKey)&&group.resourceId&&group.eventId){
+      if((analysisNotificationKeys.has(group.templateKey)||group.templateKey==='medical.handoff')&&group.resourceId&&group.eventId){
         labGroups.push(and(eq(notifications.eventId,group.eventId),eq(notifications.templateKey,group.templateKey),eq(notifications.resourceId,group.resourceId))!);continue;
       }
       const keys=allowed.get(group.eventId)??new Set<string>();
@@ -288,14 +299,26 @@ export class NotificationsService {
     const access=new ResourceAccessService(this.databaseService,this.authorization);
     const labVisibility=new Map<string,Promise<boolean>>();
     return async(eventId:string|null|undefined,templateKey:string,resourceId?:string|null,sourceEventId?:string|null):Promise<boolean>=>{
-      if(templateKey==='lab.request.status'||templateKey==='forensics.request.status'||templateKey==='forensics.assigned'){
+      if(analysisNotificationKeys.has(templateKey)){
         if(!eventId||!resourceId)return false;
         const key=templateKey+':'+eventId+':'+resourceId;let visible=labVisibility.get(key);
         if(!visible){visible=(async()=>{
-          const [record]=templateKey!=='lab.request.status'?await db.select({requester:templateKey==='forensics.assigned'?forensicAnalyses.assignedToUserId:forensicAnalyses.requestedByUserId}).from(forensicAnalyses).innerJoin(resources,eq(resources.id,forensicAnalyses.id)).where(and(eq(forensicAnalyses.id,resourceId),eq(resources.eventId,eventId),eq(forensicAnalyses.eventId,eventId))).limit(1):await db.select({requester:labAnalyses.requestedByUserId}).from(labAnalyses).innerJoin(resources,eq(resources.id,labAnalyses.id)).where(and(eq(labAnalyses.id,resourceId),eq(resources.eventId,eventId))).limit(1);
-          if(record?.requester!==userId)return false;
-          const [user]=await db.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status}).from(users).where(eq(users.id,userId)).limit(1);
-          return Boolean(user&&await access.canAccessResource(user,resourceId,templateKey!=='lab.request.status'?Permissions.FORENSICS_READ:Permissions.LAB_READ));
+          const laboratory = templateKey.startsWith('lab.');
+          const assignment = templateKey.endsWith('.assigned');
+          const [record] = laboratory
+            ? await db.select({ recipient: assignment ? labAnalyses.assignedToUserId : labAnalyses.requestedByUserId })
+              .from(labAnalyses).innerJoin(resources, eq(resources.id, labAnalyses.id))
+              .where(and(eq(labAnalyses.id, resourceId), eq(resources.eventId, eventId), eq(resources.resourceType, 'lab_analysis'))).limit(1)
+            : await db.select({ recipient: assignment ? forensicAnalyses.assignedToUserId : forensicAnalyses.requestedByUserId })
+              .from(forensicAnalyses).innerJoin(resources, eq(resources.id, forensicAnalyses.id))
+              .where(and(eq(forensicAnalyses.id, resourceId), eq(forensicAnalyses.eventId, eventId),
+                eq(resources.eventId, eventId), eq(resources.resourceType, 'forensic_analysis'))).limit(1);
+          if (record?.recipient !== userId) return false;
+          const [user] = await db.select({
+            id: users.id, email: users.email, displayName: users.displayName, status: users.status, testExpiresAt: users.testExpiresAt,
+          }).from(users).where(eq(users.id, userId)).limit(1);
+          if (!user || (user.testExpiresAt && user.testExpiresAt <= new Date())) return false;
+          return access.canAccessResource(user, resourceId, laboratory ? Permissions.LAB_READ : Permissions.FORENSICS_READ);
         })();labVisibility.set(key,visible);}
         return visible;
       }

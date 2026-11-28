@@ -38,6 +38,8 @@ import type {
 } from '@cyris/contracts';
 import {ConfirmLabSampleReceiptSchema,LabSampleReceiptSchema} from '@cyris/contracts';
 import { selectLowestWorkloadCandidate } from './laboratory-assignment.js';
+import { assertServiceOperation } from '../disruptions/disruption-policy.js';
+import { readModuleImpacts } from '../disruptions/read-module-impacts.js';
 
 const VALID_TRANSITIONS: Record<LabAnalysisStatusValue, LabAnalysisStatusValue[]> = {
   REQUESTED: ['ACCEPTED', 'REJECTED', 'CANCELLED'],
@@ -443,7 +445,8 @@ export class LaboratoryService {
     // Assigned laboratory personnel receive only a minimal sample manifest for EVENT-visible inputs.
     // This is not a grant of EVIDENCE_READ or access to files, custody, relations or restricted inputs.
     const manifest:LabAnalysisDetail['evidenceItems']=items.map(item=>({...item,canOpen:true}));
-    if((accept||work||complete||approve)&&(await this.resourceAccessService.getModuleImpacts(eventId,user)).get('evidence')!=='UNAVAILABLE'){
+    const impacts = await this.resourceAccessService.getModuleImpacts(eventId, user);
+    if((accept||work||complete||approve)&&impacts.get('evidence')!=='UNAVAILABLE'){
       const samples=await this.db.select({id:evidence.id,title:evidence.title,evidenceNumber:evidence.evidenceNumber,status:evidence.status}).from(labAnalysisEvidence).innerJoin(evidence,eq(evidence.id,labAnalysisEvidence.evidenceId)).innerJoin(resources,eq(resources.id,evidence.id)).where(and(eq(labAnalysisEvidence.analysisId,analysisId),eq(resources.eventId,eventId),eq(resources.visibility,'EVENT')));
       const known=new Set(items.map(item=>item.id));
       for(const item of samples)if(!known.has(item.id))manifest.push({...item,canOpen:false});
@@ -451,17 +454,25 @@ export class LaboratoryService {
     // Expose only receipt metadata for the exact latest dispatch to this lab,
     // never the sender's full custody history or other units' transfers.
     if(record.assignedUnitId){
+      const mayConfirm = accept && record.assignedToUserId === user.id &&
+        ['REQUESTED', 'ACCEPTED'].includes(record.status) && !impacts.has('evidence') && !impacts.has('lab');
       for(const item of manifest){
         const [dispatch]=await this.db.select().from(evidenceCustodyTransfers).where(eq(evidenceCustodyTransfers.evidenceId,item.id))
           .orderBy(desc(evidenceCustodyTransfers.occurredAt),desc(evidenceCustodyTransfers.id)).limit(1);
         if(!dispatch||dispatch.toHolderType!=='UNIT'||dispatch.toHolderId!==record.assignedUnitId)continue;
-        const [receipt]=await this.db.select({metadata:auditEvents.metadata}).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),
+        // A dispatch can be confirmed only once across all linked requests.
+        // Only the request that accepted it may display the condition notes.
+        const [receipt]=await this.db.select({
+          metadata: sql<unknown>`CASE WHEN ${auditEvents.metadata}->>'analysisId' = ${analysisId} THEN ${auditEvents.metadata} END`,
+        }).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),
           eq(auditEvents.resourceId,item.id),eq(auditEvents.resourceType,'evidence'),eq(auditEvents.action,'evidence.lab_received'),
           sql`${auditEvents.metadata}->>'transferId' = ${dispatch.id}`)).limit(1);
-        const parsed=LabSampleReceiptSchema.safeParse(receipt?.metadata);
-        if(parsed.success)item.receipt=parsed.data;
-        else if(item.status==='IN_TRANSIT'&&record.assignedToUserId===user.id&&dispatch.transferredByUserId!==user.id&&
-          ['REQUESTED','ACCEPTED'].includes(record.status)&&accept)item.pendingReceiptTransferId=dispatch.id;
+        if (receipt) {
+          const parsed = LabSampleReceiptSchema.safeParse(receipt.metadata);
+          if (parsed.success) item.receipt = parsed.data;
+        } else if (mayConfirm && item.status === 'IN_TRANSIT' && dispatch.transferredByUserId !== user.id) {
+          item.pendingReceiptTransferId = dispatch.id;
+        }
       }
     }
     // The rejection receipt is an intentional requester-visible operational
@@ -504,7 +515,10 @@ export class LaboratoryService {
         .innerJoin(evidence,eq(evidence.id,labAnalysisEvidence.evidenceId)).innerJoin(resources,eq(resources.id,evidence.id))
         .where(and(eq(labAnalysisEvidence.analysisId,analysisId),eq(evidence.id,data.evidenceId),eq(resources.eventId,eventId))).for('update').limit(1);
       if(!sample)throw new BadRequestException('Sample is not linked to this request');
-      if((await this.resourceAccessService.getModuleImpacts(eventId,user)).get('evidence')==='UNAVAILABLE')throw new ForbiddenException('Evidence module unavailable');
+      const isPlatformAdmin = await this.authorizationService.authorize({ user, permission: Permissions.PLATFORM_MANAGE });
+      const impacts = await readModuleImpacts(tx, eventId, user.id, isPlatformAdmin);
+      assertServiceOperation(impacts.get('lab'), 'write');
+      assertServiceOperation(impacts.get('evidence'), 'write');
       if(sample.visibility!=='EVENT'&&!await this.resourceAccessService.canAccessResource(user,data.evidenceId,Permissions.EVIDENCE_READ,tx))throw new ForbiddenException('Sample requires explicit access');
       const [dispatch]=await tx.select().from(evidenceCustodyTransfers).where(eq(evidenceCustodyTransfers.evidenceId,data.evidenceId))
         .orderBy(desc(evidenceCustodyTransfers.occurredAt),desc(evidenceCustodyTransfers.id)).limit(1);
@@ -937,16 +951,21 @@ export class LaboratoryService {
       await this.assertEligibleLaboratoryWorker(eventId, destinationUnitId, data.assignedToUserId);
     }
 
-    const now = new Date();
-    const updated = await this.db.transaction(async (tx) => {
+    const assigneeId = data.assignedToUserId ?? null;
+    let sendAfterCommit: (() => Promise<void>) | undefined;
+    await this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${eventId}:${analysisId}`}))`);
       const [locked]=await tx.select().from(labAnalyses).where(eq(labAnalyses.id,analysisId)).for('update').limit(1);
-      if(!locked||locked.updatedAt.toISOString()!==existing.updatedAt)throw new ConflictException('Laboratory analysis changed; reload before reassignment');
-      const [row] = await tx.update(labAnalyses)
-        .set({ assignedUnitId: destinationUnitId, assignedToUserId: data.assignedToUserId ?? null, updatedAt: now })
-        .where(eq(labAnalyses.id, analysisId))
-        .returning();
-      if (!row) return row;
+      if (!locked) throw new NotFoundException('Laboratory analysis not found');
+      if (['APPROVED', 'CANCELLED', 'REJECTED'].includes(locked.status)) {
+        throw new BadRequestException('Reopen the request before reassignment');
+      }
+      if (locked.assignedUnitId === destinationUnitId && locked.assignedToUserId === assigneeId) return;
+      if (locked.updatedAt.toISOString() !== existing.updatedAt) throw new ConflictException('Laboratory analysis changed; reload before reassignment');
+      const now = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
+      await tx.update(labAnalyses)
+        .set({ assignedUnitId: destinationUnitId, assignedToUserId: assigneeId, updatedAt: now })
+        .where(eq(labAnalyses.id, analysisId));
       await tx.update(resources).set({ owningUnitId: destinationUnitId, updatedAt: now }).where(eq(resources.id, analysisId));
       await tx.delete(resourceAssignments).where(eq(resourceAssignments.resourceId, analysisId));
       if (data.assignedToUserId) {
@@ -955,12 +974,12 @@ export class LaboratoryService {
           unitId: null, assignedByUserId: user.id,
         });
       }
-      await this.auditService.record({
+      const auditId = await this.auditService.record({
         action: 'lab.reassigned', category: 'laboratory', eventId, resourceType: 'lab_analysis',
         resourceId: analysisId, actorUserId: user.id,
         metadata: {
-          previousAssignedUnitId: existing.assignedUnitId,
-          previousAssignedToUserId: existing.assignedToUserId,
+          previousAssignedUnitId: locked.assignedUnitId,
+          previousAssignedToUserId: locked.assignedToUserId,
           assignedUnitId: destinationUnitId,
           assignedToUserId: data.assignedToUserId ?? null,
           reason: data.reason,
@@ -973,23 +992,15 @@ export class LaboratoryService {
         visibility:existing.visibility as ResourceVisibilityValue,relatedResourceIds: existing.evidenceIds,
       }, tx);
       await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
-      return row;
+      if (assigneeId) {
+        await this.notificationsService.emit({
+          userId: assigneeId, eventId, type: 'LAB_ASSIGNED', severity: 'ACTION', templateKey: 'lab.assigned',
+          templateParams: { analysisNumber: existing.analysisNumber, reason: data.reason },
+          resourceId: analysisId, actionUrl: `/events/${eventId}/lab/${analysisId}`, sourceEventId: auditId,
+        }, { client: tx, afterCommit: send => { sendAfterCommit = send; } });
+      }
     });
-    if (!updated) throw new NotFoundException(`Laboratory analysis '${analysisId}' not found`);
-
-    if (data.assignedToUserId) {
-      await this.notificationsService.emit({
-        userId: data.assignedToUserId,
-        eventId,
-        type: 'LAB_ASSIGNED',
-        severity: 'ACTION',
-        templateKey: 'lab.assigned',
-        templateParams: { analysisNumber: existing.analysisNumber, reason: data.reason },
-        resourceId: analysisId,
-        actionUrl: `/events/${eventId}/lab/${analysisId}`,
-        sourceEventId: `lab-reassign-${analysisId}-${data.assignedToUserId}`,
-      });
-    }
+    await sendAfterCommit?.();
 
     return this.getAnalysis(eventId, analysisId, user);
   }
