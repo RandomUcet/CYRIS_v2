@@ -712,6 +712,52 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await db.insert(rolePermissions).values([{roleId:requesterRole!.id,permissionKey:Permissions.LAB_READ,scope:'OWN'},{roleId:requesterRole!.id,permissionKey:Permissions.LAB_REQUEST,scope:'EVENT'}]).onConflictDoNothing();
       }
     });
+    await t.test('laboratory correction preserves findings, invalidates approval and rejects a competing stale correction',async()=>{
+      const row=await lab.createAnalysis(eventA,{analysisType:'Correction acceptance fixture',evidenceIds:[evidenceId],assignedUnitId:unitA,visibility:'EVENT'},requester);
+      const analyst=row.assignedToUserId===worker.id?worker:secondWorker;
+      const replacement=analyst.id===worker.id?secondWorker:worker;
+      const report={method:'Synthetic method',findings:'Synthetic preserved findings',conclusion:'Synthetic preserved conclusion'};
+      await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{...report,status:'COMPLETED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'APPROVED'},organizer);
+      const approved=await lab.getAnalysisDetail(eventA,row.id,requester);
+      assert.equal(approved.reportAvailable,true);assert.ok(approved.approvedAt);
+      await assert.rejects(lab.correctAnalysis(eventA,row.id,{status:'REQUESTED',reason:'Unauthorized correction'},analyst),ForbiddenException);
+      const reopened=await lab.correctAnalysis(eventA,row.id,{status:'REQUESTED',reason:'Synthetic reopening'},organizer);
+      assert.equal(reopened.status,'REQUESTED');
+      for(const field of ['acceptedAt','startedAt','completedAt','approvedAt'] as const)assert.equal(reopened[field],null);
+      for(const field of ['method','findings','conclusion'] as const)assert.equal(reopened[field],report[field]);
+      const requesterView=await lab.getAnalysisDetail(eventA,row.id,requester);
+      assert.equal(requesterView.reportAvailable,false);assert.equal(requesterView.findings,null);assert.equal(requesterView.conclusion,null);
+      await lab.reassignAnalysis(eventA,row.id,{assignedToUserId:replacement.id,reason:'Synthetic replacement'},organizer);
+      const assigned=await lab.getAnalysisDetail(eventA,row.id,replacement);
+      assert.equal(assigned.assignedToUserId,replacement.id);
+      for(const field of ['method','findings','conclusion'] as const)assert.equal(assigned[field],report[field]);
+      assert.equal(await access.canAccessResource(analyst,row.id,Permissions.LAB_WORK),false);
+      // Make both requests read the same committed snapshot before either
+      // reaches the advisory lock. No sleep or timing-dependent race.
+      const concurrent=new LaboratoryService(database,resource,access,allocator,audit,activity,indexer,notificationService,auth);
+      const read=concurrent.getAnalysis.bind(concurrent);
+      let readers=0;let release!:()=>void;
+      const barrier=new Promise<void>(resolve=>{release=resolve;});
+      concurrent.getAnalysis=async (...args:Parameters<typeof read>)=>{
+        const snapshot=await read(...args);
+        if(++readers<=2){if(readers===2)release();await barrier;}
+        return snapshot;
+      };
+      const results=await Promise.allSettled([
+        concurrent.correctAnalysis(eventA,row.id,{assignedToUserId:analyst.id,reason:'First concurrent correction'},organizer),
+        concurrent.correctAnalysis(eventA,row.id,{assignedToUserId:replacement.id,reason:'Second concurrent correction'},organizer),
+      ]);
+      assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+      const rejected=results.find(x=>x.status==='rejected');
+      assert.ok(rejected?.status==='rejected'&&rejected.reason instanceof ConflictException);
+      const final=await lab.getAnalysisDetail(eventA,row.id,organizer);
+      const assignments=await db.select().from(resourceAssignments).where(eq(resourceAssignments.resourceId,row.id));
+      assert.equal(assignments.length,1);assert.equal(assignments[0]?.userId,final.assignedToUserId);
+      assert.equal(final.approvedAt,null);assert.equal(final.findings,report.findings);
+    });
     await t.test('laboratory assignment notices follow the current analyst and do not change requester receipts', async () => {
       const mailed: string[] = [];
       const inbox = new NotificationsService(database, {

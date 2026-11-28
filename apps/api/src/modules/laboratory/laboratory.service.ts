@@ -819,6 +819,7 @@ export class LaboratoryService {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${eventId}:${analysisId}`}))`);
       const [locked]=await tx.select().from(labAnalyses).where(eq(labAnalyses.id,analysisId)).for('update').limit(1);
       if(!locked||locked.status!==currentStatus||locked.updatedAt.toISOString()!==existing.updatedAt)throw new ConflictException('Laboratory analysis changed while this update was being processed');
+      updatePayload.updatedAt=new Date(Math.max(Date.now(),locked.updatedAt.getTime()+1));
       if(writesReport)await this.resourceAccessService.assertCanAccessResource(user,analysisId,Permissions.LAB_WORK,tx);
       const permission=data.status&&data.status!==currentStatus?data.status==='ACCEPTED'||data.status==='REJECTED'?Permissions.LAB_ACCEPT:data.status==='COMPLETED'?Permissions.LAB_COMPLETE:data.status==='APPROVED'?Permissions.LAB_APPROVE:Permissions.LAB_WORK:Permissions.LAB_WORK;
       await this.resourceAccessService.assertCanAccessResource(user,analysisId,permission,tx);
@@ -1059,6 +1060,13 @@ export class LaboratoryService {
 
     await this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${eventId}:${analysisId}`}))`);
+      const [locked]=await tx.select().from(labAnalyses).where(eq(labAnalyses.id,analysisId)).for('update').limit(1);
+      if(!locked||locked.status!==existing.status||locked.updatedAt.toISOString()!==existing.updatedAt)
+        throw new ConflictException('Laboratory analysis changed; reload before correction');
+      await this.resourceAccessService.assertCanAccessResource(user,analysisId,Permissions.LAB_CORRECT,tx);
+      const committedAt=new Date(Math.max(Date.now(),locked.updatedAt.getTime()+1));
+      updates.updatedAt=committedAt;
+      if(data.status==='APPROVED')updates.approvedAt=committedAt;
       const [row]=await tx.update(labAnalyses).set(updates).where(and(eq(labAnalyses.id, analysisId),eq(labAnalyses.status,existing.status))).returning();
       if(!row)throw new ConflictException('Laboratory analysis changed');
       if(data.status&&data.status!==existing.status)await this.notifyRequester(tx,eventId,row);
