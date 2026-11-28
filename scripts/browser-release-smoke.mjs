@@ -342,8 +342,27 @@ try{
   const unrelated=await login(fixture.requesterEmail);
   assert.equal((await unrelated.context.request.get(medicalEndpoint)).status(),403);
   assert.equal((await unrelated.context.request.post(medicalEndpoint+'/triage',{data:{triageCategory:'DELAYED'}})).status(),403);
+  // Print uses the same canonical record access, not an unrestricted export.
+  const medicalPrint=eventRoot+'/medical/'+patient.id+'/print';
+  await mp.setViewportSize({width:1440,height:1000});
+  await mp.goto(medicalPrint);
+  await mp.getByRole('heading',{name:'Zdravotnická zpráva / Medical record',exact:true}).waitFor();
+  const printed=mp.locator('.cyris-print-root');
+  await printed.getByText(complaint,{exact:true}).waitFor();
+  await printed.getByText('MINOR',{exact:true}).first().waitFor();
+  await printed.getByText(/SIMULACE \/ EXERCISE ONLY/).waitFor();
+  await printed.getByRole('button',{name:/Tisknout \/ uložit jako PDF/}).waitFor();
+  await mp.screenshot({path:join(output,'specialist-medical-print.png'),fullPage:true});
+  await unrelated.page.goto(medicalPrint);
+  await unrelated.page.getByRole('alert').filter({hasText:'Nelze otevřít zdravotnický tiskový náhled'}).waitFor();
+  assert.equal(await unrelated.page.locator('.cyris-print-root').count(),0);
+  assert.equal(await unrelated.page.getByText(complaint,{exact:true}).count(),0);
+  await mp.goto(base+'/events/'+fixture.foreign+'/medical/'+patient.id+'/print');
+  await mp.getByRole('alert').filter({hasText:'Nelze otevřít zdravotnický tiskový náhled'}).waitFor();
+  assert.equal(await mp.locator('.cyris-print-root').count(),0);
+  assert.equal(await mp.getByText(complaint,{exact:true}).count(),0);
   await unrelated.context.close();
   await medical.context.close();
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 17 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 18 screenshots captured.');
 }finally{await browser.close();}
