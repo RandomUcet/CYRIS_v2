@@ -42,11 +42,12 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
   const index = new SearchIndexerService(database, {} as any);
   const resource = new ResourceService(database, audit, {} as any, index);
   let broken = true;
+  let sparkEnabled = true;
   let calls = 0;
   const ai = {
     getStatus: async (profile: string) => {
       assert.equal(profile, 'DGX_SPARK');
-      return { enabled: true };
+      return { enabled: sparkEnabled };
     },
     execute: async ({ messages, eventId, userId, promptTemplateVersion, options, exclusiveScope }: any) => {
       calls++;
@@ -162,6 +163,10 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     assert.equal(fastHistory?.relationshipCount,fastPage.relationshipCount);
     assert.equal(fastHistory?.prepared,fastPage.prepared);
     assert.equal(fastHistory?.samples,undefined,'history must not load full generated rows');
+    assert.deepEqual(await svc.get(a, fast.id, user), fastPage, 'polling preserves preview samples and the full link count');
+    assert.deepEqual(fastPage.samples?.persons, fastPage.personDetails?.map(person => person.name));
+    assert.equal(fastPage.personDetails?.length, 4);
+    assert.equal((await svc.get(a, local.id, user)).samples, undefined, 'local batches have no stored draft samples');
     assert.match(fastPage.personDetails![0]!.description, /železniční depo/);
     assert.equal((await svc.advance(a, fast.id, 0, user)).prepared, 12);
     const completedCalls = calls;
@@ -178,6 +183,21 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     const submission={...fastRequest,seed:9342,requestId:generateId()};
     const [pending,repeated]=await Promise.all([svc.startDraft(a,submission,user),svc.startDraft(a,submission,user)]);
     assert.equal(pending.id,repeated.id);assert.equal(pending.generation?.state,'QUEUED');
+    for (const changed of [
+      { ...submission, seed: 2 }, { ...submission, brief: 'A different scenario' },
+      { ...submission, strategy: 'DETAILED' as const }, { ...submission, preset: 'SMALL' as const },
+      { ...submission, counts: { ...submission.counts, devices: 3 } },
+    ]) {
+      await assert.rejects(() => svc.startDraft(a, changed, user), /different dataset submission/);
+    }
+    const otherEventDraft = await svc.startDraft(b, submission, user);
+    assert.notEqual(otherEventDraft.id, pending.id);
+    await queue.pause(b, otherEventDraft.id, user);
+    await svc.cleanup(b, otherEventDraft.id, user);
+    sparkEnabled = false;
+    assert.deepEqual(await svc.startDraft(a, submission, user), pending, 'an accepted submission survives a disabled integration');
+    await assert.rejects(() => svc.startDraft(a, { ...submission, requestId: generateId() }, user), /Enable the Spark integration/);
+    sparkEnabled = true;
     assert.equal((await queue.enqueue(a,pending.id,user)).generation?.state,'QUEUED');
     await assert.rejects(()=>svc.advance(a,pending.id,0,user),/active generation job/);
     await assert.rejects(()=>svc.cleanup(a,pending.id,user),/Pause generation/);
@@ -187,7 +207,17 @@ skipWithoutVerifiedDatabase('generator preview, concurrent publication, saved Sp
     const ready=await svc.get(a,pending.id,user);
     assert.equal(ready.generation?.state,'COMPLETED');assert.equal(ready.prepared,12);
     assert.ok(!('token' in ready.generation!));
-    await svc.cleanup(a,pending.id,user);
+    const cleaned = await svc.cleanup(a,pending.id,user);
+    const callsAfterCleanup = calls;
+    assert.equal(cleaned.status, 'CLEANED');
+    assert.deepEqual(await svc.startDraft(a, submission, user), cleaned, 'a late replay cannot recreate a cleaned dataset');
+    await assert.rejects(() => svc.startDraft(a, { ...submission, seed: 2 }, user), /different dataset submission/);
+    await queue.tick();
+    assert.equal(calls, callsAfterCleanup, 'cleanup and replay do not queue another model call');
+
+    await db.update(events).set({ status: 'ARCHIVED' }).where(eq(events.id, b));
+    await assert.rejects(() => svc.startDraft(b, fastRequest, user), /read-only/);
+    assert.equal((await svc.startDraft(b, submission, user)).status, 'CLEANED');
 
     await svc.cleanup(a, draft.id, user);
     assert.equal(objects.has(attachment.objectKey), false);
