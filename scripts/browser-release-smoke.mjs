@@ -36,6 +36,8 @@ try{
   await page.screenshot({path:join(output,'admin-data-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:join(output,'admin-data-mobile.png'),fullPage:true});
+  const reviewEndpoint=base+'/api/events/'+fixture.event+'/team-templates/review';
+  {
   // Accept the shipped administrator role review with a real, explicitly
   // selected synthetic member who initially has no operator profile.
   await page.setViewportSize({width:1440,height:1000});
@@ -43,7 +45,6 @@ try{
   const selector=page.getByLabel('Exercise',{exact:true});
   await selector.selectOption(fixture.event);
   await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
-  const reviewEndpoint=base+'/api/events/'+fixture.event+'/team-templates/review';
   const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
   const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
   const initial=profile(await readRoleReview());
@@ -61,6 +62,7 @@ try{
   assert.equal(after.memberCount,initial.memberCount);
   assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
   await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
