@@ -408,7 +408,28 @@ try{
     assert.equal(await prosecutor.page.getByRole('button',{name:'Issue decision',exact:true}).count(),0);
     await prosecutor.page.screenshot({path:join(output,'specialist-court-prosecutor-result.png'),fullPage:true});
     assert.equal((await judicial.context.request.get(base+'/api/events/'+fixture.foreign+'/court/'+legal.id)).status(),404);
+    const printUrl=courtDetail+'/print';
+    for(const actor of [judicial,prosecutor]){
+      await actor.page.goto(printUrl);
+      const sheet=actor.page.locator('.cyris-print-root');
+      await sheet.getByRole('heading',{name:'Soudní spis / Judicial case file',exact:true}).waitFor();
+      await sheet.getByText(ruling,{exact:true}).waitFor();
+      await sheet.getByText(/SIMULACE \/ EXERCISE ONLY/).waitFor();
+    }
+    await jp.screenshot({path:join(output,'specialist-court-print.png'),fullPage:true});
+    const unrelatedCourt=await login(fixture.requesterEmail);
+    try {
+      await unrelatedCourt.page.goto(printUrl);
+      await unrelatedCourt.page.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+      assert.equal(await unrelatedCourt.page.locator('.cyris-print-root').count(),0);
+      assert.equal(await unrelatedCourt.page.getByText(ruling,{exact:true}).count(),0);
+    } finally {await unrelatedCourt.context.close();}
+    await jp.goto(base+'/events/'+fixture.foreign+'/court/'+legal.id+'/print');
+    await jp.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+    assert.equal(await jp.locator('.cyris-print-root').count(),0);
+    assert.equal(await jp.getByText(ruling,{exact:true}).count(),0);
+
   } finally {await prosecutor.context.close();await judicial.context.close();}
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 20 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 21 screenshots captured.');
 }finally{await browser.close();}
