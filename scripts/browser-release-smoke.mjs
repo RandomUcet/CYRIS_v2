@@ -363,6 +363,52 @@ try{
   assert.equal(await mp.getByText(complaint,{exact:true}).count(),0);
   await unrelated.context.close();
   await medical.context.close();
+  // Separate canonical legal roles: prosecution and judicial authority never
+  // share an administrator session or a synthetic permission override.
+  const prosecutor=await login(fixture.prosecutorEmail);
+  const judicial=await login(fixture.judgeEmail);
+  try {
+    const legalTitle='Synthetic browser court matter';
+    const legalSubmission=await prosecutor.context.request.post(apiRoot+'/court',{data:{title:legalTitle,visibility:'EVENT'}});
+    assert.equal(legalSubmission.status(),201,'Canonical prosecutor may open a case');
+    const legalPayload=await legalSubmission.json(),legal=legalPayload.data??legalPayload;
+    assert.ok(legal.id);
+    const courtEndpoint=apiRoot+'/court/'+legal.id,courtDetail=eventRoot+'/court/'+legal.id;
+    const readCourt=async(context)=>{const response=await context.request.get(courtEndpoint);assert.equal(response.status(),200);const payload=await response.json();return payload.data??payload;};
+    const charge={title:'Synthetic exercise charge',description:'Synthetic role separation fixture'};
+    assert.equal((await prosecutor.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),201);
+    assert.equal((await judicial.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),403);
+    const ruling='Synthetic interim order for acceptance';
+    const decision={decisionType:'INTERLOCUTORY_ORDER',summary:ruling};
+    assert.equal((await prosecutor.context.request.post(courtEndpoint+'/decisions',{data:decision})).status(),403);
+    const jp=judicial.page;
+    await jp.goto(courtDetail);
+    await jp.getByRole('button',{name:/^Decisions(?:\s|$)/}).click();
+    await jp.getByRole('button',{name:'Issue decision',exact:true}).first().click();
+    const modal=jp.getByRole('dialog',{name:'Judicial decision'});
+    await modal.waitFor();
+    assert.equal(await modal.locator('#court-decision-type').inputValue(),'','Judicial outcome must be explicitly selected');
+    await modal.locator('#court-decision-type').selectOption('INTERLOCUTORY_ORDER');
+    await modal.locator('#court-decision-ruling').fill(ruling);
+    await jp.screenshot({path:join(output,'specialist-court-judicial-decision.png'),fullPage:true});
+    const [issued]=await Promise.all([
+      jp.waitForResponse(r=>r.url().endsWith('/court/'+legal.id+'/decisions')&&r.request().method()==='POST'),
+      modal.getByRole('button',{name:'Issue decision',exact:true}).click(),
+    ]);
+    assert.equal(issued.status(),201);
+    await modal.waitFor({state:'hidden'});
+    const after=await readCourt(prosecutor.context);
+    assert.equal(after.status,legal.status,'Interim ruling preserves procedural state');
+    assert.equal(after.decisions.length,1);
+    assert.equal(after.decisions[0].decidedByUserId,fixture.judge);
+    assert.equal(after.decisions[0].summary,ruling);
+    await prosecutor.page.goto(courtDetail);
+    await prosecutor.page.getByRole('button',{name:/^Decisions(?:\s|$)/}).click();
+    await prosecutor.page.getByText(ruling,{exact:true}).waitFor();
+    assert.equal(await prosecutor.page.getByRole('button',{name:'Issue decision',exact:true}).count(),0);
+    await prosecutor.page.screenshot({path:join(output,'specialist-court-prosecutor-result.png'),fullPage:true});
+    assert.equal((await judicial.context.request.get(base+'/api/events/'+fixture.foreign+'/court/'+legal.id)).status(),404);
+  } finally {await prosecutor.context.close();await judicial.context.close();}
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 18 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 20 screenshots captured.');
 }finally{await browser.close();}
