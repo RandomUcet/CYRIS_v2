@@ -42,14 +42,15 @@ try{
   // selected synthetic member who initially has no operator profile.
   await page.setViewportSize({width:1440,height:1000});
   await page.goto(base+'/admin/roles');
-  const selector=page.getByLabel('Exercise',{exact:true});
+  const selector=page.locator('#admin-role-exercise');
+  await selector.waitFor({state:'visible'});
   await selector.selectOption(fixture.event);
   await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
   const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
   const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
   const initial=profile(await readRoleReview());
   assert.ok(initial?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
-  const target=page.getByRole('row').filter({has:page.getByText('Browser pending team member',{exact:true})});
+  const target=page.getByRole('row').filter({has:page.locator('label').filter({hasText:'Browser pending team member'})});
   await target.locator('summary').filter({hasText:'Assign standard profile'}).click();
   const member=target.getByRole('checkbox',{name:'Browser pending team member',exact:true});
   await member.check();

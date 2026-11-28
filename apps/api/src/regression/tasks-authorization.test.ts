@@ -961,6 +961,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(await audit.getById(auditEvent!.id), null);
       assert.equal((await audit.list({ eventId: eventA, action: 'exercise.disruption.started', page: 1, limit: 5 })).total, 0);
       const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,auth);
+      // Other workflow tests may have legitimately notified the same worker.
+      // Establish a clean unread baseline without bypassing the notification ACL.
+      await inbox.markAllRead(worker.id,eventA);
       const hiddenId=generateId(),visibleId=generateId(),otherId=generateId(),globalId=generateId();
       await db.insert(notificationRows).values([
         {id:hiddenId,userId:worker.id,eventId:eventA,type:'TASK_ASSIGNED',templateKey:'task.assigned'},
