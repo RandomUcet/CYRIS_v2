@@ -238,6 +238,7 @@ export class EvidenceService {
 
     const custodyRows = await this.getCustodyHistory(eventId, evidenceId, user);
     const pending=await this.getPendingDispatch(evidenceId);
+    const pendingCustody=pending?await this.pendingForViewer(eventId,evidenceId,pending,user):null;
     const [registration]=await this.db.select({metadata:auditEvents.metadata}).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),eq(auditEvents.resourceId,evidenceId),eq(auditEvents.resourceType,'evidence'),eq(auditEvents.action,'evidence.created'))).orderBy(asc(auditEvents.occurredAt),asc(auditEvents.id)).limit(1);
     const checklist=EvidenceChecklistReceiptSchema.safeParse((registration?.metadata as {collectionChecklist?:unknown}|undefined)?.collectionChecklist);
     const holderNames=await this.holderNames(eventId,[{type:row.ev.currentHolderType,id:row.ev.currentHolderId}]);
@@ -261,7 +262,7 @@ export class EvidenceService {
       createdAt: row.ev.createdAt.toISOString(),
       updatedAt: row.ev.updatedAt.toISOString(),
       custodyHistory: custodyRows,
-      pendingCustody:pending?this.pendingView(pending):null,
+      pendingCustody,
       collectionChecklist:checklist.success?checklist.data:null,
     };
   }
@@ -382,6 +383,31 @@ export class EvidenceService {
       dispatchedByUserId:row.dispatchedByUserId,toHolderType:row.toHolderType as 'USER'|'UNIT',toHolderId:row.toHolderId};
   }
 
+  /** UI affordances are derived from current membership, not the broad
+   * evidence.read grant. The mutation repeats every check under lock. */
+  private async pendingForViewer(eventId:string,evidenceId:string,row:DispatchRow,user:AuthenticatedUser):Promise<PendingEvidenceCustody>{
+    const [active]=await this.db.select({id:users.id}).from(eventMemberships)
+      .innerJoin(users,eq(users.id,eventMemberships.userId))
+      .innerJoin(events,eq(events.id,eventMemberships.eventId))
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),
+        eq(users.id,user.id),eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+        isNull(previewTeamAccounts.userId),sql`${events.status} not in ('CLOSED','ARCHIVED')`)).limit(1);
+    let addressed=row.toHolderType==='USER'&&row.toHolderId===user.id;
+    if(active&&row.toHolderType==='UNIT'){
+      const [unit]=await this.db.select({id:organizationalUnits.id}).from(eventMemberships)
+        .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+        .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,'ACTIVE'),
+          eq(organizationalUnits.id,row.toHolderId),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
+      addressed=!!unit;
+    }
+    const names=await this.holderNames(eventId,[{type:row.toHolderType,id:row.toHolderId}]);
+    return {...this.pendingView(row),recipientName:names.get(row.toHolderType+':'+row.toHolderId)??null,
+      canAccept:!!active&&addressed&&row.dispatchedByUserId!==user.id,
+      canCancel:!!active&&row.dispatchedByUserId===user.id&&await this.resourceAccessService.canAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER)};
+  }
+
   private dispatchView(row:DispatchRow):EvidenceCustodyDispatchResponse {
     return {...this.pendingView(row),evidenceId:row.evidenceId,status:row.status as EvidenceCustodyDispatchResponse['status'],
       resolvedByUserId:row.resolvedByUserId,resolvedAt:row.resolvedAt?.toISOString()??null};
@@ -453,7 +479,7 @@ export class EvidenceService {
         metadata:{dispatchId:row.id,fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,
           toHolderType:row.toHolderType,toHolderId:row.toHolderId,reason:row.reason}});
       await this.activityService.recordActivity({eventId,resourceId:evidenceId,actorUserId:user.id,
-        activityType:'evidence.custody.dispatched',title:'Evidence dispatched; awaiting receipt',visibility,
+        activityType:'evidence.custody.dispatched',title:'Evidence dispatched; awaiting receipt',visibility:visibility as ResourceVisibilityValue,
         metadata:{dispatchId:row.id}},tx);
       return this.dispatchView(row);
     });
@@ -500,7 +526,7 @@ export class EvidenceService {
         actorUserId:user.id,txClient:tx,metadata:{dispatchId:row.id,dispatchedByUserId:row.dispatchedByUserId,
           fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,toHolderType:row.toHolderType,toHolderId:row.toHolderId}});
       await this.activityService.recordActivity({eventId,resourceId:evidenceId,actorUserId:user.id,activityType:action,
-        title:accepting?'Evidence receipt confirmed':'Evidence dispatch cancelled',visibility,metadata:{dispatchId:row.id}},tx);
+        title:accepting?'Evidence receipt confirmed':'Evidence dispatch cancelled',visibility:visibility as ResourceVisibilityValue,metadata:{dispatchId:row.id}},tx);
       return this.dispatchView(resolved);
     });
   }

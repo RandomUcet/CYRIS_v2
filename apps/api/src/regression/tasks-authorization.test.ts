@@ -181,6 +181,14 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(inFlight.currentHolderId,requester.id);
       assert.equal(inFlight.custodyHistory?.length,1);
       assert.equal(inFlight.pendingCustody?.dispatchId,dispatch.dispatchId);
+      assert.equal(inFlight.pendingCustody?.canCancel,true);
+      assert.equal(inFlight.pendingCustody?.canAccept,false);
+      const addressed=await evidenceService.getEvidence(eventA,item.id,leader);
+      assert.equal(addressed.pendingCustody?.canAccept,true);
+      assert.equal(addressed.pendingCustody?.canCancel,false);
+      const observer=await evidenceService.getEvidence(eventA,item.id,organizer);
+      assert.equal(observer.pendingCustody?.canAccept,false);
+      assert.equal(observer.pendingCustody?.canCancel,false);
       await assert.rejects(evidenceService.transferCustody(eventA,item.id,{toHolderType:'UNIT',toHolderId:unitB,reason:'Legacy bypass'},requester),ConflictException);
       await assert.rejects(evidenceService.updateEvidence(eventA,item.id,{status:'DISPOSED'},requester),ConflictException);
       await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ACCEPT'},requester),ForbiddenException);

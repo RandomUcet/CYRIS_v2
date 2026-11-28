@@ -111,6 +111,9 @@ export const PendingEvidenceCustodySchema = z.object({
   dispatchedByUserId: z.string().uuid(),
   toHolderType: z.enum(['USER', 'UNIT']),
   toHolderId: z.string().uuid(),
+  recipientName:z.string().nullable().optional(),
+  canAccept:z.boolean().optional(),
+  canCancel:z.boolean().optional(),
 }).strict();
 export type PendingEvidenceCustody = z.infer<typeof PendingEvidenceCustodySchema>;
 
