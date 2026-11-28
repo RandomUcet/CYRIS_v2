@@ -29,3 +29,8 @@ The form displays the record's existing category instead of choosing an unrelate
 
 ## Medical list keyboard acceptance (pending)
 With a canonical medical operator and a synthetic encounter, use Tab to reach the named search and triage controls, filter to the encounter, Tab to its underlined identifier, verify visible focus and press Enter. Verify the correct detail opens, then return and confirm pointer row navigation still works. Repeat in CS and EN at 390px, including horizontal table scrolling. No browser result or accessibility conformance claimed yet.
+
+
+### Medical observation form acceptance
+- As an authorized medical operator, open Observations and use Tab to reach each named field (type, value, unit, note). At 390px verify the existing two-column layout reflows without horizontal overflow.
+- Submit a whitespace-only value: expect localized validation and no mutation. With a delayed POST, verify controls and dismissal are disabled and repeat submission does not issue another request. Force a failed POST and verify entered values remain; retry successfully and verify the observation appears. Repeat in CS and EN. This is a browser acceptance task, not a recorded pass.
