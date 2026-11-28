@@ -77,9 +77,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
   const unitB = generateId();
   const foreignUnit = generateId();
   const evidenceId = generateId();
-  const fixtureUsers: AuthenticatedUser[] = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled']
+  const fixtureUsers: AuthenticatedUser[] = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled', 'court-reader']
     .map((name) => ({ id: generateId(), email: `${name}-${generateId()}@example.invalid`, displayName: name, status: name === 'disabled' ? 'DISABLED' : 'ACTIVE' }));
-  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
+  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled, courtReader] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
   const memberships = new Map<string, string>();
   const addRole = async (name: string, user: AuthenticatedUser, permissions: Array<[PermissionKey, string]>, unitId?: string) => {
     const id = generateId();
@@ -372,29 +372,29 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const submitted=await courtController.submitExhibit(eventA,row.id,{evidenceId},organizer);
       assert.equal(submitted.evidenceId,evidenceId);
       assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits.length,1);
-      await addRole('court-reader-without-source',worker,[[Permissions.COURT_READ,'EVENT'],[Permissions.COURT_EXHIBIT_DECIDE,'EVENT']]);
-      const readerDetail=await courtController.getDetail(eventA,row.id,worker);
+      await addRole('court-reader-without-source',courtReader,[[Permissions.COURT_READ,'EVENT'],[Permissions.COURT_EXHIBIT_DECIDE,'EVENT']]);
+      const readerDetail=await courtController.getDetail(eventA,row.id,courtReader);
       assert.equal(readerDetail.id,row.id);
       assert.equal(readerDetail.exhibits.length,0);
       await activity.recordActivity({eventId:eventA,resourceId:evidenceId,activityType:'evidence.synthetic',title:'Private evidence activity'});
       await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Related private fixture',relatedResourceIds:[restrictedEvidence]});
       await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Restricted timeline fixture',visibility:'RESTRICTED'});
       await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Audience timeline fixture',metadata:{audience:{type:'USER',id:organizer.id}}});
-      const timeline=await courtController.getTimeline(eventA,row.id,worker);
+      const timeline=await courtController.getTimeline(eventA,row.id,courtReader);
       assert.ok(timeline.some(item=>item.eventType==='court.case.created'),'Positive control: case lifecycle remains visible');
       assert.ok(!timeline.some(item=>item.eventType==='court.exhibit.submitted'||/Private evidence activity|Related private fixture|Restricted timeline fixture|Audience timeline fixture|EV-TEST/.test(JSON.stringify(item))));
 
-      await assert.rejects(courtController.decideExhibit(eventA,row.id,submitted.id,{status:'ADMITTED',decisionReason:'Synthetic decision'},worker),ForbiddenException);
+      await assert.rejects(courtController.decideExhibit(eventA,row.id,submitted.id,{status:'ADMITTED',decisionReason:'Synthetic decision'},courtReader),ForbiddenException);
       assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits[0]?.status,'SUBMITTED');
       const [readerRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'court-reader-without-source')));
       assert.ok(readerRole);
       await db.insert(rolePermissions).values({roleId:readerRole.id,permissionKey:Permissions.EVIDENCE_READ,scope:'EVENT'});
       try {
-        assert.equal((await courtController.getDetail(eventA,row.id,worker)).exhibits[0]?.evidenceId,evidenceId);
+        assert.equal((await courtController.getDetail(eventA,row.id,courtReader)).exhibits[0]?.evidenceId,evidenceId);
       } finally {
         await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,readerRole.id),eq(rolePermissions.permissionKey,Permissions.EVIDENCE_READ)));
       }
-      assert.equal((await courtController.getDetail(eventA,row.id,worker)).exhibits.length,0);
+      assert.equal((await courtController.getDetail(eventA,row.id,courtReader)).exhibits.length,0);
     });
     await t.test('all controller mutations reject a task addressed through another event', async () => {
       const calls = [
