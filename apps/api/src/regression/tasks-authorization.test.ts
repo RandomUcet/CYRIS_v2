@@ -165,6 +165,52 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(transferred.owningUnitId,unitA);
       assert.equal((await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,item.id),eq(auditEvents.action,'evidence.created')))).length,1);
     });
+    await t.test('physical dispatch preserves custody until independent receipt, with safe replay and cancellation',async()=>{
+      const dto=CreateEvidenceRequestSchema.parse({title:'Two-phase custody fixture',evidenceType:'FINGERPRINT',
+        currentHolderType:'USER',currentHolderId:requester.id,owningUnitId:unitA});
+      const item=await evidenceService.createEvidence(eventA,dto,requester);
+      const dispatch={dispatchId:generateId(),toHolderType:'USER' as const,toHolderId:leader.id,reason:'Synthetic dispatch'};
+      await assert.rejects(evidenceService.dispatchCustody(eventB,item.id,dispatch,requester),NotFoundException);
+      await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,toHolderId:outsider.id},requester),BadRequestException);
+      const pending=await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester);
+      assert.equal(pending.status,'PENDING');
+      assert.deepEqual(await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester),pending);
+      await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,reason:'Changed payload'},requester),ConflictException);
+      await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,dispatchId:generateId()},requester),ConflictException);
+      const inFlight=await evidenceService.getEvidence(eventA,item.id,requester);
+      assert.equal(inFlight.currentHolderId,requester.id);
+      assert.equal(inFlight.custodyHistory?.length,1);
+      assert.equal(inFlight.pendingCustody?.dispatchId,dispatch.dispatchId);
+      await assert.rejects(evidenceService.transferCustody(eventA,item.id,{toHolderType:'UNIT',toHolderId:unitB,reason:'Legacy bypass'},requester),ConflictException);
+      await assert.rejects(evidenceService.updateEvidence(eventA,item.id,{status:'DISPOSED'},requester),ConflictException);
+      await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ACCEPT'},requester),ForbiddenException);
+      await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ACCEPT'},organizer),ForbiddenException);
+      const cancelled=await evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'CANCEL'},requester);
+      assert.equal(cancelled.status,'CANCELLED');
+      assert.deepEqual(await evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'CANCEL'},requester),cancelled);
+      assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).pendingCustody,null);
+      assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).currentHolderId,requester.id);
+      assert.equal((await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester)).status,'CANCELLED');
+      const second={...dispatch,dispatchId:generateId()};
+      await evidenceService.dispatchCustody(eventA,item.id,second,requester);
+      const failedAudit={async record(){throw Error('Injected custody receipt audit failure');}} as unknown as AuditService;
+      const failing=new EvidenceService(database,resource,access,allocator,failedAudit,activity,indexer,auth);
+      await assert.rejects(failing.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'ACCEPT'},leader),/Injected custody receipt audit failure/);
+      assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).currentHolderId,requester.id);
+      assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).pendingCustody?.dispatchId,second.dispatchId);
+      const [accepted,retried]=await Promise.all([
+        evidenceService.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'ACCEPT'},leader),
+        evidenceService.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'ACCEPT'},leader),
+      ]);
+      assert.equal(accepted.status,'ACCEPTED');assert.deepEqual(accepted,retried);
+      const received=await evidenceService.getEvidence(eventA,item.id,requester);
+      assert.equal(received.currentHolderId,leader.id);
+      assert.equal(received.custodyHistory?.length,2);
+      assert.equal(received.pendingCustody,null);
+      assert.equal(received.custodyHistory?.find(x=>x.id===second.dispatchId)?.transferredByUserId,leader.id);
+      assert.equal(received.owningUnitId,unitA);
+      await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'CANCEL'},requester),ConflictException);
+    });
     await t.test('forensic request and indicator creation require permission, event routes are scoped',async()=>{
       await db.insert(unitCapabilities).values({unitId:unitA,capabilityKey:'digital_forensics'});
       const forensicWorkerPermissions:Array<[PermissionKey,string]>=[Permissions.FORENSICS_READ,Permissions.FORENSICS_ACCEPT,Permissions.FORENSICS_WORK,Permissions.FORENSICS_COMPLETE].map(p=>[p,'ASSIGNED']);
