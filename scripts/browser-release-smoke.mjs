@@ -36,6 +36,31 @@ try{
   await page.screenshot({path:join(output,'admin-data-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:join(output,'admin-data-mobile.png'),fullPage:true});
+  // Accept the shipped administrator role review with a real, explicitly
+  // selected synthetic member who initially has no operator profile.
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base+'/admin/roles');
+  const selector=page.getByLabel('Exercise',{exact:true});
+  await selector.selectOption(fixture.event);
+  await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
+  const reviewEndpoint=base+'/api/events/'+fixture.event+'/team-templates/review';
+  const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
+  const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
+  const initial=profile(await readRoleReview());
+  assert.ok(initial?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  const target=page.getByRole('row').filter({has:page.getByText('Browser pending team member',{exact:true})});
+  await target.locator('summary').filter({hasText:'Assign standard profile'}).click();
+  const member=target.getByRole('checkbox',{name:'Browser pending team member',exact:true});
+  await member.check();
+  const assignment=target.getByRole('button',{name:'Assign to selected (1)',exact:true});
+  const [assigned]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/team-templates/assign-operators')&&r.request().method()==='POST'),assignment.click()]);
+  assert.equal(assigned.status(),200);
+  await page.getByText('Assigned: 1 · Already assigned: 0',{exact:true}).waitFor();
+  const after=profile(await readRoleReview());
+  assert.equal(after.unitBoundCount,initial.unitBoundCount+1);
+  assert.equal(after.memberCount,initial.memberCount);
+  assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
@@ -48,6 +73,8 @@ try{
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
   const forbidden=await participant.request.get(base+'/api/events/'+fixture.archived+'/retention-plan');
   assert.equal(forbidden.status(),403);
+  assert.equal((await participant.request.get(reviewEndpoint)).status(),403);
+  assert.equal((await participant.request.post(base+'/api/events/'+fixture.event+'/team-templates/assign-operators',{data:{unitId:fixture.bpsUnit,roleSlug:'team-bps-operator',membershipIds:[fixture.pendingMember]}})).status(),403);
   const outside=await participant.request.get(base+'/api/events/'+fixture.foreign+'/tasks/my-work');
   assert.equal(outside.status(),403);
   await work.goto(base+'/admin/events/'+fixture.archived+'/data');
@@ -431,5 +458,5 @@ try{
 
   } finally {await prosecutor.context.close();await judicial.context.close();}
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 21 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 22 screenshots captured.');
 }finally{await browser.close();}
