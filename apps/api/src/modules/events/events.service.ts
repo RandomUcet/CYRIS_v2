@@ -5,7 +5,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, inArray, isNull, sql } from 'drizzle-orm';
+import { eq, and, desc, inArray, isNull, sql, or, gt } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -21,6 +21,7 @@ import {
   rolePermissions,
   roleAssignments,
   users,
+  previewTeamAccounts,
 } from '@cyris/db';
 import { Permissions, PermissionScopes, generateId } from '@cyris/shared';
 import type { AuthenticatedUser } from '../auth/session.service.js';
@@ -35,6 +36,8 @@ import type {
   UpdateRoleRequest,
   AssignRoleRequest,
 } from '@cyris/contracts';
+
+type RoleTransaction=Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
 
 @Injectable()
 export class EventsService {
@@ -883,19 +886,51 @@ export class EventsService {
     );
   }
 
-  private async assertEventRoleManager(eventId: string, actorUserId?: string): Promise<void> {
-    if (!actorUserId) throw new ForbiddenException('An authenticated role manager is required');
-    const [actor] = await this.db.select({ id: users.id, email: users.email, displayName: users.displayName, status: users.status })
-      .from(users).where(eq(users.id, actorUserId)).limit(1);
-    if (!actor) throw new ForbiddenException('An authenticated role manager is required');
-    await this.authzService.assertAuthorized({ user: actor, permission: Permissions.ROLE_MANAGE, context: { eventId } });
+  /** Reusable role definitions can be assigned anywhere in the event.
+   * Non-platform managers may therefore delegate only permissions they hold
+   * across the event, never infer authority from OWN/ASSIGNED/UNIT predicates.
+   * Serialize role mutations and re-evaluate authority inside the transaction. */
+  private async roleDelegationAuthority(tx:RoleTransaction,eventId:string,actorUserId?:string){
+    if(!actorUserId)throw new ForbiddenException('An authenticated role manager is required');
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'event-role-delegation:'+eventId}))`);
+    const [actor]=await tx.select({id:users.id}).from(users)
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .where(and(eq(users.id,actorUserId),eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),isNull(previewTeamAccounts.userId))).limit(1);
+    if(!actor)throw new ForbiddenException('An active role manager is required');
+    const platform=await tx.select({key:rolePermissions.permissionKey}).from(roleAssignments)
+      .innerJoin(roles,eq(roles.id,roleAssignments.roleId)).innerJoin(rolePermissions,eq(rolePermissions.roleId,roles.id))
+      .where(and(eq(roleAssignments.userId,actorUserId),isNull(roleAssignments.membershipId),isNull(roleAssignments.unitId),
+        isNull(roles.eventId),eq(rolePermissions.scope,'PLATFORM')));
+    if(platform.some(p=>p.key===Permissions.PLATFORM_MANAGE))return null;
+    const [membership]=await tx.select({id:eventMemberships.id}).from(eventMemberships)
+      .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,actorUserId),eq(eventMemberships.status,'ACTIVE'))).limit(1);
+    const grants=new Set(platform.map(p=>p.key));
+    if(membership){
+      const activeUnits=new Set((await tx.select({id:organizationalUnits.id}).from(membershipUnitAssignments)
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+        .where(and(eq(membershipUnitAssignments.membershipId,membership.id),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)))).map(row=>row.id));
+      const rows=await tx.select({key:rolePermissions.permissionKey,unit:roleAssignments.unitId})
+        .from(roleAssignments).innerJoin(roles,eq(roles.id,roleAssignments.roleId))
+        .innerJoin(rolePermissions,eq(rolePermissions.roleId,roles.id))
+        .where(and(eq(roleAssignments.membershipId,membership.id),isNull(roleAssignments.userId),eq(roles.eventId,eventId),eq(rolePermissions.scope,'EVENT')));
+      for(const row of rows)if(!row.unit||activeUnits.has(row.unit))grants.add(row.key);
+    }
+    if(!grants.has(Permissions.ROLE_MANAGE))throw new ForbiddenException('Missing event role management permission');
+    return grants;
+  }
+
+  private assertDelegable(grants:ReadonlySet<string>|null,permissions:readonly {permissionKey:string}[]){
+    if(grants&&permissions.some(p=>!grants.has(p.permissionKey)))
+      throw new ForbiddenException('Cannot manage a role containing permissions outside your event-wide authority');
   }
 
   async createRole(eventId: string, data: CreateRoleRequest, actorUserId?: string, requestId?: string) {
-    await this.assertEventRoleManager(eventId, actorUserId);
-    await this.getEvent(eventId);
     validateEventRolePermissions(data.permissions ?? []);
     return this.db.transaction(async (tx) => {
+      const authority=await this.roleDelegationAuthority(tx,eventId,actorUserId);
+      this.assertDelegable(authority,data.permissions??[]);
+      const [event]=await tx.select({id:events.id}).from(events).where(eq(events.id,eventId)).limit(1);
+      if(!event)throw new NotFoundException('Event not found');
       // Serialize same-event role creation, including retries, without changing
       // or deleting legacy roles already maintained by an administrator.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`event-role:${eventId}:${data.slug}`}))`);
@@ -918,12 +953,15 @@ export class EventsService {
   }
 
   async updateRole(eventId: string, roleId: string, data: UpdateRoleRequest, actorUserId?: string, requestId?: string) {
-    await this.assertEventRoleManager(eventId, actorUserId);
     if (data.permissions) validateEventRolePermissions(data.permissions);
     return this.db.transaction(async (tx) => {
+      const authority=await this.roleDelegationAuthority(tx,eventId,actorUserId);
       const [role] = await tx.select().from(roles)
         .where(and(eq(roles.id, roleId), eq(roles.eventId, eventId))).limit(1).for('update');
       if (!role) throw new NotFoundException('Role not found in this event');
+      const existingGrants=await tx.select({permissionKey:rolePermissions.permissionKey}).from(rolePermissions).where(eq(rolePermissions.roleId,roleId));
+      this.assertDelegable(authority,existingGrants);
+      this.assertDelegable(authority,data.permissions??[]);
       const changes: Record<string, { from: unknown; to: unknown }> = {};
       if (data.name !== undefined && data.name !== role.name) changes.name = { from: role.name, to: data.name };
       if (data.description !== undefined && data.description !== role.description) changes.description = { from: role.description, to: data.description };
@@ -947,11 +985,11 @@ export class EventsService {
   }
 
   async assignRole(eventId: string, data: AssignRoleRequest, actorUserId?: string, requestId?: string) {
-    await this.assertEventRoleManager(eventId, actorUserId);
     if (Boolean(data.userId) === Boolean(data.membershipId)) {
       throw new BadRequestException('Exactly one userId or membershipId is required');
     }
     return this.db.transaction(async (tx) => {
+      const authority=await this.roleDelegationAuthority(tx,eventId,actorUserId);
       // Role updates and duplicate grants use the same lock. A permission edit
       // cannot race an assignment into granting unchecked platform privileges.
       const [role] = await tx.select().from(roles)
@@ -960,6 +998,7 @@ export class EventsService {
       const permissions = await tx.select({ permissionKey: rolePermissions.permissionKey, scope: rolePermissions.scope })
         .from(rolePermissions).where(eq(rolePermissions.roleId, role.id));
       validateEventRolePermissions(permissions);
+      this.assertDelegable(authority,permissions);
       const [membership] = await tx.select({ id: eventMemberships.id, userId: eventMemberships.userId })
         .from(eventMemberships).innerJoin(users, eq(users.id, eventMemberships.userId))
         .where(and(
@@ -993,8 +1032,8 @@ export class EventsService {
   }
 
   async revokeRole(eventId: string, assignmentId: string, actorUserId?: string, requestId?: string) {
-    await this.assertEventRoleManager(eventId, actorUserId);
     return this.db.transaction(async (tx) => {
+      const authority=await this.roleDelegationAuthority(tx,eventId,actorUserId);
       const [assignment] = await tx.select({ id: roleAssignments.id, roleId: roles.id, membershipId: roleAssignments.membershipId, unitId: roleAssignments.unitId })
         .from(roleAssignments).innerJoin(roles, eq(roles.id, roleAssignments.roleId))
         .innerJoin(eventMemberships, eq(eventMemberships.id, roleAssignments.membershipId))
@@ -1002,6 +1041,8 @@ export class EventsService {
           eq(roleAssignments.id, assignmentId), eq(roles.eventId, eventId), eq(eventMemberships.eventId, eventId), isNull(roleAssignments.userId),
         )).limit(1).for('update');
       if (!assignment) throw new NotFoundException('Role assignment not found in this event');
+      const existingGrants=await tx.select({permissionKey:rolePermissions.permissionKey}).from(rolePermissions).where(eq(rolePermissions.roleId,assignment.roleId));
+      this.assertDelegable(authority,existingGrants);
       await tx.delete(roleAssignments).where(eq(roleAssignments.id, assignment.id));
       await this.auditService.record({
         action: 'role.revoked', category: 'role', eventId, resourceType: 'role_assignment', resourceId: assignment.id,
