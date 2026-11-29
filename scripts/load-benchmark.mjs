@@ -6,7 +6,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 const base='http://127.0.0.1:4400';
 const fixturePath=process.env.CYRIS_LOAD_FIXTURE_PATH;
 const output=process.env.CYRIS_LOAD_RESULT_PATH;
+const runKind=process.env.CYRIS_LOAD_RUN_KIND??'unspecified';
 if(process.env.CYRIS_LOAD_BENCHMARK_ISOLATED!=='true'||!fixturePath||!output)throw Error('Explicit isolated benchmark fixture and output required');
+if(!['cold','warm','unspecified'].includes(runKind))throw Error('CYRIS_LOAD_RUN_KIND must be cold or warm when set');
 if((await stat(fixturePath)).mode&0o077)throw Error('Fixture permissions must exclude group/other access');
 const fixture=JSON.parse(await readFile(fixturePath,'utf8'));
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,7 +77,7 @@ for(const users of [20,50,100,200]){
   await delay(2000);
 }
 await writeFile(output,JSON.stringify({schema:'cyris-load-result-v1',createdAt:new Date().toISOString(),
-  gitRevision:process.env.CYRIS_LOAD_REVISION??'unspecified',dataset:fixture.counts,
+  runKind,gitRevision:process.env.CYRIS_LOAD_REVISION??'unspecified',dataset:fixture.counts,
   hardware:{platform:platform(),arch:arch(),cpus:cpus().length,cpuModel:cpus()[0]?.model,totalRamBytes:totalmem()},
   model:'closed-loop GET requests, 500ms think time, five-second warmup, 30-second measurement; successful-response latency only',results},null,2)+'\n',{mode:0o600,flag:'wx'});
 if(results.some(r=>r.overall.errors>0||r.overall.requests===0))process.exitCode=1;

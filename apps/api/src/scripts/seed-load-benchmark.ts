@@ -49,6 +49,7 @@ async function main(){
         await tx.execute(sql`INSERT INTO persons(id,identifier,display_name) VALUES(${id},${'LOAD-P-'+i},${'Synthetic person '+i})`);
       }
     });
+    await db.execute(sql`ANALYZE`);
     const ttl=7200,now=new Date(),expiry=new Date(now.getTime()+ttl*1000);
     // Seed opaque sessions only in the empty, dedicated Redis instance. No
     // production credentials or login-rate-limit bypass is exposed by the API.
