@@ -129,6 +129,7 @@ export function NotificationCenter(){
       case 'task.assigned':return t('notification.taskAssigned',{taskNumber:ref});
       case 'briefing.new':return t('notification.briefingNew');
       case 'briefing.requiresAcknowledgement':return t('notification.briefingAck');
+      case 'evidence.custody.receipt':
       case 'evidence.transfer':return t('notification.evidenceTransfer');
       case 'lab.ready':return t('notification.labReady');
       case 'forensics.assigned':return String(p.analysisNumber??'FOR')+' · '+t('notification.forensicAssigned');

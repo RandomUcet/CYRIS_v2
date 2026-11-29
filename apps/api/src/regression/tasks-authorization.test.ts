@@ -172,7 +172,11 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const dispatch={dispatchId:generateId(),toHolderType:'USER' as const,toHolderId:leader.id,reason:'Synthetic dispatch'};
       await assert.rejects(evidenceService.dispatchCustody(eventB,item.id,dispatch,requester),NotFoundException);
       await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,toHolderId:outsider.id},requester),BadRequestException);
+      await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,toHolderId:worker.id},requester),BadRequestException);
+      const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,auth);
+      const visibleReceipt=async()=>{const result=await inbox.getNotifications(leader.id,eventA);return [...result.newItems,...result.earlierItems].some(x=>x.sourceEventId===dispatch.dispatchId&&x.templateKey==='evidence.custody.receipt');};
       const pending=await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester);
+      assert.equal(await visibleReceipt(),true);
       assert.equal(pending.status,'PENDING');
       assert.deepEqual(await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester),pending);
       await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,reason:'Changed payload'},requester),ConflictException);
@@ -202,6 +206,7 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ACCEPT'},organizer),ForbiddenException);
       const cancelled=await evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'CANCEL'},requester);
       assert.equal(cancelled.status,'CANCELLED');
+      assert.equal(await visibleReceipt(),false);
       assert.deepEqual(await evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'CANCEL'},requester),cancelled);
       assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).pendingCustody,null);
       assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).currentHolderId,requester.id);

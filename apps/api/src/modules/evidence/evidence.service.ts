@@ -11,7 +11,7 @@ import { SearchIndexerService } from '../search/search-indexer.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,
-  evidenceCustodyTransfers,evidenceCustodyDispatches,auditEvents,
+  evidenceCustodyTransfers,evidenceCustodyDispatches,auditEvents,notifications,
   resources,users,eventMemberships,membershipUnitAssignments,organizationalUnits,previewTeamAccounts,events,
   type ResourceVisibilityValue,
   type EvidenceStatusValue,
@@ -451,6 +451,29 @@ export class EvidenceService {
     return !!unit;
   }
 
+  /** Recipients must be independent active exercise members. Direct personal
+   * delivery also needs existing evidence access; laboratory unit delivery can
+   * instead be accepted through the assigned analysis's limited manifest. */
+  private async dispatchAudience(eventId:string,evidenceId:string,type:'USER'|'UNIT',id:string,sender:string,tx:CustodyTx){
+    const base=tx.selectDistinct({id:users.id,email:users.email,displayName:users.displayName,status:users.status})
+      .from(eventMemberships).innerJoin(users,eq(users.id,eventMemberships.userId))
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id));
+    const active=and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),
+      eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+      isNull(previewTeamAccounts.userId),sql`${users.id} <> ${sender}`);
+    const members=type==='USER'?await base.where(and(active,eq(users.id,id))):
+      await base.innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+        .where(and(active,eq(organizationalUnits.id,id),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
+    if(!members.length)throw new BadRequestException('Recipient has no independent active member');
+    const readable:string[]=[];
+    for(const member of members){
+      if(await this.resourceAccessService.canAccessResource(member,evidenceId,Permissions.EVIDENCE_READ,tx))readable.push(member.id);
+    }
+    if(type==='USER'&&!readable.length)throw new BadRequestException('Recipient cannot access this evidence; choose an authorized recipient');
+    return readable;
+  }
+
   /** Dispatch reserves the item but never claims physical receipt. */
   async dispatchCustody(eventId:string,evidenceId:string,data:DispatchEvidenceRequest,user:AuthenticatedUser):Promise<EvidenceCustodyDispatchResponse>{
     return this.db.transaction(async tx=>{
@@ -473,6 +496,7 @@ export class EvidenceService {
         data.toHolderType==='USER'&&data.toHolderId===user.id)
         throw new BadRequestException('Choose a different recipient');
       await this.assertCustodyRecipient(eventId,data.toHolderType,data.toHolderId,tx);
+      const audience=await this.dispatchAudience(eventId,evidenceId,data.toHolderType,data.toHolderId,user.id,tx);
       const now=new Date();
       const [row]=await tx.insert(evidenceCustodyDispatches).values({
         id:data.dispatchId,evidenceId,dispatchedByUserId:user.id,dispatchedAt:now,
@@ -481,6 +505,13 @@ export class EvidenceService {
       }).onConflictDoNothing().returning();
       if(!row)throw new ConflictException('Dispatch identifier or pending item already exists');
       await tx.update(evidence).set({updatedAt:now}).where(eq(evidence.id,evidenceId));
+      // Mandatory in-app attention only for existing authorized readers.
+      // No source metadata, no email and no access grant; visibility is rechecked on read.
+      if(audience.length)await tx.insert(notifications).values(audience.map(userId=>({
+        userId,eventId,resourceId:evidenceId,type:'EVIDENCE_RECEIPT_REQUIRED',severity:'ACTION',
+        templateKey:'evidence.custody.receipt',templateParams:{},
+        sourceEventId:row.id,actionUrl:`/events/${eventId}/evidence/${evidenceId}`,
+      }))).onConflictDoNothing();
       await this.auditService.record({action:'evidence.custody.dispatched',category:'evidence',eventId,
         resourceType:'evidence',resourceId:evidenceId,actorUserId:user.id,txClient:tx,
         metadata:{dispatchId:row.id,fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,
