@@ -159,68 +159,18 @@ Readiness is monitored at `GET /health/ready`:
 
 ## 5. Backup & Recovery Tooling
 
-### Data Classification
-- **Critical (Must Back Up)**:
-  - **PostgreSQL**: Authoritative relational data, users, cases, evidence metadata, clinical records, inject definitions, audit references.
-  - **MinIO / S3**: Binary evidence artifacts and immutable audit log streams.
-- **Transient / Rebuildable (Do Not Back Up)**:
-  - **Typesense**: Completely regenerated from PostgreSQL via `pnpm search:reindex`.
-  - **Redis**: Transient cache and job queues.
+The supported installed-server mechanism is `cyrisctl`. Its encrypted archives contain deployment configuration and service snapshots; protect the archive and the backup key separately. Keep the original integration master key protected. Do not upload archives or keys to GitHub or external chat services.
 
-### Operator Backup Commands
 ```bash
-# 1. Create a full disaster recovery snapshot
-pnpm backup:create
-
-# 2. Verify snapshot integrity and secrecy compliance
-pnpm backup:verify
+sudo cyrisctl backups
+sudo cyrisctl backup verify
 ```
 
-### Secrecy & Decryption Key Dependency
-- **Manifest**: Backups produce an atomic archive in `./backups/backup-<timestamp>/` containing `postgres.sql`, `s3/`, and `manifest.json`.
-- **Zero Plaintext Secrets**: Integration secrets (LDAP bind passwords, OIDC secrets) are encrypted inside PostgreSQL.
-- **Master Key Dependency**: Restoring a database backup requires the exact `CYRIS_MASTER_KEY` under which it was encrypted. Operators must securely store `CYRIS_MASTER_KEY` in an enterprise password manager or hardware vault.
+A fresh `sudo cyrisctl backup` requires a maintenance window because snapshot creation stops running writers. Verification checks archive integrity and inventory, not independent recovery success. The retired development scripts now exit nonzero without performing backup or verification; historic plaintext mirrors must not be treated as complete or verified.
 
----
+## 6. Disaster Recovery
 
-## 6. Disaster Recovery Runbook (9-Step Operational Order)
-
-In the event of total server loss or database corruption, execute recovery strictly in this sequence:
-
-1. **Step 1: Host Infrastructure Setup**  
-   Provision clean Linux VM, install Docker, Docker Compose, Node.js 20+, and pnpm.
-2. **Step 2: Key Injection**  
-   Inject original `CYRIS_MASTER_KEY` from password manager into `.env`.
-3. **Step 3: Database Restoration**  
-   Start PostgreSQL container and restore schema dump:
-   ```bash
-   cat ./backups/backup-<timestamp>/postgres.sql | docker exec -i cyris_postgres psql -U cyris cyris
-   ```
-4. **Step 4: Object Storage Restoration**  
-   Start MinIO container and restore bucket contents:
-   ```bash
-   aws --endpoint-url http://localhost:9000 s3 sync ./backups/backup-<timestamp>/s3/cyris-storage s3://cyris-storage
-   aws --endpoint-url http://localhost:9000 s3 sync ./backups/backup-<timestamp>/s3/cyris-audit s3://cyris-audit
-   ```
-5. **Step 5: Schema Migration Validation**  
-   Ensure all migrations are synchronized:
-   ```bash
-   pnpm --filter @cyris/db db:migrate
-   ```
-6. **Step 6: Search Index Rebuild**  
-   Rebuild Typesense schemas and index all records from PostgreSQL:
-   ```bash
-   pnpm search:reindex
-   ```
-7. **Step 7: Clean Redis Start**  
-   Start fresh Redis instance; no historical state is required.
-8. **Step 8: Application Services Start**  
-   Start API, Web, and Background Worker processes.
-9. **Step 9: Health Verification**  
-   Confirm cluster readiness:
-   ```bash
-   curl -f http://localhost:4000/health/ready
-   ```
+Follow the current [administrator handbook](../prirucka-spravce.md) and `cyrisctl` help for the installed version. Rehearse on an isolated compatible host; restoration replaces target data. Confirm separate protected archive/key custody, validate restored records, objects and services, then record operator acceptance. Never rehearse a restore against a live exercise. Do not substitute an unverified legacy mirror for the supported archive.
 
 ---
 

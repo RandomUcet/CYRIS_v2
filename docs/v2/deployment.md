@@ -170,15 +170,13 @@ CYRIS clearly separates authoritative business records from rebuildable or trans
 └────────────────────────────────────────┘
 ```
 
-### Automated Backup & Verification Commands
-CYRIS v2 includes automated backup snapshot and verification scripts:
+### Supported backup and verification commands
+For the installed Linux server use the canonical operator CLI described in the [administrator handbook](../prirucka-spravce.md).
 ```bash
-# Create complete snapshot (PostgreSQL dump + S3 evidence mirror + manifest)
-pnpm backup:create
-
-# Verify snapshot integrity, manifest hashes, and secrecy compliance
-pnpm backup:verify
+sudo cyrisctl backups
+sudo cyrisctl backup verify
 ```
+Creating a new snapshot (`sudo cyrisctl backup`) may stop services temporarily; schedule a maintenance window. The legacy `pnpm backup:create` and `pnpm backup:verify` entry points are retired and fail without writing data. Old plaintext mirrors are not verified recovery archives. Do not delete existing copies until an independently verified replacement exists.
 
 ---
 
