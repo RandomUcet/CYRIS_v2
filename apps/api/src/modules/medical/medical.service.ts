@@ -1002,14 +1002,15 @@ export class MedicalService {
       .where(and(...whereConditions))
       .orderBy(desc(medicalEncounters.openedAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.encounter.id),
+      Permissions.MEDICAL_READ
+    );
     const accessible: MedicalEncounterItem[] = [];
     for (const r of rows) {
-      const allowed = await this.resourceAccessService.canAccessResource(
-        user,
-        r.encounter.id,
-        Permissions.MEDICAL_READ
-      );
-      if (allowed) {
+      if (accessibleIds.has(r.encounter.id)) {
         accessible.push(
           this.mapEncounterItem(r.encounter, {
             visibility: r.resource.visibility,
