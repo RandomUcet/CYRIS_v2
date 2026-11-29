@@ -72,17 +72,16 @@ export class RateLimitService {
    */
   private async incrementKey(key: string, ttlSeconds: number): Promise<number> {
     try {
-      const pipeline = this.redis.pipeline();
-      pipeline.incr(key);
-      pipeline.expire(key, ttlSeconds);
-      const results = await pipeline.exec();
-      if (!results || !results[0] || results[0][0] ||
-          !Number.isSafeInteger(results[0][1]) || (results[0][1] as number) < 1) {
-        throw new Error('Redis rate-limit atomic increment failed');
-      }
-      return results[0][1] as number;
+      // Fixed window: further attempts never extend the original deadline.
+      // Repair a legacy key without TTL atomically; a client crash cannot leave
+      // an indefinite account lock between increment and expiration.
+      const count=await this.redis.eval(
+        "local n=redis.call('INCR',KEYS[1]); if n==1 or redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],ARGV[1]); end; return n",
+        1,key,ttlSeconds);
+      if(typeof count!=='number'||!Number.isSafeInteger(count)||count<1)throw new Error('Invalid Redis counter');
+      return count;
     } catch (err) {
-      this.logger.error(`Redis rate limit error on key '${key}': ${(err as Error).message}`);
+      this.logger.error('Redis rate limit unavailable');
       // Fail closed: an unreachable Redis cluster must not disable brute-force
       // protection. Session issuance requires Redis in this deployment anyway.
       throw new ServiceUnavailableException('Sign-in temporarily unavailable. Please retry when the service is healthy.');
@@ -98,7 +97,7 @@ export class RateLimitService {
     try {
       await this.redis.del(idKey);
     } catch (err) {
-      this.logger.error(`Failed to reset rate limit for hash '${hashedId.slice(0, 10)}...': ${(err as Error).message}`);
+      this.logger.error('Redis rate-limit reset unavailable');
     }
   }
 }
