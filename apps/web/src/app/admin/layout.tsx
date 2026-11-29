@@ -9,7 +9,7 @@ import { LoadingState } from '@/components/common/StateViews';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { canAccessAdminRoute } from '@/lib/admin-route-guard';
+import { canAccessAdminRoute, getAdminDenialCopy } from '@/lib/admin-route-guard';
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname() || '/admin';
@@ -29,6 +29,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const allowed = !previewInvalid && canAccessAdminRoute(pathname, { isPlatformAdmin, viewAs, hasPermission });
   if (!allowed) {
     const returnHref = selectedEventId ? `/events/${selectedEventId}/my-work` : '/';
+    const denial = getAdminDenialCopy(pathname, { viewAs, locale });
     return (
       <AppShell
         title={cs ? 'Administrace' : 'Administration'}
@@ -51,24 +52,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-primary)' }}>
             <ShieldAlert size={18} aria-hidden="true" style={{ color: 'var(--status-warning)' }} />
-            <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>
-              {viewAs
-                ? cs
-                  ? 'Administrace není v režimu náhledu dostupná'
-                  : 'Administration is unavailable in participant preview'
-                : cs
-                  ? 'Přístup do administrace není povolen'
-                  : 'Administration access required'}
-            </h2>
+            <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>{denial.title}</h2>
           </div>
           <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            {viewAs
-              ? cs
-                ? 'Ukončete náhled účastníka v horní liště pro návrat do administrace.'
-                : 'Exit participant preview in the top banner to return to administration.'
-              : cs
-                ? 'Váš účet nemá potřebná oprávnění pro tuto část administrace.'
-                : 'Your account does not hold the required permissions for this administration section.'}
+            {denial.detail}
           </p>
           <div style={{ paddingTop: '4px' }}>
             <Link href={returnHref} className="btn btn-secondary">

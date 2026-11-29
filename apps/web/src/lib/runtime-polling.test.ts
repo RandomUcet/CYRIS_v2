@@ -8,7 +8,7 @@ import {
   type PollingDocumentTarget,
   type PollingWindowTarget,
 } from './runtime-polling.js';
-import { canAccessAdminRoute } from './admin-route-guard.js';
+import { canAccessAdminRoute, getAdminDenialCopy, isPlatformAdminOnlyRoute } from './admin-route-guard.js';
 
 function createFakeEnvironment(initialHidden = false) {
   let hidden = initialHidden;
@@ -289,6 +289,38 @@ describe('admin route guard', () => {
     assert.equal(canAccessAdminRoute('/admin/users', roleManager), true);
     assert.equal(canAccessAdminRoute('/admin/roles', roleManager), true);
     assert.equal(canAccessAdminRoute('/admin/units', roleManager), false);
+  });
+
+  it('uses exact platform administrator denial copy for platform-only admin routes', () => {
+    const platformOnlyPaths = [
+      '/admin/events/11111111-1111-1111-1111-111111111111/data',
+      '/admin/events/11111111-1111-1111-1111-111111111111/report',
+      '/admin/health',
+      '/admin/settings/identity',
+      '/admin/settings/modules',
+      '/admin/settings/integrations/ai',
+    ];
+    for (const path of platformOnlyPaths) {
+      assert.equal(isPlatformAdminOnlyRoute(path), true);
+      assert.equal(
+        getAdminDenialCopy(path, { viewAs: null, locale: 'en' }).title,
+        'Platform administrator access required.'
+      );
+      assert.equal(
+        getAdminDenialCopy(path, { viewAs: null, locale: 'cs' }).title,
+        'Je vyžadován přístup správce platformy.'
+      );
+    }
+
+    assert.equal(isPlatformAdminOnlyRoute('/admin/users'), false);
+    assert.equal(
+      getAdminDenialCopy('/admin/users', { viewAs: null, locale: 'en' }).title,
+      'Administration access required'
+    );
+    assert.equal(
+      getAdminDenialCopy('/admin/users', { viewAs: { id: 'p1' }, locale: 'en' }).title,
+      'Administration is unavailable in participant preview'
+    );
   });
 });
 
