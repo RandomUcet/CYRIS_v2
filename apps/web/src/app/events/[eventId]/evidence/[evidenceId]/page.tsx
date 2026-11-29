@@ -36,6 +36,16 @@ import {
   Plus,
 } from 'lucide-react';
 
+// Web Crypto randomUUID is restricted to secure contexts. getRandomValues is
+// also available on internal HTTP deployments; never use Math.random for a retry key.
+function newDispatchId():string {
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]! & 0x0f)|0x40;
+  bytes[8]=(bytes[8]! & 0x3f)|0x80;
+  const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
 export default function EvidenceDetailPage() {
   const {eventId,evidenceId}=useParams<{eventId:string;evidenceId:string}>();
   const {currentUser,viewAs,loading}=useAuth();
@@ -122,7 +132,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if(!canTransfer||transferring)return;
-    if(!transferData.reason.trim()||!transferData.id.trim()){setTransferError('Choose a recipient or storage location and enter a reason.');return;}
+    if(!transferData.reason.trim()||!transferData.id.trim()){setTransferError(cs?'Vyberte příjemce nebo úložiště a uveďte důvod.':'Choose a recipient or storage location and enter a reason.');return;}
     setTransferError('');
 
     setTransferring(true);
@@ -133,7 +143,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
         res=await apiClient.transferEvidence(eventId,evidenceId,{...payload,toHolderType:'STORAGE'});
       }else{
         const key=JSON.stringify([transferData.type,payload]);
-        if(retryDispatch.current?.key!==key)retryDispatch.current={key,id:crypto.randomUUID()};
+        if(retryDispatch.current?.key!==key)retryDispatch.current={key,id:newDispatchId()};
         res=await apiClient.dispatchEvidence(eventId,evidenceId,{...payload,toHolderType:transferData.type,dispatchId:retryDispatch.current.id});
       }
 
@@ -143,10 +153,10 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
         setTransferData({type:'USER',id:'',reason:''});
         fetchEvidenceDetails();
       } else {
-        setTransferError(res.error || 'Custody transfer failed');
+        setTransferError(res.error || (cs?'Předání důkazu se nezdařilo.':'Custody transfer failed'));
       }
     } catch (err: any) {
-      setTransferError(err.message||'Custody transfer failed');
+      setTransferError(err.message||(cs?'Předání důkazu se nezdařilo.':'Custody transfer failed'));
     } finally {
       setTransferring(false);
     }
@@ -640,6 +650,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
                 <button
                   onClick={() => setShowTransferModal(false)}
+                  disabled={transferring}
+                  aria-label={cs?'Zavřít předání':'Close dispatch'}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
                 >
                   <X size={16} />
@@ -668,8 +680,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
 
                 <div style={{display:'grid',gap:12,marginBottom:18}}>
-                  <label>Recipient type<select className="input-field" style={{display:'block',width:'100%'}} value={transferData.type} disabled={transferring} onChange={e=>{setTransferData(old=>({...old,type:e.target.value as typeof old.type,id:''}));setTransferError('');}}><option value="USER">User</option><option value="UNIT">Team / unit</option><option value="STORAGE">Storage location</option></select></label>
-                  {transferData.type==='STORAGE'?<label>Storage location<input className="input-field" style={{display:'block',width:'100%'}} required maxLength={255} value={transferData.id} disabled={transferring} onChange={e=>setTransferData(old=>({...old,id:e.target.value}))}/></label>:<CustodyRecipientPicker key={transferData.type} eventId={eventId} evidenceId={evidenceId} type={transferData.type} value={transferData.id} disabled={transferring} onChange={id=>setTransferData(old=>({...old,id}))}/>}
+                  <label htmlFor="custody-recipient-type">{cs?'Typ příjemce':'Recipient type'}</label><select id="custody-recipient-type" aria-label={cs?'Typ příjemce':'Recipient type'} className="input-field" style={{display:'block',width:'100%'}} value={transferData.type} disabled={transferring} onChange={e=>{setTransferData(old=>({...old,type:e.target.value as typeof old.type,id:''}));setTransferError('');}}><option value="USER">{cs?'Uživatel':'User'}</option><option value="UNIT">{cs?'Tým / útvar':'Team / unit'}</option><option value="STORAGE">{cs?'Úložiště':'Storage location'}</option></select>
+                  {transferData.type==='STORAGE'?<label>{cs?'Úložiště':'Storage location'}<input className="input-field" style={{display:'block',width:'100%'}} required maxLength={255} value={transferData.id} disabled={transferring} onChange={e=>setTransferData(old=>({...old,id:e.target.value}))}/></label>:<CustodyRecipientPicker cs={cs} key={transferData.type} eventId={eventId} evidenceId={evidenceId} type={transferData.type} value={transferData.id} disabled={transferring} onChange={id=>setTransferData(old=>({...old,id}))}/>}
                   {transferError&&<p role="alert">{transferError}</p>}
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
@@ -679,7 +691,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                     className="btn btn-secondary"
                     disabled={transferring}
                   >
-                    Cancel
+                    {cs?'Zrušit':'Cancel'}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={transferring||!transferData.id.trim()||!transferData.reason.trim()}>
                     {transferring?(cs?'Ukládám…':'Saving…'):transferData.type==='STORAGE'?(cs?'Potvrdit uložení':'Confirm storage'):(cs?'Odeslat k převzetí':'Dispatch for receipt')}

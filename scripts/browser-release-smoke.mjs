@@ -181,9 +181,9 @@ try{
   await requester.page.goto(evidenceDetail);
   await requester.page.getByRole('button',{name:'Dispatch evidence',exact:true}).first().click();
   await requester.page.getByLabel('Reason for transfer (required)',{exact:false}).fill('Synthetic sample dispatch to laboratory');
-  await requester.page.getByText('Recipient type',{exact:true}).locator('select').selectOption('UNIT');
-  await requester.page.getByLabel('Recipient team',{exact:true}).fill('Chem');
-  await requester.page.getByRole('button',{name:/chem/i}).filter({hasText:/chem/i}).last().click();
+  await requester.page.getByLabel('Recipient type',{exact:true}).selectOption('UNIT');
+  await requester.page.getByLabel('Recipient team',{exact:true}).fill(fixture.chemicalUnitName);
+  await requester.page.getByRole('group',{name:'Matching recipients',exact:true}).getByRole('button',{name:fixture.chemicalUnitName,exact:true}).click();
   const [dispatchedResponse]=await Promise.all([
     requester.page.waitForResponse(r=>r.url().endsWith('/evidence/'+sampleRecord.id+'/dispatches')&&r.request().method()==='POST'),
     requester.page.getByRole('button',{name:'Dispatch for receipt',exact:true}).click(),
