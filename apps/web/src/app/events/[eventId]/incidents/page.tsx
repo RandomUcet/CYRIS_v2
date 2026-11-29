@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -187,40 +188,11 @@ export default function IncidentsListPage() {
         { label: 'Incidents' },
       ]}
     >
-      <div style={{ padding: '20px 24px' }}>
+      <div className={workStyles.page}>
         {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '16px',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                fontWeight: 700,
-                color: 'var(--color-text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              <AlertTriangle size={20} color="var(--color-accent-ops)" />
-              {t('page.incidents.title')}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--color-text-dim)' }}>
-              {t('page.incidents.subtitle')}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+        <header className={workStyles.header}>
+          <div className={workStyles.heading}><h1>{t('page.incidents.title')}</h1><p>{t('page.incidents.subtitle')}</p></div>
+          <div className={workStyles.actions}>
             <button
               onClick={fetchIncidents}
               className="btn btn-secondary"
@@ -241,7 +213,7 @@ export default function IncidentsListPage() {
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         {/* Filter Bar */}
         <FilterBar

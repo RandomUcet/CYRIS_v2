@@ -22,3 +22,6 @@ Work views and record lists now prioritize tasks; guidance stays available below
 
 ## Specialist and display pass
 Shared scoped operational layout applied to laboratory, digital forensics, court, medical, overview and display directory. Work views use pressed state, not competing primary actions; medical triage semantic colors stay unchanged. JSOC keeps simulation warning visible and collapses guidance; presentation keeps no-data progress absent. Overview no longer implies ACTIVE if no event is available. Existing mutation and authorization flows retained. No claim of completed visual acceptance: prior CI cancelled both jobs; rerun exact head and integrate with latest #89 before merging.
+
+## Investigation and wallboard pass
+Cases, incidents and evidence share the operational header. Team wallboard removes background gradients, decorative glow and scanlines, retaining actual team emblems, clocks, readiness text, stale state, and audio logic. Initial implementation now spans all 11 design domains; full browser acceptance and exact combined CI remain outstanding. This does not certify every specialist detail or production readiness.

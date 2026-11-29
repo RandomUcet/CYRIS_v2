@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -235,40 +236,11 @@ export default function EvidenceListPage() {
         { label: 'Evidence' },
       ]}
     >
-      <div style={{ padding: '20px 24px' }}>
+      <div className={workStyles.page}>
         {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '16px',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                fontWeight: 700,
-                color: 'var(--color-text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              <FolderOpen size={20} color="var(--color-accent-ops)" />
-              Evidence Register & Chain of Custody
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--color-text-dim)' }}>
-              Physical and digital items under formal chain of custody, forensic acquisition, and laboratory routing.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+        <header className={workStyles.header}>
+          <div className={workStyles.heading}><h1>Evidence register</h1><p>Physical and digital evidence, custody and laboratory requests.</p></div>
+          <div className={workStyles.actions}>
             <button
               onClick={fetchEvidence}
               className="btn btn-secondary"
@@ -289,7 +261,7 @@ export default function EvidenceListPage() {
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         {/* Filter Bar */}
         <FilterBar
