@@ -1,9 +1,12 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { apiClient } from '@/lib/api-client';
 import type { CurrentUserResponse, LoginRequest, ViewAsContext } from '@cyris/contracts';
 import { readViewAs, clearViewAs, VIEW_AS_INVALID_EVENT } from '@/lib/view-as';
+
+const EMPTY_PERMISSIONS: readonly string[] = [];
+const SESSION_FOCUS_COOLDOWN_MS = 5000;
 
 export interface AuthContextType {
   currentUser: CurrentUserResponse | null;
@@ -28,12 +31,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [previewInvalid, setPreviewInvalid] = useState(false);
 
   const sessionRequest = useRef(0);
+  const lastSessionSyncAt = useRef(0);
   const refreshSession = useCallback(async () => {
     const request = ++sessionRequest.current;
     try {
       const res = await apiClient.getMe();
       if (request !== sessionRequest.current) return;
       if (res.ok && res.data) {
+        lastSessionSyncAt.current = Date.now();
         const next = res.data;
         setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
       } else if (res.status===401||res.status===403) {
@@ -56,13 +61,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!currentUser) return;
-    const refresh = () => {if (document.visibilityState === 'visible') void refreshSession();};
-    window.addEventListener('focus',refresh);
-    const interval = window.setInterval(refresh,60000);
-    return () => {window.removeEventListener('focus',refresh);window.clearInterval(interval);};
-  }, [currentUser?.user.id,refreshSession]);
+    const refreshOnInterval = () => {
+      if (document.visibilityState === 'visible') void refreshSession();
+    };
+    const refreshOnFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSessionSyncAt.current < SESSION_FOCUS_COOLDOWN_MS) return;
+      void refreshSession();
+    };
+    window.addEventListener('focus', refreshOnFocus);
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    const interval = window.setInterval(refreshOnInterval, 60000);
+    return () => {
+      window.removeEventListener('focus', refreshOnFocus);
+      document.removeEventListener('visibilitychange', refreshOnFocus);
+      window.clearInterval(interval);
+    };
+  }, [currentUser?.user.id, refreshSession]);
 
-  const exitViewAs = async () => {
+  const exitViewAs = useCallback(async () => {
     let validContext = false;
     try { validContext = Boolean(readViewAs()); } catch { /* Explicit exit also clears a damaged local receipt. */ }
     if (validContext) {
@@ -72,18 +89,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearViewAs();
     // Clear all target data and pending requests before returning as administrator.
     window.location.replace('/admin/users');
-  };
+  }, []);
 
-  const login = async (credentials: LoginRequest) => {
+  const login = useCallback(async (credentials: LoginRequest) => {
     const res = await apiClient.login(credentials);
     if (res.ok) {
       await refreshSession();
       return { ok: true };
     }
     return { ok: false, error: res.error || 'Authentication failed' };
-  };
+  }, [refreshSession]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     ++sessionRequest.current;
     await apiClient.logout();
     if (typeof window !== 'undefined') {
@@ -92,9 +109,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.location.href = '/';
     }
     setCurrentUser(null);
-  };
+  }, []);
 
-  const platformPermissions = currentUser?.platformPermissions ?? [];
+  const platformPermissions = currentUser?.platformPermissions ?? EMPTY_PERMISSIONS;
   const isPlatformAdmin = !viewAs && platformPermissions.includes('platform.manage');
 
   const hasPermission = useCallback(
@@ -111,22 +128,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [currentUser, platformPermissions, viewAs]
   );
 
+  const value = useMemo<AuthContextType>(
+    () => ({
+      currentUser,
+      user: currentUser,
+      loading,
+      login,
+      logout,
+      refreshSession,
+      isPlatformAdmin,
+      viewAs,
+      previewInvalid,
+      exitViewAs,
+      hasPermission,
+    }),
+    [currentUser, loading, login, logout, refreshSession, isPlatformAdmin, viewAs, previewInvalid, exitViewAs, hasPermission]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        currentUser,
-        user: currentUser,
-        loading,
-        login,
-        logout,
-        refreshSession,
-        isPlatformAdmin,
-        viewAs,
-        previewInvalid,
-        exitViewAs,
-        hasPermission,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

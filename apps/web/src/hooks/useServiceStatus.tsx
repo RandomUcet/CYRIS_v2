@@ -3,44 +3,103 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ServiceModule, ServiceStatusResponse } from '@cyris/contracts';
 import { apiClient } from '@/lib/api-client';
+import { arePayloadsStructurallyEqual, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 
 type ServiceStatus = { data: ServiceStatusResponse | null; error: boolean; refresh: () => void };
 const ServiceStatusContext = createContext<ServiceStatus>({ data: null, error: false, refresh: () => {} });
 
-export function ServiceStatusProvider({ eventId, children }: { eventId: string | null; children: ReactNode }) {
-  const [data, setData] = useState<ServiceStatusResponse | null>(null);
-  const [error, setError] = useState(false);
-  const loadRef=useRef<()=>void>(()=>{});
-  const refresh = useCallback(() => loadRef.current(), []);
+interface ServiceStatusRecord {
+  scope: string;
+  data: ServiceStatusResponse | null;
+  error: boolean;
+}
+
+const EMPTY_RECORD: ServiceStatusRecord = { scope: '', data: null, error: false };
+
+export function ServiceStatusProvider({
+  eventId,
+  scopeKey,
+  children,
+}: {
+  eventId: string | null;
+  scopeKey?: string;
+  children: ReactNode;
+}) {
+  const activeScope = scopeKey ?? (eventId ?? '');
+  const [record, setRecord] = useState<ServiceStatusRecord>(EMPTY_RECORD);
+  const pollerRef = useRef<ScopedPoller | null>(null);
+  const refresh = useCallback(() => {
+    void pollerRef.current?.trigger({ force: true });
+  }, []);
 
   useEffect(() => {
-    if (!eventId) {setData(null);setError(false);return;}
-    const id = eventId;
-    let active = true, pending = false;
-    async function load() {
-      if (!active || pending) return;
-      pending = true;
-      try {
-        const response = await apiClient.getServiceStatus(id);
-        if (!active) return;
-        if (response.ok && response.data?.eventId === id) {
-          setData(response.data);
-          setError(false);
-        } else setError(true);
-      } catch {
-        if (active) setError(true);
-      } finally { pending = false; }
+    if (!eventId) {
+      pollerRef.current = null;
+      setRecord((prev) => (prev.scope === '' && !prev.data && !prev.error ? prev : EMPTY_RECORD));
+      return;
     }
-    loadRef.current=()=>{void load();};
-    void load();
-    const interval = window.setInterval(()=>{if(!document.hidden)void load();}, 15000);
-    const visible=()=>{if(!document.hidden)void load();};
-    document.addEventListener('visibilitychange',visible);
-    window.addEventListener('focus', load);
-    return () => { active = false; loadRef.current=()=>{}; window.clearInterval(interval); window.removeEventListener('focus', load);document.removeEventListener('visibilitychange',visible); };
-  }, [eventId]);
 
-  const value = useMemo(() => ({ data: data?.eventId === eventId ? data : null, error, refresh }), [eventId, data, error, refresh]);
+    const id = eventId;
+    const poller = startScopedPoller({
+      intervalMs: 15000,
+      focusCooldownMs: 3000,
+      fetcher: async (signal) => {
+        try {
+          const response = await apiClient.getServiceStatus(id);
+          if (signal.aborted) return false;
+          if (response.ok && response.data?.eventId === id) {
+            const nextData = response.data;
+            setRecord((prev) => {
+              if (
+                prev.scope === activeScope &&
+                !prev.error &&
+                arePayloadsStructurallyEqual(prev.data, nextData)
+              ) {
+                return prev;
+              }
+              return { scope: activeScope, data: nextData, error: false };
+            });
+            return true;
+          }
+          setRecord((prev) => {
+            const prevData = prev.scope === activeScope ? prev.data : null;
+            if (prev.scope === activeScope && prev.data === prevData && prev.error) {
+              return prev;
+            }
+            return { scope: activeScope, data: prevData, error: true };
+          });
+          return false;
+        } catch {
+          if (!signal.aborted) {
+            setRecord((prev) => {
+              const prevData = prev.scope === activeScope ? prev.data : null;
+              if (prev.scope === activeScope && prev.data === prevData && prev.error) {
+                return prev;
+              }
+              return { scope: activeScope, data: prevData, error: true };
+            });
+          }
+          return false;
+        }
+      },
+    });
+
+    pollerRef.current = poller;
+    return () => {
+      poller.stop();
+      if (pollerRef.current === poller) pollerRef.current = null;
+    };
+  }, [eventId, activeScope]);
+
+  const matchesScope = Boolean(eventId) && record.scope === activeScope;
+  const scopedData = matchesScope && record.data?.eventId === eventId ? record.data : null;
+  const scopedError = matchesScope ? record.error : false;
+
+  const value = useMemo<ServiceStatus>(
+    () => ({ data: scopedData, error: scopedError, refresh }),
+    [scopedData, scopedError, refresh]
+  );
+
   return <ServiceStatusContext.Provider value={value}>{children}</ServiceStatusContext.Provider>;
 }
 
@@ -50,5 +109,5 @@ export function useServiceStatus() {
 
 export function useServiceReadOnly(module: ServiceModule) {
   const { data } = useServiceStatus();
-  return data?.items.some(item => item.service === module && item.impact === 'READ_ONLY') ?? false;
+  return data?.items.some((item) => item.service === module && item.impact === 'READ_ONLY') ?? false;
 }

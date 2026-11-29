@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import cytoscape from 'cytoscape';
+import type cytoscape from 'cytoscape';
 import { ZoomIn, ZoomOut, Maximize2, Filter, ExternalLink } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {usePreferences} from '@/contexts/PreferencesContext';
@@ -78,6 +78,10 @@ export function RelationshipGraph({
   const [activeEdgeFilter, setActiveEdgeFilter] = useState<string>('');
   const [inspectedNode, setInspectedNode] = useState<GraphNode | null>(null);
   const [showEdgeLabels,setShowEdgeLabels]=useState(false);
+  const showEdgeLabelsRef = useRef(showEdgeLabels);
+  showEdgeLabelsRef.current = showEdgeLabels;
+  const selectedNodeIdRef = useRef(selectedNodeId);
+  selectedNodeIdRef.current = selectedNodeId;
   const callbacks=useRef({onSelectNode,onNodeSelect});
   useEffect(()=>{callbacks.current={onSelectNode,onNodeSelect};},[onSelectNode,onNodeSelect]);
 
@@ -164,16 +168,18 @@ export function RelationshipGraph({
     return edges.filter((e) => e.label === activeEdgeFilter);
   }, [edges, activeEdgeFilter]);
 
-  // Cytoscape initialization and updates
+  // Cytoscape initialization and updates (dynamically loaded into an async chunk)
   useEffect(() => {
     if (!containerRef.current) return;
 
+    let cancelled = false;
+    let instance: cytoscape.Core | null = null;
     setInspectedNode(null);
-    const positions=networkPositions(nodes,filteredEdges,focusResourceId??centerResourceId);
-    const nodeMap=new Map(nodes.map(n=>[n.id,n]));
+    const positions = networkPositions(nodes, filteredEdges, focusResourceId ?? centerResourceId);
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
     const cyElements: cytoscape.ElementDefinition[] = [
       ...nodes.map((n) => ({
-        position:positions.get(n.id),
+        position: positions.get(n.id),
         data: {
           id: n.id,
           label: n.label,
@@ -193,103 +199,115 @@ export function RelationshipGraph({
       })),
     ];
 
-    const cy = cytoscape({
-      container: containerRef.current,
-      elements: cyElements,
-      boxSelectionEnabled: false,
-      autounselectify: false,
-      style: [
-        {
-          selector: 'node',
-          style: {
-            'background-color': '#151a24',
-            'border-width': 2,
-            'border-color': 'data(color)',
-            label: 'data(label)',
-            'font-family': 'Inter, sans-serif',
-            'font-size': '11px',
-            'font-weight': 600,
-            color: '#e2e8f0',
-            'text-valign': 'bottom',
-            'text-margin-y': 6,
-            'text-wrap':'ellipsis',
-            'text-max-width':'125px',
-            width: 32,
-            height: 32,
-            'text-background-color': '#090c10',
-            'text-background-opacity': 0.8,
-            'text-background-padding': '2px',
-            'text-background-shape': 'roundrectangle',
-          },
-        },
-        {
-          selector: 'node:selected',
-          style: {
-            'border-width': 4,
-            'border-color': '#38bdf8',
-            'background-color': '#222b3d',
-            width: 38,
-            height: 38,
-          },
-        },
-        {
-          selector: 'edge',
-          style: {
-            width: 1.5,
-            'line-color': '#374258',
-            'target-arrow-color': '#374258',
-            'target-arrow-shape': 'triangle',
-            'curve-style': 'bezier',
-            'arrow-scale': 0.8,
-            label: '',
-            'font-family': 'JetBrains Mono, monospace',
-            'font-size': '9px',
-            color: '#94a3b8',
-            'text-background-color': '#0f131a',
-            'text-background-opacity': 0.9,
-            'text-background-padding': '2px',
-            'text-background-shape': 'roundrectangle',
-          },
-        },
-        {
-          selector: 'edge:selected',
-          style: {
-            label:'data(label)',
-            width: 2.5,
-            'line-color': '#38bdf8',
-            'target-arrow-color': '#38bdf8',
-          },
-        },
-      ],
-      layout: {
-        name: 'preset',
-        fit:true,
-        padding: 65,
-        animate: false,
-      },
-    });
+    void import('cytoscape').then(({ default: cytoscapeLib }) => {
+      if (cancelled || !containerRef.current) return;
 
-    cy.on('tap', 'node', (evt) => {
-      const nodeData = evt.target.data();
-      const match = nodeMap.get(nodeData.id) || null;
-      setInspectedNode(match);
-      callbacks.current.onSelectNode?.(match);
-      callbacks.current.onNodeSelect?.(match);
-    });
+      const cy = cytoscapeLib({
+        container: containerRef.current,
+        elements: cyElements,
+        boxSelectionEnabled: false,
+        autounselectify: false,
+        style: [
+          {
+            selector: 'node',
+            style: {
+              'background-color': '#151a24',
+              'border-width': 2,
+              'border-color': 'data(color)',
+              label: 'data(label)',
+              'font-family': 'Inter, sans-serif',
+              'font-size': '11px',
+              'font-weight': 600,
+              color: '#e2e8f0',
+              'text-valign': 'bottom',
+              'text-margin-y': 6,
+              'text-wrap': 'ellipsis',
+              'text-max-width': '125px',
+              width: 32,
+              height: 32,
+              'text-background-color': '#090c10',
+              'text-background-opacity': 0.8,
+              'text-background-padding': '2px',
+              'text-background-shape': 'roundrectangle',
+            },
+          },
+          {
+            selector: 'node:selected',
+            style: {
+              'border-width': 4,
+              'border-color': '#38bdf8',
+              'background-color': '#222b3d',
+              width: 38,
+              height: 38,
+            },
+          },
+          {
+            selector: 'edge',
+            style: {
+              width: 1.5,
+              'line-color': '#374258',
+              'target-arrow-color': '#374258',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'arrow-scale': 0.8,
+              label: showEdgeLabelsRef.current ? 'data(label)' : '',
+              'font-family': 'JetBrains Mono, monospace',
+              'font-size': '9px',
+              color: '#94a3b8',
+              'text-background-color': '#0f131a',
+              'text-background-opacity': 0.9,
+              'text-background-padding': '2px',
+              'text-background-shape': 'roundrectangle',
+            },
+          },
+          {
+            selector: 'edge:selected',
+            style: {
+              label: 'data(label)',
+              width: 2.5,
+              'line-color': '#38bdf8',
+              'target-arrow-color': '#38bdf8',
+            },
+          },
+        ],
+        layout: {
+          name: 'preset',
+          fit: true,
+          padding: 65,
+          animate: false,
+        },
+      });
 
-    cy.on('tap', (evt) => {
-      if (evt.target === cy) {
-        setInspectedNode(null);
-        callbacks.current.onSelectNode?.(null);
-        callbacks.current.onNodeSelect?.(null);
+      cy.on('tap', 'node', (evt) => {
+        const nodeData = evt.target.data();
+        const match = nodeMap.get(nodeData.id) || null;
+        setInspectedNode(match);
+        callbacks.current.onSelectNode?.(match);
+        callbacks.current.onNodeSelect?.(match);
+      });
+
+      cy.on('tap', (evt) => {
+        if (evt.target === cy) {
+          setInspectedNode(null);
+          callbacks.current.onSelectNode?.(null);
+          callbacks.current.onNodeSelect?.(null);
+        }
+      });
+
+      if (selectedNodeIdRef.current) {
+        cy.getElementById(selectedNodeIdRef.current).select();
       }
-    });
 
-    cyRef.current = cy;
+      instance = cy;
+      cyRef.current = cy;
+    });
 
     return () => {
-      cy.destroy();
-      if(cyRef.current===cy)cyRef.current=null;
+      cancelled = true;
+      if (instance) {
+        instance.destroy();
+        if (cyRef.current === instance) cyRef.current = null;
+      }
     };
   }, [nodes, filteredEdges, centerResourceId, focusResourceId]);
 

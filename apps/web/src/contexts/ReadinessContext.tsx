@@ -9,45 +9,81 @@ import { useEvent } from './EventContext';
 import { usePreferences } from './PreferencesContext';
 import { publicReadinessChanged } from '@/components/command/team-displays';
 import { useDefconReadiness } from '@/hooks/useDefconReadiness';
+import { buildScopeKey } from '@/lib/runtime-polling';
 
 const Context = createContext<{ snapshot: CommandReadinessSnapshot | null; stale: boolean }>({ snapshot: null, stale: false });
 export const useReadiness = () => useContext(Context);
 
 export function ReadinessProvider({ children }: { children: ReactNode }) {
-  const { currentUser, isPlatformAdmin, previewInvalid } = useAuth();
+  const { currentUser, isPlatformAdmin, previewInvalid, viewAs } = useAuth();
   const { selectedEventId } = useEvent();
+  const { locale } = usePreferences();
   const path = usePathname();
   const id = path.match(/^\/events\/([^/]+)/)?.[1] ?? selectedEventId;
-  const allowed = currentUser && !previewInvalid && id && (isPlatformAdmin ||
-    currentUser.memberships.some(member => member.status === 'ACTIVE' && member.eventId === id));
-  return <Channel key={`${currentUser?.user.id}:${allowed ? id : ''}`} eventId={allowed ? id : ''}>{children}</Channel>;
-}
+  const allowed = Boolean(
+    currentUser &&
+      !previewInvalid &&
+      id &&
+      (isPlatformAdmin ||
+        currentUser.memberships.some((member) => member.status === 'ACTIVE' && member.eventId === id))
+  );
+  const activeEventId = allowed && id ? id : '';
+  const scopeKey = buildScopeKey(currentUser?.user.id, viewAs?.id, activeEventId);
 
-function Channel({ eventId, children }: { eventId: string; children: ReactNode }) {
-  const state = useDefconReadiness(eventId);
-  const previous = useRef<CommandReadinessSnapshot | null>(null);
-  const [notice, setNotice] = useState<CommandReadinessSnapshot | null>(null);
-  const { locale } = usePreferences();
+  const state = useDefconReadiness(activeEventId, scopeKey);
+  const previousScope = useRef(scopeKey);
+  const previousSnapshot = useRef<CommandReadinessSnapshot | null>(null);
+  const [noticeState, setNoticeState] = useState<{ scope: string; snapshot: CommandReadinessSnapshot } | null>(null);
+
+  // Synchronously reset tracked snapshot on scope transitions so stale readiness
+  // never triggers a bulletin or leaks across user/event/view-as switches.
+  if (previousScope.current !== scopeKey) {
+    previousScope.current = scopeKey;
+    previousSnapshot.current = null;
+  }
+
   useEffect(() => {
     const next = state.snapshot;
-    const last = previous.current;
-    previous.current = next;
-    if (!next) { setNotice(null); return; }
-    if (publicReadinessChanged(last, next)) setNotice(next);
-  }, [state.snapshot]);
+    const last = previousSnapshot.current;
+    previousSnapshot.current = next;
+    if (!next) {
+      setNoticeState((prev) => (prev ? null : prev));
+      return;
+    }
+    if (publicReadinessChanged(last, next)) {
+      setNoticeState({ scope: scopeKey, snapshot: next });
+    }
+  }, [state.snapshot, scopeKey]);
+
   const [fullscreen, setFullscreen] = useState<Element | null>(null);
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement);
     document.addEventListener('fullscreenchange', sync);
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
-  const bulletin = notice && <aside role="alert" className="readiness-bulletin">
-      <div><strong>{locale === 'cs' ? 'Změna připravenosti' : 'Exercise readiness changed'} · DEFCON {notice.level}</strong>
-      {notice.publicMessage && <p>{notice.publicMessage}</p>}</div>
-      <button aria-label={locale === 'cs' ? 'Zavřít upozornění' : 'Dismiss alert'} onClick={() => setNotice(null)}>×</button>
-    </aside>;
-  return <Context.Provider value={state}>
-    {children}
-    {bulletin && (fullscreen ? createPortal(bulletin, fullscreen) : bulletin)}
-  </Context.Provider>;
+
+  const notice = noticeState && noticeState.scope === scopeKey ? noticeState.snapshot : null;
+  const bulletin = notice && (
+    <aside role="alert" className="readiness-bulletin">
+      <div>
+        <strong>
+          {locale === 'cs' ? 'Změna připravenosti' : 'Exercise readiness changed'} · DEFCON {notice.level}
+        </strong>
+        {notice.publicMessage && <p>{notice.publicMessage}</p>}
+      </div>
+      <button
+        aria-label={locale === 'cs' ? 'Zavřít upozornění' : 'Dismiss alert'}
+        onClick={() => setNoticeState(null)}
+      >
+        ×
+      </button>
+    </aside>
+  );
+
+  return (
+    <Context.Provider value={state}>
+      {children}
+      {bulletin && (fullscreen ? createPortal(bulletin, fullscreen) : bulletin)}
+    </Context.Provider>
+  );
 }
