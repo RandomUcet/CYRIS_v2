@@ -10,6 +10,7 @@ import type { ViewAsContext } from '@cyris/contracts';
 import { ViewAsService } from '../view-as.service.js';
 
 import { beginAvailabilityRequest } from '../../disruptions/request-impacts.js';
+import { beginResourceAccessRequest } from '../../resources/resource-access.service.js';
 
 export interface CyrisRequest extends FastifyRequest {
   user?: AuthenticatedUser;
@@ -47,7 +48,10 @@ export class AuthGuard implements CanActivate {
     req.user = validated.user;
     req.sessionToken = token;
     await this.viewAsService.apply(req, validated.user, token);
-    if (req.user) beginAvailabilityRequest(req.user);
+    if (req.user) {
+      beginAvailabilityRequest(req.user);
+      beginResourceAccessRequest(req.user);
+    }
     return true;
   }
 }
