@@ -1,11 +1,42 @@
 import * as crypto from 'node:crypto';
-import { Injectable, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  HttpException,
+  HttpStatus,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { QueueService } from '../queue/queue.service.js';
 
 export interface RateLimitOptions {
   maxAttempts: number;
   windowSeconds: number;
 }
+
+export interface EnforceRateLimitParams extends RateLimitOptions {
+  bucket: string;
+  subject: string;
+  message?: string;
+  unavailableMessage?: string;
+}
+
+/**
+ * Atomic fixed-window counter: sets TTL ONLY on initial creation (count == 1)
+ * so repeated retries never slide/reset the window. If a legacy key lacks a TTL
+ * (ttl < 0), sets the window expiration to prevent permanent key leaks.
+ */
+export const FIXED_WINDOW_INCREMENT_LUA = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+else
+  local ttl = redis.call('TTL', KEYS[1])
+  if ttl < 0 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+  end
+end
+return count
+`;
 
 @Injectable()
 export class RateLimitService {
@@ -18,7 +49,7 @@ export class RateLimitService {
   constructor(private readonly queueService: QueueService) {}
 
   private get redis() {
-    return this.queueService.client;
+    return this.queueService.interactiveClient ?? this.queueService.client;
   }
 
   private hashIdentifier(identifier: string): string {
@@ -38,12 +69,22 @@ export class RateLimitService {
     const ipKey = `cyris:ratelimit:ip:${cleanIp}`;
 
     const [idCount, ipCount] = await Promise.all([
-      this.incrementKey(idKey, this.identifierLimits.windowSeconds),
-      this.incrementKey(ipKey, this.ipLimits.windowSeconds),
+      this.incrementKey(
+        idKey,
+        this.identifierLimits.windowSeconds,
+        'Sign-in temporarily unavailable. Please retry when the service is healthy.'
+      ),
+      this.incrementKey(
+        ipKey,
+        this.ipLimits.windowSeconds,
+        'Sign-in temporarily unavailable. Please retry when the service is healthy.'
+      ),
     ]);
 
     if (idCount > this.identifierLimits.maxAttempts) {
-      this.logger.warn(`Rate limit exceeded for login identifier (hash: ${hashedId.slice(0, 10)}...) (${idCount}/${this.identifierLimits.maxAttempts})`);
+      this.logger.warn(
+        `Rate limit exceeded for login identifier (hash: ${hashedId.slice(0, 10)}...) (${idCount}/${this.identifierLimits.maxAttempts})`
+      );
       throw new HttpException(
         'Too many login attempts. Please try again later.',
         HttpStatus.TOO_MANY_REQUESTS
@@ -51,7 +92,9 @@ export class RateLimitService {
     }
 
     if (ipCount > this.ipLimits.maxAttempts) {
-      this.logger.warn(`Rate limit exceeded for source IP '${cleanIp}' (${ipCount}/${this.ipLimits.maxAttempts})`);
+      this.logger.warn(
+        `Rate limit exceeded for source IP '${cleanIp}' (${ipCount}/${this.ipLimits.maxAttempts})`
+      );
       throw new HttpException(
         'Too many requests from this network. Please try again later.',
         HttpStatus.TOO_MANY_REQUESTS
@@ -60,24 +103,52 @@ export class RateLimitService {
   }
 
   /**
-   * Atomically increments a Redis key and ensures TTL expiration is set.
+   * Enforces a fixed-window rate limit for an arbitrary operational bucket
+   * (e.g., document uploads, AI writing-assist). Fails closed (503) if Redis is unavailable.
    */
-  private async incrementKey(key: string, ttlSeconds: number): Promise<number> {
+  async enforceLimit(params: EnforceRateLimitParams): Promise<void> {
+    const safeBucket = params.bucket.replace(/[^a-zA-Z0-9._:-]/g, '_');
+    const hashedSubject = this.hashIdentifier(params.subject);
+    const key = `cyris:ratelimit:${safeBucket}:${hashedSubject}`;
+
+    const count = await this.incrementKey(
+      key,
+      params.windowSeconds,
+      params.unavailableMessage ?? 'Rate limiting temporarily unavailable. Please retry shortly.'
+    );
+
+    if (count > params.maxAttempts) {
+      this.logger.warn(
+        `Rate limit exceeded for bucket '${safeBucket}' subject (hash: ${hashedSubject.slice(0, 10)}...) (${count}/${params.maxAttempts})`
+      );
+      throw new HttpException(
+        params.message ?? 'Too many requests. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+  }
+
+  /**
+   * Atomically increments a Redis fixed-window key via Lua script.
+   * Sets expiration ONLY when count == 1 (preserving the fixed window).
+   * Fails closed with HTTP 503 if Redis errors, times out, or returns an invalid count.
+   */
+  private async incrementKey(
+    key: string,
+    ttlSeconds: number,
+    unavailableMessage: string
+  ): Promise<number> {
     try {
-      const pipeline = this.redis.pipeline();
-      pipeline.incr(key);
-      pipeline.expire(key, ttlSeconds);
-      const results = await pipeline.exec();
-      if (!results || !results[0] || results[0][0] ||
-          !Number.isSafeInteger(results[0][1]) || (results[0][1] as number) < 1) {
+      const raw = await this.redis.eval(FIXED_WINDOW_INCREMENT_LUA, 1, key, String(ttlSeconds));
+      const count = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isSafeInteger(count) || count < 1) {
         throw new Error('Redis rate-limit atomic increment failed');
       }
-      return results[0][1] as number;
+      return count;
     } catch (err) {
       this.logger.error(`Redis rate limit error on key '${key}': ${(err as Error).message}`);
-      // Fail closed: an unreachable Redis cluster must not disable brute-force
-      // protection. Session issuance requires Redis in this deployment anyway.
-      throw new ServiceUnavailableException('Sign-in temporarily unavailable. Please retry when the service is healthy.');
+      // Fail closed: an unreachable or timed-out Redis instance must not bypass rate limits.
+      throw new ServiceUnavailableException(unavailableMessage);
     }
   }
 
@@ -90,7 +161,9 @@ export class RateLimitService {
     try {
       await this.redis.del(idKey);
     } catch (err) {
-      this.logger.error(`Failed to reset rate limit for hash '${hashedId.slice(0, 10)}...': ${(err as Error).message}`);
+      this.logger.error(
+        `Failed to reset rate limit for hash '${hashedId.slice(0, 10)}...': ${(err as Error).message}`
+      );
     }
   }
 }

@@ -1,19 +1,87 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { and, eq } from 'drizzle-orm';
 import { AIGatewayService } from '../ai-gateway.service.js';
+import { DatabaseService } from '../../database/database.service.js';
+import { AuthorizationService } from '../../authorization/authorization.service.js';
+import { RateLimitService } from '../../auth/rate-limit.service.js';
+import type { AuthenticatedUser } from '../../auth/session.service.js';
+import { eventMemberships, MembershipStatus, users } from '@cyris/db';
+import { Permissions } from '@cyris/shared';
 import type { WritingAssistRequest, WritingAssistResponse } from '@cyris/contracts';
 import { WritingAssistAction } from '@cyris/contracts';
+
+export const WRITING_ASSIST_RATE_LIMIT = {
+  maxAttempts: 20,
+  windowSeconds: 60,
+} as const;
 
 @Injectable()
 export class WritingAssistService {
   private readonly logger = new Logger(WritingAssistService.name);
 
-  constructor(private readonly aiGateway: AIGatewayService) {}
+  constructor(
+    private readonly aiGateway: AIGatewayService,
+    private readonly databaseService: DatabaseService,
+    private readonly authorizationService: AuthorizationService,
+    private readonly rateLimitService: RateLimitService
+  ) {}
+
+  /**
+   * Enforces that the caller is an active platform administrator or an active
+   * member of the target exercise event before accessing intelligence routes.
+   */
+  async assertEventAccess(eventId: string, user: AuthenticatedUser): Promise<void> {
+    if (!user || user.status !== 'ACTIVE') {
+      throw new ForbiddenException('Forbidden: Active user account required.');
+    }
+
+    const isPlatformAdmin = await this.authorizationService.authorize({
+      user,
+      permission: Permissions.PLATFORM_MANAGE,
+    });
+    if (isPlatformAdmin) {
+      return;
+    }
+
+    const [membership] = await this.databaseService.client
+      .select({ id: eventMemberships.id })
+      .from(eventMemberships)
+      .innerJoin(users, eq(users.id, eventMemberships.userId))
+      .where(
+        and(
+          eq(eventMemberships.eventId, eventId),
+          eq(eventMemberships.userId, user.id),
+          eq(eventMemberships.status, MembershipStatus.ACTIVE),
+          eq(users.status, 'ACTIVE')
+        )
+      )
+      .limit(1);
+
+    if (!membership) {
+      throw new ForbiddenException(
+        'Forbidden: Active exercise membership is required to access intelligence endpoints.'
+      );
+    }
+  }
 
   async assist(
     params: WritingAssistRequest,
-    userId?: string,
-    eventId?: string
+    user: AuthenticatedUser,
+    eventId: string,
+    options?: { skipEventAccessCheck?: boolean }
   ): Promise<WritingAssistResponse> {
+    if (!options?.skipEventAccessCheck) {
+      await this.assertEventAccess(eventId, user);
+    }
+
+    await this.rateLimitService.enforceLimit({
+      bucket: 'intelligence-writing-assist',
+      subject: user.id,
+      maxAttempts: WRITING_ASSIST_RATE_LIMIT.maxAttempts,
+      windowSeconds: WRITING_ASSIST_RATE_LIMIT.windowSeconds,
+      message: 'Too many writing assistant requests. Please try again later.',
+    });
+
     const systemPrompt = `You are the CYRIS Operational Intelligence Writing Assistant for Czech Cybertron.
 You assist emergency responders, cyber investigators, forensics analysts, and court officers with writing and reviewing operational texts.
 
@@ -63,7 +131,7 @@ CRITICAL FACTUAL INTEGRITY RULES:
     ];
 
     const result = await this.aiGateway.execute({
-      userId,
+      userId: user.id,
       eventId,
       operationType: 'WRITING_ASSIST',
       promptTemplateVersion: '1.0',
