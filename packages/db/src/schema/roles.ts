@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { generateId, PermissionScopes } from '@cyris/shared';
 import { users } from './users.js';
@@ -15,7 +15,7 @@ export const roles = pgTable('roles', {
   description: text('description'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, table => ({eventLookupIdx:index('roles_event_lookup_idx').on(table.eventId)}));
 
 /**
  * Role Permissions (Atomic permission key + Operational Scope)
@@ -52,7 +52,11 @@ export const roleAssignments = pgTable('role_assignments', {
   membershipId: uuid('membership_id').references(() => eventMemberships.id, { onDelete: 'cascade' }),
   unitId: uuid('unit_id').references(() => organizationalUnits.id, { onDelete: 'cascade' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, table => ({
+  userRoleIdx:index('role_assignments_user_role_idx').on(table.userId,table.roleId),
+  memberRoleIdx:index('role_assignments_member_role_idx').on(table.membershipId,table.roleId),
+  roleLookupIdx:index('role_assignments_role_lookup_idx').on(table.roleId),
+}));
 
 // Relations
 export const rolesRelations = relations(roles, ({ one, many }) => ({

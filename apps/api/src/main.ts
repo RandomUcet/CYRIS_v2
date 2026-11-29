@@ -5,6 +5,7 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyMultipart from '@fastify/multipart';
 import { Logger } from '@nestjs/common';
 import { sanitizeRequestId } from './request-identity.js';
+import { permitsWriteOrigin } from './http-origin-policy.js';
 import { AppModule } from './app.module.js';
 import { ConfigService } from './modules/config/config.service.js';
 import { MAX_DOCUMENT_FILE_BYTES } from './modules/documents/document-file-policy.js';
@@ -31,6 +32,14 @@ async function bootstrap(): Promise<void> {
 
   // Set X-Request-ID and standard security headers
   const fastifyInstance = app.getHttpAdapter().getInstance();
+  const publicOrigin = new URL(configService.values.PUBLIC_WEB_URL).origin;
+
+  // Reject cross-origin state-changing browser requests before parsing request bodies.
+  fastifyInstance.addHook('onRequest', async (request, reply) => {
+    if (!permitsWriteOrigin(request.method, request.headers, publicOrigin)) {
+      return reply.code(403).send({statusCode:403, message:'Request origin is not allowed'});
+    }
+  });
 
   // Configure Node HTTP keep-alive timeouts to prevent ECONNRESET in client/reverse proxy
   fastifyInstance.server.keepAliveTimeout = 65000;
@@ -47,9 +56,7 @@ async function bootstrap(): Promise<void> {
       'Content-Security-Policy',
       "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self';"
     );
-    const isHttps = request.headers['x-forwarded-proto'] === 'https' ||
-      (request.headers['origin'] as string)?.startsWith('https://') ||
-      request.raw?.socket?.encrypted;
+    const isHttps = publicOrigin.startsWith('https://') || request.raw?.socket?.encrypted;
     if (configService.isProduction && isHttps) {
       reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -71,7 +78,7 @@ async function bootstrap(): Promise<void> {
 
   // Enable CORS for Next.js web application and future frontend clients
   app.enableCors({
-    origin: [new URL(configService.values.PUBLIC_WEB_URL).origin],
+    origin: [publicOrigin],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });
