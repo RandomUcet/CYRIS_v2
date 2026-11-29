@@ -23,7 +23,7 @@ async function main(){
   const medic=randomUUID(),medicEmail='browser-medic@example.invalid';
   const prosecutor=randomUUID(),judge=randomUUID(),prosecutorEmail='browser-prosecutor@example.invalid',judgeEmail='browser-judge@example.invalid';
   const pendingMember=randomUUID(),pendingUser=randomUUID(),pendingEmail='browser-pending-team@example.invalid';
-  let bpsUnit='',cyberUnit='',chemicalUnit='',medicalUnit='';
+  let bpsUnit='',cyberUnit='',chemicalUnit='',chemicalUnitName='',medicalUnit='';
   const passwordHash=await hash(password,{type:argon2id,memoryCost:65536,timeCost:3,parallelism:4});
   await db.transaction(async tx=>{
     await tx.execute(sql`INSERT INTO events(id,slug,name,status,default_locale) VALUES
@@ -39,13 +39,13 @@ async function main(){
     await addMissingEventTemplates(tx,event);
     const [bps]=await tx.execute(sql`SELECT id FROM organizational_units WHERE event_id=${event} AND slug='bezpecnostne-pravni-sluzby'`);
     const [cyber]=await tx.execute(sql`SELECT id FROM organizational_units WHERE event_id=${event} AND slug='kyberneticky-forenzni-tym'`);
-    const [chemical]=await tx.execute(sql`SELECT id FROM organizational_units WHERE event_id=${event} AND slug='chemicky-forenzni-tym'`);
+    const [chemical]=await tx.execute(sql`SELECT id,name FROM organizational_units WHERE event_id=${event} AND slug='chemicky-forenzni-tym'`);
     const [medical]=await tx.execute(sql`SELECT id FROM organizational_units WHERE event_id=${event} AND slug='zachranna-a-zdravotni-sluzba'`);
     const [court]=await tx.execute(sql`SELECT id FROM organizational_units WHERE event_id=${event} AND slug='soudni-senat'`);
     if(!court?.id)throw Error('Canonical court unit missing');
     const courtUnit=String(court.id);
     if(!bps?.id||!cyber?.id||!chemical?.id||!medical?.id)throw Error('Canonical team fixtures missing');
-    bpsUnit=String(bps.id);cyberUnit=String(cyber.id);chemicalUnit=String(chemical.id);medicalUnit=String(medical.id);
+    bpsUnit=String(bps.id);cyberUnit=String(cyber.id);chemicalUnit=String(chemical.id);chemicalUnitName=String(chemical.name);medicalUnit=String(medical.id);
     for(const [id,unit,slug] of [[requester,bpsUnit,'team-bps-operator'],[analyst,cyberUnit,'team-cyber-forensic-operator'],[lead,cyberUnit,'team-digital-forensic-lead'],[labAnalyst,chemicalUnit,'team-chemical-forensic-operator'],[labLead,chemicalUnit,'team-laboratory-lead'],[medic,medicalUnit,'team-medical-operator'],[prosecutor,courtUnit,'statni-zastupce'],[judge,courtUnit,'soudce']] as const){
       const member=randomUUID();
       await tx.execute(sql`INSERT INTO event_memberships(id,event_id,user_id) VALUES(${member},${event},${id})`);
@@ -71,6 +71,6 @@ async function main(){
     await tx.execute(sql`INSERT INTO organizational_units(id,event_id,name,slug) VALUES(gen_random_uuid(),${archived},'Archived team','archived-team')`);
     await tx.execute(sql`INSERT INTO audit_events(id,event_id,actor_type,action,category) VALUES(gen_random_uuid(),${archived},'SYSTEM','browser.fixture','administration')`);
   });
-  await writeFile(output,JSON.stringify({event,archived,foreign,membership,task,adminEmail,participantEmail,requesterEmail,analystEmail,leadEmail,analyst,bpsUnit,cyberUnit,usb,labAnalyst,labLead,labAnalystEmail,labLeadEmail,chemicalUnit,sample,requesterId:requester,medicEmail,medicalUnit,prosecutorEmail,judgeEmail,judge,pendingMember}),{mode:0o600,flag:'wx'});
+  await writeFile(output,JSON.stringify({event,archived,foreign,membership,task,adminEmail,participantEmail,requesterEmail,analystEmail,leadEmail,analyst,bpsUnit,cyberUnit,usb,labAnalyst,labLead,labAnalystEmail,labLeadEmail,chemicalUnit,chemicalUnitName,sample,requesterId:requester,medicEmail,medicalUnit,prosecutorEmail,judgeEmail,judge,pendingMember}),{mode:0o600,flag:'wx'});
 }
 main().catch(e=>{console.error(e instanceof Error?e.message:'Fixture failed');process.exitCode=1;}).finally(closeDatabaseConnection);

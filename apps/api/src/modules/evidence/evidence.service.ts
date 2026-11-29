@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { eq, desc, and, or, isNull, gt, asc, sql, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
@@ -11,8 +11,8 @@ import { SearchIndexerService } from '../search/search-indexer.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,
-  evidenceCustodyTransfers,auditEvents,
-  resources,users,eventMemberships,organizationalUnits,previewTeamAccounts,events,
+  evidenceCustodyTransfers,evidenceCustodyDispatches,auditEvents,notifications,
+  resources,users,eventMemberships,membershipUnitAssignments,organizationalUnits,previewTeamAccounts,events,unitCapabilities,
   type ResourceVisibilityValue,
   type EvidenceStatusValue,
   type CustodyHolderTypeValue,
@@ -25,7 +25,11 @@ import type {
   TransferEvidenceRequest,
   EvidenceResponse,
   EvidenceCustodyTransferResponse,CustodyRecipientQuery,CustodyRecipient,
+  DispatchEvidenceRequest,ResolveEvidenceDispatchRequest,EvidenceCustodyDispatchResponse,PendingEvidenceCustody,
 } from '@cyris/contracts';
+
+type CustodyTx=Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
+type DispatchRow=typeof evidenceCustodyDispatches.$inferSelect;
 
 @Injectable()
 export class EvidenceService {
@@ -46,16 +50,21 @@ export class EvidenceService {
 
   async listEvidence(eventId: string, user: AuthenticatedUser): Promise<EvidenceResponse[]> {
     const rows = await this.db
-      .select({ ev: evidence, resource: resources })
+      .select({ ev: evidence, resource: resources, pending: evidenceCustodyDispatches })
       .from(evidence)
       .innerJoin(resources, eq(evidence.id, resources.id))
-      .where(eq(resources.eventId, eventId))
+      .leftJoin(evidenceCustodyDispatches,and(eq(evidenceCustodyDispatches.evidenceId,evidence.id),eq(evidenceCustodyDispatches.status,'PENDING')))
+      .where(and(eq(resources.eventId,eventId),eq(resources.resourceType,'evidence')))
       .orderBy(desc(evidence.createdAt));
 
+    const permitted:typeof rows=[];
+    for(const row of rows){
+      if(await this.resourceAccessService.canAccessResource(user,row.ev.id,Permissions.EVIDENCE_READ))permitted.push(row);
+    }
+    const names=await this.holderNames(eventId,permitted.map(row=>({type:row.ev.currentHolderType,id:row.ev.currentHolderId})));
     const accessible: EvidenceResponse[] = [];
-    for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.ev.id, Permissions.EVIDENCE_READ)) {
-        accessible.push({
+    for (const r of permitted) {
+      accessible.push({
           id: r.ev.id,
           eventId: r.resource.eventId,
           evidenceNumber: r.ev.evidenceNumber,
@@ -69,11 +78,12 @@ export class EvidenceService {
           owningUnitId: r.ev.owningUnitId,
           currentHolderType: r.ev.currentHolderType,
           currentHolderId: r.ev.currentHolderId,
+          currentHolderName:names.get(r.ev.currentHolderType+':'+r.ev.currentHolderId)??null,
+          pendingCustody:r.pending?await this.pendingForViewer(eventId,r.ev.id,r.pending,user):null,
           visibility: r.resource.visibility,
           createdAt: r.ev.createdAt.toISOString(),
           updatedAt: r.ev.updatedAt.toISOString(),
-        });
-      }
+      });
     }
     return accessible;
   }
@@ -222,10 +232,11 @@ export class EvidenceService {
     await this.resourceAccessService.assertCanAccessResource(user, evidenceId, Permissions.EVIDENCE_READ);
 
     const [row] = await this.db
-      .select({ ev: evidence, resource: resources })
+      .select({ ev: evidence, resource: resources, pending:evidenceCustodyDispatches })
       .from(evidence)
       .innerJoin(resources, eq(evidence.id, resources.id))
-      .where(eq(evidence.id, evidenceId))
+      .leftJoin(evidenceCustodyDispatches,and(eq(evidenceCustodyDispatches.evidenceId,evidence.id),eq(evidenceCustodyDispatches.status,'PENDING')))
+      .where(and(eq(evidence.id,evidenceId),eq(resources.eventId,eventId),eq(resources.resourceType,'evidence')))
       .limit(1);
 
     if (!row || row.resource.eventId !== eventId) {
@@ -233,6 +244,8 @@ export class EvidenceService {
     }
 
     const custodyRows = await this.getCustodyHistory(eventId, evidenceId, user);
+    const pending=row.pending;
+    const pendingCustody=pending?await this.pendingForViewer(eventId,evidenceId,pending,user):null;
     const [registration]=await this.db.select({metadata:auditEvents.metadata}).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),eq(auditEvents.resourceId,evidenceId),eq(auditEvents.resourceType,'evidence'),eq(auditEvents.action,'evidence.created'))).orderBy(asc(auditEvents.occurredAt),asc(auditEvents.id)).limit(1);
     const checklist=EvidenceChecklistReceiptSchema.safeParse((registration?.metadata as {collectionChecklist?:unknown}|undefined)?.collectionChecklist);
     const holderNames=await this.holderNames(eventId,[{type:row.ev.currentHolderType,id:row.ev.currentHolderId}]);
@@ -256,6 +269,7 @@ export class EvidenceService {
       createdAt: row.ev.createdAt.toISOString(),
       updatedAt: row.ev.updatedAt.toISOString(),
       custodyHistory: custodyRows,
+      pendingCustody,
       collectionChecklist:checklist.success?checklist.data:null,
     };
   }
@@ -286,6 +300,7 @@ export class EvidenceService {
       const [locked]=await tx.select({updatedAt:evidence.updatedAt}).from(evidence).innerJoin(resources,eq(resources.id,evidence.id)).where(and(eq(evidence.id,evidenceId),eq(resources.eventId,eventId))).for('update').limit(1);
       if(!locked||locked.updatedAt.toISOString()!==existing.updatedAt)throw new BadRequestException('Evidence changed; reload before updating');
       await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_UPDATE,tx);
+      if(data.status!==undefined&&await this.getPendingDispatch(evidenceId,tx))throw new ConflictException('Resolve the pending dispatch before changing evidence status');
       const [updated] = await tx.update(evidence).set(updatePayload).where(eq(evidence.id,evidenceId)).returning();
       if(!updated)throw new NotFoundException('Evidence not found');
 
@@ -370,6 +385,234 @@ export class EvidenceService {
     }else throw new BadRequestException('Unknown holder type');
   }
 
+  private pendingView(row:DispatchRow):PendingEvidenceCustody {
+    return {dispatchId:row.id,dispatchedAt:row.dispatchedAt.toISOString(),
+      dispatchedByUserId:row.dispatchedByUserId,toHolderType:row.toHolderType as 'USER'|'UNIT',toHolderId:row.toHolderId};
+  }
+
+  /** UI affordances are derived from current membership, not the broad
+   * evidence.read grant. The mutation repeats every check under lock. */
+  private async pendingForViewer(eventId:string,evidenceId:string,row:DispatchRow,user:AuthenticatedUser):Promise<PendingEvidenceCustody>{
+    const [active]=await this.db.select({id:users.id}).from(eventMemberships)
+      .innerJoin(users,eq(users.id,eventMemberships.userId))
+      .innerJoin(events,eq(events.id,eventMemberships.eventId))
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),
+        eq(users.id,user.id),eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+        isNull(previewTeamAccounts.userId),sql`${events.status} not in ('CLOSED','ARCHIVED')`)).limit(1);
+    let addressed=row.toHolderType==='USER'&&row.toHolderId===user.id;
+    if(active&&row.toHolderType==='UNIT'){
+      const [unit]=await this.db.select({id:organizationalUnits.id}).from(eventMemberships)
+        .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+        .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,'ACTIVE'),
+          eq(organizationalUnits.id,row.toHolderId),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
+      addressed=!!unit;
+    }
+    const names=await this.holderNames(eventId,[{type:row.toHolderType,id:row.toHolderId}]);
+    const corrective=await this.authorizationService.authorize({user,permission:Permissions.SCENARIO_OVERRIDE,context:{eventId}});
+    const platform=corrective&&await this.authorizationService.authorize({user,permission:Permissions.PLATFORM_MANAGE});
+    const canAdminCancel=corrective&&(!!active||platform&&await this.activePlatformCorrector(eventId,user));
+    return {...this.pendingView(row),canAdminCancel:!!canAdminCancel,recipientName:names.get(row.toHolderType+':'+row.toHolderId)??null,
+      canAccept:!!active&&addressed&&row.dispatchedByUserId!==user.id,
+      canCancel:!!active&&row.dispatchedByUserId===user.id&&await this.resourceAccessService.canAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER)};
+  }
+
+  private dispatchView(row:DispatchRow):EvidenceCustodyDispatchResponse {
+    return {...this.pendingView(row),evidenceId:row.evidenceId,status:row.status as EvidenceCustodyDispatchResponse['status'],
+      resolvedByUserId:row.resolvedByUserId,resolvedAt:row.resolvedAt?.toISOString()??null};
+  }
+
+  private async getPendingDispatch(evidenceId:string,db:CustodyTx|DatabaseService['client']=this.db){
+    const [row]=await db.select().from(evidenceCustodyDispatches).where(and(
+      eq(evidenceCustodyDispatches.evidenceId,evidenceId),eq(evidenceCustodyDispatches.status,'PENDING'))).limit(1);
+    return row??null;
+  }
+
+  private async activePlatformCorrector(eventId:string,user:AuthenticatedUser,db:CustodyTx|DatabaseService['client']=this.db){
+    const [account]=await db.select({id:users.id}).from(users)
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .innerJoin(events,eq(events.id,eventId))
+      .where(and(eq(users.id,user.id),eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+        isNull(previewTeamAccounts.userId),sql`${events.status} not in ('CLOSED','ARCHIVED')`)).limit(1);
+    return !!account;
+  }
+
+  private async lockDispatchEvidence(eventId:string,evidenceId:string,user:AuthenticatedUser,tx:CustodyTx,corrective=false){
+    // Use the same lock order as legacy evidence writes and retention.
+    const [event]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
+    if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new BadRequestException('Exercise is read-only');
+    const [row]=await tx.select({current:evidence,visibility:resources.visibility}).from(evidence)
+      .innerJoin(resources,eq(resources.id,evidence.id)).where(and(eq(evidence.id,evidenceId),
+        eq(resources.eventId,eventId),eq(resources.resourceType,'evidence'))).for('update').limit(1);
+    if(!row)throw new NotFoundException('Evidence not found in this exercise');
+    await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_READ,tx);
+    if(corrective){
+      await this.authorizationService.assertAuthorized({user,permission:Permissions.SCENARIO_OVERRIDE,context:{eventId}});
+      const platform=await this.authorizationService.authorize({user,permission:Permissions.PLATFORM_MANAGE});
+      if(platform){
+        if(!await this.activePlatformCorrector(eventId,user,tx))throw new ForbiddenException('Correcting account unavailable');
+      }else await this.assertCustodyRecipient(eventId,'USER',user.id,tx);
+    }else await this.assertCustodyRecipient(eventId,'USER',user.id,tx);
+    return row;
+  }
+
+  private async isCustodyActor(eventId:string,type:string,id:string,user:AuthenticatedUser,tx:CustodyTx){
+    if(type==='USER')return id===user.id;
+    if(type!=='UNIT')return false;
+    const [unit]=await tx.select({id:organizationalUnits.id}).from(eventMemberships)
+      .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+      .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+      .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
+        eq(eventMemberships.status,'ACTIVE'),eq(organizationalUnits.id,id),eq(organizationalUnits.eventId,eventId),
+        isNull(organizationalUnits.archivedAt))).for('share').limit(1);
+    return !!unit;
+  }
+
+  /** Recipients must be independent active exercise members. Direct personal
+   * delivery also needs existing evidence access; laboratory unit delivery can
+   * instead be accepted through the assigned analysis's limited manifest. */
+  private async dispatchAudience(eventId:string,evidenceId:string,type:'USER'|'UNIT',id:string,sender:AuthenticatedUser,visibility:string,tx:CustodyTx){
+    const base=tx.selectDistinct({id:users.id,email:users.email,displayName:users.displayName,status:users.status})
+      .from(eventMemberships).innerJoin(users,eq(users.id,eventMemberships.userId))
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id));
+    const active=and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),
+      eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+      isNull(previewTeamAccounts.userId),sql`${users.id} <> ${sender.id}`);
+    const members=type==='USER'?await base.where(and(active,eq(users.id,id))):
+      await base.innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+        .where(and(active,eq(organizationalUnits.id,id),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
+    if(!members.length)throw new BadRequestException('Recipient has no independent active member');
+    const readable:string[]=[];
+    for(const member of members){
+      if(await this.resourceAccessService.canAccessResource(member,evidenceId,Permissions.EVIDENCE_READ,tx))readable.push(member.id);
+    }
+    if(readable.length)return readable;
+    // Only the narrowly scoped EVENT-visible chemical-laboratory intake path
+    // can work without a general evidence read grant. The sender must be able
+    // to submit the corresponding analysis request and a real eligible analyst
+    // must exist. No access is granted by dispatch itself.
+    if(type==='UNIT'&&visibility==='EVENT'){
+      const [capability]=await tx.select({id:unitCapabilities.unitId}).from(unitCapabilities)
+        .where(and(eq(unitCapabilities.unitId,id),eq(unitCapabilities.capabilityKey,'chemical_analysis'))).limit(1);
+      const canRequest=capability&&await this.authorizationService.authorize({user:sender,permission:Permissions.LAB_REQUEST,context:{eventId,unitId:id}});
+      if(canRequest){
+        const required=[Permissions.LAB_READ,Permissions.LAB_ACCEPT,Permissions.LAB_WORK,Permissions.LAB_COMPLETE] as const;
+        for(const member of members){
+          const allowed=await this.authorizationService.eventCapabilities({user:member,permissions:required,eventId,unitId:id,
+            resourceScopes:['ASSIGNED'],requireUnitMembership:true});
+          if(required.every(permission=>allowed.has(permission)))return readable;
+        }
+      }
+    }
+    throw new BadRequestException('No eligible recipient can receive this evidence; choose an authorized recipient or laboratory');
+  }
+
+  /** Dispatch reserves the item but never claims physical receipt. */
+  async dispatchCustody(eventId:string,evidenceId:string,data:DispatchEvidenceRequest,user:AuthenticatedUser):Promise<EvidenceCustodyDispatchResponse>{
+    return this.db.transaction(async tx=>{
+      const {current,visibility}=await this.lockDispatchEvidence(eventId,evidenceId,user,tx);
+      await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER,tx);
+      const [replay]=await tx.select().from(evidenceCustodyDispatches).where(and(
+        eq(evidenceCustodyDispatches.id,data.dispatchId),eq(evidenceCustodyDispatches.evidenceId,evidenceId))).limit(1);
+      const notes=data.notes||null;
+      if(replay){
+        if(replay.dispatchedByUserId!==user.id||replay.toHolderType!==data.toHolderType||
+          replay.toHolderId!==data.toHolderId||replay.reason!==data.reason||replay.notes!==notes)
+          throw new ConflictException('Dispatch identifier already used with different details');
+        return this.dispatchView(replay);
+      }
+      if(await this.getPendingDispatch(evidenceId,tx))throw new ConflictException('Resolve the pending dispatch first');
+      if(['DISPOSED','RELEASED'].includes(current.status))throw new ConflictException('Evidence is no longer in active custody');
+      if(current.currentHolderType!=='STORAGE'&&!await this.isCustodyActor(eventId,current.currentHolderType,current.currentHolderId,user,tx))
+        throw new ForbiddenException('Only the current custodian can dispatch this evidence');
+      if(current.currentHolderType===data.toHolderType&&current.currentHolderId===data.toHolderId||
+        data.toHolderType==='USER'&&data.toHolderId===user.id)
+        throw new BadRequestException('Choose a different recipient');
+      await this.assertCustodyRecipient(eventId,data.toHolderType,data.toHolderId,tx);
+      const audience=await this.dispatchAudience(eventId,evidenceId,data.toHolderType,data.toHolderId,user,visibility,tx);
+      const now=new Date();
+      const [row]=await tx.insert(evidenceCustodyDispatches).values({
+        id:data.dispatchId,evidenceId,dispatchedByUserId:user.id,dispatchedAt:now,
+        fromHolderType:current.currentHolderType,fromHolderId:current.currentHolderId,
+        toHolderType:data.toHolderType,toHolderId:data.toHolderId,reason:data.reason,notes,
+      }).onConflictDoNothing().returning();
+      if(!row)throw new ConflictException('Dispatch identifier or pending item already exists');
+      await tx.update(evidence).set({updatedAt:now}).where(eq(evidence.id,evidenceId));
+      // Mandatory in-app attention only for existing authorized readers.
+      // No source metadata, no email and no access grant; visibility is rechecked on read.
+      if(audience.length)await tx.insert(notifications).values(audience.map(userId=>({
+        userId,eventId,resourceId:evidenceId,type:'EVIDENCE_RECEIPT_REQUIRED',severity:'ACTION',
+        templateKey:'evidence.custody.receipt',templateParams:{},
+        sourceEventId:row.id,actionUrl:`/events/${eventId}/evidence/${evidenceId}`,
+      }))).onConflictDoNothing();
+      await this.auditService.record({action:'evidence.custody.dispatched',category:'evidence',eventId,
+        resourceType:'evidence',resourceId:evidenceId,actorUserId:user.id,txClient:tx,
+        metadata:{dispatchId:row.id,fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,
+          toHolderType:row.toHolderType,toHolderId:row.toHolderId,reason:row.reason}});
+      await this.activityService.recordActivity({eventId,resourceId:evidenceId,actorUserId:user.id,
+        activityType:'evidence.custody.dispatched',title:'Evidence dispatched; awaiting receipt',visibility:visibility as ResourceVisibilityValue,
+        metadata:{dispatchId:row.id}},tx);
+      return this.dispatchView(row);
+    });
+  }
+
+  /** Only the addressed active custodian, independently of the sender, can
+   * accept. Cancellation is a sender action and never changes the holder. */
+  async resolveCustodyDispatch(eventId:string,evidenceId:string,dispatchId:string,data:ResolveEvidenceDispatchRequest,user:AuthenticatedUser):Promise<EvidenceCustodyDispatchResponse>{
+    return this.db.transaction(async tx=>{
+      const corrective=data.action==='ADMIN_CANCEL';
+      const correctionReason=corrective?data.reason.trim():null;
+      if(corrective&&(!correctionReason||correctionReason.length<3||correctionReason.length>2000))throw new BadRequestException('Correction reason is required');
+      const {current,visibility}=await this.lockDispatchEvidence(eventId,evidenceId,user,tx,corrective);
+      const [row]=await tx.select().from(evidenceCustodyDispatches).where(and(
+        eq(evidenceCustodyDispatches.id,dispatchId),eq(evidenceCustodyDispatches.evidenceId,evidenceId))).for('update').limit(1);
+      if(!row)throw new NotFoundException('Custody dispatch not found');
+      const accepting=data.action==='ACCEPT';
+      const desired=accepting?'ACCEPTED':'CANCELLED';
+      if(accepting){
+        if(row.dispatchedByUserId===user.id||!await this.isCustodyActor(eventId,row.toHolderType,row.toHolderId,user,tx))
+          throw new ForbiddenException('Only an independent addressed recipient can accept');
+      }else if(!corrective){
+        await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER,tx);
+        if(row.dispatchedByUserId!==user.id)throw new ForbiddenException('Only the dispatcher can cancel');
+      }
+      if(row.status!=='PENDING'){
+        if(row.status===desired&&row.resolvedByUserId===user.id)return this.dispatchView(row);
+        throw new ConflictException('Dispatch already resolved');
+      }
+      if(current.currentHolderType!==row.fromHolderType||current.currentHolderId!==row.fromHolderId)
+        throw new ConflictException('Custody changed; resolve the inconsistency before continuing');
+      if(accepting&&['DISPOSED','RELEASED'].includes(current.status))throw new ConflictException('Evidence is no longer in active custody');
+      const now=new Date();
+      if(accepting){
+        await tx.insert(evidenceCustodyTransfers).values({id:row.id,evidenceId,occurredAt:now,
+          transferredByUserId:user.id,fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,
+          toHolderType:row.toHolderType,toHolderId:row.toHolderId,reason:row.reason,notes:row.notes});
+        await tx.update(evidence).set({currentHolderType:row.toHolderType,currentHolderId:row.toHolderId,
+          updatedAt:now}).where(eq(evidence.id,evidenceId));
+        await this.searchIndexerService.emitSearchUpsert('evidence',evidenceId,tx);
+      }else await tx.update(evidence).set({updatedAt:now}).where(eq(evidence.id,evidenceId));
+      const [resolved]=await tx.update(evidenceCustodyDispatches).set({status:desired,resolvedByUserId:user.id,resolvedAt:now})
+        .where(and(eq(evidenceCustodyDispatches.id,row.id),eq(evidenceCustodyDispatches.status,'PENDING'))).returning();
+      if(!resolved)throw new ConflictException('Dispatch changed; reload');
+      const action=accepting?'evidence.custody.accepted':corrective?'evidence.custody.admin_cancelled':'evidence.custody.cancelled';
+      await tx.insert(notifications).values({
+        userId:row.dispatchedByUserId,eventId,resourceId:evidenceId,type:'EVIDENCE_DISPATCH_RESOLVED',severity:'INFO',
+        templateKey:'evidence.custody.resolved',templateParams:{status:desired},sourceEventId:row.id,
+        actionUrl:`/events/${eventId}/evidence/${evidenceId}`,
+      }).onConflictDoNothing();
+      await this.auditService.record({action,category:'evidence',eventId,resourceType:'evidence',resourceId:evidenceId,
+        actorUserId:user.id,txClient:tx,metadata:{dispatchId:row.id,dispatchedByUserId:row.dispatchedByUserId,
+          ...(corrective?{correctionReason}:{}),
+          fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,toHolderType:row.toHolderType,toHolderId:row.toHolderId}});
+      await this.activityService.recordActivity({eventId,resourceId:evidenceId,actorUserId:user.id,activityType:action,
+        title:accepting?'Evidence receipt confirmed':corrective?'Evidence dispatch cancelled by organizer':'Evidence dispatch cancelled',visibility:visibility as ResourceVisibilityValue,metadata:{dispatchId:row.id}},tx);
+      return this.dispatchView(resolved);
+    });
+  }
+
   async transferCustody(
     eventId: string,
     evidenceId: string,
@@ -388,6 +631,7 @@ export class EvidenceService {
       }
 
       await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER,tx);
+      if(await this.getPendingDispatch(evidenceId,tx))throw new ConflictException('Resolve the pending dispatch before transferring custody');
       const occurredAt = new Date();
       if(!data.reason?.trim())throw new BadRequestException('Transfer reason is required');
       if(current.currentHolderType===data.toHolderType&&current.currentHolderId===data.toHolderId)throw new BadRequestException('Evidence already has this holder');
