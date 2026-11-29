@@ -1,43 +1,80 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import type { CommandReadinessSnapshot } from '@cyris/contracts';
 import { stableReadinessSnapshot } from '@/lib/readiness-snapshot';
+import { startScopedPoller } from '@/lib/runtime-polling';
 
-export function useDefconReadiness(eventId: string) {
-  const [snapshot, setSnapshot] = useState<CommandReadinessSnapshot | null>(null);
-  const [stale, setStale] = useState(false);
+interface ReadinessRecord {
+  scope: string;
+  snapshot: CommandReadinessSnapshot | null;
+  stale: boolean;
+}
+
+const EMPTY_RECORD: ReadinessRecord = { scope: '', snapshot: null, stale: false };
+
+export function useDefconReadiness(eventId: string, scopeKey = eventId) {
+  const [record, setRecord] = useState<ReadinessRecord>(EMPTY_RECORD);
+
   useEffect(() => {
-    if (!eventId) return;
-    let active = true;
-    let pending = false;
-    async function refresh() {
-      if (pending) return;
-      pending = true;
-      try {
-        const result = await apiClient.getCommandReadiness(eventId);
-        if (!active) return;
-        if (result.ok && result.data?.eventId === eventId) {
-          const next = result.data;
-          setSnapshot(previous => stableReadinessSnapshot(previous,next));
-          setStale(false);
-        } else {
-          if ([401, 403, 404].includes(result.status ?? 0)) setSnapshot(null);
-          setStale(true);
-        }
-      } catch { if(active)setStale(true); } finally { pending = false; }
+    if (!eventId) {
+      setRecord((prev) => (prev.scope === '' && !prev.snapshot && !prev.stale ? prev : EMPTY_RECORD));
+      return;
     }
-    void refresh();
-    const timer = window.setInterval(refresh, 5000);
-    window.addEventListener('focus', refresh);
-    window.addEventListener('cyris:defcon-updated', refresh);
+
+    const poller = startScopedPoller({
+      intervalMs: 5000,
+      focusCooldownMs: 3000,
+      customEvents: ['cyris:defcon-updated'],
+      fetcher: async (signal) => {
+        try {
+          const result = await apiClient.getCommandReadiness(eventId);
+          if (signal.aborted) return false;
+          if (result.ok && result.data?.eventId === eventId) {
+            const next = result.data;
+            setRecord((prev) => {
+              const previousSnapshot = prev.scope === scopeKey ? prev.snapshot : null;
+              const stableNext = stableReadinessSnapshot(previousSnapshot, next);
+              if (prev.scope === scopeKey && prev.snapshot === stableNext && !prev.stale) {
+                return prev;
+              }
+              return { scope: scopeKey, snapshot: stableNext, stale: false };
+            });
+            return true;
+          }
+          const denied = [401, 403, 404].includes(result.status ?? 0);
+          setRecord((prev) => {
+            const nextSnapshot = denied ? null : prev.scope === scopeKey ? prev.snapshot : null;
+            if (prev.scope === scopeKey && prev.snapshot === nextSnapshot && prev.stale) {
+              return prev;
+            }
+            return { scope: scopeKey, snapshot: nextSnapshot, stale: true };
+          });
+          return false;
+        } catch {
+          if (!signal.aborted) {
+            setRecord((prev) => {
+              const nextSnapshot = prev.scope === scopeKey ? prev.snapshot : null;
+              if (prev.scope === scopeKey && prev.snapshot === nextSnapshot && prev.stale) {
+                return prev;
+              }
+              return { scope: scopeKey, snapshot: nextSnapshot, stale: true };
+            });
+          }
+          return false;
+        }
+      },
+    });
+
     return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('cyris:defcon-updated', refresh);
+      poller.stop();
     };
-  }, [eventId]);
-  return { snapshot: snapshot?.eventId === eventId ? snapshot : null, stale };
+  }, [eventId, scopeKey]);
+
+  const matchesScope = Boolean(eventId) && record.scope === scopeKey;
+  const snapshot = matchesScope && record.snapshot?.eventId === eventId ? record.snapshot : null;
+  const stale = matchesScope ? record.stale : false;
+
+  return useMemo(() => ({ snapshot, stale }), [snapshot, stale]);
 }
