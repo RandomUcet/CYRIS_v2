@@ -7,6 +7,9 @@ import { PrintField, PrintSection, PrintSheet } from '@/components/print/PrintSh
 const at=(date:string|null|undefined)=>date?new Date(date).toLocaleString('cs-CZ'):'—';
 export default function PrintableMedicalReport(){
   const p=useParams(),eventId=p.eventId as string,id=p.encounterId as string;
+  return <MedicalPrintRecord key={eventId+':'+id} eventId={eventId} id={id}/>;
+}
+function MedicalPrintRecord({eventId,id}:{eventId:string;id:string}){
   const [record,setRecord]=useState<MedicalEncounterDetail|null>(null),[error,setError]=useState('');
   useEffect(()=>{
     let active=true;

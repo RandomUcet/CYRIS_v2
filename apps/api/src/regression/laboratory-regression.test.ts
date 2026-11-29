@@ -89,5 +89,5 @@ test('generic assigned access matches legacy user and unit assignments without l
   );
 });
 
-// Eligibility and concurrent assignment are exercised against PostgreSQL in tasks-authorization.test.ts.
-test.todo('database reassignment and correction preserve findings and invalidate approval metadata when reopening');
+// Database reassignment, report preservation, approval invalidation and stale correction
+// conflicts are exercised in tasks-authorization.test.ts against isolated PostgreSQL.

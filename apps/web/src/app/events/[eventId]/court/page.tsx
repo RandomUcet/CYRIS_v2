@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -19,12 +19,20 @@ import type { CourtCaseListItemDto, CourtCaseStatus } from '@cyris/contracts';
 export default function CourtDocketPage() {
   const params = useParams();
   const eventId = params.eventId as string;
-  return <CourtDocketWorkspace key={eventId} eventId={eventId}/>;
+  const { currentUser, viewAs } = useAuth();
+  const scope = [eventId, currentUser?.user.id, viewAs?.id].join(':');
+  return <CourtDocketWorkspace key={scope} eventId={eventId}/>;
 }
 function CourtDocketWorkspace({eventId}:{eventId:string}) {
   const router=useRouter();
   const { hasPermission,viewAs } = useAuth();
-  const { formatDate } = usePreferences();
+  const { formatDate, locale } = usePreferences();
+  const cs = locale === 'cs';
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const [courtCases, setCourtCases] = useState<CourtCaseListItemDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,9 +93,9 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
 
   const handleCreateCourtCase = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!canCreate||submitting)return;
+    if (!canCreate || submitting) return;
     if (!formData.title.trim()) {
-      setFormError('Matter title is required');
+      setFormError(cs ? 'Zadejte název věci.' : 'Enter a case title.');
       return;
     }
 
@@ -101,16 +109,16 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         visibility: 'EVENT',
       });
 
+      if (!mounted.current) return;
       if (res.ok && res.data) {
         setShowCreateModal(false);
         setFormData({ title: '', summary: '', originatingCaseId: '' });
-        fetchCourtCases();
         router.push(`/events/${eventId}/court/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to initiate court proceeding');
+        setFormError(res.error || (cs ? 'Soudní spis se nepodařilo založit.' : 'Could not create the court case.'));
       }
-    } catch (err: any) {
-      setFormError(err.message || 'Network error');
+    } catch {
+      setFormError(cs ? 'Soudní spis se nepodařilo založit.' : 'Could not create the court case.');
     } finally {
       setSubmitting(false);
     }
@@ -172,7 +180,7 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
       ]}
     >
       <div className="workspace-container">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
           <div>
             <h1 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-text-bright)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Award size={20} color="var(--color-accent-ops)" />
@@ -183,16 +191,16 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             <button className="btn btn-secondary" onClick={fetchCourtCases} title="Refresh docket">
               <RefreshCw size={14} />
             </button>
             {!viewAs&&(hasPermission('court.read',eventId)||hasPermission('court.request.read',eventId)||hasPermission('scenario.manage',eventId))&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}><BookOpen size={14}/> Legal Intelligence</Link>}
             {hasPermission('court.request.read',eventId)&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-requests'}><FileText size={14}/> Žádosti o podklady</Link>}
             {canCreate && (
-              <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
+              <button className="btn btn-primary" onClick={() => { setFormError(null); setShowCreateModal(true); }}>
                 <Plus size={14} style={{ marginRight: '6px' }} />
-                Initiate Legal Matter
+                {cs ? 'Založit soudní spis' : 'Create court case'}
               </button>
             )}
           </div>
@@ -232,14 +240,6 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                 ? 'No legal matters match the current filter criteria.'
                 : 'No court cases or prosecutions have been initiated.'
             }
-            action={
-              canCreate ? (
-                <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
-                  <Plus size={14} style={{ marginRight: '6px' }} />
-                  Initiate Legal Matter
-                </button>
-              ) : undefined
-            }
           />
         ) : (
           <div style={{ marginTop: '16px' }}>
@@ -253,16 +253,19 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         )}
 
         {/* Modal: Initiate Legal Matter */}
-        {showCreateModal && (
+        {showCreateModal && canCreate && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Initiate Legal Matter" style={{ maxWidth: '540px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs ? 'Soudní spis' : 'Court case'} style={{ maxWidth: '540px' }}>
               <div className="modal-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Award size={18} style={{ color: 'var(--color-accent-ops)' }} />
-                  <h3 className="modal-title">Initiate Legal Matter</h3>
+                  <h3 className="modal-title">{cs ? 'Soudní spis' : 'Court case'}</h3>
                 </div>
                 <button
+                  type="button"
+                  aria-label={cs ? 'Zavřít formulář' : 'Close form'}
                   className="btn btn-ghost btn-sm"
+                  disabled={submitting}
                   onClick={() => setShowCreateModal(false)}
                   style={{ padding: '4px' }}
                 >
@@ -270,10 +273,11 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                 </button>
               </div>
 
-              <form onSubmit={handleCreateCourtCase}>
+              <form onSubmit={handleCreateCourtCase} aria-busy={submitting}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   {formError && (
                     <div
+                      role="alert"
                       style={{
                         padding: '10px 14px',
                         borderRadius: '4px',
@@ -288,11 +292,13 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                   )}
 
                   <div>
-                    <label className="field-label">Legal Matter Title *</label>
+                    <label htmlFor="court-matter-title" className="field-label">{cs ? 'Název věci' : 'Case title'} *</label>
                     <input
                       type="text"
                       className="field-input"
-                      placeholder="e.g. State v. Novotny (Clandestine Infrastructure Sabotage)"
+                      id="court-matter-title"
+                      maxLength={255}
+                      disabled={submitting}
                       value={formData.title}
                       onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                       required
@@ -300,11 +306,13 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                   </div>
 
                   <div>
-                    <label className="field-label">Summary / Indictment Overview</label>
+                    <label htmlFor="court-matter-summary" className="field-label">{cs ? 'Shrnutí (volitelné)' : 'Summary (optional)'}</label>
                     <textarea
                       className="field-input"
                       rows={3}
-                      placeholder="Overview of jurisdictional mandate, initial allegations, and key subjects..."
+                      id="court-matter-summary"
+                      maxLength={3000}
+                      disabled={submitting}
                       value={formData.summary}
                       onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                     />
@@ -316,8 +324,9 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                       value={formData.originatingCaseId}
                       onChange={(value) => setFormData(current => ({ ...current, originatingCaseId: value }))}
                       types="case"
-                      label="Originating investigation case (optional)"
-                      placeholder="Search by case number or title…"
+                      disabled={submitting}
+                      label={cs ? 'Vyšetřovací spis (volitelné)' : 'Originating investigation (optional)'}
+                      placeholder={cs ? 'Hledat podle čísla nebo názvu…' : 'Search by case number or title…'}
                     />
                   </div>
                 </div>
@@ -329,10 +338,10 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                     onClick={() => setShowCreateModal(false)}
                     disabled={submitting}
                   >
-                    Cancel
+                    {cs ? 'Zrušit' : 'Cancel'}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Creating...' : 'File Case'}
+                    {submitting ? (cs ? 'Ukládám…' : 'Creating…') : (cs ? 'Založit soudní spis' : 'Create court case')}
                   </button>
                 </div>
               </form>

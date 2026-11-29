@@ -10,7 +10,7 @@ import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs, TabItem } from '@/components/common/RecordTabs';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
-import { TimelineView } from '@/components/common/TimelineView';
+import { CourtCaseTimeline } from '@/components/court/CourtCaseTimeline';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -45,20 +45,33 @@ import type {
   CourtCaseStatus,
   ExhibitStatus,
   HearingStatus,
-  CourtDecisionType,
+  CreateCourtDecisionRequest,
 } from '@cyris/contracts';
+
+type DecisionKind = CreateCourtDecisionRequest['decisionType'];
+const decisionLabels: Record<DecisionKind, { cs: string; en: string }> = {
+  VERDICT_CONVICTION: { cs: 'Odsuzující rozsudek', en: 'Conviction' },
+  VERDICT_ACQUITTAL: { cs: 'Zprošťující rozsudek', en: 'Acquittal' },
+  DISMISSAL: { cs: 'Zastavení řízení', en: 'Dismissal' },
+  INTERLOCUTORY_ORDER: { cs: 'Procesní usnesení', en: 'Interlocutory order' },
+  SENTENCE: { cs: 'Uložení trestu', en: 'Sentence' },
+};
+const decisionOptions = Object.keys(decisionLabels) as DecisionKind[];
 
 export default function CourtCaseDetailPage() {
   const params = useParams();
   const eventId = params.eventId as string;
   const courtCaseId = params.courtCaseId as string;
-  return <CourtCaseWorkspace key={eventId+':'+courtCaseId} eventId={eventId} courtCaseId={courtCaseId}/>;
+  const { currentUser, viewAs } = useAuth();
+  const scope = [eventId, courtCaseId, currentUser?.user.id, viewAs?.id].join(':');
+  return <CourtCaseWorkspace key={scope} eventId={eventId} courtCaseId={courtCaseId}/>;
 }
 function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:string}) {
   const router=useRouter();
   const searchParams=useSearchParams();
   const { hasPermission,viewAs } = useAuth();
-  const { formatTime, formatDate } = usePreferences();
+  const { formatTime, formatDate, locale } = usePreferences();
+  const cs = locale === 'cs';
 
   const [activeTab, setActiveTab] = useState<
     'overview' | 'parties' | 'charges' | 'exhibits' | 'hearings' | 'filings' | 'decisions' | 'timeline' | 'requests'
@@ -67,8 +80,6 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
   const [error, setError] = useState<string | null>(null);
 
   const [courtCase, setCourtCase] = useState<CourtCaseDetailDto | null>(null);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
 
   // Status transition loading
   const [actionLoading, setActionLoading] = useState(false);
@@ -83,6 +94,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
 
   const [showChargeModal, setShowChargeModal] = useState(false);
   const [chargeForm, setChargeForm] = useState({ code: '', title: '', description: '' });
+  const [chargeError, setChargeError] = useState('');
 
   const [showExhibitModal, setShowExhibitModal] = useState(false);
   const [exhibitForm, setExhibitForm] = useState({ evidenceId: '', documentId: '' });
@@ -94,12 +106,13 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
   const [filingForm, setFilingForm] = useState({ documentId: '', filingType: 'MOTION' });
 
   const [showDecisionModal, setShowDecisionModal] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
   const [decisionForm, setDecisionForm] = useState<{
-    decisionType: CourtDecisionType;
+    decisionType: DecisionKind | '';
     summary: string;
     reasoning: string;
   }>({
-    decisionType: 'VERDICT_CONVICTION',
+    decisionType: '',
     summary: '',
     reasoning: '',
   });
@@ -109,6 +122,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
 
   // Permissions
   const canUpdateCourt = !viewAs && hasPermission('court.update',eventId);
+  const canAssignParty = !viewAs && hasPermission('court.assign', eventId);
   const canManageCharges = !viewAs && hasPermission('court.charge.manage',eventId);
   const canSubmitExhibit = !viewAs && hasPermission('court.exhibit.submit',eventId);
   const canDecideExhibit = !viewAs && hasPermission('court.exhibit.decide',eventId);
@@ -134,31 +148,11 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
     }
   };
 
-  const fetchTimeline = async () => {
-    setTimelineLoading(true);
-    try {
-      const res = await apiClient.getResourceTimeline(courtCaseId);
-      if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch (err) {
-      console.error('Failed to load court timeline', err);
-    } finally {
-      setTimelineLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (eventId && courtCaseId) {
       fetchCourtCaseDetails();
     }
   }, [eventId, courtCaseId]);
-
-  useEffect(() => {
-    if (courtCaseId && activeTab === 'timeline') {
-      fetchTimeline();
-    }
-  }, [courtCaseId, activeTab]);
 
   const handleUpdateStatus = async (status: CourtCaseStatus) => {
     setActionLoading(true);
@@ -179,7 +173,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
   // Submit Modals Handlers
   const handleAddParty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!partyForm.personId.trim()) return alert('Party Resource ID is required');
+    if (!canAssignParty || modalSubmitting || !partyForm.personId.trim()) return;
     setModalSubmitting(true);
     try {
       const res = await apiClient.addCourtParty(eventId, courtCaseId, {
@@ -203,23 +197,28 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
 
   const handleAddCharge = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chargeForm.title.trim()) return alert('Charge title is required');
+    if (!canManageCharges || modalSubmitting) return;
+    if (!chargeForm.title.trim() || !chargeForm.description.trim()) {
+      setChargeError(cs ? 'Vyplňte název a popis skutku.' : 'Enter a charge title and its factual basis.');
+      return;
+    }
+    setChargeError('');
     setModalSubmitting(true);
     try {
       const res = await apiClient.addCourtCharge(eventId, courtCaseId, {
         code: chargeForm.code.trim() || undefined,
         title: chargeForm.title.trim(),
-        description: chargeForm.description.trim() || 'Filed charge allegation specification',
+        description: chargeForm.description.trim(),
       });
       if (res.ok) {
         setShowChargeModal(false);
         setChargeForm({ code: '', title: '', description: '' });
         fetchCourtCaseDetails();
       } else {
-        alert(res.error || 'Failed to file charge');
+        setChargeError(res.error || (cs ? 'Obvinění se nepodařilo uložit.' : 'Could not file the charge.'));
       }
-    } catch (err: any) {
-      alert(err.message || 'Action failed');
+    } catch {
+      setChargeError(cs ? 'Obvinění se nepodařilo uložit.' : 'Could not file the charge.');
     } finally {
       setModalSubmitting(false);
     }
@@ -327,23 +326,28 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
 
   const handleCreateDecision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!decisionForm.summary.trim()) return alert('Decision summary is required');
+    if (!canCreateDecision || modalSubmitting) return;
+    if (!decisionForm.decisionType || !decisionForm.summary.trim()) {
+      setDecisionError(cs ? 'Vyberte druh rozhodnutí a vyplňte výrok.' : 'Choose a decision type and enter the ruling.');
+      return;
+    }
+    setDecisionError('');
     setModalSubmitting(true);
     try {
       const res = await apiClient.createCourtDecision(eventId, courtCaseId, {
-        decisionType: decisionForm.decisionType as any,
+        decisionType: decisionForm.decisionType,
         summary: decisionForm.summary.trim(),
         reasoning: decisionForm.reasoning.trim() || undefined,
       });
       if (res.ok) {
         setShowDecisionModal(false);
-        setDecisionForm({ decisionType: 'VERDICT_CONVICTION', summary: '', reasoning: '' });
+        setDecisionForm({ decisionType: '', summary: '', reasoning: '' });
         fetchCourtCaseDetails();
       } else {
-        alert(res.error || 'Failed to issue decision');
+        setDecisionError(res.error || (cs ? 'Rozhodnutí se nepodařilo uložit.' : 'Could not issue the decision.'));
       }
-    } catch (err: any) {
-      alert(err.message || 'Action failed');
+    } catch {
+      setDecisionError(cs ? 'Rozhodnutí se nepodařilo uložit.' : 'Could not issue the decision.');
     } finally {
       setModalSubmitting(false);
     }
@@ -378,13 +382,13 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
   const tabs: TabItem[] = [
     { id: 'overview', label: 'Matter Overview', icon: <Award size={14} /> },
     { id: 'parties', label: 'Parties', count: courtCase.parties?.length || 0, icon: <Users size={14} /> },
-    { id: 'charges', label: 'Charges', count: courtCase.charges?.length || 0, icon: <AlertTriangle size={14} /> },
+    { id: 'charges', label: cs ? 'Obvinění' : 'Charges', count: courtCase.charges?.length || 0, icon: <AlertTriangle size={14} /> },
     { id: 'exhibits', label: 'Exhibits', count: courtCase.exhibits?.length || 0, icon: <Folder size={14} /> },
     { id: 'hearings', label: 'Hearings', count: courtCase.hearings?.length || 0, icon: <Clock size={14} /> },
     { id: 'filings', label: 'Filings', count: courtCase.filings?.length || 0, icon: <FileText size={14} /> },
-    { id: 'decisions', label: 'Decisions', count: courtCase.decisions?.length || 0, icon: <Gavel size={14} /> },
+    { id: 'decisions', label: cs ? 'Rozhodnutí' : 'Decisions', count: courtCase.decisions?.length || 0, icon: <Gavel size={14} /> },
     ...(canReadRequests ? [{ id: 'requests', label: 'Žádosti o podklady', icon: <FileText size={14} /> }] : []),
-    { id: 'timeline', label: 'Legal Progression', icon: <Clock size={14} /> },
+    { id: 'timeline', label: cs ? 'Průběh řízení' : 'Case history', icon: <Clock size={14} /> },
   ];
 
   return (
@@ -402,7 +406,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
           title={courtCase.title}
           status={courtCase.status}
           owningUnit="Judicial / Tribunal Proceeding"
-          lead={courtCase.originatingCaseId ? `Originating Case: ${courtCase.originatingCaseId.slice(0, 8)}` : null}
+          lead={courtCase.originatingCaseNumber ?? null}
           leadLabel="Origin"
           dates={[
             { label: 'Opened', value: formatDate(courtCase.openedAt) },
@@ -490,7 +494,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                       style={{ marginTop: '6px' }}
                     >
                       <Briefcase size={13} style={{ marginRight: '6px' }} />
-                      View Case Record ({courtCase.originatingCaseId})
+                      {cs ? 'Otevřít vyšetřovací spis' : 'Open investigation'} {courtCase.originatingCaseNumber}
                     </Link>
                   </div>
                 )}
@@ -541,10 +545,12 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                     Accused subjects, prosecution, legal defence counsel, and expert witnesses.
                   </p>
                 </div>
-                <button className="btn btn-primary" onClick={() => setShowPartyModal(true)}>
-                  <Plus size={14} style={{ marginRight: '6px' }} />
-                  Add Party
-                </button>
+                {canAssignParty && (
+                  <button className="btn btn-primary" onClick={() => setShowPartyModal(true)}>
+                    <Plus size={14} style={{ marginRight: '6px' }} />
+                    {cs ? 'Přidat účastníka' : 'Add party'}
+                  </button>
+                )}
               </div>
 
               {courtCase.parties && courtCase.parties.length > 0 ? (
@@ -564,7 +570,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                         <Users size={16} style={{ color: 'var(--color-accent-ops)' }} />
                         <div>
                           <div style={{ fontWeight: 600, color: 'var(--color-text-bright)' }}>
-                            {p.partyName || `Party ${p.partyResourceId}`}
+                            {p.partyName || (cs ? 'Účastník bez zobrazeného jména' : 'Unnamed party')}
                           </div>
                           {p.notes && (
                             <div style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
@@ -583,12 +589,6 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                 <EmptyState
                   title="No Parties Registered"
                   description="Link accused persons or legal counsel from the Canonical Person registry."
-                  action={
-                    <button className="btn btn-primary btn-sm" onClick={() => setShowPartyModal(true)}>
-                      <Plus size={14} style={{ marginRight: '6px' }} />
-                      Add Party
-                    </button>
-                  }
                 />
               )}
             </div>
@@ -607,9 +607,9 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                   </p>
                 </div>
                 {canManageCharges && (
-                  <button className="btn btn-primary" onClick={() => setShowChargeModal(true)}>
+                  <button className="btn btn-primary" onClick={() => { setChargeError(''); setShowChargeModal(true); }}>
                     <Plus size={14} style={{ marginRight: '6px' }} />
-                    Add Charge
+                    {cs ? 'Podat obvinění' : 'Add charge'}
                   </button>
                 )}
               </div>
@@ -649,9 +649,9 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                   description="Prosecution can file formal statutory or scenario charges."
                   action={
                     canManageCharges ? (
-                      <button className="btn btn-primary btn-sm" onClick={() => setShowChargeModal(true)}>
+                      <button className="btn btn-primary btn-sm" onClick={() => { setChargeError(''); setShowChargeModal(true); }}>
                         <Plus size={14} style={{ marginRight: '6px' }} />
-                        Add Charge
+                        {cs ? 'Podat obvinění' : 'Add charge'}
                       </button>
                     ) : undefined
                   }
@@ -888,9 +888,9 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                   </p>
                 </div>
                 {canCreateDecision && (
-                  <button className="btn btn-primary" onClick={() => setShowDecisionModal(true)}>
+                  <button className="btn btn-primary" onClick={() => { setDecisionError(''); setShowDecisionModal(true); }}>
                     <Plus size={14} style={{ marginRight: '6px' }} />
-                    Issue Decision
+                    {cs ? 'Vydat rozhodnutí' : 'Issue decision'}
                   </button>
                 )}
               </div>
@@ -905,7 +905,7 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span className="badge badge-success" style={{ fontWeight: 600 }}>
-                          {dec.decisionType}
+                          {Object.hasOwn(decisionLabels, dec.decisionType) ? decisionLabels[dec.decisionType as DecisionKind][cs ? 'cs' : 'en'] : dec.decisionType}
                         </span>
                         <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
                           Issued: {formatTime(dec.decidedAt)}
@@ -928,9 +928,9 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
                   description="Judges and tribunals issue official orders and final judgments."
                   action={
                     canCreateDecision ? (
-                      <button className="btn btn-primary btn-sm" onClick={() => setShowDecisionModal(true)}>
+                      <button className="btn btn-primary btn-sm" onClick={() => { setDecisionError(''); setShowDecisionModal(true); }}>
                         <Plus size={14} style={{ marginRight: '6px' }} />
-                        Issue Decision
+                        {cs ? 'Vydat rozhodnutí' : 'Issue decision'}
                       </button>
                     ) : undefined
                   }
@@ -939,28 +939,13 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
             </div>
           )}
 
-          {/* TAB 8: TIMELINE */}
           {activeTab === 'timeline' && (
-            <div className="card" style={{ padding: '20px' }}>
-              <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '14px' }}>
-                Legal Proceeding Progression
-              </h3>
-              {timelineLoading ? (
-                <LoadingState message="Loading legal timeline..." />
-              ) : timelineItems.length > 0 ? (
-                <TimelineView items={timelineItems} />
-              ) : (
-                <EmptyState
-                  title="No Timeline Entries"
-                  description="Legal steps (charges, exhibits, hearings, decisions) automatically populate the progression timeline."
-                />
-              )}
-            </div>
+            <CourtCaseTimeline eventId={eventId} courtCaseId={courtCaseId} />
           )}
         </div>
 
         {/* Modal: Add Party */}
-        {showPartyModal && (
+        {showPartyModal && canAssignParty && (
           <div className="modal-backdrop" role="presentation">
             <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Add Party to Matter" style={{ maxWidth: '480px' }}>
               <div className="modal-header">
@@ -1025,59 +1010,46 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
           </div>
         )}
 
-        {/* Modal: Add Charge */}
-        {showChargeModal && (
+        {showChargeModal && canManageCharges && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="File Charge" style={{ maxWidth: '480px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs ? 'Podat obvinění' : 'File charge'} style={{ maxWidth: '480px' }}>
               <div className="modal-header">
-                <h3 className="modal-title">File Charge</h3>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowChargeModal(false)}
-                  style={{ padding: '4px' }}
-                >
+                <h3 className="modal-title">{cs ? 'Podat obvinění' : 'File charge'}</h3>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={modalSubmitting}
+                  aria-label={cs ? 'Zavřít formulář' : 'Close form'} onClick={() => setShowChargeModal(false)}>
                   <X size={16} />
                 </button>
               </div>
-              <form onSubmit={handleAddCharge}>
-                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <form onSubmit={handleAddCharge} aria-busy={modalSubmitting}>
+                <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
                   <div>
-                    <label className="field-label">Statute / Charge Code (optional)</label>
-                    <input
-                      type="text"
-                      className="field-input"
-                      placeholder="e.g. § 230-1 / CR-2026-09"
-                      value={chargeForm.code}
-                      onChange={(e) => setChargeForm({ ...chargeForm, code: e.target.value })}
-                    />
+                    <label htmlFor="court-charge-title" className="field-label">{cs ? 'Název obvinění' : 'Charge title'} *</label>
+                    <input id="court-charge-title" className="field-input" value={chargeForm.title}
+                      onChange={e => setChargeForm({ ...chargeForm, title: e.target.value })}
+                      maxLength={255} disabled={modalSubmitting} required />
                   </div>
                   <div>
-                    <label className="field-label">Charge Title *</label>
-                    <input
-                      type="text"
-                      className="field-input"
-                      placeholder="e.g. Unauthorized Access to Critical Energy Infrastructure"
-                      value={chargeForm.title}
-                      onChange={(e) => setChargeForm({ ...chargeForm, title: e.target.value })}
-                      required
-                    />
+                    <label htmlFor="court-charge-description" className="field-label">{cs ? 'Popis skutku' : 'Factual basis'} *</label>
+                    <textarea id="court-charge-description" className="field-input" rows={3} value={chargeForm.description}
+                      onChange={e => setChargeForm({ ...chargeForm, description: e.target.value })}
+                      maxLength={3000} disabled={modalSubmitting} required />
                   </div>
                   <div>
-                    <label className="field-label">Description / Factual Basis</label>
-                    <textarea
-                      className="field-input"
-                      rows={3}
-                      value={chargeForm.description}
-                      onChange={(e) => setChargeForm({ ...chargeForm, description: e.target.value })}
-                    />
+                    <label htmlFor="court-charge-code" className="field-label">
+                      {cs ? 'Právní kvalifikace nebo kód (volitelné)' : 'Statute or charge code (optional)'}
+                    </label>
+                    <input id="court-charge-code" className="field-input" value={chargeForm.code}
+                      onChange={e => setChargeForm({ ...chargeForm, code: e.target.value })}
+                      maxLength={64} disabled={modalSubmitting} />
                   </div>
+                  {chargeError && <p role="alert" style={{ color: 'var(--status-danger)' }}>{chargeError}</p>}
                 </div>
-                <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setShowChargeModal(false)}>
-                    Cancel
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-secondary" disabled={modalSubmitting} onClick={() => setShowChargeModal(false)}>
+                    {cs ? 'Zrušit' : 'Cancel'}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={modalSubmitting}>
-                    {modalSubmitting ? 'Filing...' : 'File Charge'}
+                    {modalSubmitting ? (cs ? 'Ukládám…' : 'Filing…') : (cs ? 'Podat obvinění' : 'File charge')}
                   </button>
                 </div>
               </form>
@@ -1238,66 +1210,49 @@ function CourtCaseWorkspace({eventId,courtCaseId}:{eventId:string;courtCaseId:st
           </div>
         )}
 
-        {/* Modal: Issue Decision */}
-        {showDecisionModal && (
+        {showDecisionModal && canCreateDecision && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Issue Judicial Decision" style={{ maxWidth: '520px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs ? 'Soudní rozhodnutí' : 'Judicial decision'} style={{ maxWidth: '520px' }}>
               <div className="modal-header">
-                <h3 className="modal-title">Issue Judicial Decision</h3>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowDecisionModal(false)}
-                  style={{ padding: '4px' }}
-                >
+                <h3 className="modal-title">{cs ? 'Soudní rozhodnutí' : 'Judicial decision'}</h3>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={modalSubmitting}
+                  aria-label={cs ? 'Zavřít formulář' : 'Close form'} onClick={() => setShowDecisionModal(false)}>
                   <X size={16} />
                 </button>
               </div>
-              <form onSubmit={handleCreateDecision}>
-                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <form onSubmit={handleCreateDecision} aria-busy={modalSubmitting}>
+                <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
                   <div>
-                    <label className="field-label">Decision Type *</label>
-                    <select
-                      className="field-input"
-                      value={decisionForm.decisionType}
-                      onChange={(e) =>
-                        setDecisionForm({ ...decisionForm, decisionType: e.target.value as CourtDecisionType })
-                      }
-                    >
-                      <option value="VERDICT_CONVICTION">Verdict: Conviction</option>
-                      <option value="VERDICT_ACQUITTAL">Verdict: Acquittal</option>
-                      <option value="DISMISSAL">Dismissal</option>
-                      <option value="INTERLOCUTORY_ORDER">Interlocutory Order</option>
-                      <option value="SENTENCE">Sentence</option>
+                    <label htmlFor="court-decision-type" className="field-label">{cs ? 'Druh rozhodnutí' : 'Decision type'} *</label>
+                    <select id="court-decision-type" className="field-input" value={decisionForm.decisionType}
+                      onChange={e => setDecisionForm({ ...decisionForm, decisionType: e.target.value as DecisionKind | '' })}
+                      disabled={modalSubmitting} required>
+                      <option value="">{cs ? 'Vyberte druh rozhodnutí' : 'Select a decision type'}</option>
+                      {decisionOptions.map(kind => <option key={kind} value={kind}>{decisionLabels[kind][cs ? 'cs' : 'en']}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="field-label">Summary / Ruling *</label>
-                    <textarea
-                      className="field-input"
-                      rows={2}
-                      placeholder="e.g. Defendant found GUILTY on count 1; sentenced to 4 years imprisonment."
-                      value={decisionForm.summary}
-                      onChange={(e) => setDecisionForm({ ...decisionForm, summary: e.target.value })}
-                      required
-                    />
+                    <label htmlFor="court-decision-ruling" className="field-label">{cs ? 'Výrok' : 'Ruling'} *</label>
+                    <textarea id="court-decision-ruling" className="field-input" rows={2} value={decisionForm.summary}
+                      onChange={e => setDecisionForm({ ...decisionForm, summary: e.target.value })}
+                      maxLength={3000} disabled={modalSubmitting} required />
                   </div>
                   <div>
-                    <label className="field-label">Legal Reasoning & Findings</label>
-                    <textarea
-                      className="field-input"
-                      rows={4}
-                      placeholder="Factual findings, applicable legal standards, and credibility assessments..."
-                      value={decisionForm.reasoning}
-                      onChange={(e) => setDecisionForm({ ...decisionForm, reasoning: e.target.value })}
-                    />
+                    <label htmlFor="court-decision-reasoning" className="field-label">
+                      {cs ? 'Odůvodnění (volitelné)' : 'Reasoning (optional)'}
+                    </label>
+                    <textarea id="court-decision-reasoning" className="field-input" rows={4} value={decisionForm.reasoning}
+                      onChange={e => setDecisionForm({ ...decisionForm, reasoning: e.target.value })}
+                      maxLength={10000} disabled={modalSubmitting} />
                   </div>
+                  {decisionError && <p role="alert" style={{ color: 'var(--status-danger)' }}>{decisionError}</p>}
                 </div>
-                <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setShowDecisionModal(false)}>
-                    Cancel
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-secondary" disabled={modalSubmitting} onClick={() => setShowDecisionModal(false)}>
+                    {cs ? 'Zrušit' : 'Cancel'}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={modalSubmitting}>
-                    {modalSubmitting ? 'Issuing...' : 'Issue Decision'}
+                    {modalSubmitting ? (cs ? 'Ukládám…' : 'Issuing…') : (cs ? 'Vydat rozhodnutí' : 'Issue decision')}
                   </button>
                 </div>
               </form>

@@ -1,5 +1,7 @@
 # CYRIS · Příručka správce platformy
 
+Pro obsluhu na směně použijte [jednostránkový tahák správce](v2/admin-quick-reference.md).
+
 Správu platformy otevřete v levé navigaci. V nabídce **Události** najdete jednotlivá cvičení. Před změnou týmu, role nebo scénáře zkontrolujte vybraný ročník. Připojení školního adresáře a Sparku platí pro celou instalaci.
 
 | Když potřebujete… | Otevřete |
@@ -50,7 +52,7 @@ Server nasazuje vydané obrazy aplikace. Při výběru verze ověřte, že odpov
 
 1. Ve **Správa platformy → Události** založte cvičení. Některé administrační formuláře jsou v angličtině. Do pole **Edition Name** zadejte název ročníku a do **Slug Identifier** krátký identifikátor bez mezer a diakritiky. Nastavte termín, jazyk a časové pásmo. Pro české cvičení vyberte `Europe/Prague`. Při přípravě ponechte stav `PREPARATION`.
 2. Máte-li předchozí ročník, můžete z jeho řádku vytvořit kopii. Nový ročník ve stavu `DRAFT` převezme strukturu týmů, jejich schopnosti a role. Účastníky přidělíte zvlášť. U kopie zkontrolujte termín a nastavte `PREPARATION`.
-3. V řádku ročníku otevřete **Týmy → Doplnit týmy a role**. Tím přidáte chybějící ze sedmi týmů a sedmi rolí CzechCybertronu. Po uložení uvidíte počty doplněných položek. Tlačítko funguje i na novém serveru a můžete ho použít opakovaně. Zachová vlastní názvy, oprávnění i přiřazené lidi.
+3. V řádku ročníku otevřete **Týmy → Doplnit týmy a role**. Tím přidáte chybějící výchozí týmy a role CzechCybertronu. Po uložení uvidíte počty doplněných položek. Tlačítko funguje i na novém serveru a můžete ho použít opakovaně. Zachová vlastní názvy, oprávnění i přiřazené lidi.
 4. V **Jednotky a týmy** vyberte tento ročník. Zkontrolujte názvy, podřízené týmy a schopnosti. Schopnost týmu určuje jeho agendu, například laboratorní práci. O tom, které záznamy smí konkrétní člověk číst nebo měnit, rozhoduje přidělená role a její rozsah.
 5. V **Role a oprávnění** zkontrolujte názvy rolí a rozsah jejich působnosti. Ve **Uživatelé a přístupy** pak pro konkrétního člověka ověřte cvičení, tým i roli. V den zahájení změňte v detailu ročníku stav na `ACTIVE`.
 

@@ -6,10 +6,11 @@ import { ForbiddenException, NotFoundException, BadRequestException, ConflictExc
 import {
   getDbClient, closeDatabaseConnection, users, events, eventMemberships,
   organizationalUnits, membershipUnitAssignments, roles, roleAssignments, rolePermissions,
-  unitCapabilities, resources, evidence, operationalTasks, auditEvents, outboxEvents, notifications as notificationRows,
+  cases, persons, locations, courtCases, courtCaseParties, courtDecisions,
+  unitCapabilities, resources, evidence, exerciseDisruptions, operationalTasks, auditEvents, outboxEvents, forensicAnalyses, resourceAssignments, notifications as notificationRows,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
-import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema } from '@cyris/contracts';
+import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema } from '@cyris/contracts';
 import { DatabaseService } from '../modules/database/database.service.js';
 import { AuthorizationService } from '../modules/authorization/authorization.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
@@ -19,10 +20,15 @@ import { AuditService } from '../modules/audit/audit.service.js';
 import { ActivityService } from '../modules/resources/activity.service.js';
 import { SearchIndexerService } from '../modules/search/search-indexer.service.js';
 import { NotificationsService } from '../modules/notifications/notifications.service.js';
+import { PreferencesService } from '../modules/preferences/preferences.service.js';
+import { InAppNotificationProvider } from '../modules/notifications/providers/in-app-notification.provider.js';
 import { TasksService } from '../modules/tasks/tasks.service.js';
 import { TasksController } from '../modules/tasks/tasks.controller.js';
+import { EvidenceService } from '../modules/evidence/evidence.service.js';
 import { ForensicsService } from '../modules/forensics/forensics.service.js';
 import { ForensicsController } from '../modules/forensics/forensics.controller.js';
+import { CourtService } from '../modules/court/court.service.js';
+import { CourtController } from '../modules/court/court.controller.js';
 import { LaboratoryService } from '../modules/laboratory/laboratory.service.js';
 import { DisruptionsService } from '../modules/disruptions/disruptions.service.js';
 import type { AuthenticatedUser } from '../modules/auth/session.service.js';
@@ -61,8 +67,11 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
   const disruptions = new DisruptionsService(database, auth, audit);
   const tasks = new TasksService(database, resource, access, allocator, audit, activity, indexer, notificationService, auth, disruptions);
   const controller = new TasksController(tasks);
+  const evidenceService=new EvidenceService(database,resource,access,allocator,audit,activity,indexer,auth);
   const forensics=new ForensicsService(database,audit,activity,resource,access,allocator,auth);
   const forensicController=new ForensicsController(forensics);
+  const court = new CourtService(database, audit, activity, resource, access, allocator);
+  const courtController = new CourtController(court);
   const lab = new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, notificationService, auth);
 
   const eventA = generateId();
@@ -71,9 +80,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
   const unitB = generateId();
   const foreignUnit = generateId();
   const evidenceId = generateId();
-  const fixtureUsers: AuthenticatedUser[] = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled']
+  const fixtureUsers: AuthenticatedUser[] = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled', 'court-reader']
     .map((name) => ({ id: generateId(), email: `${name}-${generateId()}@example.invalid`, displayName: name, status: name === 'disabled' ? 'DISABLED' : 'ACTIVE' }));
-  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
+  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled, courtReader] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
   const memberships = new Map<string, string>();
   const addRole = async (name: string, user: AuthenticatedUser, permissions: Array<[PermissionKey, string]>, unitId?: string) => {
     const id = generateId();
@@ -120,6 +129,45 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
     await db.insert(resources).values({ id: evidenceId, eventId: eventA, resourceType: 'evidence', visibility: 'EVENT', ownerUserId: requester.id });
     await db.insert(evidence).values({ id: evidenceId, evidenceNumber: 'EV-TEST', title: 'Fixture sample', evidenceType: 'sample', currentHolderId: requester.id });
 
+    await t.test('evidence creation is authorized before any database write',async()=>{
+      const dto=CreateEvidenceRequestSchema.parse({title:'Authorization fixture',evidenceType:'DIGITAL',currentHolderType:'USER',currentHolderId:worker.id});
+      const before=await db.select({id:resources.id}).from(resources).where(eq(resources.eventId,eventA));
+      await assert.rejects(evidenceService.createEvidence(eventA,dto,outsider),ForbiddenException);
+      await assert.rejects(evidenceService.createEvidence(eventA,dto,worker),ForbiddenException);
+      await assert.rejects(evidenceService.createEvidence(eventB,dto,worker),ForbiddenException);
+      assert.equal((await db.select({id:resources.id}).from(resources).where(eq(resources.eventId,eventA))).length,before.length);
+    });
+    await t.test('evidence provenance and initial custody are validated and atomic',async()=>{
+      await addRole('evidence-registrar',requester,[[Permissions.EVIDENCE_CREATE,'EVENT'],[Permissions.EVIDENCE_UPDATE,'OWN'],[Permissions.EVIDENCE_TRANSFER,'OWN']]);
+      const dto=CreateEvidenceRequestSchema.parse({title:'Synthetic sample registration',evidenceType:'FINGERPRINT',currentHolderType:'USER',currentHolderId:requester.id,owningUnitId:unitA});
+      const before=await db.select({id:resources.id}).from(resources).where(eq(resources.eventId,eventA));
+      for(const id of [outsider.id,inactive.id,disabled.id,generateId(),'not-a-uuid'])await assert.rejects(evidenceService.createEvidence(eventA,{...dto,currentHolderId:id},requester),BadRequestException);
+      await assert.rejects(evidenceService.createEvidence(eventA,{...dto,currentHolderType:'UNIT',currentHolderId:foreignUnit},requester),BadRequestException);
+      await assert.rejects(evidenceService.createEvidence(eventA,{...dto,securedByUserId:outsider.id},requester),BadRequestException);
+      assert.equal((await db.select({id:resources.id}).from(resources).where(eq(resources.eventId,eventA))).length,before.length);
+      const failedAudit={async record(){throw Error('Injected evidence audit failure');}} as unknown as AuditService;
+      const failing=new EvidenceService(database,resource,access,allocator,failedAudit,activity,indexer,auth);
+      await assert.rejects(failing.createEvidence(eventA,dto,requester),/Injected evidence audit failure/);
+      assert.equal((await db.select({id:resources.id}).from(resources).where(eq(resources.eventId,eventA))).length,before.length);
+      const checklist={version:'collection-v1' as const,answers:['identity','condition','handling','package','custody','sample-context'].map(id=>({id,state:'DONE' as const}))};
+      await assert.rejects(evidenceService.createEvidence(eventA,{...dto,collectionChecklist:{...checklist,answers:checklist.answers.map(a=>({...a,id:'identity'}))}},requester),BadRequestException);
+      await assert.rejects(evidenceService.createEvidence(eventA,{...dto,collectionChecklist:{...checklist,answers:checklist.answers.map(a=>a.id==='condition'?{...a,state:'NOT_DONE' as const}:a)}},requester),BadRequestException);
+      const item=await evidenceService.createEvidence(eventA,{...dto,collectionChecklist:{...checklist,answers:checklist.answers.map(a=>a.id==='condition'?{...a,state:'NOT_DONE' as const,note:'Synthetic exception'}:a)}},requester);
+      const initial=await evidenceService.getEvidence(eventA,item.id,requester);
+      assert.equal(initial.custodyHistory?.length,1);assert.equal(initial.currentHolderId,requester.id);
+      assert.equal(initial.collectionChecklist?.version,'collection-v1');
+      assert.equal(initial.collectionChecklist?.answers.find(a=>a.id==='condition')?.note,'Synthetic exception');
+      assert.equal(initial.collectionChecklist?.recordedBy,requester.id);
+      await assert.rejects(evidenceService.getEvidence(eventA,item.id,outsider),ForbiddenException);
+      await assert.rejects(evidenceService.updateEvidence(eventA,item.id,{owningUnitId:unitB},requester),BadRequestException);
+      await assert.rejects(evidenceService.updateEvidence(eventA,item.id,{currentHolderId:worker.id},requester),BadRequestException);
+      await assert.rejects(failing.updateEvidence(eventA,item.id,{title:'Must roll back'},requester),/Injected evidence audit failure/);
+      assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).title,dto.title);
+      const transferred=await evidenceService.transferCustody(eventA,item.id,{toHolderType:'UNIT',toHolderId:unitB,reason:'Synthetic laboratory delivery'},requester);
+      assert.equal(transferred.currentHolderId,unitB);assert.equal(transferred.custodyHistory?.length,2);
+      assert.equal(transferred.owningUnitId,unitA);
+      assert.equal((await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,item.id),eq(auditEvents.action,'evidence.created')))).length,1);
+    });
     await t.test('forensic request and indicator creation require permission, event routes are scoped',async()=>{
       await db.insert(unitCapabilities).values({unitId:unitA,capabilityKey:'digital_forensics'});
       const forensicWorkerPermissions:Array<[PermissionKey,string]>=[Permissions.FORENSICS_READ,Permissions.FORENSICS_ACCEPT,Permissions.FORENSICS_WORK,Permissions.FORENSICS_COMPLETE].map(p=>[p,'ASSIGNED']);
@@ -151,11 +199,27 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         assert.equal(deniedKind.total,0);assert.ok(!deniedKind.availableKinds?.includes('MEDICAL_ENCOUNTER'));
         assert.equal(created.assignedUnitId,unitA);assert.ok([worker.id,secondWorker.id].includes(created.assignedToUserId!));
         let examiner=created.assignedToUserId===worker.id?worker:secondWorker;
+        assert.equal(await access.canAccessResource(examiner,evidenceId,Permissions.EVIDENCE_READ),false);
+        const manifest=(await forensics.getAnalysisDetail(created.id,examiner)).evidenceLinks;
+        assert.equal(manifest.find(e=>e.id===evidenceId)?.canOpen,false);
+        assert.equal(manifest.find(e=>e.id===evidenceId)?.title,'Fixture sample');
+        assert.equal(manifest.find(e=>e.id===evidenceId)?.description,'');
+        assert.equal((await forensics.getAnalysisDetail(created.id,requester)).evidenceLinks.find(e=>e.id===evidenceId)?.canOpen,true);
+        const unrelated=examiner.id===worker.id?secondWorker:worker;
+        await assert.rejects(forensics.getAnalysisDetail(created.id,unrelated),ForbiddenException);
         await assert.rejects(forensics.updateStatus(created.id,{status:'APPROVED'},organizer),BadRequestException);
         const assignedWork=await tasks.listMyWork(eventA,MyWorkQuerySchema.parse({view:'personal'}),examiner);
         assert.ok(assignedWork.items.some(x=>x.id===created.id&&x.kind==='FORENSIC_ANALYSIS'));
         await forensics.updateStatus(created.id,{status:'ACCEPTED'},examiner);
         await forensics.updateStatus(created.id,{status:'IN_PROGRESS'},examiner);
+        const acquisition=CreateForensicAcquisitionRequestSchema.parse({evidenceId,acquisitionType:'LOGICAL'});
+        await db.update(resources).set({visibility:'RESTRICTED'}).where(eq(resources.id,evidenceId));
+        try{
+          assert.equal((await forensics.getAnalysisDetail(created.id,examiner)).evidenceLinks.length,0);
+          await assert.rejects(forensics.createAcquisition(created.id,acquisition,examiner),ForbiddenException);
+        }finally{await db.update(resources).set({visibility:'EVENT'}).where(eq(resources.id,evidenceId));}
+        await assert.rejects(forensics.createAcquisition(created.id,{...acquisition,evidenceId:generateId()},examiner),BadRequestException);
+        assert.equal((await forensics.createAcquisition(created.id,acquisition,examiner)).evidenceId,evidenceId);
         await assert.rejects(forensicController.createFinding(eventB,created.id,{findingType:'ARTIFACT',title:'Wrong event',description:'Must not be saved',confidence:'CONFIRMED'},examiner),NotFoundException);
         await assert.rejects(forensics.updateStatus(created.id,{status:'COMPLETED'},examiner),BadRequestException);
         const draft=await forensics.saveReport(created.id,{methodology:'Fixture method',findings:'Fixture findings',conclusion:'Fixture conclusion'},examiner);
@@ -171,6 +235,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await assert.rejects(forensics.reassignAnalysis(eventA,created.id,{...handoff,assignedToUserId:examiner.id},leader),ConflictException);
         await assert.rejects(forensics.saveReport(created.id,{conclusion:'Old assignment'},examiner),ForbiddenException);
         assert.equal((await forensics.getAnalysisDetail(created.id,nextExaminer)).conclusion,'Fixture conclusion');
+        assert.equal((await forensics.getAnalysisDetail(created.id,nextExaminer)).evidenceLinks.find(e=>e.id===evidenceId)?.canOpen,false);
+        await assert.rejects(forensics.getAnalysisDetail(created.id,examiner),ForbiddenException);
         assert.ok(!(await tasks.listMyWork(eventA,MyWorkQuerySchema.parse({view:'personal'}),examiner)).items.some(x=>x.id===created.id));
         examiner=nextExaminer;
         await forensics.updateStatus(created.id,{status:'COMPLETED'},examiner);
@@ -202,6 +268,25 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         assert.ok(results.items.some(x=>x.id===created.id&&x.reportAvailable));
         const assignment=(await inbox.getNotifications(examiner.id,eventA)).newItems.find(x=>x.resourceId===created.id&&x.templateKey==='forensics.assigned');
         assert.ok(assignment);await inbox.markRead(assignment.id,examiner.id);
+        const unclaimed=generateId(),hidden=generateId();
+        await db.insert(resources).values([
+          {id:unclaimed,eventId:eventA,resourceType:'forensic_analysis',visibility:'UNIT',owningUnitId:unitA,ownerUserId:requester.id},
+          {id:hidden,eventId:eventA,resourceType:'forensic_analysis',visibility:'RESTRICTED',owningUnitId:unitB,ownerUserId:organizer.id},
+        ]);
+        await db.insert(forensicAnalyses).values([
+          {id:unclaimed,eventId:eventA,analysisNumber:'FOR-QUEUE-USB',analysisType:'DISK_IMAGE',purpose:'USB queue fixture',assignedUnitId:unitA,createdAt:new Date('2090-01-01T00:00:00Z')},
+          {id:hidden,eventId:eventA,analysisNumber:'FOR-QUEUE-HIDDEN',analysisType:'DISK_IMAGE',purpose:'USB queue fixture hidden',assignedUnitId:unitB,createdAt:new Date('2090-01-02T00:00:00Z')},
+        ]);
+        await db.insert(resourceAssignments).values({eventId:eventA,resourceId:unclaimed,unitId:unitA,assignedByUserId:requester.id});
+        const query=ForensicQueryFiltersSchema.parse({search:'USB queue fixture',limit:1});
+        const visible=await forensics.listAnalyses(eventA,query,examiner);
+        assert.equal(visible.total,1);assert.deepEqual(visible.items.map(x=>x.id),[unclaimed]);
+        const teamQueue=await forensics.listAnalyses(eventA,{...query,mine:'assigned'},examiner);
+        assert.equal(teamQueue.total,1);assert.deepEqual(teamQueue.items.map(x=>x.id),[unclaimed]);
+        assert.equal((await forensics.listAnalyses(eventA,{...query,page:2},examiner)).items.length,0);
+        assert.equal((await forensics.listAnalyses(eventA,query,outsider)).total,0);
+        assert.equal((await forensics.listAnalyses(eventB,query,examiner)).total,0);
+        await assert.rejects(forensics.getAnalysisDetail(hidden,examiner),ForbiddenException);
       }finally{await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,role!.id),eq(rolePermissions.permissionKey,Permissions.FORENSICS_REQUEST)));}
     });
     await t.test('task creation denies an outsider and a member without TASK_CREATE before writes', async () => {
@@ -226,6 +311,165 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(detail.id, taskId);
       assert.deepEqual(detail.availableActions.sort(), ['acknowledge', 'block', 'complete', 'start']);
       assert.ok((await tasks.getTaskDetail(taskId, organizer, eventA)).availableActions.includes('assign'));
+    });
+    await t.test('membership and permission revocation deny subsequent requests using the same authenticated identity', async () => {
+      const membershipId=memberships.get(worker.id)!;
+      const [role]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,`worker-${worker.id}`)));
+      assert.ok(role);
+      const context={eventId:eventA,unitId:unitA,resourceAssigneeId:worker.id};
+      const capability={eventId:eventA,unitId:unitA,resourceScopes:['ASSIGNED'] as const,requireUnitMembership:true};
+      const assertDenied=async()=>{
+        assert.equal(await auth.authorize({user:worker,permission:Permissions.TASK_READ,context}),false);
+        assert.equal(await auth.hasEventCapability({user:worker,permission:Permissions.TASK_READ,...capability}),false);
+        assert.equal(await access.canAccessResource(worker,taskId,Permissions.TASK_READ),false);
+        await assert.rejects(tasks.getTaskDetail(taskId,worker,eventA),e=>e instanceof ForbiddenException||e instanceof NotFoundException);
+      };
+      assert.equal(await access.canAccessResource(worker,taskId,Permissions.TASK_READ),true);
+      await db.update(eventMemberships).set({status:'INACTIVE'}).where(eq(eventMemberships.id,membershipId));
+      try{await assertDenied();}finally{await db.update(eventMemberships).set({status:'ACTIVE'}).where(eq(eventMemberships.id,membershipId));}
+      assert.equal(await access.canAccessResource(worker,taskId,Permissions.TASK_READ),true);
+      await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,role.id),eq(rolePermissions.permissionKey,Permissions.TASK_READ)));
+      try{await assertDenied();}finally{await db.insert(rolePermissions).values({roleId:role.id,permissionKey:Permissions.TASK_READ,scope:'ASSIGNED'});}
+      assert.equal((await tasks.getTaskDetail(taskId,worker,eventA)).id,taskId);
+    });
+    await t.test('court detail and every case-bound route reject the wrong exercise', async () => {
+      await addRole('court-boundary-test',organizer,[[Permissions.COURT_READ,'EVENT'],[Permissions.COURT_CREATE,'EVENT'],[Permissions.COURT_UPDATE,'EVENT']]);
+      const row=await courtController.createCase(eventA,{title:'Synthetic court route isolation'},organizer);
+      const id=row.id;
+      assert.equal((await courtController.getDetail(eventA,id,organizer)).id,id);
+      const child=generateId();
+      const calls=[
+        ()=>courtController.getDetail(eventB,id,organizer),
+        ()=>courtController.getTimeline(eventB,id,organizer),
+        ()=>courtController.updateStatus(eventB,id,{status:'ACTIVE'},organizer),
+        ()=>courtController.addParty(eventB,id,{},organizer),
+        ()=>courtController.createCharge(eventB,id,{},organizer),
+        ()=>courtController.submitExhibit(eventB,id,{},organizer),
+        ()=>courtController.decideExhibit(eventB,id,child,{},organizer),
+        ()=>courtController.createHearing(eventB,id,{},organizer),
+        ()=>courtController.updateHearingStatus(eventB,id,child,{},organizer),
+        ()=>courtController.createFiling(eventB,id,{},organizer),
+        ()=>courtController.createDecision(eventB,id,{},organizer),
+      ];
+      for(const call of calls)await assert.rejects(call,NotFoundException);
+      assert.equal((await courtController.getDetail(eventA,id,organizer)).status,'PREPARATION');
+      await assert.rejects(courtController.getDetail(eventA,id,outsider),ForbiddenException);
+    });
+    await t.test('court exhibit submission rejects foreign, unreadable and wrong-type sources before writes', async () => {
+      await addRole('court-exhibit-test',organizer,[[Permissions.COURT_EXHIBIT_SUBMIT,'EVENT']]);
+      const row=await courtController.createCase(eventA,{title:'Synthetic court source isolation'},organizer);
+      const foreignEvidence=generateId(),restrictedEvidence=generateId();
+      await db.insert(resources).values([
+        {id:foreignEvidence,eventId:eventB,resourceType:'evidence',visibility:'EVENT'},
+        {id:restrictedEvidence,eventId:eventA,resourceType:'evidence',visibility:'RESTRICTED',ownerUserId:requester.id},
+      ]);
+      await db.insert(evidence).values([
+        {id:foreignEvidence,evidenceNumber:'EV-COURT-FOREIGN',title:'Foreign fixture',evidenceType:'sample',currentHolderId:requester.id},
+        {id:restrictedEvidence,evidenceNumber:'EV-COURT-PRIVATE',title:'Restricted fixture',evidenceType:'sample',currentHolderId:requester.id},
+      ]);
+      await assert.rejects(courtController.submitExhibit(eventA,row.id,{evidenceId:foreignEvidence},organizer),NotFoundException);
+      await assert.rejects(courtController.submitExhibit(eventA,row.id,{evidenceId:restrictedEvidence},organizer),ForbiddenException);
+      await assert.rejects(courtController.submitExhibit(eventA,row.id,{evidenceId},outsider),ForbiddenException);
+      await assert.rejects(courtController.submitExhibit(eventA,row.id,{evidenceId,documentId:evidenceId},organizer),NotFoundException);
+      assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits.length,0);
+      const submitted=await courtController.submitExhibit(eventA,row.id,{evidenceId},organizer);
+      assert.equal(submitted.evidenceId,evidenceId);
+      assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits.length,1);
+      await addRole('court-reader-without-source',courtReader,[[Permissions.COURT_READ,'EVENT'],[Permissions.COURT_EXHIBIT_DECIDE,'EVENT']]);
+      const readerDetail=await courtController.getDetail(eventA,row.id,courtReader);
+      assert.equal(readerDetail.id,row.id);
+      assert.equal(readerDetail.exhibits.length,0);
+      await activity.recordActivity({eventId:eventA,resourceId:evidenceId,activityType:'evidence.synthetic',title:'Private evidence activity'});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Related private fixture',relatedResourceIds:[restrictedEvidence]});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Restricted timeline fixture',visibility:'RESTRICTED'});
+      await activity.recordActivity({eventId:eventA,resourceId:row.id,activityType:'court.case.status_updated',title:'Audience timeline fixture',metadata:{audience:{type:'USER',id:organizer.id}}});
+      const timeline=await courtController.getTimeline(eventA,row.id,courtReader);
+      assert.ok(timeline.some(item=>item.eventType==='court.case.created'),'Positive control: case lifecycle remains visible');
+      assert.ok(!timeline.some(item=>item.eventType==='court.exhibit.submitted'||/Private evidence activity|Related private fixture|Restricted timeline fixture|Audience timeline fixture|EV-TEST/.test(JSON.stringify(item))));
+
+      await assert.rejects(courtController.decideExhibit(eventA,row.id,submitted.id,{status:'ADMITTED',decisionReason:'Synthetic decision'},courtReader),ForbiddenException);
+      assert.equal((await courtController.getDetail(eventA,row.id,organizer)).exhibits[0]?.status,'SUBMITTED');
+      const [readerRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'court-reader-without-source')));
+      assert.ok(readerRole);
+      await db.insert(rolePermissions).values({roleId:readerRole.id,permissionKey:Permissions.EVIDENCE_READ,scope:'EVENT'});
+      try {
+        assert.equal((await courtController.getDetail(eventA,row.id,courtReader)).exhibits[0]?.evidenceId,evidenceId);
+      } finally {
+        await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,readerRole.id),eq(rolePermissions.permissionKey,Permissions.EVIDENCE_READ)));
+      }
+      assert.equal((await courtController.getDetail(eventA,row.id,courtReader)).exhibits.length,0);
+    });
+    await t.test('court links validate the source, including legacy disclosure and origin filtering', async () => {
+      const originId = generateId(), partyId = generateId(), locationId = generateId();
+      const foreignCase = generateId(), foreignPerson = generateId();
+      await db.insert(resources).values([
+        { id: originId, eventId: eventA, resourceType: 'case', visibility: 'EVENT' },
+        { id: partyId, eventId: eventA, resourceType: 'person', visibility: 'EVENT' },
+        { id: locationId, eventId: eventA, resourceType: 'location', visibility: 'EVENT' },
+        { id: foreignCase, eventId: eventB, resourceType: 'case', visibility: 'EVENT' },
+        { id: foreignPerson, eventId: eventB, resourceType: 'person', visibility: 'EVENT' },
+      ]);
+      await db.insert(cases).values([
+        { id: originId, caseNumber: 'INV-ORIGIN', title: 'Origin fixture' },
+        { id: foreignCase, caseNumber: 'INV-FOREIGN', title: 'Other event fixture' },
+      ]);
+      await db.insert(persons).values([{ id: partyId, displayName: 'Fixture witness' }, { id: foreignPerson, displayName: 'Other event witness' }]);
+      await db.insert(locations).values({ id: locationId, name: 'Fixture room' });
+      await addRole('court-case-source-author', organizer, [
+        [Permissions.COURT_ASSIGN, 'EVENT'], [Permissions.COURT_CHARGE_MANAGE, 'EVENT'],
+        [Permissions.COURT_HEARING_MANAGE, 'EVENT'], [Permissions.CASE_READ, 'EVENT'], [Permissions.REGISTRY_READ, 'EVENT'],
+      ]);
+      const matter = { title: 'Court source fixture', originatingCaseId: originId };
+      await assert.rejects(courtController.createCase(eventA, { ...matter, originatingCaseId: foreignCase }, organizer), NotFoundException);
+      await assert.rejects(courtController.createCase(eventA, { ...matter, owningUnitId: foreignUnit }, organizer), NotFoundException);
+      const docket = await courtController.createCase(eventA, matter, organizer);
+      const party = { partyResourceId: partyId, partyRole: 'WITNESS' };
+      await assert.rejects(courtController.addParty(eventA, docket.id, { ...party, partyResourceId: foreignPerson }, organizer), NotFoundException);
+      await assert.rejects(courtController.addParty(eventA, docket.id, { ...party, partyResourceId: evidenceId }, organizer), NotFoundException);
+      await courtController.addParty(eventA, docket.id, party, organizer);
+      await assert.rejects(courtController.addParty(eventA, docket.id, party, organizer), ConflictException);
+      const charge = { title: 'Fixture charge', description: 'Court-authored description', relatedCaseResourceId: originId };
+      await assert.rejects(courtController.createCharge(eventA, docket.id, { ...charge, relatedCaseResourceId: foreignCase }, organizer), NotFoundException);
+      await courtController.createCharge(eventA, docket.id, charge, organizer);
+      await courtController.createHearing(eventA, docket.id, { title: 'Fixture hearing', scheduledAt: new Date().toISOString(), locationResourceId: locationId }, organizer);
+      const writerDetail = await courtController.getDetail(eventA, docket.id, organizer);
+      assert.equal(writerDetail.originatingCaseNumber, 'INV-ORIGIN');
+      assert.equal(writerDetail.parties.length, 1);
+      assert.equal(writerDetail.parties[0]?.partyName, 'Fixture witness');
+      assert.equal(writerDetail.charges[0]?.relatedCaseResourceId, originId);
+      assert.equal(writerDetail.hearings[0]?.locationResourceId, locationId);
+      const readerDetail = await courtController.getDetail(eventA, docket.id, courtReader);
+      assert.equal(readerDetail.originatingCaseId, null);
+      assert.equal(readerDetail.originatingCaseNumber, undefined);
+      assert.deepEqual(readerDetail.parties, []);
+      assert.equal(readerDetail.charges[0]?.relatedCaseResourceId, null);
+      assert.equal(readerDetail.hearings[0]?.locationResourceId, null);
+      const matches = await courtController.listCases(eventA, { originatingCaseId: originId }, courtReader);
+      assert.deepEqual(matches.items, []);
+      assert.equal((await courtController.listCases(eventA, { originatingCaseId: originId }, organizer)).items[0]?.id, docket.id);
+      // Old rows could point across exercises even for users with same-domain grants.
+      await db.update(courtCases).set({ originatingCaseId: foreignCase }).where(eq(courtCases.id, docket.id));
+      await db.update(courtCaseParties).set({ partyResourceId: foreignPerson }).where(eq(courtCaseParties.courtCaseId, docket.id));
+      const legacy = await courtController.getDetail(eventA, docket.id, organizer);
+      assert.equal(legacy.originatingCaseId, null);
+      assert.deepEqual(legacy.parties, []);
+    });
+    await t.test('an interlocutory order preserves the proceeding and a failed audit rolls back a final decision', async () => {
+      await addRole('court-ruling', courtReader, [[Permissions.COURT_DECISION_CREATE, 'EVENT']]);
+      const docket = await courtController.createCase(eventA, { title: 'Ruling fixture' }, organizer);
+      const order = { decisionType: 'INTERLOCUTORY_ORDER' as const, summary: 'Procedural exercise order' };
+      await courtController.createDecision(eventA, docket.id, order, courtReader);
+      assert.equal((await courtController.getDetail(eventA, docket.id, courtReader)).status, 'PREPARATION');
+      const failingAudit = { async record() { throw Error('Synthetic court audit failure'); } } as unknown as AuditService;
+      const failing = new CourtService(database, failingAudit, activity, resource, access, allocator);
+      const verdict = { decisionType: 'VERDICT_ACQUITTAL' as const, summary: 'Exercise verdict' };
+      await assert.rejects(failing.createDecision(docket.id, verdict, courtReader), /Synthetic court audit failure/);
+      assert.equal((await db.select().from(courtDecisions).where(eq(courtDecisions.courtCaseId, docket.id))).length, 1);
+      assert.equal((await courtController.getDetail(eventA, docket.id, courtReader)).status, 'PREPARATION');
+      await courtController.createDecision(eventA, docket.id, verdict, courtReader);
+      assert.equal((await courtController.getDetail(eventA, docket.id, courtReader)).status, 'DECIDED');
+      await courtController.updateStatus(eventA, docket.id, { status: 'CLOSED' }, organizer);
+      await assert.rejects(courtController.createDecision(eventA, docket.id, order, courtReader), BadRequestException);
     });
     await t.test('all controller mutations reject a task addressed through another event', async () => {
       const calls = [
@@ -266,6 +510,120 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal((await auth.eventCapabilities({...capability,user:worker,permissions,eventId:eventB})).size,0);
       assert.equal((await auth.eventCapabilities({...capability,user:worker,permissions:[]})).size,0);
     });
+    await t.test('laboratory assignment requires the complete operator lifecycle',async()=>{
+      const partial=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,`worker-${worker.id}`)));
+      await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,partial[0]!.id),eq(rolePermissions.permissionKey,Permissions.LAB_COMPLETE)));
+      try{
+        const candidates=await lab.listEligibleWorkers(eventA,unitA,leader);
+        assert.ok(!candidates.some(x=>x.id===worker.id));
+        assert.ok(candidates.some(x=>x.id===secondWorker.id));
+        const row=await lab.createAnalysis(eventA,{analysisType:'Eligibility fixture',evidenceIds:[evidenceId],requestedFromUnitId:unitA,visibility:'EVENT'},requester);
+        assert.equal(row.assignedToUserId,secondWorker.id);
+        await assert.rejects(lab.reassignAnalysis(eventA,row.id,{assignedToUserId:worker.id,reason:'Incomplete lifecycle'},leader),BadRequestException);
+      }finally{await db.insert(rolePermissions).values({roleId:partial[0]!.id,permissionKey:Permissions.LAB_COMPLETE,scope:'ASSIGNED'});}
+      // Remove this isolated fixture's active workload from the balancing test below.
+      // Complete through the normal workflow instead of deleting evidence or audit history.
+      const rows=await lab.listAnalyses(eventA,requester);
+      const row=rows.find(x=>x.analysisType==='Eligibility fixture')!;
+      await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},secondWorker);
+      await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},secondWorker);
+      await lab.updateAnalysis(eventA,row.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},secondWorker);
+    });
+    await t.test('unclaimed laboratory inbox allows exactly one eligible analyst to claim',async()=>{
+      const pending=await lab.createAnalysis(eventA,{analysisType:'Unclaimed sample',evidenceIds:[evidenceId],assignedUnitId:unitB,visibility:'UNIT'},requester);
+      assert.equal(pending.assignedToUserId,null);
+      assert.equal(await access.canAccessResource(worker,pending.id,Permissions.LAB_READ),false);
+      await db.insert(membershipUnitAssignments).values([worker,secondWorker].map(u=>({membershipId:memberships.get(u.id)!,unitId:unitB})));
+      try{
+        for(const candidate of [worker,secondWorker]){
+          assert.equal(await access.canAccessResource(candidate,pending.id,Permissions.LAB_READ),true);
+          assert.equal(await access.canAccessResource(candidate,pending.id,Permissions.LAB_ACCEPT),true);
+          assert.equal(await access.canAccessResource(candidate,pending.id,Permissions.LAB_WORK),false);
+        }
+        await assert.rejects(lab.updateAnalysis(eventA,pending.id,{findings:'Premature draft'},worker),BadRequestException);
+        const results=await Promise.allSettled([worker,secondWorker].map(u=>lab.updateAnalysis(eventA,pending.id,{status:'ACCEPTED'},u)));
+        assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+        const claimed=await lab.getAnalysis(eventA,pending.id,requester);
+        const winner=claimed.assignedToUserId===worker.id?worker:secondWorker;
+        const loser=winner.id===worker.id?secondWorker:worker;
+        assert.equal(claimed.status,'ACCEPTED');
+        assert.equal(await access.canAccessResource(loser,pending.id,Permissions.LAB_WORK),false);
+        assert.equal(await access.canAccessResource(winner,pending.id,Permissions.LAB_WORK),true);
+        assert.equal((await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,pending.id),eq(auditEvents.action,'lab.assignment.claimed')))).length,1);
+        await lab.updateAnalysis(eventA,pending.id,{status:'IN_PROGRESS'},winner);
+        await lab.updateAnalysis(eventA,pending.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},winner);
+      }finally{
+        for(const u of [worker,secondWorker])await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberships.get(u.id)!),eq(membershipUnitAssignments.unitId,unitB)));
+      }
+    });
+    await t.test('laboratory rejection requires an explicit reason and returns it without a draft',async()=>{
+      const row=await lab.createAnalysis(eventA,{analysisType:'Rejected sample fixture',evidenceIds:[evidenceId],assignedUnitId:unitA,visibility:'EVENT'},requester);
+      const examiner=row.assignedToUserId===worker.id?worker:secondWorker;
+      await assert.rejects(lab.updateAnalysis(eventA,row.id,{status:'REJECTED',notes:'   '},examiner),BadRequestException);
+      await assert.rejects(lab.updateAnalysis(eventA,row.id,{status:'REJECTED',notes:'Synthetic damaged package'},requester),ForbiddenException);
+      const reason='Synthetic damaged package; submit replacement';
+      await lab.updateAnalysis(eventA,row.id,{status:'REJECTED',notes:reason},examiner);
+      const result=await lab.getAnalysisDetail(eventA,row.id,requester);
+      assert.equal(result.status,'REJECTED');assert.equal(result.rejectionReason,reason);
+      assert.equal(result.reportAvailable,false);assert.equal(result.conclusion,null);
+      await assert.rejects(lab.getAnalysisDetail(eventA,row.id,outsider),ForbiddenException);
+      assert.equal((await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,row.id),eq(auditEvents.action,'lab.rejected')))).length,1);
+    });
+    await t.test('laboratory confirms only the current physical dispatch independently',async()=>{
+      const sample=await evidenceService.createEvidence(eventA,CreateEvidenceRequestSchema.parse({title:'Receipt fixture',evidenceType:'FINGERPRINT',currentHolderType:'USER',currentHolderId:requester.id}),requester);
+      const dispatch=await evidenceService.transferCustody(eventA,sample.id,{toHolderType:'UNIT',toHolderId:unitA,reason:'Synthetic dispatch',newStatus:'IN_TRANSIT'},requester);
+      const transferId=dispatch.custodyHistory![0]!.id;
+      const row=await lab.createAnalysis(eventA,{analysisType:'Physical receipt fixture',evidenceIds:[sample.id],assignedUnitId:unitA,visibility:'RESTRICTED'},requester);
+      const analyst=row.assignedToUserId===worker.id?worker:secondWorker,other=analyst.id===worker.id?secondWorker:worker;
+      const input={evidenceId:sample.id,transferId,condition:'Synthetic intact package'};
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,requester),ForbiddenException);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,other),ForbiddenException);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,{...input,transferId:generateId()},analyst),ConflictException);
+      await assert.rejects(lab.confirmSampleReceipt(eventB,row.id,input,analyst),NotFoundException);
+      for (const module of ['lab', 'evidence'] as const) {
+        const id = generateId();
+        await db.insert(exerciseDisruptions).values({
+          id, eventId: eventA, module, mode: 'READ_ONLY', targetType: 'USER', targetId: analyst.id,
+          startsAt: new Date(0), reason: 'Synthetic receipt restriction', createdByUserId: organizer.id,
+        });
+        try {
+          const detail = await lab.getAnalysisDetail(eventA, row.id, analyst);
+          const visibleSample = detail.evidenceItems.find(item => item.id === sample.id);
+          assert.ok(visibleSample);
+          assert.equal(visibleSample.pendingReceiptTransferId, undefined);
+          await assert.rejects(lab.confirmSampleReceipt(eventA, row.id, input, analyst), ForbiddenException);
+          assert.equal((await evidenceService.getEvidence(eventA, sample.id, requester)).status, 'IN_TRANSIT');
+          const receipts = await db.select({ id: auditEvents.id }).from(auditEvents)
+            .where(and(eq(auditEvents.resourceId, sample.id), eq(auditEvents.action, 'evidence.lab_received')));
+          assert.equal(receipts.length, 0);
+        } finally {
+          await db.delete(exerciseDisruptions).where(eq(exerciseDisruptions.id, id));
+        }
+      }
+      assert.equal((await lab.getAnalysisDetail(eventA,row.id,analyst)).evidenceItems.find(i=>i.id===sample.id)?.pendingReceiptTransferId,transferId);
+      assert.equal((await lab.confirmSampleReceipt(eventA,row.id,input,analyst)).transferId,transferId);
+      await assert.rejects(lab.confirmSampleReceipt(eventA,row.id,input,analyst),ConflictException);
+      assert.equal((await evidenceService.getEvidence(eventA,sample.id,requester)).status,'SECURED');
+      assert.equal((await lab.getAnalysisDetail(eventA,row.id,requester)).evidenceItems.find(i=>i.id===sample.id)?.receipt?.condition,input.condition);
+      const linked = await lab.createAnalysis(eventA, {
+        analysisType: 'Independent request for the same specimen', evidenceIds: [sample.id],
+        assignedUnitId: unitA, visibility: 'RESTRICTED',
+      }, leader);
+      await assert.rejects(lab.getAnalysisDetail(eventA, row.id, leader), ForbiddenException);
+      const linkedDetail = await lab.getAnalysisDetail(eventA, linked.id, leader);
+      const linkedSample = linkedDetail.evidenceItems.find(item => item.id === sample.id);
+      assert.ok(linkedSample);
+      assert.equal(linkedSample.status, 'SECURED');
+      assert.equal(linkedSample.receipt, undefined);
+      assert.equal(linkedSample.pendingReceiptTransferId, undefined);
+      const linkedAnalyst = linked.assignedToUserId === worker.id ? worker : secondWorker;
+      await assert.rejects(lab.confirmSampleReceipt(eventA, linked.id, input, linkedAnalyst), ConflictException);
+      await lab.updateAnalysis(eventA, linked.id, { status: 'CANCELLED' }, linkedAnalyst);
+      assert.equal((await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,sample.id),eq(auditEvents.action,'evidence.lab_received')))).length,1);
+      await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'COMPLETED',conclusion:'Synthetic fixture'},analyst);
+    });
     let labId = '';
     await t.test('concurrent lab requests assign real eligible workers with balanced workload', async () => {
       const created = await Promise.all(Array.from({ length: 4 }, () => lab.createAnalysis(eventA, { analysisType: 'chemical', evidenceIds: [evidenceId], requestedFromUnitId: unitA, visibility: 'EVENT' }, requester)));
@@ -274,6 +632,20 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(created.filter((r) => r.assignedToUserId === worker.id).length, 2);
       assert.equal(created.filter((r) => r.assignedToUserId === secondWorker.id).length, 2);
       for (const row of created) assert.equal((await lab.getAnalysis(eventA, row.id, row.assignedToUserId === worker.id ? worker : secondWorker)).id, row.id);
+    });
+    await t.test('laboratory requests distinguish actual origin from destination and reject false origin',async()=>{
+      await db.insert(membershipUnitAssignments).values({membershipId:memberships.get(requester.id)!,unitId:unitB});
+      try{
+        const dto={analysisType:'Cross-team fingerprint fixture',evidenceIds:[evidenceId],assignedUnitId:unitA,requestedFromUnitId:unitB,visibility:'EVENT' as const};
+        const created=await lab.createAnalysis(eventA,dto,requester);
+        assert.equal(created.requestedFromUnitId,unitB);
+        assert.equal(created.assignedUnitId,unitA);
+        const detail=await lab.getAnalysisDetail(eventA,created.id,requester);
+        assert.equal(detail.requestingUnitName,'Laboratory B');assert.equal(detail.unitName,'Laboratory A');
+        await assert.rejects(lab.createAnalysis(eventA,{...dto,requestedFromUnitId:foreignUnit},requester),BadRequestException);
+        const legacy=await lab.createAnalysis(eventA,{analysisType:'Legacy fixture',evidenceIds:[evidenceId],requestedFromUnitId:unitA,visibility:'EVENT'},requester);
+        assert.equal(legacy.assignedUnitId,unitA);assert.equal(legacy.requestedFromUnitId,null);
+      }finally{await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberships.get(requester.id)!),eq(membershipUnitAssignments.unitId,unitB)));}
     });
     await t.test('lab leader can request and reassign to ordinary workers in the bound unit', async () => {
       const requested = await lab.createAnalysis(eventA, { analysisType: 'chemical', evidenceIds: [evidenceId], requestedFromUnitId: unitA, visibility: 'EVENT' }, leader);
@@ -338,6 +710,177 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await assert.rejects(lab.getAnalysisDetail(eventA,row.id,requester),ForbiddenException);
       }finally{
         await db.insert(rolePermissions).values([{roleId:requesterRole!.id,permissionKey:Permissions.LAB_READ,scope:'OWN'},{roleId:requesterRole!.id,permissionKey:Permissions.LAB_REQUEST,scope:'EVENT'}]).onConflictDoNothing();
+      }
+    });
+    await t.test('laboratory correction preserves findings, invalidates approval and rejects a competing stale correction',async()=>{
+      const row=await lab.createAnalysis(eventA,{analysisType:'Correction acceptance fixture',evidenceIds:[evidenceId],assignedUnitId:unitA,visibility:'EVENT'},requester);
+      const analyst=row.assignedToUserId===worker.id?worker:secondWorker;
+      const replacement=analyst.id===worker.id?secondWorker:worker;
+      const report={method:'Synthetic method',findings:'Synthetic preserved findings',conclusion:'Synthetic preserved conclusion'};
+      await lab.updateAnalysis(eventA,row.id,{status:'ACCEPTED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'IN_PROGRESS'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{...report,status:'COMPLETED'},analyst);
+      await lab.updateAnalysis(eventA,row.id,{status:'APPROVED'},organizer);
+      const approved=await lab.getAnalysisDetail(eventA,row.id,requester);
+      assert.equal(approved.reportAvailable,true);assert.ok(approved.approvedAt);
+      await assert.rejects(lab.correctAnalysis(eventA,row.id,{status:'REQUESTED',reason:'Unauthorized correction'},analyst),ForbiddenException);
+      const reopened=await lab.correctAnalysis(eventA,row.id,{status:'REQUESTED',reason:'Synthetic reopening'},organizer);
+      assert.equal(reopened.status,'REQUESTED');
+      for(const field of ['acceptedAt','startedAt','completedAt','approvedAt'] as const)assert.equal(reopened[field],null);
+      for(const field of ['method','findings','conclusion'] as const)assert.equal(reopened[field],report[field]);
+      const requesterView=await lab.getAnalysisDetail(eventA,row.id,requester);
+      assert.equal(requesterView.reportAvailable,false);assert.equal(requesterView.findings,null);assert.equal(requesterView.conclusion,null);
+      await lab.reassignAnalysis(eventA,row.id,{assignedToUserId:replacement.id,reason:'Synthetic replacement'},organizer);
+      const assigned=await lab.getAnalysisDetail(eventA,row.id,replacement);
+      assert.equal(assigned.assignedToUserId,replacement.id);
+      for(const field of ['method','findings','conclusion'] as const)assert.equal(assigned[field],report[field]);
+      assert.equal(await access.canAccessResource(analyst,row.id,Permissions.LAB_WORK),false);
+      // Make both requests read the same committed snapshot before either
+      // reaches the advisory lock. No sleep or timing-dependent race.
+      const concurrent=new LaboratoryService(database,resource,access,allocator,audit,activity,indexer,notificationService,auth);
+      const read=concurrent.getAnalysis.bind(concurrent);
+      let readers=0;let release!:()=>void;
+      const barrier=new Promise<void>(resolve=>{release=resolve;});
+      concurrent.getAnalysis=async (...args:Parameters<typeof read>)=>{
+        const snapshot=await read(...args);
+        if(++readers<=2){if(readers===2)release();await barrier;}
+        return snapshot;
+      };
+      const results=await Promise.allSettled([
+        concurrent.correctAnalysis(eventA,row.id,{assignedToUserId:analyst.id,reason:'First concurrent correction'},organizer),
+        concurrent.correctAnalysis(eventA,row.id,{assignedToUserId:replacement.id,reason:'Second concurrent correction'},organizer),
+      ]);
+      assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+      const rejected=results.find(x=>x.status==='rejected');
+      assert.ok(rejected?.status==='rejected'&&rejected.reason instanceof ConflictException);
+      const final=await lab.getAnalysisDetail(eventA,row.id,organizer);
+      const assignments=await db.select().from(resourceAssignments).where(eq(resourceAssignments.resourceId,row.id));
+      assert.equal(assignments.length,1);assert.equal(assignments[0]?.userId,final.assignedToUserId);
+      assert.equal(final.approvedAt,null);assert.equal(final.findings,report.findings);
+    });
+    await t.test('laboratory assignment notices follow the current analyst and do not change requester receipts', async () => {
+      const mailed: string[] = [];
+      const inbox = new NotificationsService(database, {
+        getUserPreferences: async () => ({ locale: 'cs', notificationChannels: { inApp: true, email: true } }),
+      } as never, new InAppNotificationProvider(database), {
+        deliver: async (notice: { id: string }) => { mailed.push(notice.id); return true; },
+      } as never, auth);
+      const laboratory = new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
+      const request = { analysisType: 'Assignment inbox fixture', evidenceIds: [evidenceId], assignedUnitId: unitA, visibility: 'EVENT' as const };
+      const original = await laboratory.createAnalysis(eventA, request, requester);
+      const previous = original.assignedToUserId === worker.id ? worker : secondWorker;
+      const current = previous === worker ? secondWorker : worker;
+      const initial = (await inbox.getNotifications(previous.id, eventA)).newItems.find(
+        item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
+      assert.ok(initial && mailed.includes(initial.id));
+
+      const reassignment = { assignedToUserId: current.id, reason: 'Synthetic shift change' };
+      await laboratory.reassignAnalysis(eventA, original.id, reassignment, organizer);
+      const received = (await inbox.getNotifications(current.id, eventA)).newItems.find(
+        item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
+      assert.ok(received && mailed.includes(received.id));
+      assert.equal(received.templateParams.reason, reassignment.reason);
+      assert.equal((await inbox.getNotifications(previous.id, eventA)).newItems.some(item => item.id === initial.id), false);
+      await assert.rejects(inbox.markRead(initial.id, previous.id), NotFoundException);
+      await assert.rejects(inbox.dismiss(initial.id, previous.id), NotFoundException);
+      const requesterInbox = await inbox.getNotifications(requester.id, eventA);
+      assert.ok(requesterInbox.newItems.some(item => item.resourceId === original.id && item.templateKey === 'lab.request.status'));
+
+      const staleNotice = { userId: previous.id, eventId: eventA, type: 'LAB_ASSIGNED', templateKey: 'lab.assigned',
+        resourceId: original.id, templateParams: { reason: 'Stale delivery' } };
+      const stale = await inbox.emit(staleNotice);
+      const foreign = await inbox.emit({ ...staleNotice, userId: current.id, eventId: eventB });
+      assert.ok(stale && !mailed.includes(stale.id));
+      assert.ok(foreign && !mailed.includes(foreign.id));
+      assert.equal((await inbox.getNotifications(current.id, eventB)).newItems.some(item => item.id === foreign.id), false);
+
+      // Mark-all may acknowledge a different, currently assigned item of the same type.
+      const control = await laboratory.createAnalysis(eventA, request, requester);
+      if (control.assignedToUserId !== previous.id) {
+        await laboratory.reassignAnalysis(eventA, control.id, { ...reassignment, assignedToUserId: previous.id }, organizer);
+      }
+      await inbox.markAllRead(previous.id, eventA);
+      const visible = await inbox.getNotifications(previous.id, eventA);
+      assert.ok(visible.earlierItems.some(item => item.resourceId === control.id && item.templateKey === 'lab.assigned'));
+      const hidden = await db.select({ readAt: notificationRows.readAt }).from(notificationRows)
+        .where(inArray(notificationRows.id, [initial.id, stale.id]));
+      assert.deepEqual(hidden.map(item => item.readAt), [null, null]);
+
+      const membershipId = memberships.get(current.id)!;
+      await db.update(eventMemberships).set({ status: 'INACTIVE' }).where(eq(eventMemberships.id, membershipId));
+      try {
+        await assert.rejects(inbox.markRead(received.id, current.id), NotFoundException);
+      } finally {
+        await db.update(eventMemberships).set({ status: 'ACTIVE' }).where(eq(eventMemberships.id, membershipId));
+      }
+      assert.equal((await inbox.markRead(received.id, current.id)).id, received.id);
+    });
+    await t.test('each actual laboratory reassignment has one audit-linked notice even on a return transfer or retry', async () => {
+      const preferences = new PreferencesService(database);
+      const mailed: string[] = [];
+      const email = { deliver: async (item: { id: string }) => { mailed.push(item.id); return true; } };
+      const makeLab = (provider: InAppNotificationProvider) => {
+        const inbox = new NotificationsService(database, preferences, provider, email as never, auth);
+        return new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
+      };
+      const laboratory = makeLab(new InAppNotificationProvider(database));
+      const request = await laboratory.createAnalysis(eventA, {
+        analysisType: 'Rotating shifts', evidenceIds: [evidenceId], assignedUnitId: unitA, visibility: 'EVENT',
+      }, requester);
+      const first = request.assignedToUserId === worker.id ? worker : secondWorker;
+      const second = first === worker ? secondWorker : worker;
+      const shift = (assignee: AuthenticatedUser, reason: string) => ({ assignedToUserId: assignee.id, assignedUnitId: unitA, reason });
+      const readAudits = () => db.select().from(auditEvents)
+        .where(and(eq(auditEvents.resourceId, request.id), eq(auditEvents.action, 'lab.reassigned')));
+      const readNotices = () => db.select().from(notificationRows)
+        .where(and(eq(notificationRows.resourceId, request.id), eq(notificationRows.templateKey, 'lab.assigned')));
+      const before = await readNotices();
+      assert.equal(before.length, 1);
+
+      const rollbackLab = makeLab(new class extends InAppNotificationProvider {
+        override async persist(...args: Parameters<InAppNotificationProvider['persist']>) {
+          await super.persist(...args);
+          throw new Error('Synthetic delivery failure after insert');
+        }
+      }(database));
+      await assert.rejects(rollbackLab.reassignAnalysis(eventA, request.id, shift(second, 'Rollback'), organizer), /Synthetic delivery failure/);
+      assert.equal((await laboratory.getAnalysis(eventA, request.id, organizer)).assignedToUserId, first.id);
+      assert.equal((await readAudits()).length, 0);
+      assert.equal((await readNotices()).length, 1);
+      assert.equal(mailed.length, 1);
+
+      const firstShift = shift(second, 'Second analyst on day shift');
+      await Promise.all([
+        laboratory.reassignAnalysis(eventA, request.id, firstShift, organizer),
+        laboratory.reassignAnalysis(eventA, request.id, firstShift, organizer),
+      ]);
+      await laboratory.reassignAnalysis(eventA, request.id, shift(first, 'First analyst returns'), organizer);
+      const lastShift = shift(second, 'Second analyst returns for night shift');
+      await laboratory.reassignAnalysis(eventA, request.id, lastShift, organizer);
+      await laboratory.reassignAnalysis(eventA, request.id, lastShift, organizer);
+
+      const audits = await readAudits();
+      const notices = (await readNotices()).filter(row => row.id !== before[0]!.id);
+      assert.equal(audits.length, 3);
+      assert.deepEqual(new Set(notices.map(row => row.sourceEventId)), new Set(audits.map(row => row.id)));
+      assert.equal(notices.length, 3);
+      assert.equal(mailed.length, 4);
+      for (const notice of notices) {
+        const entry = audits.find(row => row.id === notice.sourceEventId)!;
+        const metadata = entry.metadata as { assignedToUserId: string; reason: string };
+        assert.equal(notice.userId, metadata.assignedToUserId);
+        assert.equal((notice.templateParams as { reason: string }).reason, metadata.reason);
+        assert.ok(mailed.includes(notice.id));
+      }
+      const previousChannels = (await preferences.getUserPreferences(first.id)).notificationChannels;
+      try {
+        await preferences.updateUserPreferences(first.id, { notificationChannels: { inApp: false, email: false } });
+        await laboratory.reassignAnalysis(eventA, request.id, shift(first, 'Recipient opted out'), organizer);
+        assert.equal((await readAudits()).length, 4);
+        assert.equal((await readNotices()).length, 4);
+        assert.equal(mailed.length, 4);
+      } finally {
+        await preferences.updateUserPreferences(first.id, { notificationChannels: previousChannels });
       }
     });
     await t.test('task retries preserve progress and concurrent completion records one audit transition', async () => {
@@ -418,6 +961,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(await audit.getById(auditEvent!.id), null);
       assert.equal((await audit.list({ eventId: eventA, action: 'exercise.disruption.started', page: 1, limit: 5 })).total, 0);
       const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,auth);
+      // Other workflow tests may have legitimately notified the same worker.
+      // Establish a clean unread baseline without bypassing the notification ACL.
+      await inbox.markAllRead(worker.id,eventA);
       const hiddenId=generateId(),visibleId=generateId(),otherId=generateId(),globalId=generateId();
       await db.insert(notificationRows).values([
         {id:hiddenId,userId:worker.id,eventId:eventA,type:'TASK_ASSIGNED',templateKey:'task.assigned'},

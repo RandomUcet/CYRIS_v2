@@ -132,6 +132,22 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     }finally{await db.insert(membershipUnitAssignments).values({id:generateId(),membershipId:memberId,unitId});}
     await db.delete(notifications).where(eq(notifications.id,unrelatedId));
     assert.equal((await service.list(eventA,caseA,requester)).length,1);
+    assert.equal((await service.list(eventA,caseA,responder)).length,1);
+    await db.update(organizationalUnits).set({archivedAt:new Date()}).where(eq(organizationalUnits.id,unitId));
+    try {
+      assert.equal((await work(responder,'personal')).length,0);
+      assert.equal((await service.list(eventA,caseA,responder)).length,0);
+      assert.equal((await service.listEvent(eventA,responder)).length,0);
+      assert.equal((await service.list(eventA,caseA,requester)).length,1,'Requester retains historical oversight');
+      await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
+        expectedRevision:1,status:'IN_PROGRESS',response:'Archived recipient must not respond',
+      },responder),ForbiddenException);
+      const [unchanged]=await db.select().from(courtRequests).where(eq(courtRequests.id,created.id));
+      assert.equal(unchanged?.revision,1);
+      assert.equal(unchanged?.status,'OPEN');
+    } finally {await db.update(organizationalUnits).set({archivedAt:null}).where(eq(organizationalUnits.id,unitId));}
+    assert.equal((await service.list(eventA,caseA,responder)).length,1);
+
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Unauthorised reply',
     },requester),ForbiddenException);

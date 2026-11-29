@@ -18,8 +18,8 @@ export class PreferencesService {
   /**
    * Retrieves user preferences, automatically seeding defaults if none exist yet.
    */
-  async getUserPreferences(userId: string, persistDefaults = true): Promise<UserPreferences> {
-    const db = this.databaseService.client;
+  async getUserPreferences(userId: string, persistDefaults = true,
+    db: Pick<DatabaseService['client'], 'select' | 'insert'> = this.databaseService.client): Promise<UserPreferences> {
     const [existing] = await db
       .select()
       .from(userPreferences)

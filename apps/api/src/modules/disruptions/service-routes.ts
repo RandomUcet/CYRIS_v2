@@ -12,6 +12,9 @@ export function serviceRouteChecks(route: string, method: string): ModuleCheck[]
   if (path === '/resources/:resourceId/relationships' || path === '/resources/:sourceResourceId/relationships') {
     return [{ module: 'relationships', operation }];
   }
+  if (path === '/events/:eventId/lab/:analysisId/sample-receipts' && method === 'POST') {
+    return [{ module: 'lab', operation }, { module: 'evidence', operation }];
+  }
   const segments = path.split('/');
   if (segments[1] !== 'events' || segments[2] !== ':eventId') return [];
   const module = segments[3];
