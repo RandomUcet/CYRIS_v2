@@ -16,3 +16,6 @@ Shared page layout aligns platform overview, events, units and role catalog at t
 
 ## Global context and EXCON pass
 Compact toolbar labels, accessible names for icon-only actions, text-readable readiness and responsive wrapping. EXCON prioritizes real holds and attention, moves upcoming scheduled work before aggregate counts, preserves both scenario and real time. Zero denominators are not presented as 0% progress. Scoped CSS avoids concurrent runtime changes. Pending exact-head CI and authenticated browser verification.
+
+## Work queue and registry pass
+Work views and record lists now prioritize tasks; guidance stays available below the queue, service restriction information stays above views. Registry category navigation uses selected-state controls instead of competing primary buttons; localized category labels, responsive headers and search. Brand regression tests previously asserted retired coordinates; preserve two checks with measured current geometry and aligned favicon. CI verification pending.

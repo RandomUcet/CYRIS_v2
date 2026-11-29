@@ -1,0 +1,13 @@
+.page{max-width:none!important;margin:0!important;padding:clamp(14px,2.4vw,28px)!important}
+.header{margin-bottom:14px;border-bottom:1px solid var(--border-default);padding-bottom:14px}
+.header h1{font-size:22px;font-weight:650;line-height:1.3;letter-spacing:-.02em;margin:0}
+.page :global(.service-mini){border-radius:3px;padding:10px 12px}
+.views{border-bottom:1px solid var(--border-default);padding:0 0 8px;gap:6px}
+.viewButton{background:transparent;color:var(--text-primary);border:0;border-bottom:2px solid transparent;padding:8px 10px;border-radius:0;font:inherit;cursor:pointer}
+.viewButton[aria-pressed=true]{border-bottom-color:var(--accent-active);background:var(--bg-active);font-weight:600}
+.list{gap:0!important;border:1px solid var(--border-default);background:var(--bg-panel)}
+.list :global(.my-work-item){border:0;border-radius:0;border-bottom:1px solid var(--border-subtle);padding:12px}
+.list :global(.my-work-item):last-child{border-bottom:0}
+.guides{margin-top:24px;border-top:1px solid var(--border-default);padding-top:12px}
+.guides :global(.work-guide){border:0;background:transparent;padding:8px 0;margin-bottom:4px}
+@media(max-width:700px){.header h1{font-size:20px}.viewButton{min-height:44px}}
