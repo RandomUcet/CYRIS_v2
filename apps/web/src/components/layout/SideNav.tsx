@@ -1,6 +1,7 @@
 'use client';
 
-import { CyrisWordmark, CylabLogo } from './Brand';
+import { CyrisWordmark } from './Brand';
+import styles from './SideNav.module.css';
 import React, { useState } from 'react';
 import { organizeWorkspaceNavigation } from '@/lib/workspace-nav-groups';
 import Link from 'next/link';
@@ -22,6 +23,7 @@ import {
   Sliders,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Clock,
   LayoutGrid,
   Hash,
@@ -58,6 +60,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
   const query = useSearchParams();
   const adminMode = pathname === '/admin' || pathname.startsWith('/admin/');
   const [moduleQuery,setModuleQuery]=useState('');
+  const [manualGroup,setManualGroup]=useState<{location:string;id:string|null}|null>(null);
 
   const renderIcon = (iconKey?: string) => {
     switch (iconKey) {
@@ -188,13 +191,29 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
   const visibleSections=needle?orderedSections.map(section=>({...section,items:section.items.filter(item=>[workspaceLabel(locale,section.title),workspaceItemLabel(locale,item)].some(label=>normalize(label).includes(needle)))})).filter(section=>section.items.length):orderedSections;
   const activeHref = activeWorkspaceHref(orderedSections.flatMap(section => section.items.map(item => item.href)), pathname, query.toString());
   const getSectionTitle = (title: string) => workspaceLabel(locale, title);
+  const locationKey = pathname + '?' + query.toString();
+  const activeGroup = orderedSections.find(section => section.items.some(item => item.href === activeHref));
+  const openGroup = manualGroup?.location === locationKey ? manualGroup.id : activeGroup?.id ?? orderedSections.find(section => section.items.length > 1)?.id;
+  const toggleGroup = (id: string) => setManualGroup({location:locationKey,id:openGroup===id?null:id});
+  const groupIcon = (id: string) => id.includes('investigate') ? 'folder' : id.includes('laboratory') ? 'flask' : id.includes('digital') ? 'cpu' : id.includes('health') ? 'heart' : id.includes('legal') ? 'book-open' : id.includes('command') ? 'radio' : id.includes('support') ? 'mail' : id.includes('access') ? 'key' : 'activity';
 
   const renderSection = (section: WorkspaceNavSection) => {
     if (!section.items || section.items.length === 0) return null;
+    const grouped = (orderedSections.find(group => group.id === section.id)?.items.length ?? 0) > 1;
+    const expanded = !!needle && !collapsed || openGroup === section.id;
+    const current = section.id === activeGroup?.id;
+    const listId = 'workspace-group-' + section.id;
     return (
-      <section key={section.id} className="workspace-nav-group">
-        {!collapsed&&section.items.length>1&&<h2 className="workspace-nav-heading">{getSectionTitle(section.title)}</h2>}
-        <div className="workspace-nav-items">
+      <section key={section.id} className={`workspace-nav-group ${styles.group}`}>
+        {grouped && <button type="button" className={styles.groupTrigger} data-current={current} aria-label={getSectionTitle(section.title)} aria-expanded={!collapsed && expanded} aria-controls={listId} title={getSectionTitle(section.title)} onClick={() => {
+          if (collapsed) {setManualGroup({location:locationKey,id:section.id});onToggleCollapse();}
+          else if (needle) {setModuleQuery('');setManualGroup({location:locationKey,id:section.id});}
+          else toggleGroup(section.id);
+        }}>
+          <span aria-hidden="true" className={styles.groupIcon}>{renderIcon(groupIcon(section.id))}</span>
+          {!collapsed && <><span className={styles.groupLabel}>{getSectionTitle(section.title)}</span><ChevronDown size={14} aria-hidden="true" className={expanded?styles.expanded:''}/></>}
+        </button>}
+        <div id={listId} className={`workspace-nav-items ${grouped?styles.groupItems:''}`} hidden={grouped && (collapsed || !expanded)}>
           {section.items.map((item: WorkspaceNavItem) => {
             const isActive = item.href === activeHref;
 
@@ -206,7 +225,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
                 href={item.href}
                 prefetch={false}
                 aria-current={isActive ? 'page' : undefined}
-                className={'workspace-nav-link'+(isActive?' is-current':'')}
+                className={'workspace-nav-link '+styles.navLink+(isActive?' is-current':'')}
                 title={labelText}
                 aria-label={collapsed ? labelText : undefined}
                 style={{
@@ -218,7 +237,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
                   color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
                   backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
                   borderLeft: isActive ? '2px solid var(--accent-active)' : '2px solid transparent',
-                  borderRadius:5,minHeight:34,
+                  borderRadius:3,minHeight:36,
                   fontSize: '13px',
                   fontWeight: isActive ? 600 : 500,
                   transition: 'background-color 0.1s ease, color 0.1s ease',
@@ -248,7 +267,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
                       padding: '1px 5px',
                       borderRadius: '3px',
                       backgroundColor: 'rgba(225, 92, 25, 0.2)',
-                      color: '#e15c19',
+                      color: '#ffb184',
                       border: '1px solid rgba(225, 92, 25, 0.4)',
                       lineHeight: '1.2',
                     }}
@@ -306,7 +325,8 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
         </div>
 
         {/* Dynamic Navigation Sections from Resolver */}
-        <div className="workspace-nav-tools">
+        <div className={`workspace-nav-tools ${styles.tools}`}>
+          {!collapsed && <div className={styles.modeLabel}>{locale==='cs'?(adminMode?'SPRÁVA PLATFORMY':'PRACOVIŠTĚ CVIČENÍ'):(adminMode?'PLATFORM ADMINISTRATION':'EXERCISE WORKSPACE')}</div>}
           {canOpenAdministration && <div className="workspace-mode-switch"><Link prefetch={false} href={adminMode ? (selectedEventId ? `/events/${selectedEventId}/my-work` : '/') : isPlatformAdmin ? '/admin' : (baseSections.flatMap((section) => section.items).find((item) => item.href.startsWith('/admin'))?.href ?? '/admin/events')} title={workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}><ShieldAlert size={15}/>{!collapsed && workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}</Link></div>}
           {!collapsed&&<div className="workspace-module-filter"><input aria-label={locale==='cs'?'Filtrovat moduly':'Filter modules'} placeholder={locale==='cs'?'Najít modul…':'Find a module…'} value={moduleQuery} onChange={e=>setModuleQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setModuleQuery('');}}/>{moduleQuery&&<button type="button" aria-label={locale==='cs'?'Zrušit filtr':'Clear filter'} onClick={()=>setModuleQuery('')}>×</button>}</div>}
         </div>
@@ -322,13 +342,9 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
         </div>
       </div>
 
-      {!collapsed && <footer className="workspace-brand-footer">
-        <span>CzechCybertron
-          <small style={{display:'block',fontSize:10,fontWeight:500,marginTop:2}} title="CYRIS build version">
-            CYRIS {process.env.NEXT_PUBLIC_CYRIS_VERSION || 'v2'}
-          </small>
-        </span>
-        <CylabLogo />
+      {!collapsed && <footer className={styles.footer}>
+        <span>CzechCybertron · CYLAB</span>
+        <small title="CYRIS build version">{process.env.NEXT_PUBLIC_CYRIS_VERSION || 'v2'}</small>
       </footer>}
     </nav>
   );
