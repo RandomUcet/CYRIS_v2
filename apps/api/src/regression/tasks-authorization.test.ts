@@ -175,6 +175,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,toHolderId:worker.id},requester),BadRequestException);
       const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,auth);
       const visibleReceipt=async()=>{const result=await inbox.getNotifications(leader.id,eventA);return [...result.newItems,...result.earlierItems].some(x=>x.sourceEventId===dispatch.dispatchId&&x.templateKey==='evidence.custody.receipt');};
+      const emptyUnit=generateId();
+      await db.insert(organizationalUnits).values({id:emptyUnit,eventId:eventA,name:'Unit without evidence or lab access',slug:'custody-no-intake-'+emptyUnit});
+      await db.insert(membershipUnitAssignments).values({membershipId:memberships.get(worker.id)!,unitId:emptyUnit});
+      try{
+        await assert.rejects(evidenceService.dispatchCustody(eventA,item.id,{...dispatch,toHolderType:'UNIT',toHolderId:emptyUnit},requester),BadRequestException);
+        assert.equal((await evidenceService.getEvidence(eventA,item.id,requester)).pendingCustody,null);
+      }finally{await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberships.get(worker.id)!),eq(membershipUnitAssignments.unitId,emptyUnit)));}
       const pending=await evidenceService.dispatchCustody(eventA,item.id,dispatch,requester);
       assert.equal(await visibleReceipt(),true);
       assert.equal(pending.status,'PENDING');

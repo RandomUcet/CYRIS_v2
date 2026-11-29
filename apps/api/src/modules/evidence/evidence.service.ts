@@ -12,7 +12,7 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,
   evidenceCustodyTransfers,evidenceCustodyDispatches,auditEvents,notifications,
-  resources,users,eventMemberships,membershipUnitAssignments,organizationalUnits,previewTeamAccounts,events,
+  resources,users,eventMemberships,membershipUnitAssignments,organizationalUnits,previewTeamAccounts,events,unitCapabilities,
   type ResourceVisibilityValue,
   type EvidenceStatusValue,
   type CustodyHolderTypeValue,
@@ -472,13 +472,13 @@ export class EvidenceService {
   /** Recipients must be independent active exercise members. Direct personal
    * delivery also needs existing evidence access; laboratory unit delivery can
    * instead be accepted through the assigned analysis's limited manifest. */
-  private async dispatchAudience(eventId:string,evidenceId:string,type:'USER'|'UNIT',id:string,sender:string,tx:CustodyTx){
+  private async dispatchAudience(eventId:string,evidenceId:string,type:'USER'|'UNIT',id:string,sender:AuthenticatedUser,visibility:string,tx:CustodyTx){
     const base=tx.selectDistinct({id:users.id,email:users.email,displayName:users.displayName,status:users.status})
       .from(eventMemberships).innerJoin(users,eq(users.id,eventMemberships.userId))
       .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id));
     const active=and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),
       eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
-      isNull(previewTeamAccounts.userId),sql`${users.id} <> ${sender}`);
+      isNull(previewTeamAccounts.userId),sql`${users.id} <> ${sender.id}`);
     const members=type==='USER'?await base.where(and(active,eq(users.id,id))):
       await base.innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
         .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
@@ -488,8 +488,25 @@ export class EvidenceService {
     for(const member of members){
       if(await this.resourceAccessService.canAccessResource(member,evidenceId,Permissions.EVIDENCE_READ,tx))readable.push(member.id);
     }
-    if(type==='USER'&&!readable.length)throw new BadRequestException('Recipient cannot access this evidence; choose an authorized recipient');
-    return readable;
+    if(readable.length)return readable;
+    // Only the narrowly scoped EVENT-visible chemical-laboratory intake path
+    // can work without a general evidence read grant. The sender must be able
+    // to submit the corresponding analysis request and a real eligible analyst
+    // must exist. No access is granted by dispatch itself.
+    if(type==='UNIT'&&visibility==='EVENT'){
+      const [capability]=await tx.select({id:unitCapabilities.unitId}).from(unitCapabilities)
+        .where(and(eq(unitCapabilities.unitId,id),eq(unitCapabilities.capabilityKey,'chemical_analysis'))).limit(1);
+      const canRequest=capability&&await this.authorizationService.authorize({user:sender,permission:Permissions.LAB_REQUEST,context:{eventId,unitId:id}});
+      if(canRequest){
+        const required=[Permissions.LAB_READ,Permissions.LAB_ACCEPT,Permissions.LAB_WORK,Permissions.LAB_COMPLETE] as const;
+        for(const member of members){
+          const allowed=await this.authorizationService.eventCapabilities({user:member,permissions:required,eventId,unitId:id,
+            resourceScopes:['ASSIGNED'],requireUnitMembership:true});
+          if(required.every(permission=>allowed.has(permission)))return readable;
+        }
+      }
+    }
+    throw new BadRequestException('No eligible recipient can receive this evidence; choose an authorized recipient or laboratory');
   }
 
   /** Dispatch reserves the item but never claims physical receipt. */
@@ -514,7 +531,7 @@ export class EvidenceService {
         data.toHolderType==='USER'&&data.toHolderId===user.id)
         throw new BadRequestException('Choose a different recipient');
       await this.assertCustodyRecipient(eventId,data.toHolderType,data.toHolderId,tx);
-      const audience=await this.dispatchAudience(eventId,evidenceId,data.toHolderType,data.toHolderId,user.id,tx);
+      const audience=await this.dispatchAudience(eventId,evidenceId,data.toHolderType,data.toHolderId,user,visibility,tx);
       const now=new Date();
       const [row]=await tx.insert(evidenceCustodyDispatches).values({
         id:data.dispatchId,evidenceId,dispatchedByUserId:user.id,dispatchedAt:now,
