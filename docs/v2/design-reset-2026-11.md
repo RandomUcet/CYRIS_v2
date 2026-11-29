@@ -13,3 +13,6 @@ Approved direction, 2026-11-29. User screenshots show 2.5.2; implementation base
 
 ## Administration pass
 Shared page layout aligns platform overview, events, units and role catalog at the same left edge; removes duplicate role title; compact health strip retains real infrastructure semantics. Capability codes remain accessible via disclosure, not a wall of chips. Role names precede internal codes. No API/mutation/permission changes intended. Browser/typecheck acceptance still pending.
+
+## Global context and EXCON pass
+Compact toolbar labels, accessible names for icon-only actions, text-readable readiness and responsive wrapping. EXCON prioritizes real holds and attention, moves upcoming scheduled work before aggregate counts, preserves both scenario and real time. Zero denominators are not presented as 0% progress. Scoped CSS avoids concurrent runtime changes. Pending exact-head CI and authenticated browser verification.
