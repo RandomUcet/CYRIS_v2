@@ -350,6 +350,35 @@ test(
         assert.equal(active!.retryCount, 0);
       });
 
+      await t.test('Expired worker cannot complete or fail a reclaimed generation',async()=>{
+        for(const lateFailure of [false,true]){
+          await cleanupOutbox();
+          const id=generateId();createdOutboxIds.push(id);
+          await db.insert(outboxEvents).values({id,eventType:'search.delete',status:OutboxStatus.PENDING,payload:{type:'document',id:'fenced-fixture'}});
+          let enteredA!:()=>void,releaseA!:()=>void,enteredB!:()=>void,releaseB!:()=>void;
+          const aEntered=new Promise<void>(r=>{enteredA=r;}),aRelease=new Promise<void>(r=>{releaseA=r;});
+          const bEntered=new Promise<void>(r=>{enteredB=r;}),bRelease=new Promise<void>(r=>{releaseB=r;});
+          const a=new OutboxProcessorService({db,s3Client:createMockS3().s3Client,typesenseClient:createMockTypesense({onDelete:async()=>{enteredA();await aRelease;if(lateFailure)throw Error('late old owner');}}).client,baseBackoffMs:0,leaseMs:30000});
+          const b=new OutboxProcessorService({db,s3Client:createMockS3().s3Client,typesenseClient:createMockTypesense({onDelete:async()=>{enteredB();await bRelease;}}).client,baseBackoffMs:0,leaseMs:30000});
+          const first=a.processPendingOutbox(1);
+          await aEntered;
+          // Deterministically expire A's lease without sleeping.
+          await db.update(outboxEvents).set({processedAt:new Date(Date.now()-1000)}).where(eq(outboxEvents.id,id));
+          const second=b.processPendingOutbox(1);
+          try{
+            await bEntered;releaseA();
+            assert.equal(await first,0);
+            const [current]=await db.select().from(outboxEvents).where(eq(outboxEvents.id,id));
+            assert.equal(current?.status,OutboxStatus.PROCESSING);
+            assert.equal(current?.retryCount,1);
+          }finally{releaseA();releaseB();await Promise.allSettled([first,second]);}
+          assert.equal(await second,1);
+          const [done]=await db.select().from(outboxEvents).where(eq(outboxEvents.id,id));
+          assert.equal(done?.status,OutboxStatus.PROCESSED);
+          assert.equal(done?.retryCount,1);
+        }
+      });
+
       await t.test('4. audit.archival retries on S3 failure, uses deterministic S3 key, caches ensureAuditBucket, and gzips async', async () => {
         await cleanupOutbox();
         const auditId1 = generateId();

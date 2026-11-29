@@ -10,7 +10,7 @@ import {
   CreateBucketCommand,
 } from '@aws-sdk/client-s3';
 import { Client as TypesenseClient } from 'typesense';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   getDbClient,
   type CyrisDb,
@@ -403,6 +403,27 @@ export class OutboxProcessorService {
     return rows;
   }
 
+  // retry_count advances on every reclaim and retry. Together with PROCESSING
+  // and a live lease it is a generation fence, not merely a retry statistic.
+  private leaseFence(row: ClaimedOutboxRow) {
+    return and(eq(outboxEvents.id,row.id),eq(outboxEvents.status,OutboxStatus.PROCESSING),
+      eq(outboxEvents.retryCount,row.retryCount),sql`${outboxEvents.processedAt} > NOW()`);
+  }
+
+  private async renewLease(db:CyrisDb,row:ClaimedOutboxRow):Promise<boolean>{
+    const renewed=await db.update(outboxEvents)
+      .set({processedAt:sql`NOW() + (${this.leaseMs}::double precision * INTERVAL '1 millisecond')`})
+      .where(this.leaseFence(row)).returning({id:outboxEvents.id});
+    return renewed.length===1;
+  }
+
+  private async completeLease(db:CyrisDb,row:ClaimedOutboxRow):Promise<boolean>{
+    const completed=await db.update(outboxEvents)
+      .set({status:OutboxStatus.PROCESSED,processedAt:sql`NOW()`,lastError:null})
+      .where(this.leaseFence(row)).returning({id:outboxEvents.id});
+    return completed.length===1;
+  }
+
   /**
    * Persists failure metadata, increments retryCount, and either schedules exponential backoff
    * (PENDING with processed_at = next_attempt_at) or dead-letters to FAILED at maxRetries.
@@ -414,48 +435,23 @@ export class OutboxProcessorService {
       const nextRetryCount = row.retryCount + 1;
       const exhausted = nextRetryCount >= this.maxRetries;
 
-      if (exhausted) {
-        await db
-          .update(outboxEvents)
-          .set({
-            status: OutboxStatus.FAILED,
-            retryCount: nextRetryCount,
-            lastError: errorMessage,
-            processedAt: sql`NOW()`,
-          })
-          .where(and(eq(outboxEvents.id, row.id), eq(outboxEvents.status, OutboxStatus.PROCESSING)));
-
-        this.logger.error(
-          `Outbox event '${row.id}' (${row.eventType}) exhausted ${this.maxRetries} retries and moved to FAILED: ${errorMessage}`
-        );
-
-        if (row.eventType === 'document.extract_text') {
-          const docId = (row.payload as { documentId?: string } | null)?.documentId;
-          if (docId) {
-            await db
-              .update(documents)
-              .set({ textExtractionStatus: 'FAILED', updatedAt: new Date() })
-              .where(eq(documents.id, docId))
-              .catch(() => undefined);
-          }
+      const delayMs = Math.min(this.maxBackoffMs, this.baseBackoffMs * Math.pow(2, row.retryCount));
+      const applied=await db.transaction(async tx=>{
+        const changed=await tx.update(outboxEvents).set({
+          status:exhausted?OutboxStatus.FAILED:OutboxStatus.PENDING,
+          retryCount:nextRetryCount,lastError:errorMessage,
+          processedAt:exhausted?sql`NOW()`:sql`NOW() + (${delayMs}::double precision * INTERVAL '1 millisecond')`,
+        }).where(this.leaseFence(row)).returning({id:outboxEvents.id});
+        if(!changed.length)return false;
+        if(exhausted&&row.eventType==='document.extract_text'){
+          const payload=row.payload as {documentId?:string;objectKey?:string}|null;
+          if(payload?.documentId&&payload.objectKey)await tx.update(documents)
+            .set({textExtractionStatus:'FAILED',updatedAt:new Date()})
+            .where(and(eq(documents.id,payload.documentId),eq(documents.objectKey,payload.objectKey)));
         }
-      } else {
-        const delayMs = Math.min(this.maxBackoffMs, this.baseBackoffMs * Math.pow(2, row.retryCount));
-
-        await db
-          .update(outboxEvents)
-          .set({
-            status: OutboxStatus.PENDING,
-            retryCount: nextRetryCount,
-            lastError: errorMessage,
-            processedAt: sql`NOW() + (${delayMs}::double precision * INTERVAL '1 millisecond')`,
-          })
-          .where(and(eq(outboxEvents.id, row.id), eq(outboxEvents.status, OutboxStatus.PROCESSING)));
-
-        this.logger.warn(
-          `Outbox event '${row.id}' (${row.eventType}) failed attempt ${nextRetryCount}/${this.maxRetries} (backoff ${delayMs}ms): ${errorMessage}`
-        );
-      }
+        return true;
+      });
+      if(applied)this.logger.warn(`Outbox event '${row.id}' (${row.eventType}) attempt ${nextRetryCount}/${this.maxRetries}: ${errorMessage}`);
     }
   }
 
@@ -476,14 +472,16 @@ export class OutboxProcessorService {
     }
 
     this.logger.log(`Claimed ${claimedRows.length} pending outbox events to process.`);
-    const successfullyProcessedIds: string[] = [];
+    let completedCount=0;
+    const complete=async(row:ClaimedOutboxRow)=>{if(await this.completeLease(db,row))completedCount++;};
 
     // 2. Process audit.archival events
-    const auditRows = claimedRows.filter((r) => r.eventType === 'audit.archival');
+    const auditRows:ClaimedOutboxRow[]=[];
+    for(const row of claimedRows.filter(r=>r.eventType==='audit.archival'))if(await this.renewLease(db,row))auditRows.push(row);
     if (auditRows.length > 0) {
       try {
         await this.archiveAuditBatch(auditRows);
-        successfullyProcessedIds.push(...auditRows.map((r) => r.id));
+        for(const row of auditRows)await complete(row);
       } catch (err) {
         this.logger.error(`Failed to archive audit batch (${auditRows.length} events): ${(err as Error).message}`);
         await this.recordFailure(db, auditRows, err);
@@ -499,6 +497,7 @@ export class OutboxProcessorService {
       await this.ensureSearchCollection();
 
       for (const row of searchRows) {
+        if(!await this.renewLease(db,row))continue;
         const payload = row.payload as { type?: string; id?: string } | null;
         const rawType = payload?.type;
         const id = payload?.id;
@@ -507,7 +506,7 @@ export class OutboxProcessorService {
           this.logger.warn(
             `Malformed ${row.eventType} outbox event '${row.id}' (missing type or id); acknowledging to avoid blocking retention.`
           );
-          successfullyProcessedIds.push(row.id);
+          await complete(row);
           continue;
         }
 
@@ -532,7 +531,7 @@ export class OutboxProcessorService {
             this.logger.log(`Deleted document '${docId}' from '${GLOBAL_SEARCH_COLLECTION}'.`);
           }
 
-          successfullyProcessedIds.push(row.id);
+          await complete(row);
         } catch (err) {
           await this.recordFailure(db, [row], err);
         }
@@ -542,9 +541,10 @@ export class OutboxProcessorService {
     // 4. Process document.extract_text events
     const docRows = claimedRows.filter((r) => r.eventType === 'document.extract_text');
     for (const row of docRows) {
+      if(!await this.renewLease(db,row))continue;
       try {
         await this.processDocumentTextExtraction(row, db);
-        successfullyProcessedIds.push(row.id);
+        await complete(row);
       } catch (err) {
         await this.recordFailure(db, [row], err);
       }
@@ -565,35 +565,16 @@ export class OutboxProcessorService {
         this.logger.debug(
           `Acknowledged scenario.inject.released outbox event '${row.id}' (eventId=${meta.eventId ?? 'unknown'}, inject=${meta.injectNumber ?? meta.injectId ?? 'unknown'}).`
         );
-        successfullyProcessedIds.push(row.id);
+        await complete(row);
       } else {
         this.logger.warn(
           `Unknown outbox eventType '${row.eventType}' for event '${row.id}'; acknowledging without side effects.`
         );
-        successfullyProcessedIds.push(row.id);
+        await complete(row);
       }
     }
 
-    // 6. Mark successful rows as PROCESSED
-    if (successfullyProcessedIds.length > 0) {
-      await db
-        .update(outboxEvents)
-        .set({
-          status: OutboxStatus.PROCESSED,
-          processedAt: new Date(),
-          lastError: null,
-        })
-        .where(
-          and(
-            inArray(outboxEvents.id, successfullyProcessedIds),
-            eq(outboxEvents.status, OutboxStatus.PROCESSING)
-          )
-        );
-
-      this.logger.log(`Successfully processed ${successfullyProcessedIds.length} outbox events.`);
-    }
-
-    return successfullyProcessedIds.length;
+    return completedCount;
   }
 
   private async deleteFromTypesenseIdempotent(docId: string): Promise<void> {
@@ -717,7 +698,7 @@ export class OutboxProcessorService {
         this.logger.warn(
           `Permanent extraction failure for document '${documentId}': ${(err as Error).message}`
         );
-        await this.markDocumentExtractionResult(db, documentId, null, 'FAILED');
+        await this.markDocumentExtractionResult(db,row,documentId,objectKey,null,'FAILED');
         return;
       }
       // Transient S3 / network / storage error — rethrow so OutboxProcessorService retries with backoff.
@@ -760,33 +741,33 @@ export class OutboxProcessorService {
       extractionStatus = 'NO_TEXT';
     }
 
-    await this.markDocumentExtractionResult(db, documentId, extractedText, extractionStatus);
+    await this.markDocumentExtractionResult(db,row,documentId,objectKey,extractedText,extractionStatus);
     this.logger.log(`Document '${documentId}' text extraction finished with status '${extractionStatus}'.`);
   }
 
   private async markDocumentExtractionResult(
     db: CyrisDb,
+    row: ClaimedOutboxRow,
     documentId: string,
+    objectKey: string,
     extractedText: string | null,
     extractionStatus: string
   ): Promise<void> {
-    await db
-      .update(documents)
-      .set({
-        extractedText: extractedText ? extractedText.slice(0, 100000) : null,
-        textExtractionStatus: extractionStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(documents.id, documentId));
-
-    await db.insert(outboxEvents).values({
-      id: generateId(),
-      eventType: 'search.upsert',
-      status: OutboxStatus.PENDING,
-      payload: {
-        type: 'document',
-        id: documentId,
-      },
+    await db.transaction(async tx=>{
+      // Lock the live claim while updating the document and enqueueing search.
+      // An expired or reclaimed generation must never write extracted content.
+      const [claim]=await tx.select({id:outboxEvents.id}).from(outboxEvents)
+        .where(this.leaseFence(row)).for('update');
+      if(!claim)return;
+      const changed=await tx.update(documents).set({
+        extractedText:extractedText?extractedText.slice(0,100000):null,
+        textExtractionStatus:extractionStatus,updatedAt:new Date(),
+      }).where(and(eq(documents.id,documentId),eq(documents.objectKey,objectKey)))
+        .returning({id:documents.id});
+      if(changed.length)await tx.insert(outboxEvents).values({
+        id:generateId(),eventType:'search.upsert',status:OutboxStatus.PENDING,
+        payload:{type:'document',id:documentId},
+      });
     });
   }
 }
