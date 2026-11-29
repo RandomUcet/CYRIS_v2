@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { technicalIndicators, resources } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
 
 export class TechnicalIndicatorSearchProjectionProvider implements SearchProjectionProvider {
   getSupportedTypes(): string[] {
@@ -22,48 +24,51 @@ export class TechnicalIndicatorSearchProjectionProvider implements SearchProject
       return null;
     }
 
-    const content = row.indicator.description || '';
-    const searchable = `${row.indicator.value} ${row.indicator.normalizedValue} ${row.indicator.indicatorType} ${row.indicator.verificationState} ${content}`;
-
-    return {
-      id: `technical_indicator:${row.indicator.id}`,
-      canonicalId: row.indicator.id,
-      resourceType: 'technical_indicator',
-      eventId: row.resource.eventId,
-      title: `${row.indicator.indicatorType}: ${row.indicator.value}`,
-      subtitle: `Indicator · ${row.indicator.verificationState}`,
-      content,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.indicator.id, row.indicator.value, row.indicator.normalizedValue],
-      tags: ['indicator', 'technical', row.indicator.indicatorType.toLowerCase(), row.indicator.verificationState.toLowerCase()],
-      status: row.indicator.verificationState,
-      requiredPermission: Permissions.INDICATOR_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.resource.owningUnitId ? [row.resource.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds: [],
-      route: `/events/${row.resource.eventId}/forensics/indicators?id=${row.indicator.id}`,
-      createdAt: row.indicator.createdAt ? row.indicator.createdAt.getTime() : 0,
-      updatedAt: row.indicator.updatedAt ? row.indicator.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.indicator, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ indicator: technicalIndicators, resource: resources })
       .from(technicalIndicators)
-      .innerJoin(resources, eq(technicalIndicators.id, resources.id));
+      .innerJoin(resources, eq(technicalIndicators.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.indicator, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'technical_indicator', r.indicator.id);
-      if (doc) docs.push(doc);
-    }
-    return docs;
+  private mapToDocument(
+    indicator: typeof technicalIndicators.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const content = indicator.description || '';
+    const searchable = `${indicator.value} ${indicator.normalizedValue} ${indicator.indicatorType} ${indicator.verificationState} ${content}`;
+
+    return {
+      id: `technical_indicator:${indicator.id}`,
+      canonicalId: indicator.id,
+      resourceType: 'technical_indicator',
+      eventId: resource.eventId,
+      title: `${indicator.indicatorType}: ${indicator.value}`,
+      subtitle: `Indicator · ${indicator.verificationState}`,
+      content,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [indicator.id, indicator.value, indicator.normalizedValue],
+      tags: ['indicator', 'technical', indicator.indicatorType.toLowerCase(), indicator.verificationState.toLowerCase()],
+      status: indicator.verificationState,
+      requiredPermission: Permissions.INDICATOR_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: resource.owningUnitId ? [resource.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds: [],
+      route: `/events/${resource.eventId}/forensics/indicators?id=${indicator.id}`,
+      createdAt: indicator.createdAt ? indicator.createdAt.getTime() : 0,
+      updatedAt: indicator.updatedAt ? indicator.updatedAt.getTime() : 0,
+    };
   }
 }
