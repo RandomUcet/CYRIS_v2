@@ -12,7 +12,7 @@ import {safeNotificationHref,notificationDetail,selectNotificationItems} from '@
 import type {NotificationView} from '@/lib/notification-navigation';
 
 export function NotificationCenter(){
-  const {t,formatTime}=usePreferences();
+  const {t,formatTime,locale}=usePreferences();
   const {selectedEvent}=useEvent();
   const {viewAs,user}=useAuth();
   // Never display cached receipts after a user, exercise or preview switch.
@@ -129,7 +129,8 @@ export function NotificationCenter(){
       case 'task.assigned':return t('notification.taskAssigned',{taskNumber:ref});
       case 'briefing.new':return t('notification.briefingNew');
       case 'briefing.requiresAcknowledgement':return t('notification.briefingAck');
-      case 'evidence.custody.receipt':
+      case 'evidence.custody.receipt':return locale==='cs'?'Důkaz čeká na převzetí':'Evidence receipt required';
+      case 'evidence.custody.resolved':return p.status==='ACCEPTED'?(locale==='cs'?'Převzetí důkazu potvrzeno':'Evidence receipt confirmed'):(locale==='cs'?'Předání důkazu zrušeno':'Evidence dispatch cancelled');
       case 'evidence.transfer':return t('notification.evidenceTransfer');
       case 'lab.ready':return t('notification.labReady');
       case 'forensics.assigned':return String(p.analysisNumber??'FOR')+' · '+t('notification.forensicAssigned');

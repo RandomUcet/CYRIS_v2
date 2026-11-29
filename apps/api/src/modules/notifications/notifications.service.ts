@@ -224,7 +224,7 @@ export class NotificationsService {
     const labGroups:NonNullable<ReturnType<typeof and>>[]=[];
     for(const group of groups){
       if(!await canShow(group.eventId,group.templateKey,group.resourceId,group.sourceEventId))continue;
-      if(['court.request.created','court.request.responded','evidence.custody.receipt'].includes(group.templateKey)&&group.eventId&&group.resourceId&&group.sourceEventId){
+      if(['court.request.created','court.request.responded','evidence.custody.receipt','evidence.custody.resolved'].includes(group.templateKey)&&group.eventId&&group.resourceId&&group.sourceEventId){
         labGroups.push(and(eq(notifications.eventId,group.eventId),eq(notifications.templateKey,group.templateKey),eq(notifications.resourceId,group.resourceId),eq(notifications.sourceEventId,group.sourceEventId))!);continue;
       }
       if(['lab.request.status','forensics.request.status','forensics.assigned','medical.handoff'].includes(group.templateKey)&&group.resourceId&&group.eventId){
@@ -321,7 +321,7 @@ export class NotificationsService {
         })();labVisibility.set(key,visible);}
         return visible;
       }
-      if(templateKey==='evidence.custody.receipt'){
+      if(templateKey==='evidence.custody.receipt'||templateKey==='evidence.custody.resolved'){
         if(!eventId||!resourceId||!sourceEventId||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sourceEventId))return false;
         const key=templateKey+':'+eventId+':'+resourceId+':'+sourceEventId;
         let visible=labVisibility.get(key);
@@ -331,12 +331,14 @@ export class NotificationsService {
             .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
             .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.status,'ACTIVE'),eq(users.id,userId),eq(users.status,'ACTIVE'),isNull(previewTeamAccounts.userId))).limit(1);
           if(!member||(member.testExpiresAt&&member.testExpiresAt<=new Date()))return false;
-          const [dispatch]=await db.select({type:evidenceCustodyDispatches.toHolderType,target:evidenceCustodyDispatches.toHolderId,sender:evidenceCustodyDispatches.dispatchedByUserId})
+          const [dispatch]=await db.select({type:evidenceCustodyDispatches.toHolderType,target:evidenceCustodyDispatches.toHolderId,sender:evidenceCustodyDispatches.dispatchedByUserId,status:evidenceCustodyDispatches.status,eventStatus:events.status})
             .from(evidenceCustodyDispatches).innerJoin(evidence,eq(evidence.id,evidenceCustodyDispatches.evidenceId))
             .innerJoin(resources,eq(resources.id,evidence.id)).innerJoin(events,eq(events.id,resources.eventId))
             .where(and(eq(evidenceCustodyDispatches.id,sourceEventId),eq(evidenceCustodyDispatches.evidenceId,resourceId),
-              eq(evidenceCustodyDispatches.status,'PENDING'),eq(resources.eventId,eventId),eq(resources.resourceType,'evidence'))).limit(1);
-          if(!dispatch||dispatch.sender===userId||!await access.canAccessResource(member,resourceId,Permissions.EVIDENCE_READ))return false;
+              eq(resources.eventId,eventId),eq(resources.resourceType,'evidence'))).limit(1);
+          if(!dispatch||!await access.canAccessResource(member,resourceId,Permissions.EVIDENCE_READ))return false;
+          if(templateKey==='evidence.custody.resolved')return dispatch.sender===userId&&['ACCEPTED','CANCELLED'].includes(dispatch.status);
+          if(dispatch.status!=='PENDING'||['CLOSED','ARCHIVED'].includes(dispatch.eventStatus)||dispatch.sender===userId)return false;
           if(dispatch.type==='USER')return dispatch.target===userId;
           if(dispatch.type!=='UNIT')return false;
           const [unit]=await db.select({id:organizationalUnits.id}).from(eventMemberships)

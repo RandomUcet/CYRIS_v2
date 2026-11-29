@@ -410,7 +410,10 @@ export class EvidenceService {
       addressed=!!unit;
     }
     const names=await this.holderNames(eventId,[{type:row.toHolderType,id:row.toHolderId}]);
-    return {...this.pendingView(row),recipientName:names.get(row.toHolderType+':'+row.toHolderId)??null,
+    const corrective=await this.authorizationService.authorize({user,permission:Permissions.SCENARIO_OVERRIDE,context:{eventId}});
+    const platform=corrective&&await this.authorizationService.authorize({user,permission:Permissions.PLATFORM_MANAGE});
+    const canAdminCancel=corrective&&(!!active||platform&&await this.activePlatformCorrector(eventId,user));
+    return {...this.pendingView(row),canAdminCancel:!!canAdminCancel,recipientName:names.get(row.toHolderType+':'+row.toHolderId)??null,
       canAccept:!!active&&addressed&&row.dispatchedByUserId!==user.id,
       canCancel:!!active&&row.dispatchedByUserId===user.id&&await this.resourceAccessService.canAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER)};
   }
@@ -426,7 +429,16 @@ export class EvidenceService {
     return row??null;
   }
 
-  private async lockDispatchEvidence(eventId:string,evidenceId:string,user:AuthenticatedUser,tx:CustodyTx){
+  private async activePlatformCorrector(eventId:string,user:AuthenticatedUser,db:CustodyTx|DatabaseService['client']=this.db){
+    const [account]=await db.select({id:users.id}).from(users)
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .innerJoin(events,eq(events.id,eventId))
+      .where(and(eq(users.id,user.id),eq(users.status,'ACTIVE'),or(isNull(users.testExpiresAt),gt(users.testExpiresAt,new Date())),
+        isNull(previewTeamAccounts.userId),sql`${events.status} not in ('CLOSED','ARCHIVED')`)).limit(1);
+    return !!account;
+  }
+
+  private async lockDispatchEvidence(eventId:string,evidenceId:string,user:AuthenticatedUser,tx:CustodyTx,corrective=false){
     // Use the same lock order as legacy evidence writes and retention.
     const [event]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
     if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new BadRequestException('Exercise is read-only');
@@ -435,7 +447,13 @@ export class EvidenceService {
         eq(resources.eventId,eventId),eq(resources.resourceType,'evidence'))).for('update').limit(1);
     if(!row)throw new NotFoundException('Evidence not found in this exercise');
     await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_READ,tx);
-    await this.assertCustodyRecipient(eventId,'USER',user.id,tx);
+    if(corrective){
+      await this.authorizationService.assertAuthorized({user,permission:Permissions.SCENARIO_OVERRIDE,context:{eventId}});
+      const platform=await this.authorizationService.authorize({user,permission:Permissions.PLATFORM_MANAGE});
+      if(platform){
+        if(!await this.activePlatformCorrector(eventId,user,tx))throw new ForbiddenException('Correcting account unavailable');
+      }else await this.assertCustodyRecipient(eventId,'USER',user.id,tx);
+    }else await this.assertCustodyRecipient(eventId,'USER',user.id,tx);
     return row;
   }
 
@@ -527,7 +545,10 @@ export class EvidenceService {
    * accept. Cancellation is a sender action and never changes the holder. */
   async resolveCustodyDispatch(eventId:string,evidenceId:string,dispatchId:string,data:ResolveEvidenceDispatchRequest,user:AuthenticatedUser):Promise<EvidenceCustodyDispatchResponse>{
     return this.db.transaction(async tx=>{
-      const {current,visibility}=await this.lockDispatchEvidence(eventId,evidenceId,user,tx);
+      const corrective=data.action==='ADMIN_CANCEL';
+      const correctionReason=corrective?data.reason.trim():null;
+      if(corrective&&(!correctionReason||correctionReason.length<3||correctionReason.length>2000))throw new BadRequestException('Correction reason is required');
+      const {current,visibility}=await this.lockDispatchEvidence(eventId,evidenceId,user,tx,corrective);
       const [row]=await tx.select().from(evidenceCustodyDispatches).where(and(
         eq(evidenceCustodyDispatches.id,dispatchId),eq(evidenceCustodyDispatches.evidenceId,evidenceId))).for('update').limit(1);
       if(!row)throw new NotFoundException('Custody dispatch not found');
@@ -536,7 +557,7 @@ export class EvidenceService {
       if(accepting){
         if(row.dispatchedByUserId===user.id||!await this.isCustodyActor(eventId,row.toHolderType,row.toHolderId,user,tx))
           throw new ForbiddenException('Only an independent addressed recipient can accept');
-      }else{
+      }else if(!corrective){
         await this.resourceAccessService.assertCanAccessResource(user,evidenceId,Permissions.EVIDENCE_TRANSFER,tx);
         if(row.dispatchedByUserId!==user.id)throw new ForbiddenException('Only the dispatcher can cancel');
       }
@@ -559,12 +580,18 @@ export class EvidenceService {
       const [resolved]=await tx.update(evidenceCustodyDispatches).set({status:desired,resolvedByUserId:user.id,resolvedAt:now})
         .where(and(eq(evidenceCustodyDispatches.id,row.id),eq(evidenceCustodyDispatches.status,'PENDING'))).returning();
       if(!resolved)throw new ConflictException('Dispatch changed; reload');
-      const action=accepting?'evidence.custody.accepted':'evidence.custody.cancelled';
+      const action=accepting?'evidence.custody.accepted':corrective?'evidence.custody.admin_cancelled':'evidence.custody.cancelled';
+      await tx.insert(notifications).values({
+        userId:row.dispatchedByUserId,eventId,resourceId:evidenceId,type:'EVIDENCE_DISPATCH_RESOLVED',severity:'INFO',
+        templateKey:'evidence.custody.resolved',templateParams:{status:desired},sourceEventId:row.id,
+        actionUrl:`/events/${eventId}/evidence/${evidenceId}`,
+      }).onConflictDoNothing();
       await this.auditService.record({action,category:'evidence',eventId,resourceType:'evidence',resourceId:evidenceId,
         actorUserId:user.id,txClient:tx,metadata:{dispatchId:row.id,dispatchedByUserId:row.dispatchedByUserId,
+          ...(corrective?{correctionReason}:{}),
           fromHolderType:row.fromHolderType,fromHolderId:row.fromHolderId,toHolderType:row.toHolderType,toHolderId:row.toHolderId}});
       await this.activityService.recordActivity({eventId,resourceId:evidenceId,actorUserId:user.id,activityType:action,
-        title:accepting?'Evidence receipt confirmed':'Evidence dispatch cancelled',visibility:visibility as ResourceVisibilityValue,metadata:{dispatchId:row.id}},tx);
+        title:accepting?'Evidence receipt confirmed':corrective?'Evidence dispatch cancelled by organizer':'Evidence dispatch cancelled',visibility:visibility as ResourceVisibilityValue,metadata:{dispatchId:row.id}},tx);
       return this.dispatchView(resolved);
     });
   }

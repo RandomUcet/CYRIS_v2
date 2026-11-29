@@ -200,6 +200,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const observer=await evidenceService.getEvidence(eventA,item.id,organizer);
       assert.equal(observer.pendingCustody?.canAccept,false);
       assert.equal(observer.pendingCustody?.canCancel,false);
+      assert.equal(observer.pendingCustody?.canAdminCancel,true);
+      await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ADMIN_CANCEL',reason:'Unauthorized correction'},leader),ForbiddenException);
       await assert.rejects(evidenceService.transferCustody(eventA,item.id,{toHolderType:'UNIT',toHolderId:unitB,reason:'Legacy bypass'},requester),ConflictException);
       await assert.rejects(evidenceService.updateEvidence(eventA,item.id,{status:'DISPOSED'},requester),ConflictException);
       await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,dispatch.dispatchId,{action:'ACCEPT'},requester),ForbiddenException);
@@ -233,6 +235,19 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(registryItem?.pendingCustody,null);
       assert.equal(registryItem?.currentHolderName,leader.displayName);
       await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'CANCEL'},requester),ConflictException);
+      const resultNotices=await inbox.getNotifications(requester.id,eventA);
+      assert.ok([...resultNotices.newItems,...resultNotices.earlierItems].some(x=>x.sourceEventId===second.dispatchId&&x.templateKey==='evidence.custody.resolved'&&x.templateParams.status==='ACCEPTED'));
+      const stranded=await evidenceService.createEvidence(eventA,dto,requester);
+      const strandedDispatch={...dispatch,dispatchId:generateId()};
+      await evidenceService.dispatchCustody(eventA,stranded.id,strandedDispatch,requester);
+      await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,stranded.id,strandedDispatch.dispatchId,{action:'ADMIN_CANCEL',reason:'  '},organizer),BadRequestException);
+      const corrected=await evidenceService.resolveCustodyDispatch(eventA,stranded.id,strandedDispatch.dispatchId,{action:'ADMIN_CANCEL',reason:'Recipient unavailable, verified with custodian'},organizer);
+      assert.equal(corrected.status,'CANCELLED');
+      const afterCorrection=await evidenceService.getEvidence(eventA,stranded.id,requester);
+      assert.equal(afterCorrection.currentHolderId,requester.id);assert.equal(afterCorrection.custodyHistory?.length,1);assert.equal(afterCorrection.pendingCustody,null);
+      const correctionAudit=await db.select().from(auditEvents).where(and(eq(auditEvents.resourceId,stranded.id),eq(auditEvents.action,'evidence.custody.admin_cancelled')));
+      assert.equal(correctionAudit.length,1);
+      assert.equal((correctionAudit[0]?.metadata as {correctionReason?:string})?.correctionReason,'Recipient unavailable, verified with custodian');
     });
     await t.test('forensic request and indicator creation require permission, event routes are scoped',async()=>{
       await db.insert(unitCapabilities).values({unitId:unitA,capabilityKey:'digital_forensics'});

@@ -114,6 +114,7 @@ export const PendingEvidenceCustodySchema = z.object({
   recipientName:z.string().nullable().optional(),
   canAccept:z.boolean().optional(),
   canCancel:z.boolean().optional(),
+  canAdminCancel:z.boolean().optional(),
 }).strict();
 export type PendingEvidenceCustody = z.infer<typeof PendingEvidenceCustodySchema>;
 
@@ -127,9 +128,11 @@ export const DispatchEvidenceRequestSchema = z.object({
 }).strict();
 export type DispatchEvidenceRequest=z.infer<typeof DispatchEvidenceRequestSchema>;
 
-export const ResolveEvidenceDispatchRequestSchema=z.object({
-  action:z.enum(['ACCEPT','CANCEL']),
-}).strict();
+export const ResolveEvidenceDispatchRequestSchema=z.discriminatedUnion('action',[
+  z.object({action:z.literal('ACCEPT')}).strict(),
+  z.object({action:z.literal('CANCEL')}).strict(),
+  z.object({action:z.literal('ADMIN_CANCEL'),reason:z.string().trim().min(3).max(2000)}).strict(),
+]);
 export type ResolveEvidenceDispatchRequest=z.infer<typeof ResolveEvidenceDispatchRequestSchema>;
 
 export const EvidenceCustodyDispatchResponseSchema=PendingEvidenceCustodySchema.extend({

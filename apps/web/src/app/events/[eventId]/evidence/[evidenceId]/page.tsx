@@ -74,8 +74,10 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [transferError,setTransferError]=useState('');
   const [transferring, setTransferring] = useState(false);
   const retryDispatch=useRef<{key:string;id:string}|null>(null);
-  const [resolution,setResolution]=useState<'ACCEPT'|'CANCEL'|null>(null);
+  const [resolution,setResolution]=useState<'ACCEPT'|'CANCEL'|'ADMIN_CANCEL'|null>(null);
   const [resolutionError,setResolutionError]=useState('');
+  const [showCorrection,setShowCorrection]=useState(false);
+  const [correctionReason,setCorrectionReason]=useState('');
   const cs=locale==='cs';
 
   // Add Relationship Modal
@@ -162,12 +164,14 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     }
   };
 
-  const handleResolve=async(action:'ACCEPT'|'CANCEL',dispatchId:string)=>{
+  const handleResolve=async(action:'ACCEPT'|'CANCEL'|'ADMIN_CANCEL',dispatchId:string)=>{
     if(viewAs||resolution)return;
+    if(action==='ADMIN_CANCEL'&&correctionReason.trim().length<3){setResolutionError(cs?'Uveďte důvod nejméně o třech znacích.':'Enter a reason of at least three characters.');return;}
     setResolution(action);setResolutionError('');
     try {
-      const result=await apiClient.resolveEvidenceDispatch(eventId,evidenceId,dispatchId,{action});
+      const result=await apiClient.resolveEvidenceDispatch(eventId,evidenceId,dispatchId,action==='ADMIN_CANCEL'?{action,reason:correctionReason.trim()}:{action});
       if(!result.ok){setResolutionError(result.error||(cs?'Předání se nepodařilo vyřídit.':'Could not resolve the dispatch.'));return;}
+      setShowCorrection(false);setCorrectionReason('');
       await fetchEvidenceDetails();
     } catch {setResolutionError(cs?'Předání se nepodařilo vyřídit. Zkuste to znovu.':'Could not resolve the dispatch. Please retry.');}
     finally{setResolution(null);}
@@ -298,6 +302,18 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
           {!viewAs&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
             {pending.canAccept&&<button type="button" className="btn btn-primary" disabled={!!resolution} onClick={()=>void handleResolve('ACCEPT',pending.dispatchId)}>{cs?'Potvrdit fyzické převzetí':'Confirm physical receipt'}</button>}
             {pending.canCancel&&<button type="button" className="btn btn-secondary" disabled={!!resolution} onClick={()=>void handleResolve('CANCEL',pending.dispatchId)}>{cs?'Zrušit předání':'Cancel dispatch'}</button>}
+          </div>}
+          {!viewAs&&pending.canAdminCancel&&<div style={{marginTop:12}}>
+            {!showCorrection?<button type="button" className="btn btn-secondary" disabled={!!resolution} onClick={()=>{setShowCorrection(true);setResolutionError('');}}>{cs?'Nápravné zrušení':'Corrective cancellation'}</button>:
+              <form onSubmit={e=>{e.preventDefault();void handleResolve('ADMIN_CANCEL',pending.dispatchId);}} style={{display:'grid',gap:8,maxWidth:560}}>
+                <p style={{fontSize:13}}>{cs?'Použijte pouze při nedokončeném nebo chybném předání. Držitel se nezmění; důvod bude zaznamenán do auditu.':'Use for stranded or erroneous dispatches only. The holder will not change; the reason is recorded in the audit.'}</p>
+                <label htmlFor="custody-correction-reason">{cs?'Důvod nápravného zrušení':'Reason for corrective cancellation'}</label>
+                <textarea id="custody-correction-reason" className="input-field" required minLength={3} maxLength={2000} rows={3} value={correctionReason} disabled={!!resolution} onChange={e=>setCorrectionReason(e.target.value)}/>
+                <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+                  <button type="submit" className="btn btn-secondary" disabled={!!resolution||correctionReason.trim().length<3}>{cs?'Potvrdit nápravné zrušení':'Confirm corrective cancellation'}</button>
+                  <button type="button" className="btn btn-secondary" disabled={!!resolution} onClick={()=>{setShowCorrection(false);setCorrectionReason('');setResolutionError('');}}>{cs?'Zpět':'Back'}</button>
+                </div>
+              </form>}
           </div>}
           {resolution&&<p role="status">{cs?'Ukládám…':'Saving…'}</p>}
           {resolutionError&&<p role="alert">{resolutionError}</p>}

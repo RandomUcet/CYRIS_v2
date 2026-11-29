@@ -547,6 +547,11 @@ export class LaboratoryService {
           .where(eq(evidence.id,data.evidenceId));
         await tx.update(evidenceCustodyDispatches).set({status:'ACCEPTED',resolvedAt:now,resolvedByUserId:user.id})
           .where(eq(evidenceCustodyDispatches.id,pending.id));
+        await tx.insert(notifications).values({
+          userId:pending.dispatchedByUserId,eventId,resourceId:data.evidenceId,type:'EVIDENCE_DISPATCH_RESOLVED',severity:'INFO',
+          templateKey:'evidence.custody.resolved',templateParams:{status:'ACCEPTED'},sourceEventId:pending.id,
+          actionUrl:`/events/${eventId}/evidence/${data.evidenceId}`,
+        }).onConflictDoNothing();
         const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition};
         await this.auditService.record({action:'evidence.custody.accepted',category:'evidence',eventId,resourceType:'evidence',
           resourceId:data.evidenceId,actorUserId:user.id,metadata:{dispatchId:pending.id,dispatchedByUserId:pending.dispatchedByUserId,
