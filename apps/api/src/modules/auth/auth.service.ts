@@ -136,12 +136,16 @@ export class AuthService {
     providerId: string,
     code: string,
     state: string,
-    existingSessionToken?: string
+    browserBinding:string,
+    existingSessionToken?: string,
+    clientIp:string='unknown'
   ): Promise<{ user: AuthenticatedUser; sessionToken: string }> {
+    await this.rateLimitService.checkOidcRateLimit(clientIp,'callback');
     const authIdentity = await this.oidcProvider.authenticate({
       providerId,
       code,
       state,
+      browserBinding,
     });
 
     if (!authIdentity) {
@@ -171,8 +175,9 @@ export class AuthService {
   /**
    * Generates OIDC authorization URL for client login redirection.
    */
-  async getOidcAuthorizeUrl(providerId: string) {
-    return this.oidcProvider.generateAuthorizationUrl(providerId);
+  async getOidcAuthorizeUrl(providerId:string,browserBinding:string,clientIp:string='unknown') {
+    await this.rateLimitService.checkOidcRateLimit(clientIp,'authorize');
+    return this.oidcProvider.generateAuthorizationUrl(providerId,browserBinding);
   }
 
   /**

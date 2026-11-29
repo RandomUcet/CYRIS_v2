@@ -11,7 +11,9 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
+import {randomBytes} from 'node:crypto';
 import type { FastifyReply } from 'fastify';
 import { AuthService } from './auth.service.js';
 import { AuthGuard, type CyrisRequest } from './guards/auth.guard.js';
@@ -27,6 +29,7 @@ import {
 } from '@cyris/contracts';
 
 const COOKIE_NAME = 'cyris_session';
+const OIDC_BROWSER_COOKIE='cyris_oidc_browser';
 const COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
 @Controller('auth')
@@ -196,13 +199,21 @@ export class AuthController {
   }
 
   @Get('oidc/:providerId/authorize')
-  async oidcAuthorize(@Param('providerId') providerId: string) {
-    return this.authService.getOidcAuthorizeUrl(providerId);
+  async oidcAuthorize(
+    @Param('providerId',ParseUUIDPipe) providerId:string,
+    @Req() req:CyrisRequest,
+    @Res({passthrough:true}) res:FastifyReply,
+  ){
+    const browserBinding=randomBytes(32).toString('hex');
+    const result=await this.authService.getOidcAuthorizeUrl(providerId,browserBinding,req.ip||'unknown');
+    res.setCookie(OIDC_BROWSER_COOKIE,browserBinding,{path:'/',httpOnly:true,secure:this.isRequestSecure(req),sameSite:'lax',maxAge:600});
+    res.header('Cache-Control','no-store');
+    return result;
   }
 
   @Get('oidc/:providerId/callback')
   async oidcCallback(
-    @Param('providerId') providerId: string,
+    @Param('providerId',ParseUUIDPipe) providerId: string,
     @Query('code') code: string,
     @Query('state') state: string,
     @Req() req: CyrisRequest,
@@ -213,7 +224,10 @@ export class AuthController {
     }
 
     const existingCookie = req.cookies?.[COOKIE_NAME];
-    const { sessionToken } = await this.authService.loginOidc(providerId, code, state, existingCookie);
+    const browserBinding=req.cookies?.[OIDC_BROWSER_COOKIE]??'';
+    res.clearCookie(OIDC_BROWSER_COOKIE,{path:'/'});
+    res.header('Cache-Control','no-store');
+    const { sessionToken } = await this.authService.loginOidc(providerId,code,state,browserBinding,existingCookie,req.ip||'unknown');
 
     if (req.cookies?.cyris_preview) res.clearCookie('cyris_preview', { path: '/' });
     res.setCookie(COOKIE_NAME, sessionToken, {
