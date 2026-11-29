@@ -32,8 +32,13 @@ const DEFAULT_MAX_RETRIES = 5;
 const DEFAULT_BASE_BACKOFF_MS = 1_000;
 const DEFAULT_MAX_BACKOFF_MS = 60_000;
 const DEFAULT_LEASE_MS = 60_000;
+const DEFAULT_MAX_TYPESENSE_TIMEOUT_SECONDS = 5;
 const DEFAULT_MAX_EXTRACT_BYTES = 25 * 1024 * 1024; // 25 MiB
 const MAX_LAST_ERROR_LENGTH = 2_000;
+// Separate PostgreSQL xact advisory lock namespaces so claim serialization and
+// reconciliation coalescing never contend with each other or unrelated locks.
+const SEARCH_ENTITY_CLAIM_LOCK_NS = 732_724;
+const SEARCH_ENTITY_RECONCILE_LOCK_NS = 732_725;
 
 export const OUTBOX_PROCESSOR_OPTIONS = Symbol('OUTBOX_PROCESSOR_OPTIONS');
 
@@ -41,6 +46,9 @@ export interface OutboxProcessorOptions {
   db?: CyrisDb;
   s3Client?: Pick<S3Client, 'send'>;
   typesenseClient?: TypesenseClient;
+  searchCollection?: string;
+  typesenseTimeoutSeconds?: number;
+  reclaimReconcileDelayMs?: number;
   maxRetries?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -104,6 +112,37 @@ function parsePayload(value: unknown): unknown {
     }
   }
   return value;
+}
+
+type OutboxTx = Parameters<Parameters<CyrisDb['transaction']>[0]>[0];
+
+function extractSearchTarget(
+  payload: unknown
+): { canonicalType: string; id: string; reconcile: boolean } | null {
+  const p = payload as { type?: unknown; id?: unknown; reconcile?: unknown } | null;
+  if (typeof p?.type !== 'string' || typeof p?.id !== 'string') {
+    return null;
+  }
+  const trimmedType = p.type.trim();
+  const id = p.id;
+  if (!trimmedType || !id) {
+    return null;
+  }
+  return {
+    canonicalType: defaultSearchProjectionRegistry.resolveCanonicalType(trimmedType),
+    id,
+    reconcile: p.reconcile === true,
+  };
+}
+
+function canonicalSearchKeySql(alias: 'o' | 'o_active' | 'o_p' | 'o_reconcile') {
+  const col = sql.raw(alias);
+  return sql`CASE lower(btrim(${col}.payload->>'type'))
+    WHEN 'task' THEN 'operational_task'
+    WHEN 'medical' THEN 'medical_encounter'
+    WHEN 'indicator' THEN 'technical_indicator'
+    ELSE lower(btrim(${col}.payload->>'type'))
+  END || ':' || (${col}.payload->>'id')`;
 }
 
 function isTypesenseNotFound(err: unknown): boolean {
@@ -190,6 +229,9 @@ export class OutboxProcessorService {
   private readonly dbOverride?: CyrisDb;
   private readonly s3Client: Pick<S3Client, 'send'>;
   private readonly typesenseClient: TypesenseClient;
+  private readonly searchCollection: string;
+  private readonly typesenseTimeoutSeconds: number;
+  private readonly reclaimReconcileDelayMs: number;
   private readonly targetBucket: string;
   private readonly storageBucket: string;
   private readonly maxRetries: number;
@@ -208,12 +250,24 @@ export class OutboxProcessorService {
   ) {
     this.config = loadConfig();
     this.dbOverride = options?.db;
+    this.searchCollection = options?.searchCollection ?? GLOBAL_SEARCH_COLLECTION;
     this.targetBucket = options?.targetBucket ?? (this.config.S3_AUDIT_BUCKET || 'cyris-audit');
     this.storageBucket = options?.storageBucket ?? (this.config.S3_BUCKET || 'cyris-storage');
     this.maxRetries = Math.max(1, options?.maxRetries ?? DEFAULT_MAX_RETRIES);
     this.baseBackoffMs = Math.max(0, options?.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS);
     this.maxBackoffMs = Math.max(this.baseBackoffMs, options?.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS);
     this.leaseMs = Math.max(1, options?.leaseMs ?? DEFAULT_LEASE_MS);
+    this.typesenseTimeoutSeconds = Math.max(
+      1,
+      options?.typesenseTimeoutSeconds ??
+        Math.min(DEFAULT_MAX_TYPESENSE_TIMEOUT_SECONDS, Math.max(1, Math.floor(this.leaseMs / 3_000)))
+    );
+    // Delayed follow-up after reclaiming an abandoned search lease exceeds the bounded Typesense
+    // HTTP timeout so an in-flight write from a crashed worker is converged back to Postgres state.
+    this.reclaimReconcileDelayMs = Math.max(
+      0,
+      options?.reclaimReconcileDelayMs ?? (this.typesenseTimeoutSeconds + 1) * 1_000
+    );
     this.maxExtractBytes = Math.max(1, options?.maxExtractBytes ?? DEFAULT_MAX_EXTRACT_BYTES);
 
     this.s3Client =
@@ -239,7 +293,8 @@ export class OutboxProcessorService {
           },
         ],
         apiKey: this.config.TYPESENSE_API_KEY,
-        connectionTimeoutSeconds: 5,
+        connectionTimeoutSeconds: this.typesenseTimeoutSeconds,
+        numRetries: 0,
       });
   }
 
@@ -282,18 +337,95 @@ export class OutboxProcessorService {
   async ensureSearchCollection(): Promise<void> {
     if (this.collectionVerified) return;
     try {
-      await this.typesenseClient.collections(GLOBAL_SEARCH_COLLECTION).retrieve();
+      await this.typesenseClient.collections(this.searchCollection).retrieve();
       this.collectionVerified = true;
     } catch {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await this.typesenseClient.collections().create(cyrisGlobalCollectionSchema as any);
+        await this.typesenseClient.collections().create({
+          ...cyrisGlobalCollectionSchema,
+          name: this.searchCollection,
+        } as any);
         this.collectionVerified = true;
-        this.logger.log(`Worker verified/created Typesense collection '${GLOBAL_SEARCH_COLLECTION}'.`);
+        this.logger.log(`Worker verified/created Typesense collection '${this.searchCollection}'.`);
       } catch (err) {
         this.logger.warn(`Could not verify Typesense collection: ${(err as Error).message}`);
       }
     }
+  }
+
+  /**
+   * Enqueues a coalesced durable authoritative `search.upsert` reconciliation row for a canonical
+   * entity inside an existing transaction.
+   * - delayMs === 0: immediate reconciliation (used after a stale worker's external write loses DB CAS).
+   * - delayMs > 0: delayed follow-up after the bounded Typesense timeout (used on abandoned search lease reclaim).
+   */
+  private async enqueueSearchReconciliationInTx(
+    tx: OutboxTx,
+    canonicalType: string,
+    id: string,
+    delayMs: number
+  ): Promise<boolean> {
+    const searchKey = `${canonicalType}:${id}`;
+    const safeDelayMs = Math.max(0, Math.floor(delayMs));
+
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(${SEARCH_ENTITY_RECONCILE_LOCK_NS}, hashtext(${searchKey}))`
+    );
+
+    const existing =
+      safeDelayMs === 0
+        ? await tx.execute<{ id: string }>(sql`
+            SELECT o_reconcile.id
+            FROM outbox_events o_reconcile
+            WHERE o_reconcile.status = ${OutboxStatus.PENDING}
+              AND o_reconcile.event_type = 'search.upsert'
+              AND o_reconcile.retry_count = 0
+              AND NULLIF(btrim(o_reconcile.payload->>'type'), '') IS NOT NULL
+              AND NULLIF(o_reconcile.payload->>'id', '') IS NOT NULL
+              AND ${canonicalSearchKeySql('o_reconcile')} = ${searchKey}
+              AND (o_reconcile.processed_at IS NULL OR o_reconcile.processed_at <= NOW())
+            LIMIT 1
+          `)
+        : await tx.execute<{ id: string }>(sql`
+            SELECT o_reconcile.id
+            FROM outbox_events o_reconcile
+            WHERE o_reconcile.status = ${OutboxStatus.PENDING}
+              AND o_reconcile.event_type = 'search.upsert'
+              AND NULLIF(btrim(o_reconcile.payload->>'type'), '') IS NOT NULL
+              AND NULLIF(o_reconcile.payload->>'id', '') IS NOT NULL
+              AND ${canonicalSearchKeySql('o_reconcile')} = ${searchKey}
+              AND o_reconcile.processed_at >= NOW() + (${safeDelayMs}::double precision * INTERVAL '1 millisecond')
+            LIMIT 1
+          `);
+
+    if (existing.length > 0) {
+      return false;
+    }
+
+    await tx.insert(outboxEvents).values({
+      id: generateId(),
+      eventType: 'search.upsert',
+      status: OutboxStatus.PENDING,
+      retryCount: 0,
+      payload: { type: canonicalType, id, reconcile: true },
+      processedAt:
+        safeDelayMs > 0
+          ? sql`NOW() + (${safeDelayMs}::double precision * INTERVAL '1 millisecond')`
+          : null,
+    });
+    return true;
+  }
+
+  private async enqueueSearchReconciliation(
+    db: CyrisDb,
+    canonicalType: string,
+    id: string,
+    delayMs: number
+  ): Promise<boolean> {
+    return db.transaction((tx) =>
+      this.enqueueSearchReconciliationInTx(tx, canonicalType, id, delayMs)
+    );
   }
 
   /**
@@ -343,6 +475,29 @@ export class OutboxProcessorService {
         await tx.update(documents).set({textExtractionStatus:'FAILED',updatedAt:new Date()})
           .where(and(eq(documents.id,payload.documentId),eq(documents.objectKey,payload.objectKey),eq(documents.textExtractionStatus,'PENDING')));
       }
+      // For abandoned search.* leases recovered back to PENDING, schedule a bounded delayed
+      // authoritative reconciliation pass (exceeding the Typesense client timeout) so any
+      // late-landing in-flight HTTP write from a crashed owner is converged back to PostgreSQL.
+      if (this.reclaimReconcileDelayMs > 0) {
+        for (const row of rows) {
+          if (
+            row.status !== OutboxStatus.PENDING ||
+            (row.eventType !== 'search.upsert' && row.eventType !== 'search.delete')
+          ) {
+            continue;
+          }
+          const target = extractSearchTarget(parsePayload(row.payload));
+          if (!target || target.reconcile) {
+            continue;
+          }
+          await this.enqueueSearchReconciliationInTx(
+            tx,
+            target.canonicalType,
+            target.id,
+            this.reclaimReconcileDelayMs
+          );
+        }
+      }
       return rows;
     });
 
@@ -358,46 +513,141 @@ export class OutboxProcessorService {
 
   /**
    * Atomically claims a deterministic batch of eligible PENDING outbox rows using FOR UPDATE SKIP LOCKED.
+   * For search.upsert / search.delete rows, enforces per-canonical-entity serialization across workers
+   * and within a batch so concurrent workers never execute out-of-order writes for the same entity
+   * (including aliases such as task/operational_task, medical/medical_encounter, indicator/technical_indicator).
    * While status = PROCESSING, processed_at holds the lease expiry timestamp.
    */
   private async claimPendingBatch(db: CyrisDb, batchSize: number): Promise<ClaimedOutboxRow[]> {
     const safeBatchSize = Math.max(1, Math.floor(batchSize));
 
-    const rawRows = await db.execute<{
-      id: string;
-      eventType: string;
-      payload: unknown;
-      status: string;
-      retryCount: number;
-      lastError: string | null;
-      createdAt: Date | string;
-      processedAt: Date | string | null;
-    }>(sql`
-      WITH claimed AS (
-        SELECT id
-        FROM outbox_events
-        WHERE status = ${OutboxStatus.PENDING}
-          AND (processed_at IS NULL OR processed_at <= NOW())
-        ORDER BY created_at ASC, id ASC
+    const rawRows = await db.transaction(async (tx) => {
+      // Step 1: Select & row-lock up to safeBatchSize eligible head-of-entity rows (SKIP LOCKED),
+      // excluding canonical search entities that already have a PROCESSING row.
+      const candidates = await tx.execute<{ id: string; searchKey: string | null }>(sql`
+        WITH active_search_keys AS (
+          SELECT DISTINCT ${canonicalSearchKeySql('o_active')} AS search_key
+          FROM outbox_events o_active
+          WHERE o_active.status = ${OutboxStatus.PROCESSING}
+            AND o_active.event_type IN ('search.upsert', 'search.delete')
+            AND NULLIF(btrim(o_active.payload->>'type'), '') IS NOT NULL
+            AND NULLIF(o_active.payload->>'id', '') IS NOT NULL
+        ),
+        pending_ranked AS (
+          SELECT
+            o_p.id,
+            o_p.created_at,
+            CASE
+              WHEN o_p.event_type IN ('search.upsert', 'search.delete')
+                AND NULLIF(btrim(o_p.payload->>'type'), '') IS NOT NULL
+                AND NULLIF(o_p.payload->>'id', '') IS NOT NULL
+              THEN ${canonicalSearchKeySql('o_p')}
+              ELSE NULL
+            END AS search_key
+          FROM outbox_events o_p
+          WHERE o_p.status = ${OutboxStatus.PENDING}
+            AND (o_p.processed_at IS NULL OR o_p.processed_at <= NOW())
+        ),
+        per_entity_head AS (
+          SELECT
+            id,
+            search_key,
+            CASE
+              WHEN search_key IS NULL THEN 1
+              ELSE ROW_NUMBER() OVER (PARTITION BY search_key ORDER BY created_at ASC, id ASC)
+            END AS key_rank
+          FROM pending_ranked
+          WHERE search_key IS NULL
+             OR search_key NOT IN (SELECT search_key FROM active_search_keys)
+        )
+        SELECT o_lock.id, h.search_key AS "searchKey"
+        FROM outbox_events o_lock
+        INNER JOIN per_entity_head h ON h.id = o_lock.id
+        WHERE h.key_rank = 1
+          AND o_lock.status = ${OutboxStatus.PENDING}
+          AND (o_lock.processed_at IS NULL OR o_lock.processed_at <= NOW())
+        ORDER BY o_lock.created_at ASC, o_lock.id ASC
         LIMIT ${safeBatchSize}
-        FOR UPDATE SKIP LOCKED
-      )
-      UPDATE outbox_events AS o
-      SET
-        status = ${OutboxStatus.PROCESSING},
-        processed_at = NOW() + (${this.leaseMs}::double precision * INTERVAL '1 millisecond')
-      FROM claimed
-      WHERE o.id = claimed.id
-      RETURNING
-        o.id,
-        o.event_type AS "eventType",
-        o.payload,
-        o.status,
-        o.retry_count AS "retryCount",
-        o.last_error AS "lastError",
-        o.created_at AS "createdAt",
-        o.processed_at AS "processedAt"
-    `);
+        FOR UPDATE OF o_lock SKIP LOCKED
+      `);
+
+      if (candidates.length === 0) {
+        return [];
+      }
+
+      // Step 2: Acquire non-blocking per-entity xact advisory locks ONLY on the <= safeBatchSize
+      // canonical search keys we locked in Step 1 (zero contention across distinct entities).
+      const searchKeys = Array.from(
+        new Set(candidates.map((c) => c.searchKey).filter((k): k is string => Boolean(k)))
+      ).sort();
+
+      const lockedSearchKeys = new Set<string>();
+      if (searchKeys.length > 0) {
+        const keyValues = sql.join(searchKeys.map((k) => sql`(${k}::text)`), sql`, `);
+        const lockResults = await tx.execute<{ searchKey: string; acquired: boolean }>(sql`
+          SELECT v.search_key AS "searchKey",
+                 pg_try_advisory_xact_lock(${SEARCH_ENTITY_CLAIM_LOCK_NS}, hashtext(v.search_key)) AS acquired
+          FROM (VALUES ${keyValues}) AS v(search_key)
+        `);
+        for (const r of lockResults) {
+          if (r.acquired) {
+            lockedSearchKeys.add(r.searchKey);
+          }
+        }
+      }
+
+      const approvedIds = candidates
+        .filter((c) => !c.searchKey || lockedSearchKeys.has(c.searchKey))
+        .map((c) => c.id);
+
+      if (approvedIds.length === 0) {
+        return [];
+      }
+
+      // Step 3: Under a fresh READ COMMITTED snapshot after acquiring per-entity locks, re-verify
+      // no concurrent worker committed a PROCESSING row for the same canonical search entity.
+      const idList = sql.join(approvedIds.map((id) => sql`${id}::uuid`), sql`, `);
+      return tx.execute<{
+        id: string;
+        eventType: string;
+        payload: unknown;
+        status: string;
+        retryCount: number;
+        lastError: string | null;
+        createdAt: Date | string;
+        processedAt: Date | string | null;
+      }>(sql`
+        UPDATE outbox_events AS o
+        SET
+          status = ${OutboxStatus.PROCESSING},
+          processed_at = NOW() + (${this.leaseMs}::double precision * INTERVAL '1 millisecond')
+        WHERE o.id IN (${idList})
+          AND o.status = ${OutboxStatus.PENDING}
+          AND (
+            o.event_type NOT IN ('search.upsert', 'search.delete')
+            OR NULLIF(btrim(o.payload->>'type'), '') IS NULL
+            OR NULLIF(o.payload->>'id', '') IS NULL
+            OR NOT EXISTS (
+              SELECT 1
+              FROM outbox_events o_active
+              WHERE o_active.status = ${OutboxStatus.PROCESSING}
+                AND o_active.event_type IN ('search.upsert', 'search.delete')
+                AND NULLIF(btrim(o_active.payload->>'type'), '') IS NOT NULL
+                AND NULLIF(o_active.payload->>'id', '') IS NOT NULL
+                AND ${canonicalSearchKeySql('o_active')} = ${canonicalSearchKeySql('o')}
+            )
+          )
+        RETURNING
+          o.id,
+          o.event_type AS "eventType",
+          o.payload,
+          o.status,
+          o.retry_count AS "retryCount",
+          o.last_error AS "lastError",
+          o.created_at AS "createdAt",
+          o.processed_at AS "processedAt"
+      `);
+    });
 
     const rows: ClaimedOutboxRow[] = rawRows.map((r) => ({
       id: r.id,
@@ -439,9 +689,11 @@ export class OutboxProcessorService {
   /**
    * Persists failure metadata, increments retryCount, and either schedules exponential backoff
    * (PENDING with processed_at = next_attempt_at) or dead-letters to FAILED at maxRetries.
+   * Returns the count of rows where the generation-fenced update applied.
    */
-  private async recordFailure(db: CyrisDb, rows: ClaimedOutboxRow[], err: unknown): Promise<void> {
+  private async recordFailure(db: CyrisDb, rows: ClaimedOutboxRow[], err: unknown): Promise<number> {
     const errorMessage = sanitizeLastError(err);
+    let appliedCount = 0;
 
     for (const row of rows) {
       const nextRetryCount = row.retryCount + 1;
@@ -463,8 +715,13 @@ export class OutboxProcessorService {
         }
         return true;
       });
-      if(applied)this.logger.warn(`Outbox event '${row.id}' (${row.eventType}) attempt ${nextRetryCount}/${this.maxRetries}: ${errorMessage}`);
+      if(applied){
+        appliedCount++;
+        this.logger.warn(`Outbox event '${row.id}' (${row.eventType}) attempt ${nextRetryCount}/${this.maxRetries}: ${errorMessage}`);
+      }
     }
+
+    return appliedCount;
   }
 
   /**
@@ -510,11 +767,9 @@ export class OutboxProcessorService {
 
       for (const row of searchRows) {
         if(!await this.renewLease(db,row))continue;
-        const payload = row.payload as { type?: string; id?: string } | null;
-        const rawType = payload?.type;
-        const id = payload?.id;
+        const target = extractSearchTarget(row.payload);
 
-        if (!rawType || !id) {
+        if (!target) {
           this.logger.warn(
             `Malformed ${row.eventType} outbox event '${row.id}' (missing type or id); acknowledging to avoid blocking retention.`
           );
@@ -522,30 +777,59 @@ export class OutboxProcessorService {
           continue;
         }
 
-        const canonicalType = defaultSearchProjectionRegistry.resolveCanonicalType(rawType);
+        const { canonicalType, id } = target;
         const docId = `${canonicalType}:${id}`;
+        let attemptedExternalWrite = false;
 
         try {
           if (row.eventType === 'search.upsert') {
             const doc = await defaultSearchProjectionRegistry.buildDocument(db, canonicalType, id);
+            // Re-verify the live lease immediately before mutating external Typesense state so
+            // an already-expired worker does not dispatch a stale projection snapshot.
+            if (!(await this.renewLease(db, row))) {
+              this.logger.warn(
+                `Aborted search.upsert for '${docId}' (outbox '${row.id}'): lease lost before external Typesense write.`
+              );
+              continue;
+            }
+            attemptedExternalWrite = true;
             if (doc) {
               await this.typesenseClient
-                .collections(GLOBAL_SEARCH_COLLECTION)
+                .collections(this.searchCollection)
                 .documents()
                 .upsert(doc);
-              this.logger.log(`Indexed document '${doc.id}' into '${GLOBAL_SEARCH_COLLECTION}'.`);
+              this.logger.log(`Indexed document '${doc.id}' into '${this.searchCollection}'.`);
             } else {
               // Document was deleted or hidden (RESTRICTED/SCENARIO); remove canonical doc ID from Typesense.
               await this.deleteFromTypesenseIdempotent(docId);
             }
           } else {
+            attemptedExternalWrite = true;
             await this.deleteFromTypesenseIdempotent(docId);
-            this.logger.log(`Deleted document '${docId}' from '${GLOBAL_SEARCH_COLLECTION}'.`);
+            this.logger.log(`Deleted document '${docId}' from '${this.searchCollection}'.`);
           }
 
-          await complete(row);
+          if (await this.completeLease(db, row)) {
+            completedCount++;
+          } else {
+            // DB CAS alone cannot undo or fence an external Typesense write that already ran
+            // after this generation lost its lease. Enqueue an authoritative reconciliation row
+            // so a fresh worker converges Typesense back to PostgreSQL state.
+            this.logger.warn(
+              `Lease lost after external Typesense write for '${docId}' (outbox '${row.id}'); scheduling authoritative reconciliation.`
+            );
+            await this.enqueueSearchReconciliation(db, canonicalType, id, 0);
+          }
         } catch (err) {
-          await this.recordFailure(db, [row], err);
+          const recorded = await this.recordFailure(db, [row], err);
+          if (attemptedExternalWrite && recorded === 0) {
+            // Even when the client observes an error (e.g., timeout), the external mutation may
+            // have landed on Typesense; schedule authoritative reconciliation because the lease was lost.
+            this.logger.warn(
+              `Lease lost after failed external Typesense write for '${docId}' (outbox '${row.id}'); scheduling authoritative reconciliation.`
+            );
+            await this.enqueueSearchReconciliation(db, canonicalType, id, 0);
+          }
         }
       }
     }
@@ -592,7 +876,7 @@ export class OutboxProcessorService {
   private async deleteFromTypesenseIdempotent(docId: string): Promise<void> {
     try {
       await this.typesenseClient
-        .collections(GLOBAL_SEARCH_COLLECTION)
+        .collections(this.searchCollection)
         .documents(docId)
         .delete();
     } catch (err) {

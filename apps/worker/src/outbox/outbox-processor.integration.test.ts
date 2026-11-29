@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { HeadBucketCommand, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { Client as TypesenseClient } from 'typesense';
 import {
   getDbClient,
   closeDatabaseConnection,
@@ -24,6 +25,7 @@ import {
   operationalHolds,
   releaseScenarioInject,
   reconcileScenario,
+  cyrisGlobalCollectionSchema,
   defaultSearchProjectionRegistry,
 } from '@cyris/db';
 import { generateId } from '@cyris/shared';
@@ -246,8 +248,8 @@ test(
           typesenseClient: mockTs.client,
           s3Client: createMockS3().s3Client,
           maxRetries: 3,
-          baseBackoffMs: 400,
-          maxBackoffMs: 600,
+          baseBackoffMs: 2_500,
+          maxBackoffMs: 2_500,
           leaseMs: 30_000,
         });
 
@@ -263,8 +265,8 @@ test(
         assert.ok(healthyRows.every((r) => r.status === OutboxStatus.PROCESSED));
 
         // Drain retries until all 55 poison pills reach FAILED at maxRetries = 3
-        for (let round = 0; round < 10; round++) {
-          await new Promise((r) => setTimeout(r, 650));
+        for (let round = 0; round < 6; round++) {
+          await new Promise((r) => setTimeout(r, 2_600));
           await processor.processPendingOutbox(100);
           const poisonState = await db.select().from(outboxEvents).where(inArray(outboxEvents.id, poisonIds));
           if (poisonState.every((r) => r.status === OutboxStatus.FAILED)) {
@@ -770,6 +772,607 @@ test(
         const [heldAfter] = await db.select().from(scenarioInjects).where(eq(scenarioInjects.id, heldInjectId));
         assert.equal(archAfter!.status, 'SCHEDULED');
         assert.equal(heldAfter!.status, 'SCHEDULED');
+      });
+
+      await t.test('8. Expired/reclaimed worker stale external upsert racing newer RESTRICTED hide, update, or client timeout converges via durable reconciliation', async () => {
+        await cleanupOutbox();
+        const eventId = generateId();
+        const userId = generateId();
+        createdEventIds.push(eventId);
+        createdUserIds.push(userId);
+
+        await db.insert(users).values({ id: userId, email: `race-${userId}@test.invalid`, displayName: 'Race Tester' });
+        await db.insert(events).values({ id: eventId, slug: `race-${eventId.slice(0, 8)}`, name: 'Race Event', status: 'ACTIVE' });
+
+        // Shared mutable external search store representing Typesense documents.
+        const externalStore = new Map<string, Record<string, unknown>>();
+        const makeStatefulTs = (handlers?: {
+          onBeforeUpsert?: (doc: Record<string, unknown>) => Promise<void> | void;
+          onAfterUpsert?: (doc: Record<string, unknown>) => Promise<void> | void;
+        }) =>
+          createMockTypesense({
+            onUpsert: async (doc) => {
+              if (handlers?.onBeforeUpsert) await handlers.onBeforeUpsert(doc);
+              externalStore.set(String(doc.id), { ...doc });
+              if (handlers?.onAfterUpsert) await handlers.onAfterUpsert(doc);
+            },
+            onDelete: async (docId) => {
+              externalStore.delete(docId);
+            },
+          });
+
+        // 8a. Stale EVENT upsert resurrects a resource that flipped to RESTRICTED via CHANGE_RESOURCE_VISIBILITY.
+        {
+          await cleanupOutbox();
+          externalStore.clear();
+          const personId = generateId();
+          const obId = generateId();
+          const docId = `person:${personId}`;
+          createdOutboxIds.push(obId);
+
+          await db.insert(resources).values({
+            id: personId,
+            eventId,
+            resourceType: 'person',
+            visibility: 'EVENT',
+            ownerUserId: userId,
+          });
+          await db.insert(persons).values({ id: personId, displayName: 'Confidential Witness', status: 'ACTIVE' });
+          await db.insert(outboxEvents).values({
+            id: obId,
+            eventType: 'search.upsert',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'person', id: personId },
+          });
+
+          let enteredA!: () => void;
+          let releaseA!: () => void;
+          const aEntered = new Promise<void>((r) => { enteredA = r; });
+          const aRelease = new Promise<void>((r) => { releaseA = r; });
+
+          const workerA = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs({
+              onBeforeUpsert: async () => {
+                enteredA();
+                await aRelease;
+              },
+            }).client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+          const workerB = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs().client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+
+          const runA = workerA.processPendingOutbox(1);
+          await aEntered;
+
+          // Flip authoritative PostgreSQL visibility to RESTRICTED via scenario CHANGE_RESOURCE_VISIBILITY
+          // and deterministically expire Worker A's lease.
+          const hideInjectId = generateId();
+          await db.insert(scenarioInjects).values({
+            id: hideInjectId,
+            eventId,
+            injectNumber: 'INJ-HIDE-RACE',
+            title: 'Restrict Witness',
+            controllerSummary: 'Restrict witness visibility',
+            participantContent: 'Update',
+            status: 'READY',
+            triggerType: 'MANUAL',
+            releasePolicy: 'MANUAL_CONFIRMATION',
+          });
+          await db.insert(scenarioInjectActions).values({
+            eventId,
+            injectId: hideInjectId,
+            actionType: 'CHANGE_RESOURCE_VISIBILITY',
+            resourceId: personId,
+            newVisibility: 'RESTRICTED',
+          });
+          await releaseScenarioInject(db, eventId, hideInjectId, 'MANUAL', userId);
+          await db.update(outboxEvents).set({ processedAt: new Date(Date.now() - 1_000) }).where(eq(outboxEvents.id, obId));
+
+          // Worker B reclaims and drains the newer authoritative RESTRICTED state (deletes from external store).
+          const countB = await workerB.processPendingOutbox(10);
+          assert.ok(countB >= 1);
+          assert.equal(externalStore.has(docId), false, 'Authoritative worker must remove RESTRICTED doc');
+
+          // Slow Worker A resumes and ACTUALLY executes its stale external upsert — resurrecting the doc!
+          releaseA();
+          const countA = await runA;
+          assert.equal(countA, 0, 'Expired worker DB CAS must reject completion');
+          assert.equal(
+            externalStore.has(docId),
+            true,
+            'Regression precondition: external stale write actually resurrected the document despite DB CAS'
+          );
+
+          // Durable lost-lease reconciliation enqueued by Worker A heals Typesense on the next tick.
+          const healed = await workerB.processPendingOutbox(10);
+          assert.ok(healed >= 1, 'Expected durable reconciliation row to run immediately');
+          assert.equal(
+            externalStore.has(docId),
+            false,
+            'Durable reconciliation must delete the resurrected RESTRICTED document from Typesense'
+          );
+        }
+
+        // 8b. Stale V1 external upsert overwrites newer V2 external upsert -> reconciliation restores V2.
+        {
+          await cleanupOutbox();
+          externalStore.clear();
+          const personId = generateId();
+          const obId = generateId();
+          const docId = `person:${personId}`;
+          createdOutboxIds.push(obId);
+
+          await db.insert(resources).values({
+            id: personId,
+            eventId,
+            resourceType: 'person',
+            visibility: 'EVENT',
+            ownerUserId: userId,
+          });
+          await db.insert(persons).values({ id: personId, displayName: 'V1 Stale Title', status: 'ACTIVE' });
+          await db.insert(outboxEvents).values({
+            id: obId,
+            eventType: 'search.upsert',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'person', id: personId },
+          });
+
+          let enteredA!: () => void;
+          let releaseA!: () => void;
+          const aEntered = new Promise<void>((r) => { enteredA = r; });
+          const aRelease = new Promise<void>((r) => { releaseA = r; });
+
+          const workerA = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs({
+              onBeforeUpsert: async () => {
+                enteredA();
+                await aRelease;
+              },
+            }).client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+          const workerB = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs().client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+
+          const runA = workerA.processPendingOutbox(1);
+          await aEntered;
+
+          await db.update(persons).set({ displayName: 'V2 Authoritative Title' }).where(eq(persons.id, personId));
+          await db.update(outboxEvents).set({ processedAt: new Date(Date.now() - 1_000) }).where(eq(outboxEvents.id, obId));
+
+          assert.equal(await workerB.processPendingOutbox(1), 1);
+          assert.equal(externalStore.get(docId)?.title, 'V2 Authoritative Title');
+
+          releaseA();
+          assert.equal(await runA, 0);
+          assert.equal(externalStore.get(docId)?.title, 'V1 Stale Title', 'Stale write temporarily overwrote V2');
+
+          assert.ok((await workerB.processPendingOutbox(10)) >= 1);
+          assert.equal(
+            externalStore.get(docId)?.title,
+            'V2 Authoritative Title',
+            'Reconciliation must restore authoritative V2 projection'
+          );
+        }
+
+        // 8c. Stale external write lands on server AND client observes a timeout after losing lease -> still reconciles!
+        {
+          await cleanupOutbox();
+          externalStore.clear();
+          const personId = generateId();
+          const obId = generateId();
+          const docId = `person:${personId}`;
+          createdOutboxIds.push(obId);
+
+          await db.insert(resources).values({
+            id: personId,
+            eventId,
+            resourceType: 'person',
+            visibility: 'EVENT',
+            ownerUserId: userId,
+          });
+          await db.insert(persons).values({ id: personId, displayName: 'Ambiguous Timeout Subject', status: 'ACTIVE' });
+          await db.insert(outboxEvents).values({
+            id: obId,
+            eventType: 'search.upsert',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'person', id: personId },
+          });
+
+          let enteredA!: () => void;
+          let releaseA!: () => void;
+          const aEntered = new Promise<void>((r) => { enteredA = r; });
+          const aRelease = new Promise<void>((r) => { releaseA = r; });
+
+          const workerA = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs({
+              onBeforeUpsert: async () => {
+                enteredA();
+                await aRelease;
+              },
+              onAfterUpsert: async () => {
+                // Server applied the write, then the client timed out!
+                throw new Error('Typesense socket timeout after server commit');
+              },
+            }).client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+          const workerB = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: makeStatefulTs().client,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+
+          const runA = workerA.processPendingOutbox(1);
+          await aEntered;
+
+          await db.update(resources).set({ visibility: 'RESTRICTED' }).where(eq(resources.id, personId));
+          await db.update(outboxEvents).set({ processedAt: new Date(Date.now() - 1_000) }).where(eq(outboxEvents.id, obId));
+
+          assert.equal(await workerB.processPendingOutbox(1), 1);
+          assert.equal(externalStore.has(docId), false);
+
+          releaseA();
+          assert.equal(await runA, 0);
+          assert.equal(externalStore.has(docId), true);
+
+          assert.ok((await workerB.processPendingOutbox(10)) >= 1);
+          assert.equal(externalStore.has(docId), false, 'Ambiguous timeout after lost lease must also converge');
+        }
+      });
+
+      await t.test('9. Per-canonical-entity serialization prevents concurrent workers racing on aliased task/operational_task rows without stalling unrelated entities', async () => {
+        await cleanupOutbox();
+        const eventId = generateId();
+        const userId = generateId();
+        const taskId = generateId();
+        const otherDocId = generateId();
+        createdEventIds.push(eventId);
+        createdUserIds.push(userId);
+
+        await db.insert(users).values({ id: userId, email: `serial-${userId}@test.invalid`, displayName: 'Serial Tester' });
+        await db.insert(events).values({ id: eventId, slug: `serial-${eventId.slice(0, 8)}`, name: 'Serial Event', status: 'ACTIVE' });
+        await db.insert(resources).values({
+          id: taskId,
+          eventId,
+          resourceType: 'operational_task',
+          visibility: 'EVENT',
+          ownerUserId: userId,
+        });
+        await db.insert(operationalTasks).values({
+          id: taskId,
+          eventId,
+          taskNumber: 'TSK-SER-1',
+          title: 'Serialized Task',
+          status: 'OPEN',
+          priority: 'HIGH',
+          sourceType: 'MANUAL',
+          createdByUserId: userId,
+        });
+
+        const baseTime = new Date(Date.now() - 10_000);
+        const upsertRowId = generateId();
+        const deleteRowId = generateId();
+        const unrelatedRowId = generateId();
+        createdOutboxIds.push(upsertRowId, deleteRowId, unrelatedRowId);
+
+        // Older row uses alias 'task', newer row uses canonical 'operational_task' for the SAME entity.
+        await db.insert(outboxEvents).values([
+          {
+            id: upsertRowId,
+            eventType: 'search.upsert',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'task', id: taskId },
+            createdAt: new Date(baseTime.getTime()),
+          },
+          {
+            id: deleteRowId,
+            eventType: 'search.delete',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'operational_task', id: taskId },
+            createdAt: new Date(baseTime.getTime() + 100),
+          },
+          {
+            id: unrelatedRowId,
+            eventType: 'search.delete',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'document', id: otherDocId },
+            createdAt: new Date(baseTime.getTime() + 200),
+          },
+        ]);
+
+        const ops: string[] = [];
+        const externalStore = new Map<string, Record<string, unknown>>();
+        let enteredA!: () => void;
+        let releaseA!: () => void;
+        const aEntered = new Promise<void>((r) => { enteredA = r; });
+        const aRelease = new Promise<void>((r) => { releaseA = r; });
+
+        const workerA = new OutboxProcessorService({
+          db,
+          s3Client: createMockS3().s3Client,
+          typesenseClient: createMockTypesense({
+            onUpsert: async (doc) => {
+              enteredA();
+              await aRelease;
+              ops.push(`upsert:${doc.id}`);
+              externalStore.set(String(doc.id), { ...doc });
+            },
+            onDelete: async (docId) => {
+              ops.push(`delete:${docId}`);
+              externalStore.delete(docId);
+            },
+          }).client,
+          leaseMs: 30_000,
+        });
+        const workerB = new OutboxProcessorService({
+          db,
+          s3Client: createMockS3().s3Client,
+          typesenseClient: createMockTypesense({
+            onDelete: async (docId) => {
+              ops.push(`delete:${docId}`);
+              externalStore.delete(docId);
+            },
+          }).client,
+          leaseMs: 30_000,
+        });
+
+        // Worker A claims batchSize=1 -> gets ONLY the older 'task' upsert row and pauses mid-upsert.
+        const runA = workerA.processPendingOutbox(1);
+        await aEntered;
+
+        // While Worker A holds PROCESSING on task:taskId, Worker B runs batchSize=10:
+        // it MUST skip operational_task:taskId (deleteRowId), but MUST still process unrelatedRowId!
+        const countBWhileAHeld = await workerB.processPendingOutbox(10);
+        assert.equal(countBWhileAHeld, 1, 'Worker B must process unrelated entity while skipping colliding entity');
+        assert.deepEqual(ops, [`delete:document:${otherDocId}`]);
+
+        const [deleteRowMid] = await db.select().from(outboxEvents).where(eq(outboxEvents.id, deleteRowId));
+        assert.equal(deleteRowMid!.status, OutboxStatus.PENDING, 'Newer delete row for same canonical entity must remain PENDING');
+
+        // Release Worker A -> upsert finishes strictly BEFORE delete!
+        releaseA();
+        assert.equal(await runA, 1);
+
+        // Now Worker B claims and executes the newer delete row in strict canonical order.
+        assert.equal(await workerB.processPendingOutbox(10), 1);
+        assert.deepEqual(ops, [
+          `delete:document:${otherDocId}`,
+          `upsert:operational_task:${taskId}`,
+          `delete:operational_task:${taskId}`,
+        ]);
+        assert.equal(externalStore.has(`operational_task:${taskId}`), false);
+      });
+
+      await t.test('10. Reclaimed abandoned search lease schedules bounded delayed reconciliation covering dead-worker in-flight writes', async () => {
+        await cleanupOutbox();
+        const eventId = generateId();
+        const userId = generateId();
+        const personId = generateId();
+        const abandonedId = generateId();
+        const docId = `person:${personId}`;
+        createdEventIds.push(eventId);
+        createdUserIds.push(userId);
+        createdOutboxIds.push(abandonedId);
+
+        await db.insert(users).values({ id: userId, email: `crash-${userId}@test.invalid`, displayName: 'Crash Tester' });
+        await db.insert(events).values({ id: eventId, slug: `crash-${eventId.slice(0, 8)}`, name: 'Crash Event', status: 'ACTIVE' });
+        await db.insert(resources).values({
+          id: personId,
+          eventId,
+          resourceType: 'person',
+          visibility: 'RESTRICTED',
+          ownerUserId: userId,
+        });
+        await db.insert(persons).values({ id: personId, displayName: 'Crashed Worker Target', status: 'ACTIVE' });
+
+        // Simulate a crashed worker that left an expired PROCESSING search.upsert row and will NEVER run post-write CAS.
+        await db.insert(outboxEvents).values({
+          id: abandonedId,
+          eventType: 'search.upsert',
+          status: OutboxStatus.PROCESSING,
+          retryCount: 0,
+          payload: { type: 'person', id: personId },
+          processedAt: new Date(Date.now() - 5_000),
+        });
+
+        const externalStore = new Map<string, Record<string, unknown>>();
+        const worker = new OutboxProcessorService({
+          db,
+          s3Client: createMockS3().s3Client,
+          typesenseClient: createMockTypesense({
+            onUpsert: async (doc) => { externalStore.set(String(doc.id), { ...doc }); },
+            onDelete: async (id) => { externalStore.delete(id); },
+          }).client,
+          baseBackoffMs: 0,
+          maxBackoffMs: 0,
+          leaseMs: 30_000,
+          reclaimReconcileDelayMs: 120,
+        });
+
+        // Tick 1: reclaims abandoned row and deletes doc immediately, while scheduling delayed follow-up.
+        assert.equal(await worker.processPendingOutbox(10), 1);
+        assert.equal(externalStore.has(docId), false);
+
+        // Simulate dead worker's in-flight HTTP upsert landing AFTER Tick 1 (with no post-write CAS!).
+        externalStore.set(docId, { id: docId, title: 'Crashed Worker Target', visibility: 'EVENT' });
+        assert.equal(externalStore.has(docId), true);
+
+        // Wait past the bounded reclaimReconcileDelayMs grace window and run Tick 2.
+        await new Promise((r) => setTimeout(r, 180));
+        assert.equal(await worker.processPendingOutbox(10), 1);
+        assert.equal(
+          externalStore.has(docId),
+          false,
+          'Delayed authoritative follow-up after search lease reclaim must delete late in-flight write'
+        );
+      });
+
+      await t.test('11. Real Typesense HTTP stale-write resurrection & reconciliation in an isolated disposable collection', async (subT) => {
+        const tsHost = process.env.TYPESENSE_HOST || 'localhost';
+        const tsPort = Number(process.env.TYPESENSE_PORT || 8108);
+        const tsApiKey = process.env.TYPESENSE_API_KEY;
+        if (!tsApiKey) {
+          subT.skip('TYPESENSE_API_KEY not set');
+          return;
+        }
+        const realClient = new TypesenseClient({
+          nodes: [{ host: tsHost, port: tsPort, protocol: 'http' }],
+          apiKey: tsApiKey,
+          connectionTimeoutSeconds: 3,
+          numRetries: 0,
+        });
+        try {
+          const health = await realClient.health.retrieve();
+          if (health.ok !== true) {
+            subT.skip('Local Typesense unhealthy');
+            return;
+          }
+        } catch {
+          subT.skip('Local Typesense unreachable');
+          return;
+        }
+
+        await cleanupOutbox();
+        const collectionName = `cyris_test_order_${generateId().replace(/-/g, '').slice(0, 16)}`;
+        const eventId = generateId();
+        const userId = generateId();
+        const personId = generateId();
+        const obId = generateId();
+        const docId = `person:${personId}`;
+        createdEventIds.push(eventId);
+        createdUserIds.push(userId);
+        createdOutboxIds.push(obId);
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await realClient.collections().create({ ...cyrisGlobalCollectionSchema, name: collectionName } as any);
+        try {
+          await db.insert(users).values({ id: userId, email: `realts-${userId}@test.invalid`, displayName: 'Real TS Tester' });
+          await db.insert(events).values({ id: eventId, slug: `realts-${eventId.slice(0, 8)}`, name: 'Real TS Event', status: 'ACTIVE' });
+          await db.insert(resources).values({
+            id: personId,
+            eventId,
+            resourceType: 'person',
+            visibility: 'EVENT',
+            ownerUserId: userId,
+          });
+          await db.insert(persons).values({ id: personId, displayName: 'Real Typesense Witness', status: 'ACTIVE' });
+          await db.insert(outboxEvents).values({
+            id: obId,
+            eventType: 'search.upsert',
+            status: OutboxStatus.PENDING,
+            payload: { type: 'person', id: personId },
+          });
+
+          let enteredA!: () => void;
+          let releaseA!: () => void;
+          const aEntered = new Promise<void>((r) => { enteredA = r; });
+          const aRelease = new Promise<void>((r) => { releaseA = r; });
+
+          // Wrap ONLY Worker A's upsert to deterministically pause before executing the REAL HTTP upsert.
+          const delayedRealClient = {
+            collections: (name?: string) => {
+              const col = realClient.collections(name as string);
+              return {
+                retrieve: () => col.retrieve(),
+                create: (schema: unknown) => realClient.collections().create(schema as any),
+                documents: (id?: string) => {
+                  const docs = id ? col.documents(id) : col.documents();
+                  return {
+                    upsert: async (doc: Record<string, unknown>) => {
+                      enteredA();
+                      await aRelease;
+                      return (docs as any).upsert(doc);
+                    },
+                    delete: () => (docs as any).delete(),
+                  };
+                },
+              };
+            },
+          } as unknown as TypesenseClient;
+
+          const workerA = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: delayedRealClient,
+            searchCollection: collectionName,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+          const workerB = new OutboxProcessorService({
+            db,
+            s3Client: createMockS3().s3Client,
+            typesenseClient: realClient,
+            searchCollection: collectionName,
+            baseBackoffMs: 0,
+            maxBackoffMs: 0,
+            leaseMs: 30_000,
+            reclaimReconcileDelayMs: 60_000,
+          });
+
+          const runA = workerA.processPendingOutbox(1);
+          await aEntered;
+
+          await db.update(resources).set({ visibility: 'RESTRICTED' }).where(eq(resources.id, personId));
+          await db.update(outboxEvents).set({ processedAt: new Date(Date.now() - 1_000) }).where(eq(outboxEvents.id, obId));
+
+          assert.equal(await workerB.processPendingOutbox(1), 1);
+
+          // Slow Worker A resumes and sends its REAL HTTP upsert to Typesense -> resurrects the doc!
+          releaseA();
+          assert.equal(await runA, 0);
+          const resurrected = (await realClient
+            .collections(collectionName)
+            .documents(docId)
+            .retrieve()) as Record<string, unknown>;
+          assert.equal(resurrected.title, 'Real Typesense Witness');
+
+          // Next worker tick runs durable reconciliation -> REAL HTTP delete removes resurrected doc!
+          assert.ok((await workerB.processPendingOutbox(10)) >= 1);
+          await assert.rejects(
+            realClient.collections(collectionName).documents(docId).retrieve(),
+            /404|not found|could not find/i,
+            'Real Typesense document must be deleted after durable reconciliation'
+          );
+        } finally {
+          await realClient.collections(collectionName).delete().catch(() => undefined);
+        }
       });
     } finally {
       await cleanupOutbox();
