@@ -304,7 +304,8 @@ export class OutboxProcessorService {
     const db = this.resolveDb();
     const safeLimit = Math.max(1, Math.floor(limit));
 
-    const reclaimed = await db.execute<{ id: string; status: string; retryCount: number }>(sql`
+    const reclaimed = await db.transaction(async tx=>{
+      const rows=await tx.execute<{id:string;status:string;retryCount:number;eventType:string;payload:unknown}>(sql`
       UPDATE outbox_events
       SET
         retry_count = retry_count + 1,
@@ -331,8 +332,19 @@ export class OutboxProcessorService {
         LIMIT ${safeLimit}
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING id, status, retry_count AS "retryCount"
-    `);
+      RETURNING id, status, retry_count AS "retryCount", event_type AS "eventType", payload
+      `);
+      // A dead-lettered abandoned extraction must not leave the current document
+      // permanently PENDING. Never overwrite an already completed or newer version.
+      for(const row of rows){
+        if(row.status!==OutboxStatus.FAILED||row.eventType!=='document.extract_text')continue;
+        const payload=parsePayload(row.payload) as {documentId?:string;objectKey?:string}|null;
+        if(typeof payload?.documentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.documentId)||typeof payload.objectKey!=='string')continue;
+        await tx.update(documents).set({textExtractionStatus:'FAILED',updatedAt:new Date()})
+          .where(and(eq(documents.id,payload.documentId),eq(documents.objectKey,payload.objectKey),eq(documents.textExtractionStatus,'PENDING')));
+      }
+      return rows;
+    });
 
     if (reclaimed.length > 0) {
       const deadLettered = reclaimed.filter((r) => r.status === OutboxStatus.FAILED).length;
@@ -445,9 +457,9 @@ export class OutboxProcessorService {
         if(!changed.length)return false;
         if(exhausted&&row.eventType==='document.extract_text'){
           const payload=row.payload as {documentId?:string;objectKey?:string}|null;
-          if(payload?.documentId&&payload.objectKey)await tx.update(documents)
+          if(typeof payload?.documentId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.documentId)&&typeof payload.objectKey==='string')await tx.update(documents)
             .set({textExtractionStatus:'FAILED',updatedAt:new Date()})
-            .where(and(eq(documents.id,payload.documentId),eq(documents.objectKey,payload.objectKey)));
+            .where(and(eq(documents.id,payload.documentId),eq(documents.objectKey,payload.objectKey),eq(documents.textExtractionStatus,'PENDING')));
         }
         return true;
       });
