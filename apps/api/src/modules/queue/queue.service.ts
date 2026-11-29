@@ -49,7 +49,8 @@ export function buildBullMqRedisOptions(redisUrl: string): RedisOptions {
 
 /**
  * Interactive request-path Redis options (sessions, rate limiting, readiness checks).
- * Fails fast instead of queueing commands indefinitely when Redis is unreachable.
+ * Keeps default offline queue enabled so early boot and transient reconnect commands
+ * succeed cleanly, while bounding failure latency via maxRetriesPerRequest + timeouts.
  */
 export function buildInteractiveRedisOptions(redisUrl: string): RedisOptions {
   return {
@@ -57,7 +58,6 @@ export function buildInteractiveRedisOptions(redisUrl: string): RedisOptions {
     maxRetriesPerRequest: 1,
     commandTimeout: INTERACTIVE_REDIS_COMMAND_TIMEOUT_MS,
     connectTimeout: INTERACTIVE_REDIS_CONNECT_TIMEOUT_MS,
-    enableOfflineQueue: false,
     enableReadyCheck: false,
   };
 }

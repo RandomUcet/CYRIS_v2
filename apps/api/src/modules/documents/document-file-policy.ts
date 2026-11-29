@@ -381,10 +381,26 @@ export function decodeJsonUploadData(
     compactBase64.length % 4 === 0 &&
     STRICT_BASE64_REGEX.test(compactBase64);
 
+  const isLegacyBase64Json = (() => {
+    if (
+      normalizedEncoding !== undefined ||
+      extractLowercaseExtension(filename) !== '.json' ||
+      !looksLikeStrictBase64
+    ) {
+      return false;
+    }
+    try {
+      JSON.parse(data);
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+
   const shouldDecodeBase64 =
     normalizedEncoding === 'base64' ||
     (normalizedEncoding === undefined &&
-      isBinaryDocumentExtension(filename) &&
+      (isBinaryDocumentExtension(filename) || isLegacyBase64Json) &&
       looksLikeStrictBase64);
 
   if (shouldDecodeBase64) {

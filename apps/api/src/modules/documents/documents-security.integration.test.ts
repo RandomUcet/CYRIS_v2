@@ -211,12 +211,42 @@ describe('Document File Policy & Download Hardening', () => {
         }),
       BadRequestException
     );
+    // Unflagged base64 .json upload (legacy Web UI format without encoding field) succeeds
+    const legacyJsonBase64 = Buffer.from('{"incident":"alpha","severity":2}', 'utf-8').toString('base64');
+    const decodedLegacyJson = decodeJsonUploadData(legacyJsonBase64, undefined, 'report.json');
+    assert.equal(
+      validateDocumentFile({
+        filename: 'report.json',
+        mimeType: 'application/json',
+        data: decodedLegacyJson,
+      }).canonicalMimeType,
+      'application/json'
+    );
+    assert.deepEqual(JSON.parse(decodedLegacyJson.toString('utf-8')), {
+      incident: 'alpha',
+      severity: 2,
+    });
+
+    // Unflagged base64 of invalid JSON still fails HTTP 400 validation
+    const invalidJsonBase64 = Buffer.from('{not valid json', 'utf-8').toString('base64');
+    const decodedInvalidJson = decodeJsonUploadData(invalidJsonBase64, undefined, 'bad.json');
+    assert.throws(
+      () =>
+        validateDocumentFile({
+          filename: 'bad.json',
+          mimeType: 'application/json',
+          data: decodedInvalidJson,
+        }),
+      BadRequestException
+    );
+
+    // Raw UTF-8 invalid JSON still fails HTTP 400 validation
     assert.throws(
       () =>
         validateDocumentFile({
           filename: 'broken.json',
           mimeType: 'application/json',
-          data: Buffer.from('{broken', 'utf-8'),
+          data: decodeJsonUploadData('{broken', undefined, 'broken.json'),
         }),
       BadRequestException
     );

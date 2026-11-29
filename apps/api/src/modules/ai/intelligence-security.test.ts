@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import * as net from 'node:net';
 import {
   Controller,
   ForbiddenException,
@@ -44,8 +45,9 @@ import {
   buildBullMqRedisOptions,
   buildInteractiveRedisOptions,
   parseRedisConnectionOptions,
-  type QueueService,
+  QueueService,
 } from '../queue/queue.service.js';
+import type { ConfigService } from '../config/config.service.js';
 import type { DatabaseService } from '../database/database.service.js';
 
 function getLocalDatabaseUrl(): string | null {
@@ -93,8 +95,38 @@ describe('Redis Connection Options & RateLimitService Security', () => {
     const interactiveOpts = buildInteractiveRedisOptions('redis://localhost:6379/12');
     assert.equal(interactiveOpts.maxRetriesPerRequest, 1);
     assert.equal(interactiveOpts.commandTimeout, 2000);
-    assert.equal(interactiveOpts.enableOfflineQueue, false);
+    assert.equal(interactiveOpts.connectTimeout, 2000);
+    assert.notEqual(interactiveOpts.enableOfflineQueue, false);
     assert.equal(interactiveOpts.db, 12);
+  });
+
+  it('allows immediate startup commands on QueueService.interactiveClient without waiting for ready event', async () => {
+    const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379/12';
+    const queueService = new QueueService({
+      values: { REDIS_URL: redisUrl },
+    } as unknown as ConfigService);
+
+    try {
+      // Immediately execute commands right after construction (no waitForRedisReady)
+      const ping = await queueService.verifyConnection();
+      assert.equal(ping.ok, true);
+
+      const limiter = new RateLimitService(queueService);
+      const bucket = `test-boot-${randomUUID().slice(0, 8)}`;
+      await limiter.enforceLimit({
+        bucket,
+        subject: `boot-user-${randomUUID()}`,
+        maxAttempts: 5,
+        windowSeconds: 30,
+      });
+
+      const keys = await queueService.interactiveClient.keys(`cyris:ratelimit:${bucket}:*`);
+      if (keys.length > 0) {
+        await queueService.interactiveClient.del(...keys);
+      }
+    } finally {
+      await queueService.onModuleDestroy();
+    }
   });
 
   it('preserves fixed-window TTL on retries in real Redis (does not reset TTL)', async () => {
@@ -131,12 +163,9 @@ describe('Redis Connection Options & RateLimitService Security', () => {
     }
   });
 
-  it('fails closed quickly with HTTP 503 when interactive Redis is unreachable or times out', async () => {
-    // Connect to an unused local port with fail-fast interactive options
-    const badRedis = new Redis({
-      ...buildInteractiveRedisOptions('redis://127.0.0.1:1'),
-      retryStrategy: () => null,
-    });
+  it('fails closed quickly with HTTP 503 when interactive Redis is unreachable or hangs', async () => {
+    // 1. Dead port with exact production buildInteractiveRedisOptions
+    const badRedis = new Redis(buildInteractiveRedisOptions('redis://127.0.0.1:1'));
     badRedis.on('error', () => undefined);
 
     try {
@@ -145,7 +174,7 @@ describe('Redis Connection Options & RateLimitService Security', () => {
       const started = Date.now();
       await assert.rejects(
         limiter.enforceLimit({
-          bucket: 'timeout-check',
+          bucket: 'dead-port-check',
           subject: 'user-1',
           maxAttempts: 5,
           windowSeconds: 60,
@@ -153,9 +182,44 @@ describe('Redis Connection Options & RateLimitService Security', () => {
         ServiceUnavailableException
       );
       const elapsedMs = Date.now() - started;
-      assert.ok(elapsedMs < 2500, `Expected fail-fast (<2500ms), took ${elapsedMs}ms`);
+      assert.ok(elapsedMs < 2500, `Expected dead-port fail-fast (<2500ms), took ${elapsedMs}ms`);
     } finally {
       badRedis.disconnect();
+    }
+
+    // 2. Hanging TCP server (accepts socket, never replies) bounded by commandTimeout: 2000ms
+    const sockets = new Set<net.Socket>();
+    const blackhole = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise<void>((resolve) => blackhole.listen(0, '127.0.0.1', resolve));
+    const port = (blackhole.address() as net.AddressInfo).port;
+    const hangingRedis = new Redis(buildInteractiveRedisOptions(`redis://127.0.0.1:${port}`));
+    hangingRedis.on('error', () => undefined);
+
+    try {
+      const queue = {
+        client: hangingRedis,
+        interactiveClient: hangingRedis,
+      } as unknown as QueueService;
+      const limiter = new RateLimitService(queue);
+      const started = Date.now();
+      await assert.rejects(
+        limiter.enforceLimit({
+          bucket: 'hang-timeout-check',
+          subject: 'user-1',
+          maxAttempts: 5,
+          windowSeconds: 60,
+        }),
+        ServiceUnavailableException
+      );
+      const elapsedMs = Date.now() - started;
+      assert.ok(elapsedMs < 2500, `Expected hanging-socket timeout (<2500ms), took ${elapsedMs}ms`);
+    } finally {
+      hangingRedis.disconnect();
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => blackhole.close(() => resolve()));
     }
   });
 });
