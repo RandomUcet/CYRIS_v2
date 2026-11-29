@@ -54,6 +54,7 @@ export const auditEvents = pgTable(
   (table) => ({
     occurredAtIdx: index('audit_events_occurred_at_idx').on(table.occurredAt),
     eventIdIdx: index('audit_events_event_id_idx').on(table.eventId),
+    eventOccurredIdIdx:index('audit_event_occurred_id_idx').on(table.eventId,table.occurredAt,table.id),
     actorUserIdIdx: index('audit_events_actor_user_id_idx').on(table.actorUserId),
     actionCategoryIdx: index('audit_events_action_category_idx').on(table.action, table.category),
     resourceIdx: index('audit_events_resource_idx').on(table.resourceType, table.resourceId),

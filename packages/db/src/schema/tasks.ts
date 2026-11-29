@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { events, organizationalUnits } from './events.js';
 import { resources } from './resources.js';
@@ -47,6 +47,8 @@ export const operationalTasks = pgTable(
   },
   (table) => ({
     taskNumberIdx: uniqueIndex('task_event_num_idx').on(table.eventId, table.taskNumber),
+    eventUserCreatedIdx:index('task_event_user_created_idx').on(table.eventId,table.assignedUserId,table.createdAt),
+    eventUnitStatusCreatedIdx:index('task_event_unit_status_created_idx').on(table.eventId,table.assignedUnitId,table.status,table.createdAt),
   })
 );
 
