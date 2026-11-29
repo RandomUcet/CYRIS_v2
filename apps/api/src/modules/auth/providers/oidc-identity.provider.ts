@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { randomBytes, createHash } from 'node:crypto';
 import * as jose from 'jose';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service.js';
 import { IntegrationSecretService } from '../../integrations/integration-secret.service.js';
 import { QueueService } from '../../queue/queue.service.js';
@@ -20,6 +20,36 @@ import type { OidcConfig } from '@cyris/contracts';
 
 function base64UrlEncode(buffer: Buffer): string {
   return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+interface OidcDiscovery {
+  issuer:string;
+  authorization_endpoint:string;
+  token_endpoint:string;
+  jwks_uri:string;
+  userinfo_endpoint?:string;
+}
+
+function trustedHttpsUrl(value:unknown):URL {
+  if(typeof value!=='string')throw new Error('OIDC endpoint missing');
+  const url=new URL(value);
+  if(url.protocol!=='https:'||url.username||url.password||url.hash)throw new Error('OIDC requires HTTPS endpoints');
+  return url;
+}
+
+async function discoverOidc(issuer:string):Promise<OidcDiscovery>{
+  trustedHttpsUrl(issuer);
+  const response=await fetch(issuer.replace(/\/$/,'')+'/.well-known/openid-configuration',{
+    signal:AbortSignal.timeout(3000),redirect:'error',
+  });
+  if(!response.ok)throw new Error('OIDC discovery unavailable');
+  const data=await response.json() as Partial<OidcDiscovery>;
+  if(data.issuer!==issuer)throw new Error('OIDC discovery issuer mismatch');
+  trustedHttpsUrl(data.authorization_endpoint);
+  trustedHttpsUrl(data.token_endpoint);
+  trustedHttpsUrl(data.jwks_uri);
+  if(data.userinfo_endpoint)trustedHttpsUrl(data.userinfo_endpoint);
+  return data as OidcDiscovery;
 }
 
 export interface OidcAuthRequest {
@@ -84,25 +114,13 @@ export class OidcIdentityProvider implements IIdentityProvider {
       600
     );
 
-    // Discover or construct auth endpoint
-    const issuer = config.issuerUrl.replace(/\/$/, '');
-    let authorizationEndpoint = `${issuer}/protocol/openid-connect/auth`;
-    try {
-      const discoRes = await fetch(`${issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(3000) });
-      if (discoRes.ok) {
-        const disco = (await discoRes.json()) as any;
-        if (disco.authorization_endpoint) {
-          authorizationEndpoint = disco.authorization_endpoint;
-        }
-      }
-    } catch {
-      // Fallback to standard constructed endpoint
-    }
+    const discovery=await discoverOidc(config.issuerUrl);
+    const authorizationEndpoint=discovery.authorization_endpoint;
 
     const publicBaseUrl = this.configService.values.PUBLIC_WEB_URL || 'http://localhost:3000';
     const redirectUri = `${publicBaseUrl}/api/auth/oidc/${providerId}/callback`;
 
-    const scopes = (config.scopes || ['openid', 'profile', 'email']).join(' ');
+    const scopes = [...new Set(['openid',...(config.scopes || ['profile','email'])])].join(' ');
     const params = new URLSearchParams({
       client_id: config.clientId,
       response_type: 'code',
@@ -131,14 +149,15 @@ export class OidcIdentityProvider implements IIdentityProvider {
 
     // 1. Validate state from Redis (single-use)
     const stateKey = `oidc:state:${creds.state}`;
-    const rawState = await this.redis.get(stateKey);
+    const rawState = await this.redis.getdel(stateKey);
     if (!rawState) {
       this.logger.warn(`OIDC authentication rejected: invalid or expired state`);
       return null;
     }
-    await this.redis.del(stateKey);
-
-    const { providerId, nonce, codeVerifier } = JSON.parse(rawState);
+    let saved:{providerId?:string;nonce?:string;codeVerifier?:string};
+    try{saved=JSON.parse(rawState);}catch{return null;}
+    const {providerId,nonce,codeVerifier}=saved;
+    if(!providerId||!nonce||!codeVerifier)return null;
     if (providerId !== creds.providerId) {
       this.logger.warn(`OIDC state providerId mismatch`);
       return null;
@@ -165,27 +184,13 @@ export class OidcIdentityProvider implements IIdentityProvider {
     const config = providerRow.config as OidcConfig;
     const clientSecret = await this.secretService.getSecret(providerId, 'CLIENT_SECRET');
 
-    // 2. Discover token & userinfo endpoints
-    const issuer = config.issuerUrl.replace(/\/$/, '');
-    let tokenEndpoint = `${issuer}/protocol/openid-connect/token`;
-    let userinfoEndpoint = `${issuer}/protocol/openid-connect/userinfo`;
-
-    try {
-      const discoRes = await fetch(`${issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(3000) });
-      if (discoRes.ok) {
-        const disco = (await discoRes.json()) as any;
-        if (disco.token_endpoint) tokenEndpoint = disco.token_endpoint;
-        if (disco.userinfo_endpoint) userinfoEndpoint = disco.userinfo_endpoint;
-      }
-    } catch {
-      // Continue with default endpoints
-    }
-
     const publicBaseUrl = this.configService.values.PUBLIC_WEB_URL || 'http://localhost:3000';
     const redirectUri = `${publicBaseUrl}/api/auth/oidc/${providerId}/callback`;
 
     // 3. Exchange code for tokens
     try {
+      const discovery=await discoverOidc(config.issuerUrl);
+      const tokenEndpoint=discovery.token_endpoint;
       const tokenParams = new URLSearchParams({
         grant_type: 'authorization_code',
         code: creds.code,
@@ -203,61 +208,52 @@ export class OidcIdentityProvider implements IIdentityProvider {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: tokenParams.toString(),
         signal: AbortSignal.timeout(5000),
+        redirect:'error',
       });
 
       if (!tokenRes.ok) {
-        const errText = await tokenRes.text();
-        this.logger.warn(`OIDC token exchange failed: ${tokenRes.status} ${errText}`);
+        this.logger.warn(`OIDC token exchange failed: ${tokenRes.status}`);
         return null;
       }
 
-      const tokenData = (await tokenRes.json()) as any;
-      let subject: string | undefined;
-      let email: string | undefined;
-      let displayName: string | undefined;
-
-      // 4. Verify ID Token claims if present
-      if (tokenData.id_token) {
-        const claims = jose.decodeJwt(tokenData.id_token);
-        subject = String(claims.sub ?? '');
-        email = (claims[config.claimMappings?.email ?? 'email'] as string) || undefined;
-        displayName = (claims[config.claimMappings?.displayName ?? 'name'] as string) || undefined;
-      }
-
-      // 5. Query userinfo endpoint if email or subject missing
-      if ((!email || !subject) && tokenData.access_token) {
-        const userinfoRes = await fetch(userinfoEndpoint, {
-          headers: { Authorization: `Bearer ${tokenData.access_token}` },
-          signal: AbortSignal.timeout(5000),
+      const tokenData=await tokenRes.json() as {id_token?:unknown;access_token?:unknown};
+      if(typeof tokenData.id_token!=='string')return null;
+      const keySet=jose.createRemoteJWKSet(trustedHttpsUrl(discovery.jwks_uri),{timeoutDuration:3000});
+      const {payload:claims}=await jose.jwtVerify(tokenData.id_token,keySet,{
+        issuer:discovery.issuer,audience:config.clientId,
+        algorithms:['RS256','RS384','RS512','PS256','PS384','PS512','ES256','ES384','ES512','EdDSA'],
+        requiredClaims:['sub','iss','aud','exp','iat','nonce'],
+        clockTolerance:5,
+      });
+      if(claims.nonce!==nonce||typeof claims.sub!=='string'||!claims.sub||claims.sub.length>255)return null;
+      if((Array.isArray(claims.aud)&&claims.aud.length>1&&claims.azp!==config.clientId)||
+        (claims.azp!==undefined&&claims.azp!==config.clientId))return null;
+      const subject=claims.sub;
+      const emailKey=config.claimMappings?.email??'email',nameKey=config.claimMappings?.displayName??'name';
+      let email=claims.email_verified===true&&typeof claims[emailKey]==='string'?String(claims[emailKey]):undefined;
+      let displayName=typeof claims[nameKey]==='string'?String(claims[nameKey]):undefined;
+      if((!email||!displayName)&&discovery.userinfo_endpoint&&typeof tokenData.access_token==='string'){
+        const response=await fetch(discovery.userinfo_endpoint,{
+          headers:{Authorization:`Bearer ${tokenData.access_token}`},signal:AbortSignal.timeout(5000),redirect:'error',
         });
-        if (userinfoRes.ok) {
-          const userinfo = (await userinfoRes.json()) as any;
-          if (!subject) subject = String(userinfo.sub ?? '');
-          if (!email) email = userinfo[config.claimMappings?.email ?? 'email'];
-          if (!displayName) displayName = userinfo[config.claimMappings?.displayName ?? 'name'];
+        if(response.ok){
+          const info=await response.json() as Record<string,unknown>;
+          if(info.sub!==subject)return null;
+          if(!email&&info.email_verified===true&&typeof info[emailKey]==='string')email=String(info[emailKey]);
+          if(!displayName&&typeof info[nameKey]==='string')displayName=String(info[nameKey]);
         }
       }
-
-      if (!subject) {
-        this.logger.warn('OIDC authentication failed: missing subject identifier');
-        return null;
-      }
-
-      const finalEmail = (email || `${subject}@oidc.local`).trim().toLowerCase();
-      if(finalEmail.endsWith('@test.cyris.invalid'))return null;
-      const finalDisplayName = (displayName || subject).trim();
-
-      // Email domain filter check
-      if (config.allowedEmailDomains && config.allowedEmailDomains.length > 0) {
-        const domain = finalEmail.split('@')[1];
-        if (!domain || !config.allowedEmailDomains.includes(domain)) {
-          this.logger.warn(`OIDC login rejected: email domain '${domain}' not in allowed list`);
-          return null;
-        }
+      const finalEmail=email?.trim().toLowerCase();
+      if(finalEmail&&(finalEmail.length>255||!/^[^\s@]+@[^\s@]+$/.test(finalEmail)||finalEmail.endsWith('@test.cyris.invalid')))return null;
+      const finalDisplayName=(displayName||subject).trim().slice(0,255)||subject;
+      if(config.allowedEmailDomains?.length){
+        const domain=finalEmail?.split('@')[1];
+        if(!domain||!config.allowedEmailDomains.map(x=>x.toLowerCase()).includes(domain))return null;
       }
 
       // 6. Identity Resolution & Controlled JIT Provisioning
-      const normalizedSubject = subject.trim();
+      const normalizedSubject=subject;
+      const scopedSubject='oidc:'+createHash('sha256').update(JSON.stringify([providerId,discovery.issuer,subject])).digest('hex');
       const [existingIdentity] = await db
         .select({
           identity: userIdentities,
@@ -268,13 +264,18 @@ export class OidcIdentityProvider implements IIdentityProvider {
         .where(
           and(
             eq(userIdentities.providerType, IdentityProviderType.OIDC),
-            eq(userIdentities.providerSubject, normalizedSubject)
+            or(eq(userIdentities.providerSubject,scopedSubject),and(eq(userIdentities.providerSubject,normalizedSubject),sql`${userIdentities.metadata}->>'providerId' = ${providerId}`,sql`${userIdentities.metadata}->>'issuer' = ${discovery.issuer}`))
           )
         )
         .limit(1);
 
       if (existingIdentity) {
-        if (existingIdentity.user.status !== UserStatus.ACTIVE) {
+        if(existingIdentity.identity.providerSubject!==scopedSubject){
+          // Legacy email-linked accounts must be explicitly reviewed, not silently trusted.
+          const identities=await db.select({id:userIdentities.id}).from(userIdentities).where(eq(userIdentities.userId,existingIdentity.user.id));
+          if(identities.length!==1)return null;
+        }
+        if (existingIdentity.user.status !== UserStatus.ACTIVE || (existingIdentity.user.testExpiresAt&&existingIdentity.user.testExpiresAt<=new Date())) {
           this.logger.warn(`OIDC login denied: user account is disabled`);
           return null;
         }
@@ -298,57 +299,23 @@ export class OidcIdentityProvider implements IIdentityProvider {
         return null;
       }
 
-      // Conservative Identity Linking
-      let targetUserId: string;
-      const [existingUserByEmail] = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, finalEmail))
-        .limit(1);
-
-      if (existingUserByEmail) {
-        // An LDAP account can hold platform authority. An email match from a new
-        // OIDC subject must never add an alternative sign-in to that account.
-        const [directoryIdentity] = await db.select({ id: userIdentities.id }).from(userIdentities)
-          .where(and(eq(userIdentities.userId, existingUserByEmail.id), eq(userIdentities.providerType, IdentityProviderType.LDAP)))
-          .limit(1);
-        if (directoryIdentity) return null;
-        targetUserId = existingUserByEmail.id;
-      } else {
-        const [newUser] = await db
-          .insert(users)
-          .values({
-            id: generateId(),
-            email: finalEmail,
-            displayName: finalDisplayName,
-            status: UserStatus.ACTIVE,
-            lastLoginAt: new Date(),
-          })
-          .returning();
-        targetUserId = newUser.id;
-      }
-
-      const identityId = generateId();
-      await db.insert(userIdentities).values({
-        id: identityId,
-        userId: targetUserId,
-        providerType: IdentityProviderType.OIDC,
-        providerSubject: normalizedSubject,
-        metadata: {
-          providerId,
-          issuer: config.issuerUrl,
-        },
+      // Verified email is required for new accounts, but it never establishes
+      // ownership of an existing local, directory or federated account.
+      if(!finalEmail)return null;
+      return await db.transaction(async tx=>{
+        const [existing]=await tx.select({id:users.id}).from(users).where(eq(users.email,finalEmail)).limit(1);
+        if(existing)return null;
+        const userId=generateId(),identityId=generateId();
+        await tx.insert(users).values({id:userId,email:finalEmail,displayName:finalDisplayName,status:UserStatus.ACTIVE,lastLoginAt:new Date()});
+        await tx.insert(userIdentities).values({
+          id:identityId,userId,providerType:IdentityProviderType.OIDC,providerSubject:scopedSubject,
+          metadata:{providerId,issuer:discovery.issuer},
+        });
+        return {userId,identityId,providerType:IdentityProviderType.OIDC,providerSubject:scopedSubject};
       });
-
-      return {
-        userId: targetUserId,
-        identityId,
-        providerType: IdentityProviderType.OIDC,
-        providerSubject: normalizedSubject,
-      };
     } catch (err) {
       // Safe error boundary: Unreachable / DNS failure never breaks local login
-      this.logger.warn(`OIDC authentication failure: ${(err as Error).message}`);
+      this.logger.warn('OIDC authentication rejected');
       return null;
     }
   }
