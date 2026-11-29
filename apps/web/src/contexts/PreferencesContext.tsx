@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from './AuthContext';
 import { apiClient } from '@/lib/api-client';
 import {
@@ -30,28 +30,29 @@ const STORAGE_KEY_TIMEZONE = 'cyris_timezone';
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
   const { currentUser, viewAs } = useAuth();
 
-  // Initialize with cached localStorage values if present
-  const [locale, setLocaleState] = useState<SupportedLocale>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(STORAGE_KEY_LOCALE) as SupportedLocale | null;
-      if (saved && (saved === 'en' || saved === 'cs' || saved === 'de' || saved === 'pl')) {
-        return saved;
-      }
-    }
-    return 'en';
-  });
+  // Deterministic SSR-safe defaults; hydrate client storage & timezone after mount.
+  const [locale, setLocaleState] = useState<SupportedLocale>('en');
+  const [timezone, setTimezoneState] = useState<string>('UTC');
 
-  const [timezone, setTimezoneState] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(STORAGE_KEY_TIMEZONE);
-      if (saved) return saved;
-      try {
+  useEffect(() => {
+    try {
+      const savedLocale = localStorage.getItem(STORAGE_KEY_LOCALE) as SupportedLocale | null;
+      if (savedLocale === 'en' || savedLocale === 'cs' || savedLocale === 'de' || savedLocale === 'pl') {
+        setLocaleState(savedLocale);
+      }
+      const savedTimezone = localStorage.getItem(STORAGE_KEY_TIMEZONE);
+      if (savedTimezone) {
+        setTimezoneState(savedTimezone);
+      } else {
         const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (resolved) return resolved;
-      } catch {}
-    }
-    return 'UTC';
-  });
+        if (resolved) setTimezoneState(resolved);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   // Sync preferences from backend when authenticated
   useEffect(() => {
@@ -130,18 +131,21 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     [timezone, locale]
   );
 
+  const value = useMemo<PreferencesContextValue>(
+    () => ({
+      locale,
+      timezone,
+      setLocale,
+      setTimezone,
+      t,
+      formatTime,
+      formatDate,
+    }),
+    [locale, timezone, setLocale, setTimezone, t, formatTime, formatDate]
+  );
+
   return (
-    <PreferencesContext.Provider
-      value={{
-        locale,
-        timezone,
-        setLocale,
-        setTimezone,
-        t,
-        formatTime,
-        formatDate,
-      }}
-    >
+    <PreferencesContext.Provider value={value}>
       {children}
     </PreferencesContext.Provider>
   );

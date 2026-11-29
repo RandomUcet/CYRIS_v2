@@ -5,7 +5,7 @@ import {
   Param,
   Body,
   UseGuards,
-  BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -35,59 +35,57 @@ export class IntelligenceController {
   ) {}
 
   @Get('status')
-  async getStatus(): Promise<IntelligenceStatusResponse> {
+  async getStatus(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<IntelligenceStatusResponse> {
+    await this.writingAssistService.assertEventAccess(eventId, user);
     return this.aiGateway.getStatus();
   }
 
   @Post('writing-assist')
   async assistWriting(
-    @Param('eventId') eventId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() body: unknown,
     @CurrentUser() user: AuthenticatedUser
   ) {
-    const parsed = WritingAssistRequestSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.format());
-    }
-    return this.writingAssistService.assist(parsed.data, user.id, eventId);
+    await this.writingAssistService.assertEventAccess(eventId, user);
+    const parsed = WritingAssistRequestSchema.parse(body);
+    return this.writingAssistService.assist(parsed, user, eventId, {
+      skipEventAccessCheck: true,
+    });
   }
 
   @Post('summarize-case')
   async summarizeCase(
-    @Param('eventId') eventId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() body: unknown,
     @CurrentUser() user: AuthenticatedUser
   ) {
-    const parsed = SummarizeCaseRequestSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.format());
-    }
-    return this.caseSummarizationService.summarizeCase(user, parsed.data.caseId, eventId);
+    await this.writingAssistService.assertEventAccess(eventId, user);
+    const parsed = SummarizeCaseRequestSchema.parse(body);
+    return this.caseSummarizationService.summarizeCase(user, parsed.caseId, eventId);
   }
 
   @Post('catch-me-up')
   async catchMeUp(
-    @Param('eventId') eventId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() body: unknown,
     @CurrentUser() user: AuthenticatedUser
   ) {
-    const parsed = CatchMeUpRequestSchema.safeParse(body || {});
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.format());
-    }
-    return this.catchMeUpService.catchMeUp(user, eventId, parsed.data.period);
+    await this.writingAssistService.assertEventAccess(eventId, user);
+    const parsed = CatchMeUpRequestSchema.parse(body || {});
+    return this.catchMeUpService.catchMeUp(user, eventId, parsed.period);
   }
 
   @Post('explain-timeline')
   async explainTimeline(
-    @Param('eventId') eventId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() body: unknown,
     @CurrentUser() user: AuthenticatedUser
   ) {
-    const parsed = ExplainTimelineRequestSchema.safeParse(body || {});
-    if (!parsed.success) {
-      throw new BadRequestException(parsed.error.format());
-    }
-    return this.timelineExplainService.explain(user, eventId, parsed.data);
+    await this.writingAssistService.assertEventAccess(eventId, user);
+    const parsed = ExplainTimelineRequestSchema.parse(body || {});
+    return this.timelineExplainService.explain(user, eventId, parsed);
   }
 }

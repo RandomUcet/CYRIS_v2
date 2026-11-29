@@ -1,8 +1,6 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
-import JsBarcode from 'jsbarcode';
 import { Printer, X } from 'lucide-react';
 import { usePreferences } from '@/contexts/PreferencesContext';
 
@@ -35,32 +33,49 @@ export function EvidenceLabel({
   const stableIdentifierRef = `CYRIS:EVID:${evidenceNumber}`;
 
   useEffect(() => {
-    // Generate clean client-side SVG QR code without external network calls
-    void QRCode.toString(stableIdentifierRef, {
-      type: 'svg',
-      margin: 1,
-      width: 76,
-      color: { dark: '#000000', light: '#ffffff' },
-    }).then((svg) => {
-      setQrSvg(svg);
+    let cancelled = false;
+
+    void Promise.all([import('qrcode'), import('jsbarcode')]).then(async ([qrModule, barcodeModule]) => {
+      if (cancelled) return;
+      const QRCode = qrModule.default ?? qrModule;
+      const JsBarcode = barcodeModule.default ?? barcodeModule;
+
+      // Generate clean client-side SVG QR code without external network calls
+      try {
+        const svg = await QRCode.toString(stableIdentifierRef, {
+          type: 'svg',
+          margin: 1,
+          width: 76,
+          color: { dark: '#000000', light: '#ffffff' },
+        });
+        if (!cancelled) {
+          setQrSvg(svg);
+        }
+      } catch (err) {
+        console.error('Failed to generate QR code:', err);
+      }
+
+      // Generate Code 128 barcode directly onto SVG element
+      if (!cancelled && barcodeRef.current) {
+        try {
+          JsBarcode(barcodeRef.current, evidenceNumber, {
+            format: 'CODE128',
+            width: 1.4,
+            height: 32,
+            displayValue: false,
+            margin: 0,
+            background: '#ffffff',
+            lineColor: '#000000',
+          });
+        } catch (err) {
+          console.error('Failed to generate Code128 barcode:', err);
+        }
+      }
     });
 
-    // Generate Code 128 barcode directly onto SVG element
-    if (barcodeRef.current) {
-      try {
-        JsBarcode(barcodeRef.current, evidenceNumber, {
-          format: 'CODE128',
-          width: 1.4,
-          height: 32,
-          displayValue: false,
-          margin: 0,
-          background: '#ffffff',
-          lineColor: '#000000',
-        });
-      } catch (err) {
-        console.error('Failed to generate Code128 barcode:', err);
-      }
-    }
+    return () => {
+      cancelled = true;
+    };
   }, [evidenceNumber, stableIdentifierRef]);
 
   const handlePrint = () => {

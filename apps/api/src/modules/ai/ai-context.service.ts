@@ -1,5 +1,5 @@
 import { Injectable, Logger, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { eq, and, desc, gte, or, isNull } from 'drizzle-orm';
+import { eq, and, desc, gte, or, isNull, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
@@ -167,70 +167,84 @@ export class AIContextService {
     const relatedEvidenceIds: string[] = [];
     const relatedLabIds: string[] = [];
 
+    const otherIds = Array.from(
+      new Set(rawRelationships.map((rel) => (rel.sourceId === caseId ? rel.targetId : rel.sourceId)))
+    );
+    const accessibleOtherIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      otherIds,
+      Permissions.REGISTRY_READ
+    );
+    const accessibleOtherList = Array.from(accessibleOtherIds);
+    const otherResourceRows =
+      accessibleOtherList.length > 0
+        ? await db
+            .select({
+              id: resources.id,
+              resourceType: resources.resourceType,
+              eventId: resources.eventId,
+            })
+            .from(resources)
+            .where(and(inArray(resources.id, accessibleOtherList), eq(resources.eventId, eventId)))
+        : [];
+    const otherResourceById = new Map(otherResourceRows.map((row) => [row.id, row]));
+
     for (const rel of rawRelationships) {
       const otherId = rel.sourceId === caseId ? rel.targetId : rel.sourceId;
-      const allowed = await this.resourceAccessService.canAccessResource(
-        user,
-        otherId,
-        Permissions.REGISTRY_READ
-      );
+      if (!accessibleOtherIds.has(otherId)) continue;
+      const res = otherResourceById.get(otherId);
+      if (!res || res.eventId !== eventId) continue;
 
-      if (allowed) {
-        // Find resource type and retain the case's event boundary.
-        const [res] = await db
-          .select({ resourceType: resources.resourceType, eventId: resources.eventId })
-          .from(resources)
-          .where(eq(resources.id, otherId))
-          .limit(1);
-
-        if (!res || res.eventId !== eventId) continue;
-        accessibleResourceIds.push(otherId);
-        if (res.resourceType === 'evidence') {
-          relatedEvidenceIds.push(otherId);
-        } else if (res?.resourceType === 'lab_analysis') {
-          relatedLabIds.push(otherId);
-        }
-
-        permittedRelationships.push({
-          targetId: otherId,
-          targetCode: otherId.substring(0, 8),
-          targetTitle: `${res?.resourceType || 'Resource'} (${otherId.substring(0, 8)})`,
-          relationshipType: rel.relationshipType,
-        });
+      accessibleResourceIds.push(otherId);
+      if (res.resourceType === 'evidence') {
+        relatedEvidenceIds.push(otherId);
+      } else if (res.resourceType === 'lab_analysis') {
+        relatedLabIds.push(otherId);
       }
+
+      permittedRelationships.push({
+        targetId: otherId,
+        targetCode: otherId.substring(0, 8),
+        targetTitle: `${res.resourceType || 'Resource'} (${otherId.substring(0, 8)})`,
+        relationshipType: rel.relationshipType,
+      });
     }
 
     // 3. Fetch associated evidence and filter by EVIDENCE_READ
     const permittedEvidence: PermittedCaseContext['evidenceItems'] = [];
     if (relatedEvidenceIds.length > 0) {
-      const rawEvidence = await db
-        .select({
-          id: evidence.id,
-          evidenceNumber: evidence.evidenceNumber,
-          title: evidence.title,
-          evidenceType: evidence.evidenceType,
-          status: evidence.status,
-          description: evidence.description,
-        })
-        .from(evidence);
+      const uniqueEvidenceIds = Array.from(new Set(relatedEvidenceIds));
+      const [rawEvidence, accessibleEvidenceIds] = await Promise.all([
+        db
+          .select({
+            id: evidence.id,
+            evidenceNumber: evidence.evidenceNumber,
+            title: evidence.title,
+            evidenceType: evidence.evidenceType,
+            status: evidence.status,
+            description: evidence.description,
+          })
+          .from(evidence)
+          .where(inArray(evidence.id, uniqueEvidenceIds)),
+        this.resourceAccessService.filterAccessibleResourceIds(
+          user,
+          eventId,
+          uniqueEvidenceIds,
+          Permissions.EVIDENCE_READ
+        ),
+      ]);
 
       for (const item of rawEvidence) {
-        if (relatedEvidenceIds.includes(item.id)) {
-          const allowed = await this.resourceAccessService.canAccessResource(
-            user,
-            item.id,
-            Permissions.EVIDENCE_READ
-          );
-          if (allowed) {
-            permittedEvidence.push({
-              id: item.id,
-              evidenceNumber: item.evidenceNumber,
-              title: item.title,
-              evidenceType: item.evidenceType,
-              status: item.status,
-              notes: item.description,
-            });
-          }
+        if (accessibleEvidenceIds.has(item.id)) {
+          permittedEvidence.push({
+            id: item.id,
+            evidenceNumber: item.evidenceNumber,
+            title: item.title,
+            evidenceType: item.evidenceType,
+            status: item.status,
+            notes: item.description,
+          });
         }
       }
     }
@@ -238,34 +252,37 @@ export class AIContextService {
     // 4. Fetch associated lab analyses and filter by LAB_READ
     const permittedLab: PermittedCaseContext['labAnalyses'] = [];
     if (relatedLabIds.length > 0) {
-      const rawLab = await db
-        .select({
-          id: labAnalyses.id,
-          analysisNumber: labAnalyses.analysisNumber,
-          analysisType: labAnalyses.analysisType,
-          status: labAnalyses.status,
-          findings: labAnalyses.findings,
-          conclusion: labAnalyses.conclusion,
-        })
-        .from(labAnalyses);
+      const uniqueLabIds = Array.from(new Set(relatedLabIds));
+      const [rawLab, accessibleLabIds] = await Promise.all([
+        db
+          .select({
+            id: labAnalyses.id,
+            analysisNumber: labAnalyses.analysisNumber,
+            analysisType: labAnalyses.analysisType,
+            status: labAnalyses.status,
+            findings: labAnalyses.findings,
+            conclusion: labAnalyses.conclusion,
+          })
+          .from(labAnalyses)
+          .where(inArray(labAnalyses.id, uniqueLabIds)),
+        this.resourceAccessService.filterAccessibleResourceIds(
+          user,
+          eventId,
+          uniqueLabIds,
+          Permissions.LAB_READ
+        ),
+      ]);
 
       for (const lab of rawLab) {
-        if (relatedLabIds.includes(lab.id)) {
-          const allowed = await this.resourceAccessService.canAccessResource(
-            user,
-            lab.id,
-            Permissions.LAB_READ
-          );
-          if (allowed) {
-            permittedLab.push({
-              id: lab.id,
-              analysisNumber: lab.analysisNumber,
-              analysisType: lab.analysisType,
-              status: lab.status,
-              findings: lab.findings,
-              conclusion: lab.conclusion,
-            });
-          }
+        if (accessibleLabIds.has(lab.id)) {
+          permittedLab.push({
+            id: lab.id,
+            analysisNumber: lab.analysisNumber,
+            analysisType: lab.analysisType,
+            status: lab.status,
+            findings: lab.findings,
+            conclusion: lab.conclusion,
+          });
         }
       }
     }

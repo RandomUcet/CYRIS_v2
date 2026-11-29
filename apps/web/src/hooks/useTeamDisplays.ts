@@ -1,33 +1,97 @@
 'use client';
+
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import type { DisplayTeam } from '@/components/command/team-displays';
+import { arePayloadsStructurallyEqual, buildScopeKey, startScopedPoller } from '@/lib/runtime-polling';
+
+interface TeamDisplaysRecord {
+  scopeKey: string;
+  userId: string;
+  eventId: string;
+  teams: DisplayTeam[];
+  error: string;
+}
 
 export function useTeamDisplays(eventId: string) {
-  const { currentUser, previewInvalid } = useAuth();
+  const { currentUser, previewInvalid, viewAs } = useAuth();
   const userId = currentUser?.user.id;
-  const [result, setResult] = useState<{ userId: string; eventId: string; teams: DisplayTeam[]; error: string } | null>(null);
+  const scopeKey = buildScopeKey(userId, viewAs?.id, eventId);
+  const [result, setResult] = useState<TeamDisplaysRecord | null>(null);
+
   useEffect(() => {
-    if (!userId || previewInvalid) return;
-    let active = true;
-    let pending = false;
-    const load = async () => {
-      if (pending) return;
-      pending = true;
-      const response = await apiClient.getTeamDisplays(eventId);
-      if (active) setResult(previous => {
-        const denied = [401, 403, 404].includes(response.status ?? 0);
-        const cached = previous?.userId === userId && previous.eventId === eventId && !denied ? previous.teams : [];
-        return { userId, eventId, teams: response.ok ? response.data ?? [] : cached,
-          error: response.ok ? '' : response.error || 'Unavailable' };
-      });
-      pending = false;
+    if (!userId || previewInvalid || !eventId) {
+      setResult((prev) => (prev ? null : prev));
+      return;
+    }
+
+    const poller = startScopedPoller({
+      intervalMs: 15000,
+      focusCooldownMs: 3000,
+      fetcher: async (signal) => {
+        try {
+          const response = await apiClient.getTeamDisplays(eventId);
+          if (signal.aborted) return false;
+          setResult((previous) => {
+            const denied = [401, 403, 404].includes(response.status ?? 0);
+            const cached =
+              previous?.scopeKey === scopeKey &&
+              previous.userId === userId &&
+              previous.eventId === eventId &&
+              !denied
+                ? previous.teams
+                : [];
+            const nextTeams = response.ok ? (response.data ?? []) : cached;
+            const nextError = response.ok ? '' : response.error || 'Unavailable';
+            if (
+              previous &&
+              previous.scopeKey === scopeKey &&
+              previous.userId === userId &&
+              previous.eventId === eventId &&
+              previous.error === nextError &&
+              arePayloadsStructurallyEqual(previous.teams, nextTeams)
+            ) {
+              return previous;
+            }
+            return { scopeKey, userId, eventId, teams: nextTeams, error: nextError };
+          });
+          return response.ok;
+        } catch {
+          if (!signal.aborted) {
+            setResult((previous) => {
+              const cached =
+                previous?.scopeKey === scopeKey &&
+                previous.userId === userId &&
+                previous.eventId === eventId
+                  ? previous.teams
+                  : [];
+              if (
+                previous &&
+                previous.scopeKey === scopeKey &&
+                previous.error === 'Unavailable' &&
+                previous.teams === cached
+              ) {
+                return previous;
+              }
+              return { scopeKey, userId, eventId, teams: cached, error: 'Unavailable' };
+            });
+          }
+          return false;
+        }
+      },
+    });
+
+    return () => {
+      poller.stop();
     };
-    void load();
-    const timer = window.setInterval(load, 15000);
-    window.addEventListener('focus', load);
-    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', load); };
-  }, [userId, previewInvalid, eventId]);
-  return userId && !previewInvalid && result?.userId === userId && result.eventId === eventId ? result : null;
+  }, [userId, previewInvalid, eventId, scopeKey]);
+
+  return userId &&
+    !previewInvalid &&
+    result?.scopeKey === scopeKey &&
+    result.userId === userId &&
+    result.eventId === eventId
+    ? result
+    : null;
 }

@@ -1314,31 +1314,59 @@ export class CourtService {
       .limit(limit)
       .offset(offset);
 
-    const accessible: CourtCaseItem[] = [];
-    for (const r of rows) {
-      const canAccess = await this.resourceAccessService.canAccessResource(
-        user,
-        r.c.id,
-        Permissions.COURT_READ
-      );
-      if (canAccess) {
-        const originVisible = r.c.originatingCaseId && await this.canReadSource(eventId, r.c.originatingCaseId, 'case', user);
-        accessible.push({
-          id: r.c.id,
-          eventId: r.c.eventId,
-          courtCaseNumber: r.c.courtCaseNumber,
-          title: r.c.title,
-          summary: r.c.summary,
-          status: r.c.status,
-          originatingCaseId: originVisible ? r.c.originatingCaseId : null,
-          originatingCaseNumber: originVisible ? r.origNumber || undefined : undefined,
-          openedAt: r.c.openedAt.toISOString(),
-          closedAt: r.c.closedAt ? r.c.closedAt.toISOString() : null,
-          createdAt: r.c.createdAt.toISOString(),
-          updatedAt: r.c.updatedAt.toISOString(),
-        });
+    const accessibleCaseIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.c.id),
+      Permissions.COURT_READ
+    );
+    const accessibleRows = rows.filter((r) => accessibleCaseIds.has(r.c.id));
+    const originatingIds = Array.from(
+      new Set(
+        accessibleRows
+          .map((r) => r.c.originatingCaseId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    let visibleOriginIds = new Set<string>();
+    if (originatingIds.length > 0) {
+      const validOriginRows = await this.db
+        .select({ id: resources.id })
+        .from(resources)
+        .where(
+          and(
+            inArray(resources.id, originatingIds),
+            eq(resources.eventId, eventId),
+            inArray(resources.resourceType, [...courtSourceTypes.case])
+          )
+        );
+      if (validOriginRows.length > 0) {
+        visibleOriginIds = await this.resourceAccessService.filterAccessibleResourceIds(
+          user,
+          eventId,
+          validOriginRows.map((row) => row.id),
+          sourceReadPermission.case
+        );
       }
     }
+
+    const accessible: CourtCaseItem[] = accessibleRows.map((r) => {
+      const originVisible = Boolean(r.c.originatingCaseId && visibleOriginIds.has(r.c.originatingCaseId));
+      return {
+        id: r.c.id,
+        eventId: r.c.eventId,
+        courtCaseNumber: r.c.courtCaseNumber,
+        title: r.c.title,
+        summary: r.c.summary,
+        status: r.c.status,
+        originatingCaseId: originVisible ? r.c.originatingCaseId : null,
+        originatingCaseNumber: originVisible ? r.origNumber || undefined : undefined,
+        openedAt: r.c.openedAt.toISOString(),
+        closedAt: r.c.closedAt ? r.c.closedAt.toISOString() : null,
+        createdAt: r.c.createdAt.toISOString(),
+        updatedAt: r.c.updatedAt.toISOString(),
+      };
+    });
 
     return {
       items: accessible,

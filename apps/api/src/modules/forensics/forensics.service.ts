@@ -727,16 +727,30 @@ export class ForensicsService {
     // to the source record. No fallback for UNIT, RESTRICTED or SCENARIO inputs.
     const impacts=await this.resourceAccessService.getModuleImpacts(row.eventId,user);
     const maySeeManifest=accept||work||complete||approve;
+    const [openableEvidenceIds, openableDeviceIds] = await Promise.all([
+      this.resourceAccessService.filterAccessibleResourceIds(
+        user,
+        row.eventId,
+        evidenceRows.map((item) => item.id),
+        Permissions.EVIDENCE_READ
+      ),
+      this.resourceAccessService.filterAccessibleResourceIds(
+        user,
+        row.eventId,
+        deviceRows.map((item) => item.id),
+        Permissions.REGISTRY_READ
+      ),
+    ]);
     const visibleEvidence:ForensicAnalysisDetail['evidenceLinks']=[];
     for(const item of evidenceRows){
-      const canOpen=await this.resourceAccessService.canAccessResource(user,item.id,Permissions.EVIDENCE_READ);
+      const canOpen=openableEvidenceIds.has(item.id);
       if(canOpen||(maySeeManifest&&item.visibility==='EVENT'&&impacts.get('evidence')!=='UNAVAILABLE')){
         visibleEvidence.push({id:item.id,evidenceNumber:item.evidenceNumber,title:item.title,status:item.status,description:canOpen?item.description??'':'',canOpen});
       }
     }
     const visibleDevices:ForensicAnalysisDetail['deviceLinks']=[];
     for(const item of deviceRows){
-      const canOpen=await this.resourceAccessService.canAccessResource(user,item.id,Permissions.REGISTRY_READ);
+      const canOpen=openableDeviceIds.has(item.id);
       if(canOpen||(maySeeManifest&&item.visibility==='EVENT'&&impacts.get('registry')!=='UNAVAILABLE')){
         visibleDevices.push({id:item.id,name:item.name,deviceType:item.deviceType,canOpen});
       }
@@ -845,41 +859,71 @@ export class ForensicsService {
     for(let scanned=0;;scanned+=batchSize){
       const rows=await this.db.select().from(forensicAnalyses).where(and(...conditions))
         .orderBy(desc(forensicAnalyses.createdAt),desc(forensicAnalyses.id)).limit(batchSize).offset(scanned);
-      for (const r of rows) {
-      const canAccess = await this.resourceAccessService.canAccessResource(
+      if(rows.length===0)break;
+      const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
         user,
-        r.id,
+        eventId,
+        rows.map((r) => r.id),
         Permissions.FORENSICS_READ
       );
-      if (canAccess) {
-        const index=total++;
-        if(index<offset||accessible.length>=limit)continue;
-        const canSeeReport=r.status==='APPROVED'&&!!r.approvedAt||await this.resourceAccessService.canAccessResource(user,r.id,Permissions.FORENSICS_WORK)||await this.resourceAccessService.canAccessResource(user,r.id,Permissions.FORENSICS_APPROVE);
-        accessible.push({
-          id: r.id,
-          analysisNumber: r.analysisNumber,
-          eventId: r.eventId,
-          analysisType: r.analysisType,
-          status: r.status,
-          priority: r.priority,
-          requestedByUserId: r.requestedByUserId,
-          requestedFromUnitId: r.requestedFromUnitId,
-          assignedToUserId: r.assignedToUserId,
-          assignedUnitId: r.assignedUnitId,
-          requestedAt: r.requestedAt.toISOString(),
-          acceptedAt: r.acceptedAt ? r.acceptedAt.toISOString() : null,
-          startedAt: r.startedAt ? r.startedAt.toISOString() : null,
-          completedAt: r.completedAt ? r.completedAt.toISOString() : null,
-          approvedAt: r.approvedAt ? r.approvedAt.toISOString() : null,
-          reportAvailable:r.status==='APPROVED'&&!!r.approvedAt,
-          purpose: r.purpose,
-          methodology: canSeeReport?r.methodology:null,
-          findings: canSeeReport?r.findings:null,
-          conclusion: canSeeReport?r.conclusion:null,
-          createdAt: r.createdAt.toISOString(),
-          updatedAt: r.updatedAt.toISOString(),
-        });
+      const pageRows: typeof rows = [];
+      for (const r of rows) {
+        if (!accessibleIds.has(r.id)) continue;
+        const index = total++;
+        if (index < offset || accessible.length + pageRows.length >= limit) continue;
+        pageRows.push(r);
       }
+      if (pageRows.length > 0) {
+        const unapprovedIds = pageRows
+          .filter((r) => !(r.status === 'APPROVED' && !!r.approvedAt))
+          .map((r) => r.id);
+        const [workIds, approveIds] =
+          unapprovedIds.length > 0
+            ? await Promise.all([
+                this.resourceAccessService.filterAccessibleResourceIds(
+                  user,
+                  eventId,
+                  unapprovedIds,
+                  Permissions.FORENSICS_WORK
+                ),
+                this.resourceAccessService.filterAccessibleResourceIds(
+                  user,
+                  eventId,
+                  unapprovedIds,
+                  Permissions.FORENSICS_APPROVE
+                ),
+              ])
+            : [new Set<string>(), new Set<string>()];
+        for (const r of pageRows) {
+          const canSeeReport =
+            (r.status === 'APPROVED' && !!r.approvedAt) ||
+            workIds.has(r.id) ||
+            approveIds.has(r.id);
+          accessible.push({
+            id: r.id,
+            analysisNumber: r.analysisNumber,
+            eventId: r.eventId,
+            analysisType: r.analysisType,
+            status: r.status,
+            priority: r.priority,
+            requestedByUserId: r.requestedByUserId,
+            requestedFromUnitId: r.requestedFromUnitId,
+            assignedToUserId: r.assignedToUserId,
+            assignedUnitId: r.assignedUnitId,
+            requestedAt: r.requestedAt.toISOString(),
+            acceptedAt: r.acceptedAt ? r.acceptedAt.toISOString() : null,
+            startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+            completedAt: r.completedAt ? r.completedAt.toISOString() : null,
+            approvedAt: r.approvedAt ? r.approvedAt.toISOString() : null,
+            reportAvailable:r.status==='APPROVED'&&!!r.approvedAt,
+            purpose: r.purpose,
+            methodology: canSeeReport?r.methodology:null,
+            findings: canSeeReport?r.findings:null,
+            conclusion: canSeeReport?r.conclusion:null,
+            createdAt: r.createdAt.toISOString(),
+            updatedAt: r.updatedAt.toISOString(),
+          });
+        }
       }
       if(rows.length<batchSize)break;
     }
@@ -906,14 +950,15 @@ export class ForensicsService {
       .orderBy(desc(technicalIndicators.createdAt))
       .limit(200);
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.id),
+      Permissions.INDICATOR_READ
+    );
     const accessible: TechnicalIndicator[] = [];
     for (const r of rows) {
-      const canAccess = await this.resourceAccessService.canAccessResource(
-        user,
-        r.id,
-        Permissions.INDICATOR_READ
-      );
-      if (canAccess) {
+      if (accessibleIds.has(r.id)) {
         accessible.push({
           id: r.id,
           eventId: r.eventId,
