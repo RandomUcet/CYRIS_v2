@@ -42,8 +42,8 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
   const readOnly = services?.items.some(item => item.service === module && item.impact === 'READ_ONLY');
   const paddedRoute = /\/(tasks|medical|documents|forensics|court)(\/[^/]+)?$/.test(pathname);
   const localBreadcrumbs = breadcrumbs?.map(item => ({...item, label: workspaceLabel(locale, item.label)}));
-  const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && desktopCollapsed(window.matchMedia(narrowQuery).matches));
-  const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(mobileQuery).matches);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const mainColumn = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);

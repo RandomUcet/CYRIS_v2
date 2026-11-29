@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -8,6 +8,7 @@ import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { arePayloadsStructurallyEqual, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 import { RefreshCw, ExternalLink, Printer } from 'lucide-react';
 import type {
   ParticipantBriefingsListResponse,
@@ -22,47 +23,85 @@ export default function BriefingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const pollerRef = useRef<ScopedPoller | null>(null);
+  const mountedRef = useRef(true);
 
-  const loadBriefings = useCallback(async (quiet = false) => {
+  const fetchBriefings = useCallback(async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
     if (!quiet) setLoading(true);
     setError(null);
-    const res = await apiClient.getParticipantBriefings(eventId);
-    if (res.ok && res.data) {
-      setBriefingsData(res.data);
-    } else {
+    try {
+      const res = await apiClient.getParticipantBriefings(eventId);
+      if (signal.aborted) return false;
+      if (res.ok && res.data) {
+        const nextData = res.data;
+        setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
+        return true;
+      }
       setError(res.error || 'Failed to load operational briefings');
+      return false;
+    } catch {
+      if (!signal.aborted) {
+        setError('Failed to load operational briefings');
+      }
+      return false;
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-    if (!quiet) setLoading(false);
   }, [eventId]);
 
   useEffect(() => {
-    void loadBriefings();
-    const interval = setInterval(() => {
-      loadBriefings(true);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [loadBriefings]);
+    mountedRef.current = true;
+    setBriefingsData(null);
+    setLoading(true);
+    setError(null);
+    let initialLoad = true;
+
+    const poller = startScopedPoller({
+      intervalMs: 5000,
+      focusCooldownMs: 3000,
+      fetcher: async (signal) => {
+        const quiet = !initialLoad;
+        initialLoad = false;
+        return fetchBriefings(signal, quiet);
+      },
+    });
+    pollerRef.current = poller;
+
+    return () => {
+      mountedRef.current = false;
+      poller.stop();
+      if (pollerRef.current === poller) pollerRef.current = null;
+    };
+  }, [fetchBriefings]);
+
+  const loadBriefings = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    await pollerRef.current?.trigger({ force: true });
+    if (mountedRef.current && !quiet) setLoading(false);
+  }, []);
 
   const handleMarkRead = async (deliveryId: string) => {
     setActionLoadingId(deliveryId);
     const res = await apiClient.markBriefingRead(eventId, deliveryId);
+    if (!mountedRef.current) return;
     if (res.ok) {
       await loadBriefings(true);
     } else {
       setError(res.error || 'Failed to mark briefing as read');
     }
-    setActionLoadingId(null);
+    if (mountedRef.current) setActionLoadingId(null);
   };
 
   const handleAcknowledge = async (deliveryId: string) => {
     setActionLoadingId(deliveryId);
     const res = await apiClient.acknowledgeBriefing(eventId, deliveryId);
+    if (!mountedRef.current) return;
     if (res.ok) {
       await loadBriefings(true);
     } else {
       setError(res.error || 'Failed to acknowledge briefing');
     }
-    setActionLoadingId(null);
+    if (mountedRef.current) setActionLoadingId(null);
   };
 
   const newBriefings = briefingsData?.newBriefings ?? [];
