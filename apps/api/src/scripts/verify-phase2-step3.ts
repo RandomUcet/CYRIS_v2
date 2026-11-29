@@ -404,7 +404,7 @@ async function runPhase2Step3Verification() {
     // 6. Verify unauthorized account cannot download it
     let unauthDownloadBlocked = false;
     try {
-      await documentsService.downloadDocument(uploadedDoc.id, undefined, unauthAuthUser);
+      await documentsService.downloadDocument(testEvent.id, uploadedDoc.id, undefined, unauthAuthUser);
     } catch (err: any) {
       unauthDownloadBlocked = err.status === 403 || err.message?.includes('Forbidden');
     }
@@ -446,6 +446,7 @@ async function runPhase2Step3Verification() {
     const v2Sha256 = crypto.createHash('sha256').update(v2Buffer).digest('hex');
 
     const v2Doc = await documentsService.uploadVersion(
+      testEvent.id,
       uploadedDoc.id,
       {
         filename: 'triage_report_v2.txt',
@@ -458,7 +459,7 @@ async function runPhase2Step3Verification() {
       forensicAuthUser
     );
 
-    const docDetail = await documentsService.getDocumentDetail(uploadedDoc.id, forensicAuthUser);
+    const docDetail = await documentsService.getDocumentDetail(testEvent.id, uploadedDoc.id, forensicAuthUser);
     const versions = docDetail.versions;
     assert(
       versions.length === 2 && versions.some((v: any) => v.versionNumber === 1) && versions.some((v: any) => v.versionNumber === 2),

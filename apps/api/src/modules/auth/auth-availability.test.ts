@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { HttpException, ServiceUnavailableException } from '@nestjs/common';
-import { RateLimitService } from './rate-limit.service.js';
+import { RateLimitService, FIXED_WINDOW_INCREMENT_LUA } from './rate-limit.service.js';
 import type { QueueService } from '../queue/queue.service.js';
 import { readFileSync } from 'node:fs';
 
@@ -21,7 +21,7 @@ describe('Login protections', () => {
     const counters=new Map<string,number>();
     const queue={client:{async eval(script:string,keys:number,key:string,seconds:number){
       assert.equal(keys,1);assert.equal(seconds,60);
-      assert.match(script,/if n==1 or redis.call\('TTL',KEYS\[1\]\)<0/);
+      assert.equal(script,FIXED_WINDOW_INCREMENT_LUA);
       const n=(counters.get(key)??0)+1;counters.set(key,n);return n;
     }}};
     const limiter=new RateLimitService(queue as unknown as QueueService);
