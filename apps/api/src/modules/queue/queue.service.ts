@@ -13,15 +13,28 @@ export class QueueService implements OnModuleDestroy {
     const redisUrl = this.configService.values.REDIS_URL;
     const url = new URL(redisUrl);
 
+    if(!['redis:','rediss:'].includes(url.protocol))throw new Error('Unsupported Redis protocol');
+    const database=url.pathname.replace(/^\//,'')||'0';
+    if(!/^\d+$/.test(database)||!Number.isSafeInteger(Number(database)))throw new Error('Invalid Redis database');
     this.redisOptions = {
-      host: url.hostname,
+      host: url.hostname.replace(/^\[|\]$/g,''),
       port: Number(url.port) || 6379,
-      password: url.password || undefined,
-      maxRetriesPerRequest: null, // Required by BullMQ
-      enableReadyCheck: false,
+      username: url.username ? decodeURIComponent(url.username) : undefined,
+      password: url.password ? decodeURIComponent(url.password) : undefined,
+      db:Number(database),
+      ...(url.protocol==='rediss:'?{tls:{}}:{}),
+      maxRetriesPerRequest: null, // BullMQ connection policy only
+      enableReadyCheck: true,
     };
 
-    this.redisClient = new Redis(this.redisOptions);
+    // HTTP request-path commands must not inherit BullMQ's unlimited retry policy.
+    // Fail quickly while Redis is unavailable; reconnect in the background.
+    this.redisClient = new Redis({...this.redisOptions,
+      maxRetriesPerRequest:1,enableOfflineQueue:false,connectTimeout:3000,
+      commandTimeout:3000,autoResendUnfulfilledCommands:false,
+      retryStrategy:attempt=>Math.min(attempt*200,3000),
+    });
+    this.redisClient.on('error',()=>this.logger.warn('Redis connection unavailable'));
   }
 
   get client(): Redis {
@@ -71,6 +84,7 @@ export class QueueService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     this.logger.log('Disconnecting Redis client...');
-    await this.redisClient.quit();
+    // No pending offline commands to flush; bounded shutdown even during outage.
+    this.redisClient.disconnect();
   }
 }
