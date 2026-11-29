@@ -312,10 +312,10 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
           <button className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(p=>p+1)}>{cs?'Další':'Next'}</button>
         </nav>}
 
-        {/* Modal: {cs?'Zadat forenzní rozbor':'Request forensic analysis'} */}
+        {/* Modal: Request forensic analysis */}
         {showCreateModal && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="{cs?'Zadat forenzní rozbor':'Request forensic analysis'}" style={{ maxWidth: '580px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs?'Zadat forenzní rozbor':'Request forensic analysis'} style={{ maxWidth: '580px' }}>
               <div className="modal-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Cpu size={18} style={{ color: 'var(--color-accent-ops)' }} />
