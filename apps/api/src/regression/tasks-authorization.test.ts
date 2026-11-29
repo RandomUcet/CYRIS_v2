@@ -186,6 +186,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const addressed=await evidenceService.getEvidence(eventA,item.id,leader);
       assert.equal(addressed.pendingCustody?.canAccept,true);
       assert.equal(addressed.pendingCustody?.canCancel,false);
+      const incoming=(await evidenceService.listEvidence(eventA,leader)).find(x=>x.id===item.id);
+      assert.equal(incoming?.pendingCustody?.canAccept,true);
+      assert.equal(incoming?.currentHolderName,requester.displayName);
+      const outgoing=(await evidenceService.listEvidence(eventA,requester)).find(x=>x.id===item.id);
+      assert.equal(outgoing?.pendingCustody?.canCancel,true);
+      assert.equal(outgoing?.pendingCustody?.recipientName,leader.displayName);
+      assert.equal((await evidenceService.listEvidence(eventA,outsider)).some(x=>x.id===item.id),false);
       const observer=await evidenceService.getEvidence(eventA,item.id,organizer);
       assert.equal(observer.pendingCustody?.canAccept,false);
       assert.equal(observer.pendingCustody?.canCancel,false);
@@ -217,6 +224,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(received.pendingCustody,null);
       assert.equal(received.custodyHistory?.find(x=>x.id===second.dispatchId)?.transferredByUserId,leader.id);
       assert.equal(received.owningUnitId,unitA);
+      const registryItem=(await evidenceService.listEvidence(eventA,requester)).find(x=>x.id===item.id);
+      assert.equal(registryItem?.pendingCustody,null);
+      assert.equal(registryItem?.currentHolderName,leader.displayName);
       await assert.rejects(evidenceService.resolveCustodyDispatch(eventA,item.id,second.dispatchId,{action:'CANCEL'},requester),ConflictException);
     });
     await t.test('forensic request and indicator creation require permission, event routes are scoped',async()=>{

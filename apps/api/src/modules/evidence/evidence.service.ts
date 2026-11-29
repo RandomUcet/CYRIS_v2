@@ -50,16 +50,21 @@ export class EvidenceService {
 
   async listEvidence(eventId: string, user: AuthenticatedUser): Promise<EvidenceResponse[]> {
     const rows = await this.db
-      .select({ ev: evidence, resource: resources })
+      .select({ ev: evidence, resource: resources, pending: evidenceCustodyDispatches })
       .from(evidence)
       .innerJoin(resources, eq(evidence.id, resources.id))
-      .where(eq(resources.eventId, eventId))
+      .leftJoin(evidenceCustodyDispatches,and(eq(evidenceCustodyDispatches.evidenceId,evidence.id),eq(evidenceCustodyDispatches.status,'PENDING')))
+      .where(and(eq(resources.eventId,eventId),eq(resources.resourceType,'evidence')))
       .orderBy(desc(evidence.createdAt));
 
+    const permitted:typeof rows=[];
+    for(const row of rows){
+      if(await this.resourceAccessService.canAccessResource(user,row.ev.id,Permissions.EVIDENCE_READ))permitted.push(row);
+    }
+    const names=await this.holderNames(eventId,permitted.map(row=>({type:row.ev.currentHolderType,id:row.ev.currentHolderId})));
     const accessible: EvidenceResponse[] = [];
-    for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.ev.id, Permissions.EVIDENCE_READ)) {
-        accessible.push({
+    for (const r of permitted) {
+      accessible.push({
           id: r.ev.id,
           eventId: r.resource.eventId,
           evidenceNumber: r.ev.evidenceNumber,
@@ -73,11 +78,12 @@ export class EvidenceService {
           owningUnitId: r.ev.owningUnitId,
           currentHolderType: r.ev.currentHolderType,
           currentHolderId: r.ev.currentHolderId,
+          currentHolderName:names.get(r.ev.currentHolderType+':'+r.ev.currentHolderId)??null,
+          pendingCustody:r.pending?await this.pendingForViewer(eventId,r.ev.id,r.pending,user):null,
           visibility: r.resource.visibility,
           createdAt: r.ev.createdAt.toISOString(),
           updatedAt: r.ev.updatedAt.toISOString(),
-        });
-      }
+      });
     }
     return accessible;
   }
@@ -226,10 +232,11 @@ export class EvidenceService {
     await this.resourceAccessService.assertCanAccessResource(user, evidenceId, Permissions.EVIDENCE_READ);
 
     const [row] = await this.db
-      .select({ ev: evidence, resource: resources })
+      .select({ ev: evidence, resource: resources, pending:evidenceCustodyDispatches })
       .from(evidence)
       .innerJoin(resources, eq(evidence.id, resources.id))
-      .where(eq(evidence.id, evidenceId))
+      .leftJoin(evidenceCustodyDispatches,and(eq(evidenceCustodyDispatches.evidenceId,evidence.id),eq(evidenceCustodyDispatches.status,'PENDING')))
+      .where(and(eq(evidence.id,evidenceId),eq(resources.eventId,eventId),eq(resources.resourceType,'evidence')))
       .limit(1);
 
     if (!row || row.resource.eventId !== eventId) {
@@ -237,7 +244,7 @@ export class EvidenceService {
     }
 
     const custodyRows = await this.getCustodyHistory(eventId, evidenceId, user);
-    const pending=await this.getPendingDispatch(evidenceId);
+    const pending=row.pending;
     const pendingCustody=pending?await this.pendingForViewer(eventId,evidenceId,pending,user):null;
     const [registration]=await this.db.select({metadata:auditEvents.metadata}).from(auditEvents).where(and(eq(auditEvents.eventId,eventId),eq(auditEvents.resourceId,evidenceId),eq(auditEvents.resourceType,'evidence'),eq(auditEvents.action,'evidence.created'))).orderBy(asc(auditEvents.occurredAt),asc(auditEvents.id)).limit(1);
     const checklist=EvidenceChecklistReceiptSchema.safeParse((registration?.metadata as {collectionChecklist?:unknown}|undefined)?.collectionChecklist);

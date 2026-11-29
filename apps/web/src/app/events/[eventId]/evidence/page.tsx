@@ -11,7 +11,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import {evidenceChecklistItems,evidenceChecklistV1,type EvidenceChecklistSubmission} from '@cyris/contracts';
+import {evidenceChecklistItems,evidenceChecklistV1,type EvidenceChecklistSubmission,type PendingEvidenceCustody} from '@cyris/contracts';
 import { FolderOpen, Plus, RefreshCw, X, ShieldAlert, ArrowRight } from 'lucide-react';
 
 interface EvidenceItem {
@@ -23,6 +23,8 @@ interface EvidenceItem {
   status: string;
   caseId?: string;
   currentHolderId?: string;
+  currentHolderName?: string|null;
+  pendingCustody?:PendingEvidenceCustody|null;
   createdAt: string;
 }
 
@@ -44,6 +46,7 @@ export default function EvidenceListPage() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [custodyFilter,setCustodyFilter]=useState('');
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -82,7 +85,7 @@ export default function EvidenceListPage() {
     if (eventId) {
       fetchEvidence();
     }
-  }, [eventId]);
+  }, [eventId,currentUser?.user.id]);
 
   useEffect(() => {
     if (!showCreateModal || !eventId) return;
@@ -112,14 +115,17 @@ export default function EvidenceListPage() {
         e.evidenceNumber?.toLowerCase().includes(search.toLowerCase()) ||
         e.title?.toLowerCase().includes(search.toLowerCase()) ||
         e.description?.toLowerCase().includes(search.toLowerCase()) ||
-        e.evidenceType?.toLowerCase().includes(search.toLowerCase());
+        e.evidenceType?.toLowerCase().includes(search.toLowerCase()) ||
+        e.currentHolderName?.toLowerCase().includes(search.toLowerCase()) ||
+        e.pendingCustody?.recipientName?.toLowerCase().includes(search.toLowerCase());
 
       const matchType = !typeFilter || e.evidenceType === typeFilter;
       const matchStatus = !statusFilter || e.status === statusFilter;
 
-      return matchSearch && matchType && matchStatus;
+      const matchCustody=!custodyFilter||(custodyFilter==='PENDING'&&!!e.pendingCustody)||(custodyFilter==='INCOMING'&&!!e.pendingCustody?.canAccept)||(custodyFilter==='OUTGOING'&&!!e.pendingCustody?.canCancel);
+      return matchSearch && matchType && matchStatus && matchCustody;
     });
-  }, [evidenceList, search, typeFilter, statusFilter]);
+  }, [evidenceList, search, typeFilter, statusFilter,custodyFilter]);
 
   const handleCreateEvidence = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,13 +207,14 @@ export default function EvidenceListPage() {
       width: '120px',
     },
     {
-      header: 'Storage / Holder',
+      header: cs?'Držitel / předání':'Holder / dispatch',
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-          {item.currentHolderId ? `${item.currentHolderId.slice(0, 8)}…` : 'Unassigned'}
-        </span>
+        <div style={{fontSize:12,color:'var(--color-text-muted)',display:'grid',gap:4}}>
+          <span>{item.currentHolderName||(cs?'Držitel není dostupný':'Holder unavailable')}</span>
+          {item.pendingCustody&&<span className="badge badge-neutral" style={{whiteSpace:'normal',width:'fit-content'}}>{item.pendingCustody.canAccept?(cs?'Převzít důkaz':'Receipt required'):item.pendingCustody.canCancel?(cs?'Odesláno – čeká na převzetí':'Sent – awaiting receipt'):(cs?'Čeká na převzetí':'Awaiting receipt')}{item.pendingCustody.recipientName?' · '+item.pendingCustody.recipientName:''}</span>}
+        </div>
       ),
-      width: '160px',
+      width: '220px',
     },
     {
       header: 'Registered',
@@ -288,8 +295,14 @@ export default function EvidenceListPage() {
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search evidence identifier, title or holder..."
+          searchPlaceholder={cs?'Hledat číslo, název nebo držitele…':'Search evidence identifier, title or holder...'}
           filters={[
+            {label:cs?'Předání':'Custody',value:custodyFilter,options:[
+              {label:cs?'Všechna předání':'All custody states',value:''},
+              {label:cs?'Čeká na převzetí':'Awaiting receipt',value:'PENDING'},
+              {label:cs?'K mému převzetí':'My incoming receipts',value:'INCOMING'},
+              {label:cs?'Moje odeslané':'My outgoing dispatches',value:'OUTGOING'},
+            ],onChange:setCustodyFilter},
             {
               label: 'Type',
               value: typeFilter,
@@ -321,6 +334,7 @@ export default function EvidenceListPage() {
             setSearch('');
             setTypeFilter('');
             setStatusFilter('');
+            setCustodyFilter('');
           }}
           totalResults={filteredEvidence.length}
         />
