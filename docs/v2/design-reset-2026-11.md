@@ -10,3 +10,6 @@ Approved direction, 2026-11-29. User screenshots show 2.5.2; implementation base
 - Acceptance: keyboard focus, active group disclosure, search, 390/768/1440px viewport, Czech/English, long labels. Review populated and empty states. Verify no links lost from authorized resolver.
 - Coordination: PR #89 integration is base; PR #90 owns runtime and global CSS changes. Use scoped CSS module for navigation; do not overwrite concurrent runtime changes. Lead must review exact combined head CI before merging. QA only focused checks for actual defects, not broad duplicate test scaffolding.
 - Status: first navigation/brand implementation, not visually accepted; no build or browser verification performed in this execution. Do not declare release ready from source inspection.
+
+## Administration pass
+Shared page layout aligns platform overview, events, units and role catalog at the same left edge; removes duplicate role title; compact health strip retains real infrastructure semantics. Capability codes remain accessible via disclosure, not a wall of chips. Role names precede internal codes. No API/mutation/permission changes intended. Browser/typecheck acceptance still pending.

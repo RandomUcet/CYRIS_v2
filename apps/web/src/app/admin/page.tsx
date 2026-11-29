@@ -1,5 +1,6 @@
 'use client';
 
+import layout from '@/components/admin/AdminWorkspace.module.css';
 import Link from 'next/link';
 import { Activity, Calendar, ClipboardCheck, KeyRound, Users, Building2 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
@@ -24,16 +25,11 @@ export default function AdminOverviewPage() {
 
   return (
     <AppShell breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.adminOverview') }]}>
-      <div className="admin-overview">
-        <div className="admin-overview-intro">
-          <div className="admin-overview-kicker">
-            <Activity size={16} />
-            <span>{t('nav.administration')}</span>
-          </div>
-          <h1>{t('nav.adminOverview')}</h1>
-          <p>{t('admin.overview.subtitle')}</p>
-        </div>
-        <section className="admin-overview-section">
+      <div className={layout.workspace}>
+        <header className={layout.header}>
+          <div className={layout.heading}><h1>{t('nav.adminOverview')}</h1><p>{t('admin.overview.subtitle')}</p></div>
+        </header>
+        <section className={layout.section}>
           <h2>{t('admin.overview.eventsTitle')}</h2>
           <div className="admin-overview-events">
             {events.length === 0 ? (
@@ -51,7 +47,7 @@ export default function AdminOverviewPage() {
             )}
           </div>
         </section>
-        <section className="admin-overview-section">
+        <section className={layout.section}>
           <h2>{t('admin.overview.administrationTitle')}</h2>
         <div className="admin-overview-list">
           {adminLinks.filter(link => link.href !== '/admin/settings/modules' || isPlatformAdmin).map(({ href, icon: Icon, titleKey, descriptionKey }) => (
