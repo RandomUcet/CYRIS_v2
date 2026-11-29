@@ -46,8 +46,8 @@ test('DEFCON database concurrency, event isolation and atomic rollback', {
   });
   const race=async(eventId:string,revision:number,principal:AuthenticatedUser)=>{
     const outcomes=await Promise.allSettled([
-      command.changeDefcon(eventId,change(revision,2,'First synthetic change'),principal),
-      command.changeDefcon(eventId,change(revision,4,'Second synthetic change'),principal),
+      command.changeDefcon(eventId,change(revision,2,`First synthetic change at revision ${revision}`),principal),
+      command.changeDefcon(eventId,change(revision,4,`Second synthetic change at revision ${revision}`),principal),
     ]);
     const successes=outcomes.filter(x=>x.status==='fulfilled');
     const failures=outcomes.filter(x=>x.status==='rejected');
