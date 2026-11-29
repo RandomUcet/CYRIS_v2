@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
@@ -207,7 +208,7 @@ export default function MedicalPage() {
           {canCreate && (
             <button
               onClick={() => setShowCreateModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded transition shadow-sm"
+              className="btn btn-primary"
             >
               <Plus size={14} />
               {t('medical.receive')}
@@ -216,53 +217,37 @@ export default function MedicalPage() {
         </div>
       }
     >
-      <div className="medical-workspace space-y-4">
+      <div className={`medical-workspace space-y-4 ${workStyles.medical}`}>
         {/* Navigation Tabs & Filters */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 overflow-x-auto text-xs">
+        <div className={workStyles.medicalToolbar}>
+          <div className={workStyles.views} role="group" aria-label={locale==='cs'?'Zdravotnická agenda':'Medical view'}>
             <button
               onClick={() => router.push(`/events/${eventId}/medical`)}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                activeTab === 'active'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={workStyles.view} aria-pressed={activeTab==='active'}
             >
               {t('medical.active')}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/medical?view=triage`)}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                activeTab === 'triage'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={workStyles.view} aria-pressed={activeTab==='triage'}
             >
               {t('medical.triageQueue')}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/medical?view=transfers`)}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                activeTab === 'transfers'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={workStyles.view} aria-pressed={activeTab==='transfers'}
             >
               {t('medical.transfers')}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/medical?view=all`)}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                activeTab === 'all'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={workStyles.view} aria-pressed={activeTab==='all'}
             >
               {t('medical.allRecords')} ({encounters.length})
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className={workStyles.medicalFilters}>
             <div className="relative">
               <Search size={13} className="absolute left-2.5 top-2.5 text-slate-500" />
               <input
@@ -380,7 +365,7 @@ export default function MedicalPage() {
         >
           <form
             onSubmit={handleCreateEncounter}
-            className="dialog-surface medical-dialog-surface"
+            className={`dialog-surface medical-dialog-surface ${workStyles.medicalDialog}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="medical-encounter-dialog-title"
@@ -430,7 +415,7 @@ export default function MedicalPage() {
                   value={formData.chiefComplaint}
                   onChange={(e) => setFormData({ ...formData, chiefComplaint: e.target.value })}
                   placeholder={tr("e.g. Acute respiratory distress, chemical vapor exposure")}
-                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-rose-500"
+                  className="medical-dialog-control"
                 />
               </div>
 
@@ -443,7 +428,7 @@ export default function MedicalPage() {
                   value={formData.mechanismOfInjury}
                   onChange={(e) => setFormData({ ...formData, mechanismOfInjury: e.target.value })}
                   placeholder={tr("e.g. Inhalation near ventilation shaft, chemical leak")}
-                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-rose-500"
+                  className="medical-dialog-control"
                 />
               </div>
 
@@ -456,7 +441,7 @@ export default function MedicalPage() {
                   onChange={(e) =>
                     setFormData({ ...formData, triageCategory: e.target.value as MedicalTriageCategory })
                   }
-                  className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-rose-500 font-mono"
+                  className="medical-dialog-control"
                 >
                   <option value="IMMEDIATE">{tr("IMMEDIATE (Red - Life-threatening)")}</option>
                   <option value="DELAYED">{tr("DELAYED (Yellow - Serious but stable)")}</option>
@@ -475,7 +460,7 @@ export default function MedicalPage() {
                   onChange={(e) => setFormData({ ...formData, assessmentSummary: e.target.value })}
                   rows={3}
                   placeholder={tr("Initial airway, breathing, circulation, skin condition, responsiveness...")}
-                  className="w-full p-2 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-rose-500"
+                  className="medical-dialog-control"
                 />
               </div>
             </div>

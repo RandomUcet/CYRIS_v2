@@ -103,11 +103,11 @@ function JsocWorkspace({eventId}:{eventId:string}){
         <span className={styles.simulation}><ShieldCheck size={18}/>{tr('SIMULACE · CVIČENÍ','SIMULATION · EXERCISE')}</span>
         <p>{tr('Tato obrazovka obsahuje výhradně uměle vytvořené bezpečnostní události. Není propojena se skutečnými zařízeními, sítěmi ani zdravím serveru CYRIS. Krizový štáb používá oddělený stav služeb.','This page contains fictional technical events only. It does not ingest data from real devices, networks or CYRIS infrastructure. Command uses a separate exercise service-status view.')}</p>
       </div>
-      <section className={styles.guide} aria-label={tr('Jak pracovat se simulací','How to use the simulation')}>
+      <details className={styles.guideDisclosure}><summary>{tr('Jak pracovat se simulací','How to use the simulation')}</summary><section className={styles.guide} aria-label={tr('Jak pracovat se simulací','How to use the simulation')}>
         <div><strong>{tr('Co to je?','What is this?')}</strong><p>{tr('Tréninkové logy pro technické týmy. Nejde o živý SIEM ani o skutečný stav polygonu CYLAB.','Training logs for technical teams, not a live SIEM or CYLAB status feed.')}</p></div>
         <div><strong>{tr('Úkol účastníka','Participant workflow')}</strong><p>{tr('Vyberte kategorii, hledejte podezřelé události, otevřete detail a zaznamenejte čas, zdroj a souvislosti. Zjištění předejte jako podklad vyšetřování.','Filter events, inspect details, note the time, source and context, then report findings to investigators.')}</p></div>
         <div><strong>{tr('Úkol EXCON','EXCON workflow')}</strong><p>{tr('Vytvořte smíšenou nebo tematickou sadu a zadejte týmu úkol. Samotné vytvoření logů neodesílá notifikaci ani nezakládá incident.','Create a mixed or focused dataset and assign a task. Generation does not send a notice or create an incident.')}</p></div>
-      </section>
+      </section></details>
       <header className={styles.heading}>
         <div><h2><Activity size={18}/>{tr('Technické události cvičení','Exercise security events')}</h2>
           <p>{tr('Vyhledávejte anomálie, filtrujte závažnosti a analyzujte souvislosti ve fiktivním prostředí.','Investigate anomalies and filter severities within an entirely simulated environment.')}</p>

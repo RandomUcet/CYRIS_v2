@@ -19,3 +19,6 @@ Compact toolbar labels, accessible names for icon-only actions, text-readable re
 
 ## Work queue and registry pass
 Work views and record lists now prioritize tasks; guidance stays available below the queue, service restriction information stays above views. Registry category navigation uses selected-state controls instead of competing primary buttons; localized category labels, responsive headers and search. Brand regression tests previously asserted retired coordinates; preserve two checks with measured current geometry and aligned favicon. CI verification pending.
+
+## Specialist and display pass
+Shared scoped operational layout applied to laboratory, digital forensics, court, medical, overview and display directory. Work views use pressed state, not competing primary actions; medical triage semantic colors stay unchanged. JSOC keeps simulation warning visible and collapses guidance; presentation keeps no-data progress absent. Overview no longer implies ACTIVE if no event is available. Existing mutation and authorization flows retained. No claim of completed visual acceptance: prior CI cancelled both jobs; rerun exact head and integrate with latest #89 before merging.
