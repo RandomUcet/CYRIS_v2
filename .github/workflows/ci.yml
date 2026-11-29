@@ -74,6 +74,16 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Preflight the pinned recovery initializer image
+        run: |
+          set -euo pipefail
+          image="$(docker compose -f deploy/compose.prod.yml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["minio-init"]["image"])')"
+          [[ "$image" =~ @sha256:[a-f0-9]{64}$ ]]
+          if ! docker image inspect "$image" >/dev/null 2>&1; then
+            docker pull "$image"
+          fi
+          docker image inspect "$image" >/dev/null
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
