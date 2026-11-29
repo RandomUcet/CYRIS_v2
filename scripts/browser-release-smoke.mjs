@@ -151,6 +151,26 @@ try{
   assert.equal(await forensicNav.count(),1,'No duplicated forensic navigation links');
   assert.equal(await sidebar.locator('a[href^="/admin"]').count(),0);
   assert.equal(await sidebar.locator('a[href="/events/'+fixture.event+'/excon"]').count(),0);
+  assert.equal(await forensicNav.getAttribute('aria-current'),'page','Active specialist route is marked');
+  assert.ok(await sidebar.locator('button[aria-expanded="true"]').count()<=1,'Only one navigation group is expanded by default');
+  const ownGroup=forensicNav.locator('xpath=ancestor::section[1]');
+  const ownDisclosure=ownGroup.locator('button[aria-expanded]');
+  if(await ownDisclosure.count()){
+    await ownDisclosure.click();
+    await forensicNav.waitFor({state:'hidden'});
+    await ownDisclosure.click();
+    await forensicNav.waitFor({state:'visible'});
+  }
+  const moduleFilter=ex.getByRole('textbox',{name:/Filter modules|Filtrovat moduly/});
+  const forensicLabel=await forensicNav.getAttribute('title');
+  assert.ok(forensicLabel);
+  await moduleFilter.fill(forensicLabel);
+  await forensicNav.waitFor({state:'visible'});
+  assert.equal(await sidebar.locator('a[href^="/admin"]').count(),0,'Module search must not expose administration');
+  await moduleFilter.press('Escape');
+  assert.equal(await moduleFilter.inputValue(),'');
+  assert.ok(await sidebar.locator('button[aria-expanded="true"]').count()<=1);
+  await forensicNav.waitFor({state:'visible'});
   await ex.screenshot({path:join(output,'specialist-forensics-queue.png'),fullPage:true});
   await ex.goto(detail);
   await ex.getByRole('button',{name:'Accept Analysis Request'}).waitFor();

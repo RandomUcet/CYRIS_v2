@@ -114,7 +114,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                 cursor: 'pointer',
               }}
               className={`workspace-event-button ${styles.event}`}
-              aria-label={selectedEvent.name + ' · ' + workspaceLabel(locale, selectedEvent.status) + ' · ' + t('topbar.switchEvent')}
+              aria-label={selectedEvent.name + ' · ' + t('status.'+selectedEvent.status.toLowerCase().replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase())) + ' · ' + t('topbar.switchEvent')}
               aria-haspopup="dialog" aria-expanded={isSwitcherOpen}
               title={t('topbar.switchEvent')}
             >

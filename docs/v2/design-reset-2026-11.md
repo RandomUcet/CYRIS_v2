@@ -25,3 +25,6 @@ Shared scoped operational layout applied to laboratory, digital forensics, court
 
 ## Investigation and wallboard pass
 Cases, incidents and evidence share the operational header. Team wallboard removes background gradients, decorative glow and scanlines, retaining actual team emblems, clocks, readiness text, stale state, and audio logic. Initial implementation now spans all 11 design domains; full browser acceptance and exact combined CI remain outstanding. This does not certify every specialist detail or production readiness.
+
+## Stabilization checkpoint
+Combined integration candidate had no CI jobs/checks (run 46220152649 failed before exposed jobs). Local Git clone was also blocked by DNS and pnpm/Docker are unavailable. Do not waive full CI. Brand presentation is now scoped independently of retired turquoise global rules; small-screen toolbar keeps event status visible, including stale DEFCON; rail expansion clears a retained search and stale group IDs recover when access changes. Existing authenticated specialist smoke additionally exercises active nav, one disclosure, filtering and Escape. These assertions are not yet executed.

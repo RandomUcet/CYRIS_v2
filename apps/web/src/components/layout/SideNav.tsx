@@ -193,7 +193,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
   const getSectionTitle = (title: string) => workspaceLabel(locale, title);
   const locationKey = pathname + '?' + query.toString();
   const activeGroup = orderedSections.find(section => section.items.some(item => item.href === activeHref));
-  const openGroup = manualGroup?.location === locationKey ? manualGroup.id : activeGroup?.id ?? orderedSections.find(section => section.items.length > 1)?.id;
+  const openGroup = manualGroup?.location === locationKey && (manualGroup.id===null || orderedSections.some(section=>section.id===manualGroup.id)) ? manualGroup.id : activeGroup?.id ?? orderedSections.find(section => section.items.length > 1)?.id;
   const toggleGroup = (id: string) => setManualGroup({location:locationKey,id:openGroup===id?null:id});
   const groupIcon = (id: string) => id.includes('investigate') ? 'folder' : id.includes('laboratory') ? 'flask' : id.includes('digital') ? 'cpu' : id.includes('health') ? 'heart' : id.includes('legal') ? 'book-open' : id.includes('command') ? 'radio' : id.includes('support') ? 'mail' : id.includes('access') ? 'key' : 'activity';
 
@@ -206,7 +206,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
     return (
       <section key={section.id} className={`workspace-nav-group ${styles.group}`}>
         {grouped && <button type="button" className={styles.groupTrigger} data-current={current} aria-label={getSectionTitle(section.title)} aria-expanded={!collapsed && expanded} aria-controls={listId} title={getSectionTitle(section.title)} onClick={() => {
-          if (collapsed) {setManualGroup({location:locationKey,id:section.id});onToggleCollapse();}
+          if (collapsed) {setModuleQuery('');setManualGroup({location:locationKey,id:section.id});onToggleCollapse();}
           else if (needle) {setModuleQuery('');setManualGroup({location:locationKey,id:section.id});}
           else toggleGroup(section.id);
         }}>
