@@ -115,10 +115,16 @@ export class RegistryService {
       ...weaponRows.map(row=>({...row,entityType:'weapons' as const})),
       ...licenceRows.map(row=>({...row,entityType:'licences' as const})),
     ].filter(row=>!allowed||allowed.includes(row.entityType)).sort((a,b)=>a.label.localeCompare(b.label));
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      candidates.map((candidate) => candidate.id),
+      Permissions.REGISTRY_READ
+    );
     const visible:RegistryPickerResult[]=[];
     for(const candidate of candidates){
       if(visible.length>=query.limit)break;
-      if(await this.resourceAccessService.canAccessResource(user,candidate.id,Permissions.REGISTRY_READ)){
+      if(accessibleIds.has(candidate.id)){
         visible.push({id:candidate.id,eventId,entityType:candidate.entityType,
           identifier:candidate.identifier,label:candidate.label});
       }
@@ -230,14 +236,15 @@ export class RegistryService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(persons.createdAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.person.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: PersonResponse[] = [];
     for (const r of rows) {
-      const canAccess = await this.resourceAccessService.canAccessResource(
-        user,
-        r.person.id,
-        Permissions.REGISTRY_READ
-      );
-      if (canAccess) {
+      if (accessibleIds.has(r.person.id)) {
         accessible.push({
           id: r.person.id,
           identifier: r.person.identifier,
@@ -468,9 +475,15 @@ export class RegistryService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(organisations.createdAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.org.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: OrganisationResponse[] = [];
     for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.org.id, Permissions.REGISTRY_READ)) {
+      if (accessibleIds.has(r.org.id)) {
         accessible.push({
           id: r.org.id,
           identifier: r.org.identifier,
@@ -677,9 +690,15 @@ export class RegistryService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(locations.createdAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.loc.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: LocationResponse[] = [];
     for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.loc.id, Permissions.REGISTRY_READ)) {
+      if (accessibleIds.has(r.loc.id)) {
         accessible.push({
           id: r.loc.id,
           identifier: r.loc.identifier,
@@ -881,9 +900,15 @@ export class RegistryService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(vehicles.createdAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.veh.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: VehicleResponse[] = [];
     for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.veh.id, Permissions.REGISTRY_READ)) {
+      if (accessibleIds.has(r.veh.id)) {
         accessible.push({
           id: r.veh.id,
           identifier: r.veh.identifier,
@@ -1089,9 +1114,15 @@ export class RegistryService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(devices.createdAt));
 
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((r) => r.dev.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: DeviceResponse[] = [];
     for (const r of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, r.dev.id, Permissions.REGISTRY_READ)) {
+      if (accessibleIds.has(r.dev.id)) {
         accessible.push({
           id: r.dev.id,
           identifier: r.dev.identifier,
@@ -1297,9 +1328,15 @@ export class RegistryService {
     const rows = await this.db.select({ weapon: weapons, resource: resources })
       .from(weapons).innerJoin(resources, eq(weapons.id, resources.id))
       .where(eq(resources.eventId, eventId)).orderBy(desc(weapons.createdAt));
+    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
+      user,
+      eventId,
+      rows.map((row) => row.weapon.id),
+      Permissions.REGISTRY_READ
+    );
     const accessible: WeaponResponse[] = [];
     for (const row of rows) {
-      if (await this.resourceAccessService.canAccessResource(user, row.weapon.id, Permissions.REGISTRY_READ)) {
+      if (accessibleIds.has(row.weapon.id)) {
         accessible.push(this.toWeaponResponse(row.weapon, row.resource));
       }
     }

@@ -37,19 +37,37 @@ export class RootResourcesController {
       Permissions.REGISTRY_READ
     );
     const relationships = await this.resourceService.listRelationships(resourceId);
+    if (relationships.length === 0) return [];
+    const idsByEvent = new Map<string, string[]>();
+    for (const relationship of relationships) {
+      let ids = idsByEvent.get(relationship.eventId);
+      if (!ids) {
+        ids = [];
+        idsByEvent.set(relationship.eventId, ids);
+      }
+      ids.push(relationship.sourceResourceId, relationship.targetResourceId);
+    }
+    const accessibleByEvent = new Map<string, Set<string>>();
+    await Promise.all(
+      Array.from(idsByEvent.entries()).map(async ([eventId, ids]) => {
+        const set = await this.resourceAccessService.filterAccessibleResourceIds(
+          user,
+          eventId,
+          ids,
+          Permissions.REGISTRY_READ
+        );
+        accessibleByEvent.set(eventId, set);
+      })
+    );
     const permitted: ResourceRelationshipItem[] = [];
     for (const relationship of relationships) {
-      const sourceAllowed = await this.resourceAccessService.canAccessResource(
-        user,
-        relationship.sourceResourceId,
-        Permissions.REGISTRY_READ
-      );
-      const targetAllowed = await this.resourceAccessService.canAccessResource(
-        user,
-        relationship.targetResourceId,
-        Permissions.REGISTRY_READ
-      );
-      if (sourceAllowed && targetAllowed) permitted.push(relationship);
+      const allowed = accessibleByEvent.get(relationship.eventId);
+      if (
+        allowed?.has(relationship.sourceResourceId) &&
+        allowed.has(relationship.targetResourceId)
+      ) {
+        permitted.push(relationship);
+      }
     }
     return permitted;
   }
