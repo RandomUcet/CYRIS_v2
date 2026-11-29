@@ -7,6 +7,7 @@ import { Logger } from '@nestjs/common';
 import { sanitizeRequestId } from './request-identity.js';
 import { AppModule } from './app.module.js';
 import { ConfigService } from './modules/config/config.service.js';
+import { MAX_DOCUMENT_FILE_BYTES } from './modules/documents/document-file-policy.js';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('CYRIS-API');
@@ -62,8 +63,9 @@ async function bootstrap(): Promise<void> {
   // Register multipart support for streaming file uploads
   await app.register(fastifyMultipart as any, {
     limits: {
-      fileSize: 100 * 1024 * 1024, // 100 MB max file size
+      fileSize: MAX_DOCUMENT_FILE_BYTES, // 25 MiB max file size
       files: 1,
+      fields: 20,
     },
   });
 

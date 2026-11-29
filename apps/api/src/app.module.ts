@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { ZodExceptionFilter } from './common/filters/zod-exception.filter.js';
 import { ConfigModule } from './modules/config/config.module.js';
 import { DatabaseModule } from './modules/database/database.module.js';
 import { StorageModule } from './modules/storage/storage.module.js';
@@ -71,6 +73,12 @@ import { SupportModule } from './modules/support/support.module.js';
     PreferencesModule,
     NotificationsModule,
     ScenarioDataModule,
+  ],
+  providers: [
+    {
+      provide: APP_FILTER,
+      useClass: ZodExceptionFilter,
+    },
   ],
 })
 export class AppModule {}
