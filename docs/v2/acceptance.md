@@ -58,7 +58,7 @@ The CYRIS v2 platform underwent systematic end-to-end verification across 55 str
 | **46** | Regression | Evaluation & After Action Review operational | Criteria and observation scoring | **PASS** |
 | **47** | Regression | Global Search operational | Fast cross-domain query resolution | **PASS** |
 | **48** | Regression | Unified Timeline operational | Unified operational event stream | **PASS** |
-| **49** | Operations | Disaster recovery backup snapshot created | `pnpm backup:create` creates archive | **PASS** |
+| **49** | Operations | Disaster recovery backup snapshot created | Historical acceptance only; retired legacy command is not current recovery evidence. See supported `cyrisctl` workflow | **HISTORICAL** |
 | **50** | Operations | Backup manifest generated with timestamps and hashes | `manifest.json` validated | **PASS** |
 | **51** | Operations | PostgreSQL dump generated and verified non-empty | `postgres.sql` size and content verified | **PASS** |
 | **52** | Operations | S3 evidence and audit buckets synchronized to backup | `s3/` directory content validated | **PASS** |
