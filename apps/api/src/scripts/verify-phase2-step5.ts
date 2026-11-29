@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import {randomBytes} from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../app.module.js';
 import { DatabaseService } from '../modules/database/database.service.js';
@@ -565,7 +566,7 @@ async function runPhase2Step5Verification() {
       'Partner Defense SSO',
       {
         displayName: 'Partner Defense SSO',
-        issuerUrl: 'https://sso.partner.defense.gov',
+        issuerUrl: 'https://oidc-verification.example.invalid',
         clientId: 'cyris_defense_client',
         scopes: ['openid', 'profile', 'email'],
         allowedEmailDomains: [],
@@ -583,7 +584,20 @@ async function runPhase2Step5Verification() {
     );
 
     // 26. OIDC PKCE/State/Nonce validation
-    const authUrlResult = await oidcProvider.generateAuthorizationUrl(oidcProviderConfig.id);
+    const browserBinding=randomBytes(32).toString('hex');
+    // The smoke uses synthetic discovery, never a real external IdP.
+    const realFetch=globalThis.fetch;
+    const issuer='https://oidc-verification.example.invalid';
+    const authUrlResult=await (async()=>{
+      globalThis.fetch=async(input,init)=>{
+        if(String(input)===issuer+'/.well-known/openid-configuration')return Response.json({
+          issuer,authorization_endpoint:issuer+'/authorize',token_endpoint:issuer+'/token',jwks_uri:issuer+'/jwks',
+        });
+        return realFetch(input,init);
+      };
+      try{return await oidcProvider.generateAuthorizationUrl(oidcProviderConfig.id,browserBinding);}
+      finally{globalThis.fetch=realFetch;}
+    })();
     assert(
       authUrlResult.authorizationUrl.includes('state=') &&
       authUrlResult.authorizationUrl.includes('code_challenge=') &&
@@ -595,7 +609,8 @@ async function runPhase2Step5Verification() {
     const oidcInvalidCallback = await oidcProvider.authenticate({
       providerId: oidcProviderConfig.id,
       code: 'invalid_code',
-      state: 'nonexistent_state',
+      state: randomBytes(24).toString('hex'),
+      browserBinding,
     });
     assert(
       oidcInvalidCallback === null,
