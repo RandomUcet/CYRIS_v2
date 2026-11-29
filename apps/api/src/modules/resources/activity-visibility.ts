@@ -45,11 +45,24 @@ const domainPermissions: Record<string, PermissionKey> = {
   indicator: Permissions.INDICATOR_READ,
 };
 
+const linkedCourtSources: Record<string, readonly string[]> = {
+  'court.party.added': ['person', 'organisation'],
+  'court.exhibit.submitted': ['evidence'], 'court.exhibit.admitted': ['evidence'],
+  'court.exhibit.excluded': ['evidence'], 'court.exhibit.withdrawn': ['evidence'],
+  'court.filing.created': ['document'],
+};
+const linkedReadPermission: Record<string, PermissionKey> = {
+  evidence: Permissions.EVIDENCE_READ, document: Permissions.DOCUMENT_READ, case: Permissions.CASE_READ,
+  person: Permissions.REGISTRY_READ, organisation: Permissions.REGISTRY_READ, location: Permissions.REGISTRY_READ,
+};
 /** One policy for event feeds, case/resource timelines, command and AI inputs. */
 export async function canReadActivity(row: VisibleActivity, reader: ActivityReader): Promise<boolean> {
   // Event boundaries also apply to administrators and to causal/related rows.
   if (row.eventId !== reader.eventId) return false;
-  if (reader.platformAdmin) return true;
+  // Legacy court notes embed source text without recording the source identity.
+  const expectedCourtTypes = linkedCourtSources[row.activityType];
+  if (expectedCourtTypes && !row.relatedResourceIds?.length) return false;
+  if (reader.platformAdmin && !expectedCourtTypes) return true;
   if (row.activityType.startsWith('exercise.disruption.') || row.activityType.startsWith('exercise.recovery')) return false;
   if (!['EVENT', 'UNIT', 'RESTRICTED', 'SCENARIO'].includes(row.visibility)) return false;
   if (row.visibility === 'SCENARIO' && !reader.scenarioReader) return false;
@@ -81,12 +94,24 @@ export async function canReadActivity(row: VisibleActivity, reader: ActivityRead
 
   const ids = new Set([...(row.resourceId ? [row.resourceId] : []), ...(row.relatedResourceIds ?? [])]);
   let primary: ActivityResource | null = null;
+  let courtSourceFound = false;
   for (const id of ids) {
     const resource = await reader.resource(id);
     if (!resource || resource.eventId !== reader.eventId) return false;
     if (!(await reader.canReadResource(id, Permissions.TIMELINE_READ))) return false;
-    if (id === row.resourceId) primary = resource;
+    if (id === row.resourceId) {
+      primary = resource;
+    } else {
+      const permission = linkedReadPermission[resource.resourceType];
+      if (permission && !(await reader.canReadResource(id, permission))) return false;
+      if (expectedCourtTypes) {
+        if (expectedCourtTypes.includes(resource.resourceType)) courtSourceFound = true;
+        else if (!(expectedCourtTypes.includes('evidence') && resource.resourceType === 'document')) return false;
+      }
+    }
   }
+
+  if (expectedCourtTypes && (primary?.resourceType !== 'court_case' || !courtSourceFound)) return false;
 
   if (row.visibility === 'UNIT' || row.visibility === 'RESTRICTED') {
     if (!audienceMatches && !reader.scenarioReader) {

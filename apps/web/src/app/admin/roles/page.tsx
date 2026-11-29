@@ -63,8 +63,8 @@ export default function AdminRolesPage(){
           </div>
         </div>
         <div className={styles.toolbar}>
-          <label>{tr('Cvičení','Exercise')}
-            <select value={currentEvent?.id??''} onChange={e=>selectEvent(e.target.value)} disabled={loadingEvents||!events.length}>
+          <label htmlFor="admin-role-exercise">{tr('Cvičení','Exercise')}
+            <select id="admin-role-exercise" aria-label={tr('Cvičení','Exercise')} value={currentEvent?.id??''} onChange={e=>selectEvent(e.target.value)} disabled={loadingEvents||!events.length}>
               <option value="" disabled>{tr('Vyberte cvičení','Select an exercise')}</option>
               {events.map(event=><option value={event.id} key={event.id}>{event.name}</option>)}
             </select>

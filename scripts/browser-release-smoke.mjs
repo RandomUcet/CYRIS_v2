@@ -36,6 +36,34 @@ try{
   await page.screenshot({path:join(output,'admin-data-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:join(output,'admin-data-mobile.png'),fullPage:true});
+  const reviewEndpoint=base+'/api/events/'+fixture.event+'/team-templates/review';
+  {
+  // Accept the shipped administrator role review with a real, explicitly
+  // selected synthetic member who initially has no operator profile.
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base+'/admin/roles');
+  const selector=page.locator('#admin-role-exercise');
+  await selector.waitFor({state:'visible'});
+  await selector.selectOption(fixture.event);
+  await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
+  const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
+  const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
+  const initial=profile(await readRoleReview());
+  assert.ok(initial?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  const target=page.getByRole('row').filter({has:page.locator('label').filter({hasText:'Browser pending team member'})});
+  await target.locator('summary').filter({hasText:'Assign standard profile'}).click();
+  const member=target.getByRole('checkbox',{name:'Browser pending team member',exact:true});
+  await member.check();
+  const assignment=target.getByRole('button',{name:'Assign to selected (1)',exact:true});
+  const [assigned]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/team-templates/assign-operators')&&r.request().method()==='POST'),assignment.click()]);
+  assert.equal(assigned.status(),200);
+  await page.getByText('Assigned: 1 · Already assigned: 0',{exact:true}).waitFor();
+  const after=profile(await readRoleReview());
+  assert.equal(after.unitBoundCount,initial.unitBoundCount+1);
+  assert.equal(after.memberCount,initial.memberCount);
+  assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
@@ -48,6 +76,8 @@ try{
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
   const forbidden=await participant.request.get(base+'/api/events/'+fixture.archived+'/retention-plan');
   assert.equal(forbidden.status(),403);
+  assert.equal((await participant.request.get(reviewEndpoint)).status(),403);
+  assert.equal((await participant.request.post(base+'/api/events/'+fixture.event+'/team-templates/assign-operators',{data:{unitId:fixture.bpsUnit,roleSlug:'team-bps-operator',membershipIds:[fixture.pendingMember]}})).status(),403);
   const outside=await participant.request.get(base+'/api/events/'+fixture.foreign+'/tasks/my-work');
   assert.equal(outside.status(),403);
   await work.goto(base+'/admin/events/'+fixture.archived+'/data');
@@ -363,8 +393,94 @@ try{
   const unrelated=await login(fixture.requesterEmail);
   assert.equal((await unrelated.context.request.get(medicalEndpoint)).status(),403);
   assert.equal((await unrelated.context.request.post(medicalEndpoint+'/triage',{data:{triageCategory:'DELAYED'}})).status(),403);
+  // Print uses the same canonical record access, not an unrestricted export.
+  const medicalPrint=eventRoot+'/medical/'+patient.id+'/print';
+  await mp.setViewportSize({width:1440,height:1000});
+  await mp.goto(medicalPrint);
+  await mp.getByRole('heading',{name:'Zdravotnická zpráva / Medical record',exact:true}).waitFor();
+  const printed=mp.locator('.cyris-print-root');
+  await printed.getByText(complaint,{exact:true}).waitFor();
+  await printed.getByText('MINOR',{exact:true}).first().waitFor();
+  await printed.getByText(/SIMULACE \/ EXERCISE ONLY/).waitFor();
+  await printed.getByRole('button',{name:/Tisknout \/ uložit jako PDF/}).waitFor();
+  await mp.screenshot({path:join(output,'specialist-medical-print.png'),fullPage:true});
+  await unrelated.page.goto(medicalPrint);
+  await unrelated.page.getByRole('alert').filter({hasText:'Nelze otevřít zdravotnický tiskový náhled'}).waitFor();
+  assert.equal(await unrelated.page.locator('.cyris-print-root').count(),0);
+  assert.equal(await unrelated.page.getByText(complaint,{exact:true}).count(),0);
+  await mp.goto(base+'/events/'+fixture.foreign+'/medical/'+patient.id+'/print');
+  await mp.getByRole('alert').filter({hasText:'Nelze otevřít zdravotnický tiskový náhled'}).waitFor();
+  assert.equal(await mp.locator('.cyris-print-root').count(),0);
+  assert.equal(await mp.getByText(complaint,{exact:true}).count(),0);
   await unrelated.context.close();
   await medical.context.close();
+  // Separate canonical legal roles: prosecution and judicial authority never
+  // share an administrator session or a synthetic permission override.
+  const prosecutor=await login(fixture.prosecutorEmail);
+  const judicial=await login(fixture.judgeEmail);
+  try {
+    const legalTitle='Synthetic browser court matter';
+    const legalSubmission=await prosecutor.context.request.post(apiRoot+'/court',{data:{title:legalTitle,visibility:'EVENT'}});
+    assert.equal(legalSubmission.status(),201,'Canonical prosecutor may open a case');
+    const legalPayload=await legalSubmission.json(),legal=legalPayload.data??legalPayload;
+    assert.ok(legal.id);
+    const courtEndpoint=apiRoot+'/court/'+legal.id,courtDetail=eventRoot+'/court/'+legal.id;
+    const readCourt=async(context)=>{const response=await context.request.get(courtEndpoint);assert.equal(response.status(),200);const payload=await response.json();return payload.data??payload;};
+    const charge={title:'Synthetic exercise charge',description:'Synthetic role separation fixture'};
+    assert.equal((await prosecutor.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),201);
+    assert.equal((await judicial.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),403);
+    const ruling='Synthetic interim order for acceptance';
+    const decision={decisionType:'INTERLOCUTORY_ORDER',summary:ruling};
+    assert.equal((await prosecutor.context.request.post(courtEndpoint+'/decisions',{data:decision})).status(),403);
+    const jp=judicial.page;
+    await jp.goto(courtDetail);
+    await jp.getByRole('button',{name:/^Decisions(?:\s|$)/}).click();
+    await jp.getByRole('button',{name:'Issue decision',exact:true}).first().click();
+    const modal=jp.getByRole('dialog',{name:'Judicial decision'});
+    await modal.waitFor();
+    assert.equal(await modal.locator('#court-decision-type').inputValue(),'','Judicial outcome must be explicitly selected');
+    await modal.locator('#court-decision-type').selectOption('INTERLOCUTORY_ORDER');
+    await modal.locator('#court-decision-ruling').fill(ruling);
+    await jp.screenshot({path:join(output,'specialist-court-judicial-decision.png'),fullPage:true});
+    const [issued]=await Promise.all([
+      jp.waitForResponse(r=>r.url().endsWith('/court/'+legal.id+'/decisions')&&r.request().method()==='POST'),
+      modal.getByRole('button',{name:'Issue decision',exact:true}).click(),
+    ]);
+    assert.equal(issued.status(),201);
+    await modal.waitFor({state:'hidden'});
+    const after=await readCourt(prosecutor.context);
+    assert.equal(after.status,legal.status,'Interim ruling preserves procedural state');
+    assert.equal(after.decisions.length,1);
+    assert.equal(after.decisions[0].decidedByUserId,fixture.judge);
+    assert.equal(after.decisions[0].summary,ruling);
+    await prosecutor.page.goto(courtDetail);
+    await prosecutor.page.getByRole('button',{name:/^Decisions(?:\s|$)/}).click();
+    await prosecutor.page.getByText(ruling,{exact:true}).waitFor();
+    assert.equal(await prosecutor.page.getByRole('button',{name:'Issue decision',exact:true}).count(),0);
+    await prosecutor.page.screenshot({path:join(output,'specialist-court-prosecutor-result.png'),fullPage:true});
+    assert.equal((await judicial.context.request.get(base+'/api/events/'+fixture.foreign+'/court/'+legal.id)).status(),404);
+    const printUrl=courtDetail+'/print';
+    for(const actor of [judicial,prosecutor]){
+      await actor.page.goto(printUrl);
+      const sheet=actor.page.locator('.cyris-print-root');
+      await sheet.getByRole('heading',{name:'Soudní spis / Judicial case file',exact:true}).waitFor();
+      await sheet.getByText(ruling,{exact:true}).waitFor();
+      await sheet.getByText(/SIMULACE \/ EXERCISE ONLY/).waitFor();
+    }
+    await jp.screenshot({path:join(output,'specialist-court-print.png'),fullPage:true});
+    const unrelatedCourt=await login(fixture.requesterEmail);
+    try {
+      await unrelatedCourt.page.goto(printUrl);
+      await unrelatedCourt.page.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+      assert.equal(await unrelatedCourt.page.locator('.cyris-print-root').count(),0);
+      assert.equal(await unrelatedCourt.page.getByText(ruling,{exact:true}).count(),0);
+    } finally {await unrelatedCourt.context.close();}
+    await jp.goto(base+'/events/'+fixture.foreign+'/court/'+legal.id+'/print');
+    await jp.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+    assert.equal(await jp.locator('.cyris-print-root').count(),0);
+    assert.equal(await jp.getByText(ruling,{exact:true}).count(),0);
+
+  } finally {await prosecutor.context.close();await judicial.context.close();}
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 18 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
 }finally{await browser.close();}

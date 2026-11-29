@@ -1,6 +1,6 @@
 import { writeChunks } from '../database/write-chunks.js';
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
-import { eq, and, or, isNull, desc, inArray } from 'drizzle-orm';
+import { eq, and, or, isNull, desc, inArray, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from './activity.service.js';
@@ -46,6 +46,10 @@ export interface CreateRelationshipParams {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   txClient?: any;
 }
+
+/** Both canonical endpoints must belong to the edge's exercise, including legacy data. */
+const sameExerciseRelationship = sql`exists (select 1 from ${resources} as src where src.id = ${resourceRelationships.sourceResourceId} and src.event_id = ${resourceRelationships.eventId})
+  and exists (select 1 from ${resources} as dst where dst.id = ${resourceRelationships.targetResourceId} and dst.event_id = ${resourceRelationships.eventId})`;
 
 @Injectable()
 export class ResourceService {
@@ -131,7 +135,8 @@ export class ResourceService {
       .where(
         and(
           eq(resourceRelationships.id, relationshipId),
-          isNull(resourceRelationships.removedAt)
+          isNull(resourceRelationships.removedAt),
+          sameExerciseRelationship
         )
       )
       .limit(1);
@@ -686,7 +691,8 @@ export class ResourceService {
             eq(resourceRelationships.sourceResourceId, resourceId),
             eq(resourceRelationships.targetResourceId, resourceId)
           ),
-          isNull(resourceRelationships.removedAt)
+          isNull(resourceRelationships.removedAt),
+          sameExerciseRelationship
         )
       )
       .orderBy(desc(resourceRelationships.createdAt));
@@ -719,7 +725,8 @@ export class ResourceService {
       .where(
         and(
           eq(resourceRelationships.eventId, eventId),
-          isNull(resourceRelationships.removedAt)
+          isNull(resourceRelationships.removedAt),
+          sameExerciseRelationship
         )
       )
       .orderBy(desc(resourceRelationships.createdAt))

@@ -51,6 +51,9 @@ describe('service availability policy', () => {
     assert.deepEqual(serviceRouteChecks('/resources/:resourceId/timeline', 'GET'), [{ module: 'timeline', operation: 'read' }]);
     assert.deepEqual(serviceRouteChecks('/cases/:caseId/timeline', 'HEAD'), [{ module: 'cases', operation: 'read' }, { module: 'timeline', operation: 'read' }]);
     assert.deepEqual(serviceRouteChecks(prefix + 'command/sitrep', 'POST'), [{ module: 'command', operation: 'write' }, { module: 'documents', operation: 'write' }]);
+    assert.deepEqual(serviceRouteChecks(prefix + 'lab/:analysisId/sample-receipts', 'POST'), [
+      { module: 'lab', operation: 'write' }, { module: 'evidence', operation: 'write' },
+    ]);
     assert.deepEqual(serviceRouteChecks(prefix + 'support/assist', 'POST'), [{ module: 'intelligence', operation: 'write' }]);
     assert.deepEqual(serviceRouteChecks(prefix + 'scenario-data/generate', 'POST'), [{ module: 'scenario', operation: 'write' }, { module: 'registry', operation: 'write' }]);
     for (const route of [
