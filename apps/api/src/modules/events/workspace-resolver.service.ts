@@ -236,35 +236,35 @@ export class WorkspaceResolverService {
 
     const hasResourceCap = (permission: PermissionKey): boolean =>
       isPlatformAdmin || resourceCaps.has(permission);
-    const hasExactEventAuth = (permission: PermissionKey): boolean =>
+    const hasExactEventAuth = ({ permission }: { permission: PermissionKey }): boolean =>
       isPlatformAdmin || exactAuthorized.has(permission);
 
     const canReadCases = hasResourceCap(Permissions.CASE_READ);
     const canReadIncidents = hasResourceCap(Permissions.INCIDENT_READ);
     const canReadEvidence = hasResourceCap(Permissions.EVIDENCE_READ);
     const canReadRegistry = hasResourceCap(Permissions.REGISTRY_READ);
-    const canManageUnits = hasExactEventAuth(Permissions.UNIT_MANAGE);
-    const canReadAudit = hasExactEventAuth(Permissions.AUDIT_READ);
-    const canReadScenario = hasExactEventAuth(Permissions.SCENARIO_READ);
-    const canReadBriefings = hasExactEventAuth(Permissions.BRIEFING_READ);
+    const canManageUnits = hasExactEventAuth({ permission: Permissions.UNIT_MANAGE });
+    const canReadAudit = hasExactEventAuth({ permission: Permissions.AUDIT_READ });
+    const canReadScenario = hasExactEventAuth({ permission: Permissions.SCENARIO_READ });
+    const canReadBriefings = hasExactEventAuth({ permission: Permissions.BRIEFING_READ });
     const canReadForensics =
       hasResourceCap(Permissions.FORENSICS_READ) || hasResourceCap(Permissions.FORENSICS_REQUEST);
-    const canReadCourt = hasExactEventAuth(Permissions.COURT_READ);
+    const canReadCourt = hasExactEventAuth({ permission: Permissions.COURT_READ });
     const canReadDocuments = hasResourceCap(Permissions.DOCUMENT_READ);
     const canReadTasks = hasResourceCap(Permissions.TASK_READ);
     const canReadMedical = hasResourceCap(Permissions.MEDICAL_READ);
-    const canReadEvaluation = hasExactEventAuth(Permissions.EVALUATION_READ);
+    const canReadEvaluation = hasExactEventAuth({ permission: Permissions.EVALUATION_READ });
     const canUseLab =
       hasResourceCap(Permissions.LAB_READ) || hasResourceCap(Permissions.LAB_REQUEST);
 
     // Personal judicial roles must work even before a unit capability is assigned.
-    const canFileCharges = hasExactEventAuth(Permissions.COURT_CHARGE_MANAGE);
-    const canIssueJudicialDecisions = hasExactEventAuth(Permissions.COURT_DECISION_CREATE);
-    const canReadLegalRequests = hasExactEventAuth(Permissions.COURT_REQUEST_READ);
-    const canManageMembers = hasExactEventAuth(Permissions.MEMBERSHIP_MANAGE);
-    const canManageRoles = hasExactEventAuth(Permissions.ROLE_MANAGE);
-    const canGenerateJsoc = hasExactEventAuth(Permissions.SCENARIO_MANAGE);
-    const canCommand = hasExactEventAuth(Permissions.COMMAND_READ);
+    const canFileCharges = hasExactEventAuth({ permission: Permissions.COURT_CHARGE_MANAGE });
+    const canIssueJudicialDecisions = hasExactEventAuth({ permission: Permissions.COURT_DECISION_CREATE });
+    const canReadLegalRequests = hasExactEventAuth({ permission: Permissions.COURT_REQUEST_READ });
+    const canManageMembers = hasExactEventAuth({ permission: Permissions.MEMBERSHIP_MANAGE });
+    const canManageRoles = hasExactEventAuth({ permission: Permissions.ROLE_MANAGE });
+    const canGenerateJsoc = hasExactEventAuth({ permission: Permissions.SCENARIO_MANAGE });
+    const canCommand = hasExactEventAuth({ permission: Permissions.COMMAND_READ });
     const canTimeline = hasResourceCap(Permissions.TIMELINE_READ);
     const canReadIndicators = hasResourceCap(Permissions.INDICATOR_READ);
     const canAdmin = isPlatformAdmin || canManageUnits || canReadAudit || canManageMembers || canManageRoles;
