@@ -56,6 +56,7 @@ export interface OidcAuthRequest {
   providerId: string;
   code: string;
   state: string;
+  browserBinding:string;
 }
 
 @Injectable()
@@ -77,7 +78,7 @@ export class OidcIdentityProvider implements IIdentityProvider {
   /**
    * Generates authorization URL, state, nonce, and PKCE challenge.
    */
-  async generateAuthorizationUrl(providerId: string): Promise<{ authorizationUrl: string; state: string }> {
+  async generateAuthorizationUrl(providerId: string,browserBinding:string): Promise<{ authorizationUrl: string; state: string }> {
     const db = this.databaseService.client;
     const [providerRow] = await db
       .select()
@@ -96,6 +97,8 @@ export class OidcIdentityProvider implements IIdentityProvider {
     }
 
     const config = providerRow.config as OidcConfig;
+    if(!/^[a-f0-9]{64}$/.test(browserBinding))throw new BadRequestException('OIDC browser binding missing');
+    const discovery=await discoverOidc(config.issuerUrl).catch(()=>{throw new BadRequestException('OIDC provider discovery unavailable');});
     const state = randomBytes(24).toString('hex');
     const nonce = randomBytes(24).toString('hex');
     const codeVerifier = base64UrlEncode(randomBytes(32));
@@ -109,13 +112,15 @@ export class OidcIdentityProvider implements IIdentityProvider {
         providerId,
         nonce,
         codeVerifier,
+        browserHash:createHash('sha256').update(browserBinding).digest('hex'),
+        issuer:config.issuerUrl,
+        clientId:config.clientId,
       }),
       'EX',
       600
     );
 
-    const discovery=await discoverOidc(config.issuerUrl);
-    const authorizationEndpoint=discovery.authorization_endpoint;
+    const authorizationEndpoint=new URL(discovery.authorization_endpoint);
 
     const publicBaseUrl = this.configService.values.PUBLIC_WEB_URL || 'http://localhost:3000';
     const redirectUri = `${publicBaseUrl}/api/auth/oidc/${providerId}/callback`;
@@ -132,8 +137,9 @@ export class OidcIdentityProvider implements IIdentityProvider {
       code_challenge_method: 'S256',
     });
 
+    for(const [key,value] of params)authorizationEndpoint.searchParams.set(key,value);
     return {
-      authorizationUrl: `${authorizationEndpoint}?${params.toString()}`,
+      authorizationUrl: authorizationEndpoint.toString(),
       state,
     };
   }
@@ -143,7 +149,9 @@ export class OidcIdentityProvider implements IIdentityProvider {
    */
   async authenticate(credentials: unknown): Promise<AuthenticatedIdentity | null> {
     const creds = credentials as OidcAuthRequest;
-    if (!creds?.providerId || !creds?.code || !creds?.state) {
+    if(typeof creds?.providerId!=='string'||typeof creds.code!=='string'||!creds.code||creds.code.length>8192||
+      typeof creds.state!=='string'||!/^[a-f0-9]{48}$/.test(creds.state)||
+      typeof creds.browserBinding!=='string'||!/^[a-f0-9]{64}$/.test(creds.browserBinding)) {
       return null;
     }
 
@@ -154,10 +162,10 @@ export class OidcIdentityProvider implements IIdentityProvider {
       this.logger.warn(`OIDC authentication rejected: invalid or expired state`);
       return null;
     }
-    let saved:{providerId?:string;nonce?:string;codeVerifier?:string};
+    let saved:{providerId?:string;nonce?:string;codeVerifier?:string;browserHash?:string;issuer?:string;clientId?:string};
     try{saved=JSON.parse(rawState);}catch{return null;}
     const {providerId,nonce,codeVerifier}=saved;
-    if(!providerId||!nonce||!codeVerifier)return null;
+    if(!providerId||!nonce||!codeVerifier||saved.browserHash!==createHash('sha256').update(creds.browserBinding).digest('hex'))return null;
     if (providerId !== creds.providerId) {
       this.logger.warn(`OIDC state providerId mismatch`);
       return null;
@@ -182,6 +190,7 @@ export class OidcIdentityProvider implements IIdentityProvider {
     }
 
     const config = providerRow.config as OidcConfig;
+    if(saved.issuer!==config.issuerUrl||saved.clientId!==config.clientId)return null;
     const clientSecret = await this.secretService.getSecret(providerId, 'CLIENT_SECRET');
 
     const publicBaseUrl = this.configService.values.PUBLIC_WEB_URL || 'http://localhost:3000';
@@ -295,7 +304,7 @@ export class OidcIdentityProvider implements IIdentityProvider {
 
       // Check JIT provisioning policy
       if (config.jitEnabled === false) {
-        this.logger.warn(`OIDC user ${normalizedSubject} authenticated, but JIT provisioning is disabled`);
+        this.logger.warn('OIDC JIT provisioning is disabled');
         return null;
       }
 
