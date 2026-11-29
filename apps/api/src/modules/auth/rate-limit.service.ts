@@ -59,6 +59,14 @@ export class RateLimitService {
     }
   }
 
+  /** Separate IP-only OIDC budgets; never lock all users of an IdP out
+   * because one browser repeatedly starts a flow. */
+  async checkOidcRateLimit(ipAddress:string,phase:'authorize'|'callback'):Promise<void>{
+    const key=`cyris:ratelimit:oidc:${phase}:${this.hashIdentifier(ipAddress||'unknown')}`;
+    const count=await this.incrementKey(key,60);
+    if(count>30)throw new HttpException('Too many OIDC requests. Please retry later.',HttpStatus.TOO_MANY_REQUESTS);
+  }
+
   /**
    * Atomically increments a Redis key and ensures TTL expiration is set.
    */
