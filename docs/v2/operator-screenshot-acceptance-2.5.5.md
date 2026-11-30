@@ -17,8 +17,8 @@
 | UI55-11 | 230008 AAR | Localized UI, permission-scoped publish, no silent failure, populated objective and observation evidence | partial source proposed |
 | UI55-12 | 230050 Availability | Two aligned panels, no needless scroll, explicit actual write lock vs app restriction | PR #118 source pending |
 | UI55-13 | 230105 Users | Human-friendly identifiers, separate actions, roles and membership clarity | queued |
-| UI55-14 | 230112 Roles | Localized display names and descriptions, technical identifiers secondary | queued |
-| UI55-15 | 230122 Permission detail | Dedicated readable permission matrix rather than tiny nested scroll, scope clarity | queued |
+| UI55-14 | 230112 Roles | Localized display names and descriptions, technical identifiers secondary | partial source proposed |
+| UI55-15 | 230122 Permission detail | Dedicated readable permission matrix rather than tiny nested scroll, scope clarity | source proposed |
 | UI55-16 | 230137 Units | Human-readable names prioritized, compact actions, localized types | queued |
 | UI55-17 | 230148 Events | Consolidated event controls, secondary action menu, lifecycle and audit | queued |
 
@@ -27,3 +27,5 @@ Legal request P0: existing service requires COURT_READ on the associated case pl
 Cross-cutting: every supported locale (cs/en/de/pl), seeded realistic populated plus empty/loading/error/stale, normal and narrow viewport, light/dark, keyboard and role matrix. Keep operational participant labels immersive; preserve internal provenance and external document marking. No visual acceptance until screenshots and actual actions pass. Spark legal corpus AI-04 continues in #119. Track exact commit CI; no production mutation.
 
 Supplemental legal-request-responder template: exactly COURT_REQUEST_READ/RESPOND at EVENT scope, no case, evidence or report grant. Review exposes it for relevant canonical specialist teams; explicit admin selection, exact template validation, active membership checks and audit via existing assignment path. Existing definitions and assignments are untouched. For existing events initialize missing templates then select appropriate staff in team profile review. Custom teams require explicit role management. Browser and role-specific tests pending.
+
+Role matrix expands across all columns, shows localized known stock names and common permissions in four languages, retains technical key and actual grant scope. Custom names and unknown keys remain literal; descriptions and remaining keys still need locale coverage. No visual acceptance yet.
