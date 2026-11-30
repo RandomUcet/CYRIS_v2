@@ -3,7 +3,7 @@
 import layout from '@/components/admin/AdminWorkspace.module.css';
 import styles from './admin-overview.module.css';
 import Link from 'next/link';
-import { Activity, Calendar, ClipboardCheck, KeyRound, Users, Building2, ArrowRight, Database, RefreshCw } from 'lucide-react';
+import { Activity, Calendar, ClipboardCheck, KeyRound, Users, Building2, ArrowRight, RefreshCw } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -46,8 +46,8 @@ export default function AdminOverviewPage() {
               {ordered.map(event=><li key={event.id}>
                 <div className={styles.eventHeading}><div><strong>{event.name}</strong>{event.id===selectedEvent?.id&&<small>{t('admin.dashboard.selected')}</small>}</div><StatusBadge status={event.status}/></div>
                 <div className={styles.eventActions}>
-                  {canOperate(event.id)&&<><Link className="btn btn-secondary" href={`/events/${event.id}/scenario-data`}><Database size={15}/>{t('admin.dashboard.dataPreparation')}</Link><Link className="btn btn-secondary" href={`/events/${event.id}/scenario/control`}>{t('nav.scenario')}</Link></>}
-                  {canAccessAdminRoute(`/admin/events/${event.id}/data`,access)&&<Link className="btn btn-secondary" href={`/admin/events/${event.id}/data`}>{t('admin.dashboard.retention')}</Link>}
+                  {canOperate(event.id)&&<Link className="btn btn-primary" href={`/events/${event.id}/excon`}>{t('workspace.excon.title')}<ArrowRight size={14}/></Link>}
+                  {!canOperate(event.id)&&canAccessAdminRoute(`/admin/events/${event.id}/data`,access)&&<Link className="btn btn-secondary" href={`/admin/events/${event.id}/data`}>{t('admin.dashboard.retention')}</Link>}
                   {canList&&<Link className="btn btn-ghost" href="/admin/events">{t('admin.dashboard.manageEvents')}<ArrowRight size={14}/></Link>}
                 </div>
               </li>)}

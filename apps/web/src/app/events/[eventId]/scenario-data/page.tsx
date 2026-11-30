@@ -245,7 +245,6 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   return <AppShell breadcrumbs={[{ label: 'Operations', href: `/events/${eventId}/overview` }, { label: tr('Data scénáře','Scenario data') }]}>
     <div className={styles.page}>
       <nav aria-label={t('admin.dashboard.tools')} className={styles.navigation}>
-        <Link href={`/events/${eventId}/scenario/control`}>{tr('Řízení scénáře','Scenario control')}</Link>
         <Link href={`/events/${eventId}/registry`}>{tr('Otevřít registr','Open registry')}</Link>
       </nav>
       <header className={styles.header}><div><h1>{t('admin.dashboard.dataPreparation')}</h1><p>{t('data.workspace.subtitle')}</p></div><div className={styles.summary}><strong>{total(counts).toLocaleString(locale)}</strong><small>{t('data.workspace.records')}</small><a href="#generation-history">{t('data.workspace.history')}</a></div></header>
