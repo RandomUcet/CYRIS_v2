@@ -3,7 +3,7 @@ import { writeChunks } from '../database/write-chunks.js';
 import { InferenceError, parseModelJson } from '../ai/structured-output.js';
 import { createHash } from 'node:crypto';
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, BadGatewayException, HttpException, ServiceUnavailableException, Logger } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { IdentifierAllocatorService } from '../resources/identifier-allocator.service.js';
@@ -77,6 +77,24 @@ function cleanCounts(settings: Settings): ScenarioDataCounts {
 }
 const previewToken = (world: World) => createHash('sha256').update(JSON.stringify(world)).digest('hex');
 const personDetails = (world: World) => world.persons.slice(0, 4).map(p => ({ name: fullName(p), description: p.description, dateOfBirth: p.dateOfBirth }));
+
+const configuration = scenarioDataBatches.configuration;
+const batchSummary = {
+  ...getTableColumns(scenarioDataBatches),
+  configuration: sql<Settings>`${configuration} - array['rows', 'draftLinks']::text[]`,
+  relationshipCount: sql<number>`case when jsonb_typeof(${configuration}->'draftLinks') = 'array'
+    then jsonb_array_length(${configuration}->'draftLinks') else ${scenarioDataBatches.relationshipCount} end`,
+};
+// A draft is polled throughout generation. Transfer only the four rows of each
+// kind displayed in the preview, even when thousands have already been saved.
+const batchPreview = {
+  ...batchSummary,
+  configuration: sql<Settings>`${batchSummary.configuration} || case
+    when jsonb_typeof(${configuration}->'rows') = 'object' then jsonb_build_object('rows', (
+      select jsonb_object_agg(kind, jsonb_path_query_array(entries, '$[0 to 3]'))
+      from jsonb_each(${configuration}->'rows') as draft_rows(kind, entries)
+    )) else '{}'::jsonb end`,
+};
 
 @Injectable()
 export class ScenarioDataService {
@@ -169,14 +187,14 @@ export class ScenarioDataService {
 
   async list(eventId: string, user: AuthenticatedUser) {
     await this.assertManage(eventId, user);
-    const rows = await this.databaseService.client.select({ ...getTableColumns(scenarioDataBatches), configuration: sql<Settings>`${scenarioDataBatches.configuration} - 'rows' - 'draftLinks'`, relationshipCount: sql<number>`case when jsonb_typeof(${scenarioDataBatches.configuration}->'draftLinks') = 'array' then jsonb_array_length(${scenarioDataBatches.configuration}->'draftLinks') else ${scenarioDataBatches.relationshipCount} end` }).from(scenarioDataBatches)
+    const rows = await this.databaseService.client.select(batchSummary).from(scenarioDataBatches)
       .where(eq(scenarioDataBatches.eventId, eventId)).orderBy(desc(scenarioDataBatches.createdAt));
     return rows.map((row) => this.response(row));
   }
 
   async get(eventId: string, batchId: string, user: AuthenticatedUser) {
     await this.assertManage(eventId, user);
-    const [row] = await this.databaseService.client.select().from(scenarioDataBatches)
+    const [row] = await this.databaseService.client.select(batchPreview).from(scenarioDataBatches)
       .where(and(eq(scenarioDataBatches.id, batchId), eq(scenarioDataBatches.eventId, eventId))).limit(1);
     if (!row) throw new BadRequestException('Generation batch not found');
     return this.response(row);
@@ -290,19 +308,33 @@ export class ScenarioDataService {
   async startDraft(eventId: string, request: SparkDraftRequest, user: AuthenticatedUser) {
     await this.assertManage(eventId, user);
     const counts = this.counts(request);
-    if (!(await this.ai.getStatus('DGX_SPARK')).enabled) throw new ServiceUnavailableException('Enable the Spark integration or select Local.');
+    const strategy = request.strategy ?? 'FAST';
+    const { enabled } = await this.ai.getStatus('DGX_SPARK');
     return this.databaseService.client.transaction(async tx => {
       if(request.requestId)await tx.execute(sql`select pg_advisory_xact_lock(hashtext('exercise-job-dispatch-v1'))`);
       await this.lockEvent(tx, eventId);
-      if(request.requestId){
-        const [existing]=await tx.select().from(scenarioDataBatches).where(and(eq(scenarioDataBatches.eventId,eventId),eq(scenarioDataBatches.createdByUserId,user.id),sql`${scenarioDataBatches.configuration}->>'generationRequestId' = ${request.requestId}`)).limit(1);
-        if(existing)return this.response(existing);
-        const [event]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).limit(1);
-        if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new ConflictException('Exercise is read-only');
+      if (request.requestId) {
+        const [existing] = await tx.select(batchPreview).from(scenarioDataBatches).where(and(
+          eq(scenarioDataBatches.eventId, eventId), eq(scenarioDataBatches.createdByUserId, user.id),
+          sql`${configuration}->>'generationRequestId' = ${request.requestId}`,
+        )).limit(1);
+        if (existing) {
+          const saved = existing.configuration;
+          if (existing.seed !== request.seed || existing.preset !== request.preset || saved.brief !== request.brief ||
+              saved.strategy !== strategy || (request.preset === 'CUSTOM' && kinds.some(kind => saved[kind] !== counts[kind]))) {
+            throw new ConflictException('This request ID already belongs to a different dataset submission.');
+          }
+          return this.response(existing);
+        }
+      }
+      if (!enabled) throw new ServiceUnavailableException('Enable the Spark integration or select Local.');
+      const [event] = await tx.select({status: events.status}).from(events).where(eq(events.id, eventId)).limit(1);
+      if (!event || ['CLOSED', 'ARCHIVED'].includes(event.status)) throw new ConflictException('Exercise is read-only');
+      if (request.requestId) {
         const [pending]=await tx.select({n:sql<number>`count(*)::int`}).from(scenarioDataBatches).where(and(eq(scenarioDataBatches.status,'DRAFT'),sql`${scenarioDataBatches.configuration}->'generationJob'->>'state' in ('QUEUED','RUNNING')`));
         if((pending?.n??0)>=32)throw new ConflictException('Dataset queue capacity reached');
       }
-      return this.response(await this.newBatch(tx, eventId, request, user, { ...counts, brief: request.brief, strategy: request.strategy ?? 'FAST', prepared: 0, rows: emptyWorld(), draftLinks: [], ...(request.requestId&&{generationRequestId:request.requestId,generationJob:queuedGeneration(user.id,Date.now())}) }));
+      return this.response(await this.newBatch(tx, eventId, request, user, { ...counts, brief: request.brief, strategy, prepared: 0, rows: emptyWorld(), draftLinks: [], ...(request.requestId&&{generationRequestId:request.requestId,generationJob:queuedGeneration(user.id,Date.now())}) }));
     });
   }
 
@@ -548,40 +580,84 @@ export class ScenarioDataService {
         ['device', devices],
         ['weapon', weapons],
       ] as const;
+      const inconsistentOwnership = 'Dataset ownership is inconsistent. Cleanup cancelled.';
       const entityIds: Array<{ id: string; type: string }> = [];
       for (const [type, table] of entityTables) {
-        const rows = await db.select({ id: table.id }).from(table).where(and(eq(table.provenance, 'SYNTHETIC'), eq(table.generationBatchId, batchId)));
+        // Legacy batch markers are free text. The common resource owns the
+        // exercise and type. Lock both rows through the eventual deletion.
+        const rows = await db.select({ id: table.id, eventId: resources.eventId, resourceType: resources.resourceType })
+          .from(table).innerJoin(resources, eq(resources.id, table.id))
+          .where(and(eq(table.provenance, 'SYNTHETIC'), eq(table.generationBatchId, batchId)))
+          .orderBy(asc(table.id)).for('update');
+        if (rows.some(row => row.eventId !== eventId || row.resourceType !== type)) {
+          throw new ConflictException(inconsistentOwnership);
+        }
         entityIds.push(...rows.map((row) => ({ id: row.id, type })));
       }
       const ids = entityIds.map((entity) => entity.id);
       if (ids.length) {
-        const external = await db.select({ id: resourceRelationships.id }).from(resourceRelationships).where(and(
-          isNull(resourceRelationships.removedAt),
-          or(
-            and(inArray(resourceRelationships.sourceResourceId, ids), notInArray(resourceRelationships.targetResourceId, ids)),
-            and(inArray(resourceRelationships.targetResourceId, ids), notInArray(resourceRelationships.sourceResourceId, ids)),
-          ),
-        )).limit(1);
-        if (external[0]) throw new ForbiddenException('This dataset is currently referenced by operational records.');
+        const { sourceResourceId, targetResourceId } = resourceRelationships;
+        const touchesBatch = or(inArray(sourceResourceId, ids), inArray(targetResourceId, ids));
+        const activeExternal = and(isNull(resourceRelationships.removedAt),
+          or(notInArray(sourceResourceId, ids), notInArray(targetResourceId, ids)));
+        const [external] = await db.select({ eventId: resourceRelationships.eventId }).from(resourceRelationships)
+          .where(and(touchesBatch, or(ne(resourceRelationships.eventId, eventId), activeExternal))).limit(1);
+        if (external) {
+          if (external.eventId !== eventId) throw new ConflictException(inconsistentOwnership);
+          throw new ForbiddenException('This dataset is currently referenced by operational records.');
+        }
       }
 
-      // Removing a generated batch must also clean up its private S3 objects.
-      // Only delete objects after the enclosing DB transaction commits.
-      const staged = await tx.delete(scenarioDraftMedia).where(and(
-        eq(scenarioDraftMedia.eventId, eventId), eq(scenarioDraftMedia.batchId, batchId),
-      )).returning({ key: scenarioDraftMedia.objectKey, bucket: scenarioDraftMedia.bucket });
-      objectsToDelete.push(...staged);
-      if (ids.length) {
-        const storedMedia = await tx.select({ key: registryMedia.objectKey, bucket: registryMedia.bucket })
-          .from(registryMedia).where(inArray(registryMedia.resourceId, ids));
-        objectsToDelete.push(...storedMedia);
+      // Published draft images keep their original key; replacements use the registry key.
+      const draftPrefix = `scenario-drafts/${eventId}/${batchId}/`;
+      const bucket = this.storageService.bucket;
+      const staged = await tx.select({ eventId: scenarioDraftMedia.eventId, key: scenarioDraftMedia.objectKey,
+        bucket: scenarioDraftMedia.bucket }).from(scenarioDraftMedia)
+        .where(eq(scenarioDraftMedia.batchId, batchId)).for('update');
+      if (staged.some(image => image.eventId !== eventId || image.bucket !== bucket || !image.key.startsWith(draftPrefix))) {
+        throw new ConflictException(inconsistentOwnership);
       }
+      if (staged.length) {
+        await tx.delete(scenarioDraftMedia).where(and(eq(scenarioDraftMedia.eventId, eventId), eq(scenarioDraftMedia.batchId, batchId)));
+        objectsToDelete.push(...staged);
+      }
+      if (ids.length) {
+        const storedMedia = await tx.select({ resourceId: registryMedia.resourceId, key: registryMedia.objectKey, bucket: registryMedia.bucket })
+          .from(registryMedia).where(inArray(registryMedia.resourceId, ids)).for('update');
+        for (const image of storedMedia) {
+          if (image.bucket !== bucket || !(image.key.startsWith(draftPrefix) || image.key.startsWith(`registry/${image.resourceId}/`))) {
+            throw new ConflictException(inconsistentOwnership);
+          }
+          objectsToDelete.push(image);
+        }
 
-      if (ids.length) {
-        await tx.delete(resources).where(inArray(resources.id, ids));
-        await this.searchIndexerService.emitSearchBatch('delete',entityIds,tx);
+        const deleted = await tx.delete(resources).where(and(eq(resources.eventId, eventId), inArray(resources.id, ids)))
+          .returning({ id: resources.id });
+        if (deleted.length !== ids.length) throw new ConflictException(inconsistentOwnership);
+        await this.searchIndexerService.emitSearchBatch('delete', entityIds, tx);
       }
-      await tx.update(scenarioDataBatches).set({ configuration: { ...cleanCounts(batch.configuration as Settings), brief: (batch.configuration as Settings).brief }, status: ScenarioDataBatchStatus.CLEANED, cleanedAt: new Date(), cleanedByUserId: user.id }).where(eq(scenarioDataBatches.id, batchId));
+      if (objectsToDelete.length) {
+        // At this point only surviving rows can claim a candidate key. Any such
+        // reference rolls back the whole operation, including search tombstones.
+        const keys = [...new Set(objectsToDelete.map(object => object.key))];
+        const [shared] = await tx.execute(sql`
+          with pending(key) as (select jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb)),
+          retained(key) as (
+            select object_key from registry_media where bucket = ${bucket}
+            union all select object_key from scenario_draft_media where bucket = ${bucket}
+            union all select object_key from documents
+            union all select object_key from document_versions
+          )
+          select 1 from retained join pending using (key) limit 1
+        `);
+        if (shared) throw new ConflictException('A dataset image is used by a retained record. Cleanup cancelled.');
+      }
+      const settings = batch.configuration as Settings;
+      await tx.update(scenarioDataBatches).set({
+        configuration: { ...cleanCounts(settings), brief: settings.brief,
+          ...(settings.generationRequestId && { generationRequestId: settings.generationRequestId, strategy: settings.strategy }) },
+        status: ScenarioDataBatchStatus.CLEANED, cleanedAt: new Date(), cleanedByUserId: user.id,
+      }).where(eq(scenarioDataBatches.id, batchId));
       const [cleaned] = await db.select().from(scenarioDataBatches).where(eq(scenarioDataBatches.id, batchId));
       await this.auditService.record({ action: 'scenario_data.batch.cleaned', category: 'scenario_data', eventId, actorUserId: user.id, resourceType: 'scenario_data_batch', resourceId: batchId, txClient: tx, metadata: { batchId, removedEntities: ids.length } });
       return this.response(cleaned!);
