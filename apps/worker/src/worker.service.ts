@@ -32,10 +32,14 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   ) {
     this.config = loadConfig();
     const url = new URL(this.config.REDIS_URL);
+    const dbSegment = url.pathname.replace(/^\//, '');
+    const db = dbSegment && /^\d+$/.test(dbSegment) ? Number(dbSegment) : undefined;
     this.redisOptions = {
       host: url.hostname,
       port: Number(url.port) || 6379,
+      username: url.username || undefined,
       password: url.password || undefined,
+      db,
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
     };
@@ -145,10 +149,19 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     }
     if(this.observerTimer){clearInterval(this.observerTimer);this.observerTimer=null;}
     // Stop admission synchronously and drain every producer before closing DB/Redis.
-    await Promise.all([this.outboxWork.close(),this.scenarioWork.close(),
-      this.exerciseObserver.stop(),...this.activeWorkers.map(w=>w.close())]);
+    await Promise.all([
+      this.outboxWork.close(),
+      this.scenarioWork.close(),
+      this.exerciseObserver.stop(),
+      ...this.activeWorkers.map((w) => w.close()),
+    ]);
     if (this.redisClient) {
-      await this.redisClient.quit();
+      try {
+        await this.redisClient.quit();
+      } catch {
+        this.redisClient.disconnect();
+      }
+      this.redisClient = null;
     }
     await closeDatabaseConnection();
     this.logger.log('Worker shutdown complete.');

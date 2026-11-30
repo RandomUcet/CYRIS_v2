@@ -56,7 +56,8 @@ export class SearchIndexerService {
    * Deletes a document from the search index.
    */
   async deleteDocument(type: string, id: string): Promise<void> {
-    const docId = `${type}:${id}`;
+    const canonicalType = defaultSearchProjectionRegistry.resolveCanonicalType(type);
+    const docId = `${canonicalType}:${id}`;
     try {
       await this.client
         .collections(GLOBAL_SEARCH_COLLECTION)
@@ -73,46 +74,55 @@ export class SearchIndexerService {
 
   /**
    * Full or event-scoped rebuild of the search index from canonical PostgreSQL state.
+   * Streams projections in bounded batches to avoid unbounded memory accumulation.
    */
-  async reindexAll(eventId?: string): Promise<{ indexed: number; failed: number }> {
+  async reindexAll(
+    eventId?: string,
+    batchSize: number = 250
+  ): Promise<{ indexed: number; failed: number }> {
     await this.ensureCollection();
 
     const db = this.databaseService.client;
     this.logger.log(
       `Reindexing canonical entities into '${GLOBAL_SEARCH_COLLECTION}'${
         eventId ? ` for event '${eventId}'` : ''
-      }...`
+      } (batchSize=${batchSize})...`
     );
 
-    const docs = await defaultSearchProjectionRegistry.listAllDocuments(db, eventId);
-    this.logger.log(`Collected ${docs.length} search projections from registered providers.`);
-
-    if (docs.length === 0) {
-      return { indexed: 0, failed: 0 };
-    }
+    let successCount = 0;
+    let failCount = 0;
+    let totalCollected = 0;
 
     try {
-      // Import documents in batch
-      const response = await this.client
-        .collections(GLOBAL_SEARCH_COLLECTION)
-        .documents()
-        .import(docs, { action: 'upsert' });
+      for await (const batch of defaultSearchProjectionRegistry.streamDocumentBatches(db, {
+        eventId,
+        batchSize,
+      })) {
+        totalCollected += batch.length;
 
-      // Typesense import returns an array of { success: boolean, error?: string }
-      let successCount = 0;
-      let failCount = 0;
+        const response = await this.client
+          .collections(GLOBAL_SEARCH_COLLECTION)
+          .documents()
+          .import(batch, { action: 'upsert' });
 
-      for (const res of response as { success: boolean; error?: string }[]) {
-        if (res.success) {
-          successCount++;
-        } else {
-          failCount++;
-          this.logger.warn(`Failed to index document item: ${res.error}`);
+        // Typesense import returns an array of { success: boolean, error?: string }
+        for (const res of response as { success: boolean; error?: string }[]) {
+          if (res.success) {
+            successCount++;
+          } else {
+            failCount++;
+            this.logger.warn(`Failed to index document item: ${res.error}`);
+          }
         }
       }
 
+      if (totalCollected === 0) {
+        this.logger.log('No search projections found to reindex.');
+        return { indexed: 0, failed: 0 };
+      }
+
       this.logger.log(
-        `Reindex complete. Indexed: ${successCount}, Failed: ${failCount}`
+        `Reindex complete. Collected: ${totalCollected}, Indexed: ${successCount}, Failed: ${failCount}`
       );
       return { indexed: successCount, failed: failCount };
     } catch (err) {

@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { medicalEncounters, resources } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
 
 /**
  * Medical Encounter Search Projection Provider
@@ -27,50 +29,53 @@ export class MedicalSearchProjectionProvider implements SearchProjectionProvider
       return null;
     }
 
-    const content = row.encounter.chiefComplaint || '';
-    const searchable = `${row.encounter.medicalNumber} ${row.encounter.triageCategory} ${row.encounter.status} ${content}`;
-
-    return {
-      id: `medical_encounter:${row.encounter.id}`,
-      canonicalId: row.encounter.id,
-      resourceType: 'medical_encounter',
-      eventId: row.resource.eventId,
-      title: `${row.encounter.medicalNumber}: Casualty (${row.encounter.triageCategory})`,
-      subtitle: `Medical · ${row.encounter.status} · ${row.encounter.triageCategory}`,
-      content,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.encounter.id, row.encounter.medicalNumber],
-      tags: ['medical', 'casualty', row.encounter.triageCategory.toLowerCase(), row.encounter.status.toLowerCase()],
-      status: row.encounter.status,
-      requiredPermission: Permissions.MEDICAL_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: [row.encounter.assignedUnitId, row.resource.owningUnitId].filter(
-        (u): u is string => Boolean(u)
-      ),
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds: row.encounter.assignedUserId ? [row.encounter.assignedUserId] : [],
-      route: `/events/${row.resource.eventId}/medical/${row.encounter.id}`,
-      createdAt: row.encounter.createdAt ? row.encounter.createdAt.getTime() : 0,
-      updatedAt: row.encounter.updatedAt ? row.encounter.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.encounter, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ encounter: medicalEncounters, resource: resources })
       .from(medicalEncounters)
-      .innerJoin(resources, eq(medicalEncounters.id, resources.id));
+      .innerJoin(resources, eq(medicalEncounters.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.encounter, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'medical_encounter', r.encounter.id);
-      if (doc) docs.push(doc);
-    }
-    return docs;
+  private mapToDocument(
+    encounter: typeof medicalEncounters.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const content = encounter.chiefComplaint || '';
+    const searchable = `${encounter.medicalNumber} ${encounter.triageCategory} ${encounter.status} ${content}`;
+
+    return {
+      id: `medical_encounter:${encounter.id}`,
+      canonicalId: encounter.id,
+      resourceType: 'medical_encounter',
+      eventId: resource.eventId,
+      title: `${encounter.medicalNumber}: Casualty (${encounter.triageCategory})`,
+      subtitle: `Medical · ${encounter.status} · ${encounter.triageCategory}`,
+      content,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [encounter.id, encounter.medicalNumber],
+      tags: ['medical', 'casualty', encounter.triageCategory.toLowerCase(), encounter.status.toLowerCase()],
+      status: encounter.status,
+      requiredPermission: Permissions.MEDICAL_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: [encounter.assignedUnitId, resource.owningUnitId].filter(
+        (u): u is string => Boolean(u)
+      ),
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds: encounter.assignedUserId ? [encounter.assignedUserId] : [],
+      route: `/events/${resource.eventId}/medical/${encounter.id}`,
+      createdAt: encounter.createdAt ? encounter.createdAt.getTime() : 0,
+      updatedAt: encounter.updatedAt ? encounter.updatedAt.getTime() : 0,
+    };
   }
 }

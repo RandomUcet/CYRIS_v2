@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './RegistryWorkspace.module.css';
@@ -11,6 +11,7 @@ import { FilterBar } from '@/components/common/FilterBar';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import type { RegistryListQueryInput, RegistryProvenance } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import {
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 
 type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locations' | 'weapons' | 'licences';
+const REGISTRY_PAGE_SIZE = 50;
 
 export default function RegistryPage() {
   const params = useParams();
@@ -41,11 +43,16 @@ export default function RegistryPage() {
 
   const [activeTab, setActiveTab] = useState<RegistryTab>('persons');
   const [dataList, setDataList] = useState<any[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
+  // Filters (applied server-side so search covers all authorized records across pages)
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [provenanceFilter, setProvenanceFilter] = useState('');
 
   // Creation Modal
@@ -57,81 +64,97 @@ export default function RegistryPage() {
   // Dynamic form state
   const [formData, setFormData] = useState<Record<string, any>>({});
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const canManage = !viewAs && hasPermission('registry.create', eventId) && (activeTab !== 'licences' || hasPermission('registry.relationship.manage', eventId));
   const requestId = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
   const [loadedScope,setLoadedScope] = useState('');
-  const scope = JSON.stringify([eventId,activeTab,currentUser?.user.id,viewAs?.targetUserId,hasPermission('registry.read',eventId),canManage]);
-  const currentScope = React.useRef(scope);
-  currentScope.current = scope;
-  const fetchData = async () => {
-    if (scope !== currentScope.current) return;
+  const tabScope = JSON.stringify([eventId,activeTab,currentUser?.user.id,viewAs?.targetUserId,hasPermission('registry.read',eventId),canManage]);
+  const queryScope = JSON.stringify([tabScope, offset, debouncedSearch, provenanceFilter]);
+  const currentScope = React.useRef(queryScope);
+  currentScope.current = queryScope;
+
+  const fetchData = async (overrideOffset?: number) => {
+    const effectiveOffset = overrideOffset ?? offset;
+    const effectiveScope = JSON.stringify([tabScope, effectiveOffset, debouncedSearch, provenanceFilter]);
+    if (overrideOffset === undefined && effectiveScope !== currentScope.current) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const request = ++requestId.current;
     setLoading(true);
     setError(null);
+    const listQuery: RegistryListQueryInput = {
+      limit: REGISTRY_PAGE_SIZE,
+      offset: effectiveOffset,
+      q: debouncedSearch || undefined,
+      provenance: (provenanceFilter || undefined) as RegistryProvenance | undefined,
+    };
     try {
       let res;
-      if (activeTab === 'persons') res = await apiClient.getPersons(eventId);
-      else if (activeTab === 'organisations') res = await apiClient.getOrganisations(eventId);
-      else if (activeTab === 'vehicles') res = await apiClient.getVehicles(eventId);
-      else if (activeTab === 'devices') res = await apiClient.getDevices(eventId);
-      else if (activeTab === 'locations') res = await apiClient.getLocations(eventId);
-      else if (activeTab === 'weapons') res = await apiClient.getWeapons(eventId);
-      else if (activeTab === 'licences') res = await apiClient.getLicences(eventId);
+      if (activeTab === 'persons') res = await apiClient.getPersons(eventId, listQuery, controller.signal);
+      else if (activeTab === 'organisations') res = await apiClient.getOrganisations(eventId, listQuery, controller.signal);
+      else if (activeTab === 'vehicles') res = await apiClient.getVehicles(eventId, listQuery, controller.signal);
+      else if (activeTab === 'devices') res = await apiClient.getDevices(eventId, listQuery, controller.signal);
+      else if (activeTab === 'locations') res = await apiClient.getLocations(eventId, listQuery, controller.signal);
+      else if (activeTab === 'weapons') res = await apiClient.getWeapons(eventId, listQuery, controller.signal);
+      else if (activeTab === 'licences') res = await apiClient.getLicences(eventId, listQuery, controller.signal);
 
-      if (request !== requestId.current || scope !== currentScope.current) return;
+      if (controller.signal.aborted || request !== requestId.current || effectiveScope !== currentScope.current) return;
       if (res?.ok && res.data) {
-        setDataList(res.data);
-        setLoadedScope(scope);
+        setDataList(res.data.items);
+        setTotalCount(res.data.total);
+        setHasMore(res.data.hasMore);
+        setNextOffset(res.data.nextOffset);
+        setLoadedScope(effectiveScope);
       } else {
         setError(res?.error || `Failed to load ${activeTab}`);
       }
     } catch (err: any) {
-      if (request === requestId.current && scope === currentScope.current) setError(err.message || 'Network error');
+      if (!controller.signal.aborted && request === requestId.current && effectiveScope === currentScope.current) {
+        setError(err.message || 'Network error');
+      }
     } finally {
-      if (request === requestId.current && scope === currentScope.current) setLoading(false);
+      if (!controller.signal.aborted && request === requestId.current && effectiveScope === currentScope.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    setShowCreateModal(false);setFormData({});setSubmitting(false);setFormError(null);
-    if (eventId) {
-      fetchData();
-    }
-    return () => {++requestId.current;};
-  }, [scope]);
+    setShowCreateModal(false);
+    setFormData({});
+    setSubmitting(false);
+    setFormError(null);
+    setOffset(0);
+  }, [tabScope]);
 
-  const filteredData = useMemo(() => {
-    if (loadedScope !== scope) return [];
-    return dataList.filter((item) => {
-      if (provenanceFilter && item.provenance !== provenanceFilter) return false;
-      if (!search) return true;
-      const s = search.toLowerCase();
-      return (
-        item.id?.toLowerCase().includes(s) ||
-        item.identifier?.toLowerCase().includes(s) ||
-        item.displayName?.toLowerCase().includes(s) ||
-        item.firstName?.toLowerCase().includes(s) ||
-        item.lastName?.toLowerCase().includes(s) ||
-        item.name?.toLowerCase().includes(s) ||
-        item.title?.toLowerCase().includes(s) ||
-        item.registrationPlate?.toLowerCase().includes(s) ||
-        item.licensePlate?.toLowerCase().includes(s) ||
-        item.serialNumber?.toLowerCase().includes(s) ||
-        item.assetTag?.toLowerCase().includes(s) ||
-        item.hostname?.toLowerCase().includes(s) ||
-        item.city?.toLowerCase().includes(s) ||
-        item.country?.toLowerCase().includes(s) ||
-        item.address?.toLowerCase().includes(s)
-        || item.category?.toLowerCase().includes(s)
-        || item.manufacturer?.toLowerCase().includes(s)
-        || item.licenceNumber?.toLowerCase().includes(s)
-      );
-    });
-  }, [dataList, search, provenanceFilter, loadedScope, scope]);
+  useEffect(() => {
+    if (eventId) {
+      void fetchData();
+    }
+    return () => {
+      ++requestId.current;
+      abortRef.current?.abort();
+    };
+  }, [queryScope]);
+
+  const visibleData = loadedScope === queryScope ? dataList : [];
+  const hasActiveFilters = Boolean(debouncedSearch || provenanceFilter);
+  const currentPage = Math.floor(offset / REGISTRY_PAGE_SIZE) + 1;
+  const totalPages = Math.max(1, Math.ceil(totalCount / REGISTRY_PAGE_SIZE));
+  const rangeStart = totalCount === 0 ? 0 : offset + 1;
+  const rangeEnd = Math.min(offset + visibleData.length, totalCount);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!canManage||submitting||scope!==currentScope.current)return;
+    if(!canManage||submitting||queryScope!==currentScope.current)return;
     if(activeTab==='licences'&&(!formData.holderId||!formData.issuerId||formData.holderId===formData.issuerId)){setFormError('Choose a holder and a different issuing authority from the search results.');return;}
     setSubmitting(true);
     setFormError(null);
@@ -213,18 +236,22 @@ export default function RegistryPage() {
         });
       }
 
-      if(scope!==currentScope.current)return;
+      if(queryScope!==currentScope.current)return;
       if (res?.ok) {
         setShowCreateModal(false);
         setFormData({});
-        fetchData();
+        if (offset !== 0) {
+          setOffset(0);
+        } else {
+          void fetchData(0);
+        }
       } else {
         setFormError(res?.error || 'Registration failed');
       }
     } catch (err: any) {
-      if(scope===currentScope.current)setFormError(err.message || 'Error occurred');
+      if(queryScope===currentScope.current)setFormError(err.message || 'Error occurred');
     } finally {
-      if(scope===currentScope.current)setSubmitting(false);
+      if(queryScope===currentScope.current)setSubmitting(false);
     }
   };
 
@@ -452,7 +479,7 @@ export default function RegistryPage() {
           <div><h1>{t('page.registry.title')}</h1><p>{t('page.registry.subtitle')}</p></div>
           <div className={styles.actions}>
             <button
-              onClick={fetchData}
+              onClick={() => void fetchData()}
               className="btn btn-secondary"
               title="Refresh register"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
@@ -493,7 +520,9 @@ export default function RegistryPage() {
                 onClick={() => {
                   setActiveTab(tab.id as RegistryTab);
                   setSearch('');
+                  setDebouncedSearch('');
                   setProvenanceFilter('');
+                  setOffset(0);
                 }}
                 className={styles.tab}
                 aria-pressed={isActive}
@@ -515,17 +544,29 @@ export default function RegistryPage() {
         {/* Filter Bar */}
         <FilterBar
           searchValue={search}
-          onSearchChange={setSearch}
+          onSearchChange={(val) => {
+            setSearch(val);
+            setOffset(0);
+          }}
           searchPlaceholder={tr('Hledat název, identifikátor nebo údaj…','Search name, identifier or attribute…')}
           onReset={() => {
             setSearch('');
+            setDebouncedSearch('');
             setProvenanceFilter('');
+            setOffset(0);
           }}
-          totalResults={filteredData.length}
+          totalResults={totalCount}
         />
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: '0 0 18px', fontSize: 12, color: 'var(--text-secondary)' }}>
           Provenance
-          <select value={provenanceFilter} onChange={(event) => setProvenanceFilter(event.target.value)} style={{ padding: '6px 8px' }}>
+          <select
+            value={provenanceFilter}
+            onChange={(event) => {
+              setProvenanceFilter(event.target.value);
+              setOffset(0);
+            }}
+            style={{ padding: '6px 8px' }}
+          >
             <option value="">All sources</option>
             <option value="MANUAL">Manual</option>
             <option value="SYNTHETIC">Synthetic</option>
@@ -538,8 +579,8 @@ export default function RegistryPage() {
         {loading ? (
           <LoadingState message={`Querying ${activeTab} directory...`} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchData} />
-        ) : dataList.length === 0 ? (
+          <ErrorState message={error} onRetry={() => void fetchData()} />
+        ) : totalCount === 0 && !hasActiveFilters ? (
           <EmptyState
             title={`No ${activeTab} registered`}
             description={`The ${activeTab} directory is currently empty for this exercise event.`}
@@ -550,11 +591,42 @@ export default function RegistryPage() {
           <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
             <DataTable
               columns={getColumns()}
-              data={filteredData}
+              data={visibleData}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/registry/${activeTab}/${item.id}`)}
               emptyMessage={`No ${activeTab} match your active filter.`}
             />
+            {totalCount > 0 && (
+              <nav className="data-table-pagination" aria-label={tr('Stránkování registru', 'Registry pagination')}>
+                <span role="status">
+                  {tr(
+                    `Zobrazeno ${rangeStart}–${rangeEnd} z ${totalCount}`,
+                    `Showing ${rangeStart}–${rangeEnd} of ${totalCount}`
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset(Math.max(0, offset - REGISTRY_PAGE_SIZE))}
+                >
+                  {tr('Předchozí', 'Previous')}
+                </button>
+                <span>
+                  {currentPage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!hasMore || nextOffset === null || loading}
+                  onClick={() => {
+                    if (nextOffset !== null) setOffset(nextOffset);
+                  }}
+                >
+                  {tr('Další', 'Next')}
+                </button>
+              </nav>
+            )}
           </div>
         )}
 
