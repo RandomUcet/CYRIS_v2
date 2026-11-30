@@ -397,7 +397,7 @@ try{
   for(const label of labels)await labIntake.getByLabel(label,{exact:true}).selectOption('DONE');
   await labIntake.getByLabel(labels[2],{exact:true}).selectOption('NOT_APPLICABLE');
   assert.equal(await confirmIntake.isDisabled(),true,'Exception requires a reason');
-  const badReceipt={evidenceId:sampleRecord.id,transferId:dispatched.pendingCustody.dispatchId,condition:'Synthetic intact package',checklist:{version:'lab-labIntake-v1',answers:[]}};
+  const badReceipt={evidenceId:sampleRecord.id,transferId:dispatched.pendingCustody.dispatchId,condition:'Synthetic intact package',checklist:{version:'lab-intake-v1',answers:[]}};
   assert.equal((await chem.context.request.post(labEndpoint+'/sample-receipts',{data:badReceipt})).status(),400,'API must reject malformed supplied checklist');
   assert.equal((await readEvidence()).pendingCustody.dispatchId,dispatched.pendingCustody.dispatchId,'Invalid checklist must not resolve dispatch');
   await labIntake.getByLabel('Reason for exception',{exact:true}).fill('Exercise fixture: no discrepancy to record');
