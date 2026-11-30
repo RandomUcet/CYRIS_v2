@@ -47,3 +47,7 @@ Release-blocking regressions take priority. Schedule larger scenario and infrast
 
 ### DOM-02 clarification — 26 November 2026
 Physical evidence collection by security/legal field teams and chemistry-forensics laboratory analysis are distinct capabilities. Implement evidence/sample custody, linked transfer and lab intake (accept/reject/request clarification), assignment, approved report delivery to original requester and authorized team, and immutable history. Add instructor-configurable versioned contextual checklists by team and evidence type, with required steps, justified exceptions and recorded completion snapshots. Synthetic training content is not a universal forensic SOP. Extend existing modules; retain event/team authorization and distinct digital forensics. Acceptance details: [issue #56](https://github.com/RandomUcet/CYRIS_v2/issues/56).
+
+## Proposed release train
+
+See [3.0.0 milestone plan](release-train-3.0.md) for a proposed allocation of every existing backlog ID to future releases and explicit acceptance criteria. The master backlog remains authoritative; no item is closed by this planning document.
