@@ -1,4 +1,4 @@
-import { eq,and,ne } from 'drizzle-orm';
+import { eq, and, ne, sql } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { labAnalyses, labAnalysisEvidence, resources } from '../../schema/index.js';
@@ -18,54 +18,68 @@ export class LabAnalysisSearchProjectionProvider implements SearchProjectionProv
       .limit(1);
 
     if (!row) return null;
-    if(row.resource.visibility!=='EVENT')return null;
-    const [privateInput]=await db.select({id:resources.id}).from(labAnalysisEvidence).innerJoin(resources,eq(resources.id,labAnalysisEvidence.evidenceId)).where(and(eq(labAnalysisEvidence.analysisId,id),ne(resources.visibility,'EVENT'))).limit(1);
-    if(privateInput)return null;
+    if (row.resource.visibility !== 'EVENT') return null;
+    const [privateInput] = await db
+      .select({ id: resources.id })
+      .from(labAnalysisEvidence)
+      .innerJoin(resources, eq(resources.id, labAnalysisEvidence.evidenceId))
+      .where(and(eq(labAnalysisEvidence.analysisId, id), ne(resources.visibility, 'EVENT')))
+      .limit(1);
+    if (privateInput) return null;
 
-    const assignedUserIds = row.lab.assignedToUserId ? [row.lab.assignedToUserId] : [];
-    // Search is discovery, not a report distribution channel. Draft and final findings stay in authorized detail.
-    const content = '';
-    const searchable = `${row.lab.analysisNumber} ${row.lab.analysisType} ${row.lab.status} ${content}`;
-
-    return {
-      id: `lab_analysis:${row.lab.id}`,
-      canonicalId: row.lab.id,
-      resourceType: 'lab_analysis',
-      eventId: row.resource.eventId,
-      title: `${row.lab.analysisNumber}: ${row.lab.analysisType}`,
-      subtitle: `Lab Analysis · ${row.lab.status}`,
-      content,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.lab.id, row.lab.analysisNumber],
-      tags: ['lab', 'analysis', row.lab.status.toLowerCase(),'lab-safe-v1'],
-      status: row.lab.status,
-      requiredPermission: Permissions.LAB_READ,
-      visibility: 'EVENT',
-      unitIds: row.lab.assignedUnitId ? [row.lab.assignedUnitId] : (row.lab.requestedFromUnitId ? [row.lab.requestedFromUnitId] : []),
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds,
-      route: `/events/${row.resource.eventId}/lab/${row.lab.id}`,
-      createdAt: row.lab.createdAt ? row.lab.createdAt.getTime() : 0,
-      updatedAt: row.lab.updatedAt ? row.lab.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.lab, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const noPrivateInput = sql`NOT EXISTS (
+      SELECT 1 FROM ${labAnalysisEvidence} lae
+      INNER JOIN ${resources} er ON er.id = lae.evidence_id
+      WHERE lae.analysis_id = ${labAnalyses.id} AND er.visibility <> 'EVENT'
+    )`;
+
+    const conditions = [eq(resources.visibility, 'EVENT'), noPrivateInput];
+    if (eventId) {
+      conditions.push(eq(resources.eventId, eventId));
+    }
+
+    const rows = await db
       .select({ lab: labAnalyses, resource: resources })
       .from(labAnalyses)
-      .innerJoin(resources, eq(labAnalyses.id, resources.id));
+      .innerJoin(resources, eq(labAnalyses.id, resources.id))
+      .where(and(...conditions));
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.lab, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if(r.resource.visibility!=='EVENT')continue;
-      const doc = await this.buildDocument(db, 'lab_analysis', r.lab.id);
-      if (doc) docs.push(doc);
-    }
-    return docs;
+  private mapToDocument(
+    lab: typeof labAnalyses.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const assignedUserIds = lab.assignedToUserId ? [lab.assignedToUserId] : [];
+    // Search is discovery, not a report distribution channel. Draft and final findings stay in authorized detail.
+    const content = '';
+    const searchable = `${lab.analysisNumber} ${lab.analysisType} ${lab.status} ${content}`;
+
+    return {
+      id: `lab_analysis:${lab.id}`,
+      canonicalId: lab.id,
+      resourceType: 'lab_analysis',
+      eventId: resource.eventId,
+      title: `${lab.analysisNumber}: ${lab.analysisType}`,
+      subtitle: `Lab Analysis · ${lab.status}`,
+      content,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [lab.id, lab.analysisNumber],
+      tags: ['lab', 'analysis', lab.status.toLowerCase(), 'lab-safe-v1'],
+      status: lab.status,
+      requiredPermission: Permissions.LAB_READ,
+      visibility: 'EVENT',
+      unitIds: lab.assignedUnitId ? [lab.assignedUnitId] : (lab.requestedFromUnitId ? [lab.requestedFromUnitId] : []),
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds,
+      route: `/events/${resource.eventId}/lab/${lab.id}`,
+      createdAt: lab.createdAt ? lab.createdAt.getTime() : 0,
+      updatedAt: lab.updatedAt ? lab.updatedAt.getTime() : 0,
+    };
   }
 }

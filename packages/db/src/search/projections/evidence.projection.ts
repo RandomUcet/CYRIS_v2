@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { evidence, resources } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
 
 export class EvidenceSearchProjectionProvider implements SearchProjectionProvider {
   getSupportedTypes(): string[] {
@@ -22,48 +24,51 @@ export class EvidenceSearchProjectionProvider implements SearchProjectionProvide
       return null;
     }
 
-    const desc = row.ev.description || '';
-    const searchable = `${row.ev.evidenceNumber} ${row.ev.title} ${row.ev.evidenceType} ${row.ev.status} ${row.ev.condition || ''} ${desc}`;
-
-    return {
-      id: `evidence:${row.ev.id}`,
-      canonicalId: row.ev.id,
-      resourceType: 'evidence',
-      eventId: row.resource.eventId,
-      title: `${row.ev.evidenceNumber}: ${row.ev.title}`,
-      subtitle: `Evidence · ${row.ev.evidenceType} · Status: ${row.ev.status} (Holder: ${row.ev.currentHolderType})`,
-      content: `${desc}${row.ev.condition ? ` Condition: ${row.ev.condition}` : ''}`,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.ev.id, row.ev.evidenceNumber],
-      tags: ['evidence', row.ev.status.toLowerCase(), row.ev.evidenceType.toLowerCase()],
-      status: row.ev.status,
-      requiredPermission: Permissions.EVIDENCE_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.ev.owningUnitId ? [row.ev.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds: [],
-      route: `/events/${row.resource.eventId}/evidence/${row.ev.id}`,
-      createdAt: row.ev.createdAt ? row.ev.createdAt.getTime() : 0,
-      updatedAt: row.ev.updatedAt ? row.ev.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.ev, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ ev: evidence, resource: resources })
       .from(evidence)
-      .innerJoin(resources, eq(evidence.id, resources.id));
+      .innerJoin(resources, eq(evidence.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.ev, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'evidence', r.ev.id);
-      if (doc) docs.push(doc);
-    }
-    return docs;
+  private mapToDocument(
+    ev: typeof evidence.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const desc = ev.description || '';
+    const searchable = `${ev.evidenceNumber} ${ev.title} ${ev.evidenceType} ${ev.status} ${ev.condition || ''} ${desc}`;
+
+    return {
+      id: `evidence:${ev.id}`,
+      canonicalId: ev.id,
+      resourceType: 'evidence',
+      eventId: resource.eventId,
+      title: `${ev.evidenceNumber}: ${ev.title}`,
+      subtitle: `Evidence · ${ev.evidenceType} · Status: ${ev.status} (Holder: ${ev.currentHolderType})`,
+      content: `${desc}${ev.condition ? ` Condition: ${ev.condition}` : ''}`,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [ev.id, ev.evidenceNumber],
+      tags: ['evidence', ev.status.toLowerCase(), ev.evidenceType.toLowerCase()],
+      status: ev.status,
+      requiredPermission: Permissions.EVIDENCE_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: ev.owningUnitId ? [ev.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds: [],
+      route: `/events/${resource.eventId}/evidence/${ev.id}`,
+      createdAt: ev.createdAt ? ev.createdAt.getTime() : 0,
+      updatedAt: ev.updatedAt ? ev.updatedAt.getTime() : 0,
+    };
   }
 }

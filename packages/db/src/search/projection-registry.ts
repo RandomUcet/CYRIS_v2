@@ -72,6 +72,17 @@ export class SearchProjectionRegistry {
     return this.providers.get(type.toLowerCase());
   }
 
+  /**
+   * Resolves any registered entity type alias (e.g. 'task', 'medical', 'indicator')
+   * to its canonical projection type ('operational_task', 'medical_encounter', 'technical_indicator').
+   */
+  resolveCanonicalType(type: string): string {
+    const normalized = type.trim().toLowerCase();
+    const provider = this.providers.get(normalized);
+    const canonical = provider?.getSupportedTypes()[0];
+    return canonical ? canonical.toLowerCase() : normalized;
+  }
+
   getAllProviders(): SearchProjectionProvider[] {
     return Array.from(new Set(this.providers.values()));
   }
@@ -88,21 +99,57 @@ export class SearchProjectionRegistry {
     if (!provider) {
       return null;
     }
-    return provider.buildDocument(db, type, id);
+    return provider.buildDocument(db, this.resolveCanonicalType(type), id);
   }
 
   /**
-   * Builds all documents across all registered providers, optionally filtered by eventId.
+   * Yields projected documents in bounded batches across all unique registered providers,
+   * avoiding duplicate indexing for aliased types and keeping memory bounded during full reindex.
+   */
+  async *streamDocumentBatches(
+    db: CyrisDb,
+    options?: { eventId?: string; batchSize?: number }
+  ): AsyncGenerator<SearchDocument[]> {
+    const batchSize = Math.max(1, Math.floor(options?.batchSize ?? 250));
+    const eventId = options?.eventId;
+    const providers = this.getAllProviders();
+    let buffer: SearchDocument[] = [];
+
+    for (const provider of providers) {
+      const canonicalType = provider.getSupportedTypes()[0];
+      if (!canonicalType) {
+        continue;
+      }
+
+      const docs = await provider.listAllDocuments(db, canonicalType, eventId);
+      for (const doc of docs) {
+        buffer.push(doc);
+        if (buffer.length >= batchSize) {
+          yield buffer;
+          buffer = [];
+        }
+      }
+    }
+
+    if (buffer.length > 0) {
+      yield buffer;
+    }
+  }
+
+  /**
+   * Builds all documents across all unique registered providers, optionally filtered by eventId.
    */
   async listAllDocuments(db: CyrisDb, eventId?: string): Promise<SearchDocument[]> {
     const providers = this.getAllProviders();
     const allDocs: SearchDocument[] = [];
 
     for (const provider of providers) {
-      for (const type of provider.getSupportedTypes()) {
-        const docs = await provider.listAllDocuments(db, type, eventId);
-        allDocs.push(...docs);
+      const canonicalType = provider.getSupportedTypes()[0];
+      if (!canonicalType) {
+        continue;
       }
+      const docs = await provider.listAllDocuments(db, canonicalType, eventId);
+      allDocs.push(...docs);
     }
 
     return allDocs;
