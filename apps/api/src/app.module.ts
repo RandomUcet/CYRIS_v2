@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { ZodExceptionFilter } from './common/filters/zod-exception.filter.js';
+import { OverloadExceptionFilter } from './common/overload/overload-exception.filter.js';
+import { HttpLifecycleInterceptor } from './common/overload/http-lifecycle.interceptor.js';
 import { ConfigModule } from './modules/config/config.module.js';
 import { DatabaseModule } from './modules/database/database.module.js';
 import { StorageModule } from './modules/storage/storage.module.js';
@@ -78,6 +80,16 @@ import { SupportModule } from './modules/support/support.module.js';
     {
       provide: APP_FILTER,
       useClass: ZodExceptionFilter,
+    },
+    {
+      // Registered after ZodExceptionFilter (NestJS evaluates filters in reverse order);
+      // catches ONLY ClientDisconnectedError, DatabaseReadAbortedError, and DatabaseStatementTimeoutError.
+      provide: APP_FILTER,
+      useClass: OverloadExceptionFilter,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: HttpLifecycleInterceptor,
     },
   ],
 })

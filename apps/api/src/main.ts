@@ -9,6 +9,7 @@ import { permitsWriteOrigin } from './http-origin-policy.js';
 import { AppModule } from './app.module.js';
 import { ConfigService } from './modules/config/config.service.js';
 import { MAX_DOCUMENT_FILE_BYTES } from './modules/documents/document-file-policy.js';
+import { registerHttpLifecycleHooks } from './common/overload/http-lifecycle.js';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('CYRIS-API');
@@ -40,6 +41,10 @@ async function bootstrap(): Promise<void> {
       return reply.code(403).send({statusCode:403, message:'Request origin is not allowed'});
     }
   });
+
+  // Explicit bounded HTTP admission, client disconnect tracking, and AsyncLocalStorage context.
+  // Registered strictly AFTER permitsWriteOrigin so cross-origin writes always receive 403 first.
+  registerHttpLifecycleHooks(fastifyInstance);
 
   // Configure Node HTTP keep-alive timeouts to prevent ECONNRESET in client/reverse proxy
   fastifyInstance.server.keepAliveTimeout = 65000;

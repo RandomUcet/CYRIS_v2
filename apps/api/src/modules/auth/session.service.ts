@@ -1,9 +1,15 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { QueueService } from '../queue/queue.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { users, UserStatus, previewTeamAccounts } from '@cyris/db';
+import { recordRedisSessionUnavailable } from '../../common/overload/overload-diagnostics.js';
 
 export function testAccountUsable(expiry:Date|null|undefined,now=Date.now()){return expiry==null||expiry.getTime()>now;}
 
@@ -42,6 +48,20 @@ export class SessionService {
   }
 
   /**
+   * Fails closed with an honest HTTP 503 whenever the session Redis store is
+   * unreachable, times out, or rejects commands — never turning transient Redis
+   * outages into HTTP 500s and never failing open.
+   */
+  private failClosedOnRedisUnavailable(operation: string, err: unknown): never {
+    recordRedisSessionUnavailable();
+    const reason = err instanceof Error ? err.message : 'Redis unavailable';
+    this.logger.warn(`Session store ${operation} unavailable (${reason}); failing closed with 503`);
+    throw new ServiceUnavailableException(
+      'Authentication service temporarily unavailable. Please retry shortly.'
+    );
+  }
+
+  /**
    * Generates a cryptographically secure opaque session token.
    */
   private generateOpaqueToken(): string {
@@ -73,11 +93,24 @@ export class SessionService {
     const sessionKey = `cyris:session:${token}`;
     const userSessionsKey = `cyris:user_sessions:${userId}`;
 
-    await this.redis
-      .multi()
-      .set(sessionKey, JSON.stringify(sessionData), 'EX', ttlSeconds)
-      .sadd(userSessionsKey, token)
-      .exec();
+    try {
+      const results = await this.redis
+        .multi()
+        .set(sessionKey, JSON.stringify(sessionData), 'EX', ttlSeconds)
+        .sadd(userSessionsKey, token)
+        .exec();
+
+      if (!results) {
+        this.failClosedOnRedisUnavailable('create', new Error('Redis transaction aborted'));
+      }
+      const failedCmd = results.find(([cmdErr]) => cmdErr != null);
+      if (failedCmd) {
+        this.failClosedOnRedisUnavailable('create', failedCmd[0]);
+      }
+    } catch (err) {
+      if (err instanceof ServiceUnavailableException) throw err;
+      this.failClosedOnRedisUnavailable('create', err);
+    }
 
     return token;
   }
@@ -85,19 +118,25 @@ export class SessionService {
   /**
    * Validates an opaque session token, ensuring the user is ACTIVE in PostgreSQL.
    * Revokes the session immediately if the user is disabled.
+   * Fails closed with HTTP 503 if Redis times out or is unreachable.
    */
   async validateSession(token?: string): Promise<ValidatedSession | null> {
     if (!token) return null;
 
     const sessionKey = `cyris:session:${token}`;
-    const raw = await this.redis.get(sessionKey);
+    let raw: string | null;
+    try {
+      raw = await this.redis.get(sessionKey);
+    } catch (err) {
+      this.failClosedOnRedisUnavailable('validate', err);
+    }
     if (!raw) return null;
 
     let session: SessionData;
     try {
       session = JSON.parse(raw) as SessionData;
     } catch {
-      await this.revokeSession(token);
+      await this.revokeSession(token).catch(() => undefined);
       return null;
     }
 
@@ -121,7 +160,7 @@ export class SessionService {
     if (!account || account.status !== UserStatus.ACTIVE || account.previewEnabled === false || !testAccountUsable(account.testExpiresAt) ||
       (account.previewGeneration !== null && account.previewGeneration !== session.previewGeneration)) {
       this.logger.warn(`Revoking active session for deleted or disabled user: ${session.userId}`);
-      await this.revokeSession(token);
+      await this.revokeSession(token).catch(() => undefined);
       return null;
     }
 
@@ -143,16 +182,21 @@ export class SessionService {
    */
   async revokeSession(token: string): Promise<void> {
     const sessionKey = `cyris:session:${token}`;
-    const raw = await this.redis.get(sessionKey);
-    if (raw) {
-      try {
-        const session = JSON.parse(raw) as SessionData;
-        await this.redis.srem(`cyris:user_sessions:${session.userId}`, token);
-      } catch {
-        // ignore parse errors during revocation
+    try {
+      const raw = await this.redis.get(sessionKey);
+      if (raw) {
+        try {
+          const session = JSON.parse(raw) as SessionData;
+          await this.redis.srem(`cyris:user_sessions:${session.userId}`, token);
+        } catch {
+          // ignore parse errors during revocation
+        }
       }
+      await this.redis.del(sessionKey);
+    } catch (err) {
+      if (err instanceof ServiceUnavailableException) throw err;
+      this.failClosedOnRedisUnavailable('revoke', err);
     }
-    await this.redis.del(sessionKey);
   }
 
   /**
@@ -160,11 +204,16 @@ export class SessionService {
    */
   async revokeAllUserSessions(userId: string): Promise<void> {
     const userSessionsKey = `cyris:user_sessions:${userId}`;
-    const tokens = await this.redis.smembers(userSessionsKey);
-    if (tokens.length > 0) {
-      const sessionKeys = tokens.map((t) => `cyris:session:${t}`);
-      await this.redis.del(...sessionKeys);
+    try {
+      const tokens = await this.redis.smembers(userSessionsKey);
+      if (tokens.length > 0) {
+        const sessionKeys = tokens.map((t) => `cyris:session:${t}`);
+        await this.redis.del(...sessionKeys);
+      }
+      await this.redis.del(userSessionsKey);
+    } catch (err) {
+      if (err instanceof ServiceUnavailableException) throw err;
+      this.failClosedOnRedisUnavailable('revokeAll', err);
     }
-    await this.redis.del(userSessionsKey);
   }
 }
