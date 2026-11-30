@@ -124,7 +124,7 @@ export class SearchService {
       per_page: limit,
       num_typos: 2,
       prefix: true,
-      include_fields: 'id,canonicalId,resourceType,title,subtitle,eventId,route,status,tags',
+      include_fields: 'id,canonicalId,resourceType,title,subtitle,eventId,route,status,tags,visibility,unitIds,requiredPermission',
     };
 
     if (filterBy && filterBy.length > 0) {
@@ -145,8 +145,15 @@ export class SearchService {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const hits = searchResult.hits || [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const results: SearchResultItem[] = hits.map((hit: any) => {
+      const rawEntries: Array<{
+        canonicalId: string;
+        resourceType: string;
+        eventId?: string;
+        indexedVisibility?: string;
+        indexedRequiredPermission?: string;
+        indexedUnitIds?: string[];
+        item: SearchResultItem;
+      }> = hits.map((hit: any) => {
         const doc = hit.document;
         const highlights: string[] = [];
 
@@ -159,7 +166,7 @@ export class SearchService {
           }
         }
 
-        return {
+        const item: SearchResultItem = {
           id: doc.id,
           canonicalId: doc.canonicalId,
           type: doc.resourceType,
@@ -171,11 +178,30 @@ export class SearchService {
           status: doc.status || undefined,
           tags: doc.tags || [],
         };
+
+        return {
+          canonicalId: String(doc.canonicalId ?? ''),
+          resourceType: String(doc.resourceType ?? ''),
+          eventId: doc.eventId ? String(doc.eventId) : undefined,
+          indexedRequiredPermission: typeof doc.requiredPermission === 'string' ? doc.requiredPermission : undefined,
+          indexedVisibility: typeof doc.visibility === 'string' ? doc.visibility : undefined,
+          indexedUnitIds: Array.isArray(doc.unitIds) && doc.unitIds.every((id: unknown) => typeof id === 'string') ? doc.unitIds : undefined,
+          item,
+        };
       });
+
+      // Verify returned hits against authoritative PostgreSQL state so transiently stale
+      // or resurrected Typesense docs (RESTRICTED/SCENARIO/deleted/private-input) are never disclosed.
+      const authorizedEntries = await this.searchAuthzService.filterAuthorizedHits(rawEntries);
+      const results = authorizedEntries.map((entry) => entry.item);
+      // The index-wide found count includes unverified hits on other pages.
+      // Never expose it, even when every hit on this page is authorized.
+      // Until an authoritative global count exists, total is page-local.
+      const total = results.length;
 
       return {
         query: query.q || '',
-        total: searchResult.found || 0,
+        total,
         page,
         limit,
         results,

@@ -10,10 +10,20 @@ interface RegistryPanelProps {
 export function RegistryPanel({ eventId }: RegistryPanelProps) {
   const [tab, setTab] = useState<'persons' | 'organisations' | 'vehicles' | 'relationships'>('persons');
   const [persons, setPersons] = useState<any[]>([]);
+  const [personsTotal, setPersonsTotal] = useState(0);
+  const [personsOffset, setPersonsOffset] = useState(0);
+  const [personsHasMore, setPersonsHasMore] = useState(false);
   const [organisations, setOrganisations] = useState<any[]>([]);
+  const [organisationsTotal, setOrganisationsTotal] = useState(0);
+  const [organisationsOffset, setOrganisationsOffset] = useState(0);
+  const [organisationsHasMore, setOrganisationsHasMore] = useState(false);
   const [vehicles, setVehicles] = useState<any[]>([]);
+  const [vehiclesTotal, setVehiclesTotal] = useState(0);
+  const [vehiclesOffset, setVehiclesOffset] = useState(0);
+  const [vehiclesHasMore, setVehiclesHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pageSize = 50;
 
   // Form states
   const [personForm, setPersonForm] = useState({ displayName: '', givenName: '', familyName: '', nationality: '' });
@@ -21,18 +31,30 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
   const [vehicleForm, setVehicleForm] = useState({ label: '', registrationPlate: '', make: '', model: '', colour: '' });
   const [relForm, setRelForm] = useState({ sourceId: '', targetId: '', relationshipType: 'member_of' });
 
-  const loadData = async () => {
+  const loadData = async (offsets = { persons: personsOffset, organisations: organisationsOffset, vehicles: vehiclesOffset }) => {
     setLoading(true);
     setError(null);
     try {
       const [pRes, oRes, vRes] = await Promise.all([
-        apiClient.getPersons(eventId),
-        apiClient.getOrganisations(eventId),
-        apiClient.getVehicles(eventId),
+        apiClient.getPersons(eventId, { limit: pageSize, offset: offsets.persons }),
+        apiClient.getOrganisations(eventId, { limit: pageSize, offset: offsets.organisations }),
+        apiClient.getVehicles(eventId, { limit: pageSize, offset: offsets.vehicles }),
       ]);
-      if (pRes.ok && pRes.data) setPersons(pRes.data);
-      if (oRes.ok && oRes.data) setOrganisations(oRes.data);
-      if (vRes.ok && vRes.data) setVehicles(vRes.data);
+      if (pRes.ok && pRes.data) {
+        setPersons(pRes.data.items);
+        setPersonsTotal(pRes.data.total);
+        setPersonsHasMore(pRes.data.hasMore);
+      }
+      if (oRes.ok && oRes.data) {
+        setOrganisations(oRes.data.items);
+        setOrganisationsTotal(oRes.data.total);
+        setOrganisationsHasMore(oRes.data.hasMore);
+      }
+      if (vRes.ok && vRes.data) {
+        setVehicles(vRes.data.items);
+        setVehiclesTotal(vRes.data.total);
+        setVehiclesHasMore(vRes.data.hasMore);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -41,8 +63,8 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
   };
 
   useEffect(() => {
-    void loadData();
-  }, [eventId]);
+    void loadData({ persons: personsOffset, organisations: organisationsOffset, vehicles: vehiclesOffset });
+  }, [eventId, personsOffset, organisationsOffset, vehiclesOffset]);
 
   const handleCreatePerson = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,21 +125,21 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
           onClick={() => setTab('persons')}
           style={{ padding: '0.5rem 1rem', background: tab === 'persons' ? 'var(--card-hover)' : 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}
         >
-          Persons ({persons.length})
+          Persons ({personsTotal})
         </button>
         <button
           className={`tab-btn ${tab === 'organisations' ? 'active' : ''}`}
           onClick={() => setTab('organisations')}
           style={{ padding: '0.5rem 1rem', background: tab === 'organisations' ? 'var(--card-hover)' : 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}
         >
-          Organisations ({organisations.length})
+          Organisations ({organisationsTotal})
         </button>
         <button
           className={`tab-btn ${tab === 'vehicles' ? 'active' : ''}`}
           onClick={() => setTab('vehicles')}
           style={{ padding: '0.5rem 1rem', background: tab === 'vehicles' ? 'var(--card-hover)' : 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}
         >
-          Vehicles ({vehicles.length})
+          Vehicles ({vehiclesTotal})
         </button>
         <button
           className={`tab-btn ${tab === 'relationships' ? 'active' : ''}`}
@@ -161,14 +183,23 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
           <div>
             <h4>Persons List</h4>
             {loading ? <p>Loading...</p> : persons.length === 0 ? <p>No persons registered.</p> : (
-              <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {persons.map((p) => (
-                  <li key={p.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
-                    <strong>{p.displayName}</strong> {p.nationality && <span>({p.nationality})</span>}
-                    <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>ID: {p.id} · Status: {p.status}</div>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {persons.map((p) => (
+                    <li key={p.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
+                      <strong>{p.displayName}</strong> {p.nationality && <span>({p.nationality})</span>}
+                      <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>ID: {p.id} · Status: {p.status}</div>
+                    </li>
+                  ))}
+                </ul>
+                {personsTotal > pageSize && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', fontSize: '0.85rem' }}>
+                    <button type="button" disabled={personsOffset === 0} onClick={() => setPersonsOffset(Math.max(0, personsOffset - pageSize))}>Previous</button>
+                    <span>{personsOffset + 1}–{Math.min(personsOffset + persons.length, personsTotal)} / {personsTotal}</span>
+                    <button type="button" disabled={!personsHasMore} onClick={() => setPersonsOffset(personsOffset + pageSize)}>Next</button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -200,14 +231,23 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
           <div>
             <h4>Organisations List</h4>
             {loading ? <p>Loading...</p> : organisations.length === 0 ? <p>No organisations registered.</p> : (
-              <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {organisations.map((o) => (
-                  <li key={o.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
-                    <strong>{o.name}</strong> {o.registrationNumber && <span>(Reg: {o.registrationNumber})</span>}
-                    <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>ID: {o.id} · Status: {o.status}</div>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {organisations.map((o) => (
+                    <li key={o.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
+                      <strong>{o.name}</strong> {o.registrationNumber && <span>(Reg: {o.registrationNumber})</span>}
+                      <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>ID: {o.id} · Status: {o.status}</div>
+                    </li>
+                  ))}
+                </ul>
+                {organisationsTotal > pageSize && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', fontSize: '0.85rem' }}>
+                    <button type="button" disabled={organisationsOffset === 0} onClick={() => setOrganisationsOffset(Math.max(0, organisationsOffset - pageSize))}>Previous</button>
+                    <span>{organisationsOffset + 1}–{Math.min(organisationsOffset + organisations.length, organisationsTotal)} / {organisationsTotal}</span>
+                    <button type="button" disabled={!organisationsHasMore} onClick={() => setOrganisationsOffset(organisationsOffset + pageSize)}>Next</button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -249,16 +289,25 @@ export function RegistryPanel({ eventId }: RegistryPanelProps) {
           <div>
             <h4>Vehicles List</h4>
             {loading ? <p>Loading...</p> : vehicles.length === 0 ? <p>No vehicles registered.</p> : (
-              <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {vehicles.map((v) => (
-                  <li key={v.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
-                    <strong>{v.label}</strong> {v.registrationPlate && <span>[{v.registrationPlate}]</span>}
-                    <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>
-                      {v.make} {v.model} ({v.colour}) · ID: {v.id}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {vehicles.map((v) => (
+                    <li key={v.id} style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '4px' }}>
+                      <strong>{v.label}</strong> {v.registrationPlate && <span>[{v.registrationPlate}]</span>}
+                      <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>
+                        {v.make} {v.model} ({v.colour}) · ID: {v.id}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {vehiclesTotal > pageSize && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', fontSize: '0.85rem' }}>
+                    <button type="button" disabled={vehiclesOffset === 0} onClick={() => setVehiclesOffset(Math.max(0, vehiclesOffset - pageSize))}>Previous</button>
+                    <span>{vehiclesOffset + 1}–{Math.min(vehiclesOffset + vehicles.length, vehiclesTotal)} / {vehiclesTotal}</span>
+                    <button type="button" disabled={!vehiclesHasMore} onClick={() => setVehiclesOffset(vehiclesOffset + pageSize)}>Next</button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

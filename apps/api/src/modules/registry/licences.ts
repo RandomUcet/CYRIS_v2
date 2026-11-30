@@ -1,7 +1,8 @@
-import { Injectable, Controller, UseGuards, Get, Post, Patch, Param, Body, ParseUUIDPipe, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
-import { and, eq, desc } from 'drizzle-orm';
+import { Injectable, Controller, UseGuards, Get, Post, Patch, Param, Body, Query, Res, ParseUUIDPipe, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
+import { and, eq, desc, or, ilike, inArray, sql } from 'drizzle-orm';
 import { licences, resources, events, scenarioClocks, calculateScenarioTime } from '@cyris/db';
-import { CreateLicenceRequestSchema, UpdateLicenceRequestSchema, licenceDatesOrdered, licenceExerciseDate, effectiveLicenceStatus, LicenceStatusSchema, type CreateLicenceRequest, type UpdateLicenceRequest } from '@cyris/contracts';
+import { CreateLicenceRequestSchema, UpdateLicenceRequestSchema, licenceDatesOrdered, licenceExerciseDate, effectiveLicenceStatus, LicenceStatusSchema, type CreateLicenceRequest, type UpdateLicenceRequest, type LicenceResponse, type RegistryListQueryInput, type RegistryPage } from '@cyris/contracts';
 import { generateId, Permissions } from '@cyris/shared';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
@@ -13,6 +14,12 @@ import { SearchIndexerService } from '../search/search-indexer.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
+import {
+  escapeRegistryLikePattern,
+  paginateAuthorizedRegistryCandidates,
+  parseRegistryListQuery,
+  setRegistryPaginationHeaders,
+} from './registry-pagination.js';
 
 @Injectable()
 export class LicencesService {
@@ -37,15 +44,65 @@ export class LicencesService {
       asOfDate,effectiveStatus:asOfDate&&status.success?effectiveLicenceStatus(status.data,item.validFrom,item.validUntil,asOfDate):null,
       createdAt:item.createdAt.toISOString(), updatedAt:item.updatedAt.toISOString()};
   }
-  async list(eventId:string,user:AuthenticatedUser) {
-    const rows = await this.db.select({item:licences,resource:resources}).from(licences)
-      .innerJoin(resources,eq(licences.id,resources.id))
-      .where(eq(resources.eventId,eventId)).orderBy(desc(licences.createdAt));
-    const allowed=[];
-    for(const row of rows)if(await this.access.canAccessResource(user,row.item.id,Permissions.REGISTRY_READ))allowed.push(row);
-    if(!allowed.length)return [];
-    const asOfDate=await this.exerciseDate(eventId);
-    return allowed.map(row=>this.response(row.item,row.resource,asOfDate));
+  async list(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<LicenceResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(licences.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${licences.id}::text ILIKE ${pattern}`,
+          ilike(licences.identifier, pattern),
+          ilike(licences.title, pattern),
+          ilike(licences.category, pattern),
+          ilike(licences.licenceNumber, pattern),
+          ilike(licences.status, pattern)
+        )!
+      );
+    }
+
+    return paginateAuthorizedRegistryCandidates({
+      eventId,
+      user,
+      query,
+      authorization: this.authorization,
+      resourceAccessService: this.access,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: licences.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(licences)
+          .innerJoin(resources, eq(licences.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(licences.createdAt), desc(licences.id)),
+      fetchPageItems: async (pageIds) => {
+        const [rows, asOfDate] = await Promise.all([
+          this.db
+            .select({ item: licences, resource: resources })
+            .from(licences)
+            .innerJoin(resources, eq(licences.id, resources.id))
+            .where(and(eq(resources.eventId, eventId), inArray(licences.id, pageIds))),
+          this.exerciseDate(eventId),
+        ]);
+        const byId = new Map(rows.map((row) => [row.item.id, this.response(row.item, row.resource, asOfDate)]));
+        const ordered: LicenceResponse[] = [];
+        for (const id of pageIds) {
+          const item = byId.get(id);
+          if (item) ordered.push(item);
+        }
+        return ordered;
+      },
+    });
   }
   async get(eventId:string,id:string,user:AuthenticatedUser) {
     const [row] = await this.db.select({item:licences,resource:resources}).from(licences)
@@ -113,8 +170,15 @@ export class LicencesService {
 export class LicencesController {
   constructor(private readonly service:LicencesService) {}
   @Get()
-  list(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() user:AuthenticatedUser) {
-    return this.service.list(eventId,user);
+  async list(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
+  ) {
+    const page = await this.service.list(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
   @Get(':id')
   get(@Param('eventId',ParseUUIDPipe) eventId:string,@Param('id',ParseUUIDPipe) id:string,@CurrentUser() user:AuthenticatedUser) {

@@ -1,6 +1,6 @@
 import { activeUnitGrant } from '../authorization/active-unit-grants.js';
 import { Injectable, Logger } from '@nestjs/common';
-import { eq, and, isNull, inArray } from 'drizzle-orm';
+import { eq, and, isNull, inArray, ne } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
@@ -10,12 +10,53 @@ import {
   eventMemberships,
   membershipUnitAssignments,
   organizationalUnits,
+  events,
+  resources,
+  labAnalysisEvidence,
+  forensicAnalysisEvidence,
+  forensicAnalysisDevices,
+  defaultSearchProjectionRegistry,
   MembershipStatus,
 } from '@cyris/db';
 import { Permissions, PermissionScopes } from '@cyris/shared';
 
 import { privateControlTypes, resourceTypesForModule } from '../disruptions/module-resources.js';
 import { requestModuleImpacts } from '../disruptions/request-impacts.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Match the canonical projection's required permission; do not trust stale index metadata.
+const canonicalSearchPermissions = new Map<string, string>([
+  ['event', Permissions.EVENT_READ],
+  ['unit', Permissions.UNIT_READ],
+  ['role', Permissions.ROLE_READ],
+  ['person', Permissions.REGISTRY_READ],
+  ['organisation', Permissions.REGISTRY_READ],
+  ['location', Permissions.REGISTRY_READ],
+  ['vehicle', Permissions.REGISTRY_READ],
+  ['device', Permissions.REGISTRY_READ],
+  ['weapon', Permissions.REGISTRY_READ],
+  ['licence', Permissions.REGISTRY_READ],
+  ['incident', Permissions.INCIDENT_READ],
+  ['case', Permissions.CASE_READ],
+  ['evidence', Permissions.EVIDENCE_READ],
+  ['lab_analysis', Permissions.LAB_READ],
+  ['document', Permissions.DOCUMENT_READ],
+  ['forensic_analysis', Permissions.FORENSICS_READ],
+  ['technical_indicator', Permissions.INDICATOR_READ],
+  ['court_case', Permissions.COURT_READ],
+  ['operational_task', Permissions.TASK_READ],
+  ['medical_encounter', Permissions.MEDICAL_READ],
+]);
+
+export interface AuthoritativeHitCandidate {
+  canonicalId: string;
+  resourceType: string;
+  eventId?: string;
+  indexedVisibility?: string;
+  indexedRequiredPermission?: string;
+  indexedUnitIds?: string[];
+}
 
 /** A caller-supplied literal may never become Typesense filter syntax. */
 export function validSearchFilterLiteral(value:string|undefined):boolean {
@@ -200,5 +241,184 @@ export class SearchAuthzService {
     }
 
     return filter;
+  }
+
+  /**
+   * Authoritative PostgreSQL read-time verification for a page of Typesense hits.
+   * Ensures transiently stale or resurrected documents (RESTRICTED, SCENARIO, deleted,
+   * cross-event drifted, or lab/forensic analyses linked to non-EVENT inputs) are never
+   * returned to search callers while asynchronous outbox reconciliation converges.
+   */
+  async filterAuthorizedHits<T extends AuthoritativeHitCandidate>(hits: readonly T[]): Promise<T[]> {
+    if (hits.length === 0) {
+      return [];
+    }
+
+    const db = this.databaseService.client;
+    const eventIds = new Set<string>();
+    const unitIds = new Set<string>();
+    const roleIds = new Set<string>();
+    const resourceIds = new Set<string>();
+    const labIds = new Set<string>();
+    const forensicIds = new Set<string>();
+
+    for (const hit of hits) {
+      if (!UUID_RE.test(hit.canonicalId)) {
+        continue;
+      }
+      const canonicalType = defaultSearchProjectionRegistry.resolveCanonicalType(hit.resourceType);
+      if (canonicalType === 'event') {
+        eventIds.add(hit.canonicalId);
+      } else if (canonicalType === 'unit') {
+        unitIds.add(hit.canonicalId);
+      } else if (canonicalType === 'role') {
+        roleIds.add(hit.canonicalId);
+      } else {
+        resourceIds.add(hit.canonicalId);
+        if (canonicalType === 'lab_analysis') {
+          labIds.add(hit.canonicalId);
+        } else if (canonicalType === 'forensic_analysis') {
+          forensicIds.add(hit.canonicalId);
+        }
+      }
+    }
+
+    const [
+      eventRows,
+      unitRows,
+      roleRows,
+      resourceRows,
+      restrictedLabRows,
+      restrictedForensicEvidenceRows,
+      restrictedForensicDeviceRows,
+    ] = await Promise.all([
+      eventIds.size > 0
+        ? db.select({ id: events.id }).from(events).where(inArray(events.id, [...eventIds]))
+        : Promise.resolve([]),
+      unitIds.size > 0
+        ? db
+            .select({ id: organizationalUnits.id, eventId: organizationalUnits.eventId })
+            .from(organizationalUnits)
+            .where(inArray(organizationalUnits.id, [...unitIds]))
+        : Promise.resolve([]),
+      roleIds.size > 0
+        ? db
+            .select({ id: roles.id, eventId: roles.eventId })
+            .from(roles)
+            .where(inArray(roles.id, [...roleIds]))
+        : Promise.resolve([]),
+      resourceIds.size > 0
+        ? db
+            .select({
+              id: resources.id,
+              eventId: resources.eventId,
+              resourceType: resources.resourceType,
+              visibility: resources.visibility,
+            })
+            .from(resources)
+            .where(inArray(resources.id, [...resourceIds]))
+        : Promise.resolve([]),
+      labIds.size > 0
+        ? db
+            .select({ analysisId: labAnalysisEvidence.analysisId })
+            .from(labAnalysisEvidence)
+            .innerJoin(resources, eq(resources.id, labAnalysisEvidence.evidenceId))
+            .where(and(inArray(labAnalysisEvidence.analysisId, [...labIds]), ne(resources.visibility, 'EVENT')))
+        : Promise.resolve([]),
+      forensicIds.size > 0
+        ? db
+            .select({ analysisId: forensicAnalysisEvidence.analysisId })
+            .from(forensicAnalysisEvidence)
+            .innerJoin(resources, eq(resources.id, forensicAnalysisEvidence.evidenceId))
+            .where(
+              and(
+                inArray(forensicAnalysisEvidence.analysisId, [...forensicIds]),
+                ne(resources.visibility, 'EVENT')
+              )
+            )
+        : Promise.resolve([]),
+      forensicIds.size > 0
+        ? db
+            .select({ analysisId: forensicAnalysisDevices.analysisId })
+            .from(forensicAnalysisDevices)
+            .innerJoin(resources, eq(resources.id, forensicAnalysisDevices.deviceId))
+            .where(
+              and(
+                inArray(forensicAnalysisDevices.analysisId, [...forensicIds]),
+                ne(resources.visibility, 'EVENT')
+              )
+            )
+        : Promise.resolve([]),
+    ]);
+
+    const existingEvents = new Set(eventRows.map((r) => r.id));
+    const unitEventById = new Map(unitRows.map((r) => [r.id, r.eventId]));
+    const roleEventById = new Map(roleRows.map((r) => [r.id, r.eventId]));
+    const resourceById = new Map(resourceRows.map((r) => [r.id, r]));
+    const restrictedLabs = new Set(restrictedLabRows.map((r) => r.analysisId));
+    const restrictedForensics = new Set([
+      ...restrictedForensicEvidenceRows.map((r) => r.analysisId),
+      ...restrictedForensicDeviceRows.map((r) => r.analysisId),
+    ]);
+
+    const currentScope = hits.filter((hit) => {
+      if (!UUID_RE.test(hit.canonicalId)) {
+        return false;
+      }
+      const canonicalType = defaultSearchProjectionRegistry.resolveCanonicalType(hit.resourceType);
+      const requiredPermission = canonicalSearchPermissions.get(canonicalType);
+      if (!requiredPermission || hit.indexedRequiredPermission !== requiredPermission) return false;
+
+      if (canonicalType === 'event') {
+        return existingEvents.has(hit.canonicalId) && hit.eventId === hit.canonicalId
+          && hit.indexedVisibility === 'EVENT';
+      }
+      if (canonicalType === 'unit') {
+        const unitEventId = unitEventById.get(hit.canonicalId);
+        return Boolean(unitEventId) && unitEventId === hit.eventId
+          && hit.indexedVisibility === 'UNIT'
+          && Array.isArray(hit.indexedUnitIds)
+          && hit.indexedUnitIds.length === 1 && hit.indexedUnitIds[0] === hit.canonicalId;
+      }
+      if (canonicalType === 'role') {
+        if (!roleEventById.has(hit.canonicalId)) return false;
+        const roleEventId = roleEventById.get(hit.canonicalId);
+        return (roleEventId ?? undefined) === hit.eventId
+          && hit.indexedVisibility === (roleEventId ? 'EVENT' : 'PLATFORM');
+      }
+
+      const resource = resourceById.get(hit.canonicalId);
+      if (!resource) {
+        return false;
+      }
+      if (resource.eventId !== hit.eventId) {
+        return false;
+      }
+      if (defaultSearchProjectionRegistry.resolveCanonicalType(resource.resourceType) !== canonicalType) {
+        return false;
+      }
+      if (resource.visibility !== hit.indexedVisibility) return false;
+      if (canonicalType === 'lab_analysis') {
+        return resource.visibility === 'EVENT' && !restrictedLabs.has(hit.canonicalId);
+      }
+      if (canonicalType === 'forensic_analysis') {
+        return resource.visibility === 'EVENT' && !restrictedForensics.has(hit.canonicalId);
+      }
+      return resource.visibility === 'EVENT' || resource.visibility === 'UNIT';
+    });
+
+    // A UNIT record may have moved between teams without a visibility change.
+    // Use the canonical projection for these bounded page hits, not just owningUnitId:
+    // some domains derive discoverable units from their own assignment columns.
+    const verified = await Promise.all(currentScope.map(async hit => {
+      const type = defaultSearchProjectionRegistry.resolveCanonicalType(hit.resourceType);
+      if (type === 'event' || type === 'unit' || type === 'role' || hit.indexedVisibility !== 'UNIT') return true;
+      const projected = await defaultSearchProjectionRegistry.buildDocument(db, type, hit.canonicalId);
+      if (!projected || projected.visibility !== 'UNIT' || projected.eventId !== hit.eventId || !Array.isArray(hit.indexedUnitIds)) return false;
+      const actual = [...new Set(projected.unitIds)].sort();
+      const indexed = [...new Set(hit.indexedUnitIds)].sort();
+      return actual.length === indexed.length && actual.every((id, i) => id === indexed[i]);
+    }));
+    return currentScope.filter((_, i) => verified[i]);
   }
 }
