@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState,useRef} from 'react';
 import {useParams} from 'next/navigation';
-import {Activity,AlertTriangle,Database,RefreshCw,Search,ShieldCheck} from 'lucide-react';
+import {Activity,AlertTriangle,Database,RefreshCw,Search} from 'lucide-react';
 import {AppShell} from '@/components/layout/AppShell';
 import {LoadingState,EmptyState,ErrorState} from '@/components/common/StateViews';
 import {apiClient} from '@/lib/api-client';

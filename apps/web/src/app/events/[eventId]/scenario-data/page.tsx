@@ -214,7 +214,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     } finally { if (scope.current === eventId) setQualityBusy(false); }
   }
   async function publish() {
-    if (!window.confirm(tr('Opravdu zveřejnit tuto sadu v registru cvičení?','Add this dataset to the event registry?'))) return;
+    if (!window.confirm(tr('Opravdu zveřejnit tuto sadu v registru?','Add this dataset to the event registry?'))) return;
     const r = draft ? await apiClient.publishScenarioDraft(eventId, draft.id) : await apiClient.generateScenarioData(eventId, { ...payload, previewToken: preview?.previewToken });
     if (!r.ok || !r.data) throw Error(r.error ?? tr('Vytvoření záznamů selhalo','Generation failed'));
     if(scope.current!==eventId) return;
@@ -243,7 +243,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const countsValid=keys.every(k=>Number.isInteger(counts[k])&&counts[k]>=0&&counts[k]<=limitByKind[k])&&total(counts)<=12000&&total(counts)>0;
   const seedValid=seed!==null&&Number.isInteger(seed)&&seed>=-2147483648&&seed<=2147483647;
   return <AppShell breadcrumbs={[{ label: 'Operations', href: `/events/${eventId}/overview` }, { label: tr('Data scénáře','Scenario data') }]}>
-    <main className={styles.page}>
+    <div className={styles.page}>
       <nav aria-label={t('admin.dashboard.tools')} className={styles.navigation}>
         <Link href={`/events/${eventId}/scenario/control`}>{tr('Řízení scénáře','Scenario control')}</Link>
         <Link href={`/events/${eventId}/registry`}>{tr('Otevřít registr','Open registry')}</Link>
@@ -377,6 +377,6 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
         {mediaBatch && mediaBatch.eventId===eventId && mediaBatch.status==='COMPLETED' && <ScenarioBatchMediaManager eventId={eventId} batch={mediaBatch} />}
         {detail && <aside><h3>{detail.identifier}</h3><p>{detail.preset} · {tr('generátor','generator')} v{detail.generatorVersion} · {detail.relationshipCount} {tr('vazeb','relationships')} · {new Date(detail.createdAt).toLocaleString()}</p><p>{keys.map(k => `${detail.configuration[k]} ${kindName(k)}`).join(' · ')}</p></aside>}
       </section>
-    </main>
+    </div>
   </AppShell>;
 }
