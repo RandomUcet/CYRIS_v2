@@ -47,6 +47,15 @@ try{
     await defconToggle.click();
     await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();
     await defconToggle.click();
+    const availabilityNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+    await availabilityNav.getByRole('link',{name:'Availability',exact:true}).click();
+    await page.getByRole('heading',{name:'Operational pause – real write lock',exact:false}).waitFor();
+    await page.getByRole('heading',{name:'Module availability restriction',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Activate pause',exact:true}).isEnabled(),false);
+    await page.screenshot({path:join(output,'excon-availability-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(output,'excon-availability-mobile.png'),fullPage:true});
+    await page.setViewportSize({width:1600,height:1000});
     const controlNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
     await controlNav.getByRole('link',{name:'Data preparation',exact:true}).click();
     await controlNav.locator('a[aria-current=page][href$="/scenario-data"]').waitFor();
@@ -208,6 +217,9 @@ try{
   await work.getByRole('alert').filter({hasText:'This overview requires exercise scenario management rights'}).waitFor();
   assert.equal(await work.getByRole('navigation',{name:'EXCON workspaces',exact:true}).count(),0);
   assert.equal(await work.getByRole('button',{name:'Manage DEFCON',exact:true}).count(),0);
+  await work.goto(base+'/events/'+fixture.event+'/excon/availability');
+  await work.getByRole('alert').first().waitFor();
+  assert.equal(await work.getByRole('button',{name:'Activate pause',exact:true}).count(),0);
   const forbidden=await participant.request.get(base+'/api/events/'+fixture.archived+'/retention-plan');
   assert.equal(forbidden.status(),403);
   assert.equal((await participant.request.get(reviewEndpoint)).status(),403);

@@ -10,6 +10,8 @@ import {
 import type { ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { exconAttention, snapshotFreshness } from '@/lib/excon-workspace';
+import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
+import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { DefconPanel } from '@/components/command/DefconPanel';
 import { ExconScenarioTimeline } from '@/components/excon/ExconScenarioTimeline';
 import styles from './ExconConsole.module.css';
@@ -37,7 +39,7 @@ function Progress({value,total,label}:{value:number;total:number;label:string}) 
 }
 
 function DashboardPage({eventId}:{eventId:string}) {
-  const {hasPermission,viewAs,loading:authLoading} = useAuth();
+  const {hasPermission,viewAs,isPlatformAdmin,loading:authLoading} = useAuth();
   const {locale,t,formatTime} = usePreferences();
   const cs=locale==='cs';
   const tr=(cz:string,en:string)=>cs?cz:en;
@@ -48,6 +50,10 @@ function DashboardPage({eventId}:{eventId:string}) {
   const [error,setError]=useState('');
   const [autoRefresh,setAutoRefresh]=useState(true);
   const [showDefcon,setShowDefcon]=useState(false);
+  const clockReadOnly=useServiceReadOnly('scenario');
+  const clockMutation=useRef(false);
+  const [clockBusy,setClockBusy]=useState(false);
+  const [clockError,setClockError]=useState('');
   const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
   const [now,setNow]=useState(()=>Date.now());
   const controllerRef=useRef<AbortController|null>(null);
@@ -59,7 +65,7 @@ function DashboardPage({eventId}:{eventId:string}) {
     : '—';
 
   const refresh=useCallback(async ()=>{
-    if(authLoading||!allowed||inFlight.current!==null)return;
+    if(authLoading||!allowed||clockMutation.current||inFlight.current!==null)return;
     const request=++generation.current;
     inFlight.current=request;
     const controller=new AbortController();controllerRef.current=controller;
@@ -118,6 +124,18 @@ function DashboardPage({eventId}:{eventId:string}) {
   })):[];
   const freshness=snapshotFreshness(snapshot?.asOf,now,autoRefresh,Boolean(error));
 
+  const canChangeClock=allowed&&!clockReadOnly&&Boolean(snapshot?.scenarioClock)&&!['CLOSED','ARCHIVED'].includes(snapshot?.event.status??'')&&freshness==='fresh'&&!refreshing&&!clockBusy;
+  async function toggleClock(){
+    if(!canChangeClock||!snapshot?.scenarioClock||clockMutation.current)return;
+    const action=snapshot.scenarioClock.paused?'RESUME':'PAUSE';
+    if(!window.confirm(action==='PAUSE'?tr('Pozastavit operační čas a automatické vydávání vstupů?','Pause operational time and automatic releases?'):tr('Obnovit operační čas a automatické vydávání vstupů?','Resume operational time and automatic releases?')))return;
+    clockMutation.current=true;setClockBusy(true);setClockError('');
+    try{
+      const result=await apiClient.updateScenarioClock(eventId,{action});
+      if(!result.ok||!result.data)throw Error(result.error||tr('Změna času se nezdařila.','Clock change failed.'));
+    }catch(cause){setClockError(cause instanceof Error?cause.message:tr('Změna času se nezdařila.','Clock change failed.'));}
+    finally{clockMutation.current=false;setClockBusy(false);void refresh();}
+  }
   return <AppShell breadcrumbs={[
     {label:tr('Operace','Operation'),href:base+'/overview'},
     {label:'EXCON'}
@@ -175,11 +193,14 @@ function DashboardPage({eventId}:{eventId:string}) {
 
       </>}
       <div className={styles.contextLinks}>
+        {allowed&&snapshot?.scenarioClock&&<button type="button" className="btn btn-secondary" disabled={!canChangeClock} onClick={()=>void toggleClock()}>{t(snapshot.scenarioClock.paused?'control.clockResume':'control.clockPause')}</button>}
+        {allowed&&isPlatformAdmin&&<Link href={base+'/excon/availability'}>{t('control.availability')}<ArrowRight size={14}/></Link>}
         {canControlDefcon&&<button type="button" className="btn btn-secondary" aria-expanded={showDefcon} onClick={()=>setShowDefcon(value=>!value)}>{t('control.defcon')}</button>}
         {hasPermission('command.read',eventId)&&<Link href={base+'/command'}>{t('workspace.excon.command')}<ArrowRight size={14}/></Link>}
         <Link href={base+'/support'}>{t('workspace.excon.support')}<ArrowRight size={14}/></Link>
       </div>
 
+      {clockError&&<p role="alert">{clockError}</p>}
       {canControlDefcon&&showDefcon&&<DefconPanel key={eventId} eventId={eventId}/>}
 
       {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
@@ -201,7 +222,10 @@ function DashboardPage({eventId}:{eventId:string}) {
 
       
 
-        <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
+        <div className={styles.overviewGrid}>
+          <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
+          <ExconGenerationJobs key={eventId} eventId={eventId}/>
+        </div>
 
 
 

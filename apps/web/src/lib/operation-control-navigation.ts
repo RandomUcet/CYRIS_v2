@@ -4,7 +4,7 @@ export type OperationControlAccess = {
   hasPermission: (permission: string, eventId?: string) => boolean;
 };
 
-const privateRoutes = ['/excon', '/excon/intelligence', '/scenario', '/scenario/control', '/scenario-data', '/broadcast'] as const;
+const privateRoutes = ['/excon', '/excon/intelligence', '/excon/availability', '/scenario', '/scenario/control', '/scenario-data', '/broadcast'] as const;
 
 // Presentation and participant workspaces intentionally remain independent.
 export function operationControlEvent(pathname: string): string | null {
@@ -28,6 +28,7 @@ export function operationControlLinks(eventId: string, access: OperationControlA
     {href:root+'/excon/intelligence',label:'workspace.excon.intelligence'},
     ...(access.hasPermission('evaluation.read',eventId) ? [{href:root+'/evaluation/after-action',label:'workspace.excon.review'}] : []),
     ...(access.isPlatformAdmin ? [
+      {href:root+'/excon/availability',label:'control.availability'},
       {href:'/admin/events/'+eventId+'/data',label:'admin.dashboard.retention'},
       {href:'/admin/events/'+eventId+'/report',label:'control.report'},
     ] : []),

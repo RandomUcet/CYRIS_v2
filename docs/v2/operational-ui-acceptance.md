@@ -17,7 +17,7 @@ This is a route inventory, NOT completed visual review. Every route needs popula
 | `/admin/settings/identity` | Queued; visual review not yet performed |
 | `/admin/settings/integrations/ai` | Queued; visual review not yet performed |
 | `/admin/settings/integrations` | Queued; visual review not yet performed |
-| `/admin/settings/modules` | Queued; visual review not yet performed |
+| `/admin/settings/modules` | Source changes proposed; browser verification pending |
 | `/admin/settings` | Queued; visual review not yet performed |
 | `/admin/units` | Queued; visual review not yet performed |
 | `/admin/users` | Queued; visual review not yet performed |
@@ -45,7 +45,8 @@ This is a route inventory, NOT completed visual review. Every route needs popula
 | `/events/[eventId]/evidence` | Queued; visual review not yet performed |
 | `/events/[eventId]/excon/intelligence` | Queued; visual review not yet performed |
 | `/events/[eventId]/excon/intelligence/presentation` | Queued; visual review not yet performed |
-| `/events/[eventId]/excon` | Queued; visual review not yet performed |
+| `/events/[eventId]/excon` | Source changes proposed; browser verification pending |
+| `/events/[eventId]/excon/availability` | New route; browser verification pending |
 | `/events/[eventId]/forensics/[analysisId]` | Queued; visual review not yet performed |
 | `/events/[eventId]/forensics/[analysisId]/print` | Queued; visual review not yet performed |
 | `/events/[eventId]/forensics/indicators` | Queued; visual review not yet performed |

@@ -24,5 +24,8 @@ test('permission scope, delegated access, platform-only functions and View As',(
  const delegated=operationControlLinks('a',access(['scenario.manage']));
  assert.equal(delegated.length,4);
  assert.ok(!delegated.some(l=>l.href.startsWith('/admin')));
- assert.equal(operationControlLinks('a',access([],true)).length,8);
+ assert.equal(operationControlLinks('a',access([],true)).length,9);
+ assert.ok(operationControlLinks('a',access([],true)).some(l=>l.href==='/events/a/excon/availability'));
+ assert.ok(!delegated.some(l=>l.href.endsWith('/availability')));
+ assert.equal(operationControlEvent('/events/a/excon/availability'),'a');
 });
