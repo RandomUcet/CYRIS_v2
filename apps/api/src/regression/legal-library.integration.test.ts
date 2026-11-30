@@ -37,8 +37,13 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
   await assert.rejects(service.research(eventId,legalReader,question),BadRequestException);
   assert.equal(calls,0);
   cited=next.id;const result=await service.research(eventId,legalReader,{...question,sourceIds:[next.id]});assert.equal(result.sources[0]?.id,next.id);assert.equal(calls,1);
+  const automatic=await service.research(eventId,legalReader,{...question,question:'Find the 99999/2026 provision',sourceIds:[],autoSources:true});assert.equal(automatic.sources[0]?.id,next.id);assert.equal(calls,2);
+  assert.deepEqual(await service.bulkImport(eventId,actor,[input]),{inserted:0,unchanged:1});
+  await assert.rejects(service.bulkImport(eventId,legalReader,[input]),ForbiddenException);
+  await assert.rejects(service.bulkImport(eventId,actor,[{...input,act:'99998/2026'},{...input,text:'Conflicting altered fixture text.'}]),ConflictException);
+  assert.equal((await service.search(eventId,legalReader,'99998/2026','2026-01-01')).items.length,0);
   wrong=true;await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),BadGatewayException);
   await db.update(legalLibrary).set({text:'Changed fixture text without corresponding digest.'}).where(eq(legalLibrary.id,next.id));
-  await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),ConflictException);assert.equal(calls,2);
+  await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),ConflictException);assert.equal(calls,3);
  }finally{await closeDatabaseConnection();}
 });
