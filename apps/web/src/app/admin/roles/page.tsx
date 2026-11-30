@@ -16,9 +16,8 @@ import styles from './roles.module.css';
 
 export default function AdminRolesPage(){
   const {currentEvent,events,selectEvent,loadingEvents}=useEvent();
-  const {locale,t}=usePreferences();
+  const {t}=usePreferences();
   const {isPlatformAdmin,viewAs}=useAuth();
-  const cs=locale==='cs';
   const [section,setSection]=useState<'catalog'|'review'>('catalog');
   const canReview=isPlatformAdmin&&!viewAs;
   const activeSection=canReview?section:'catalog';
@@ -80,7 +79,7 @@ export default function AdminRolesPage(){
         <button type="button" aria-pressed={activeSection==='catalog'} onClick={()=>setSection('catalog')}>{t('roles.catalog')}</button>
         <button type="button" aria-pressed={activeSection==='review'} onClick={()=>setSection('review')}>{t('roles.review')}</button>
       </div>}
-      {currentEvent?.id&&canReview&&<div hidden={activeSection!=='review'}><TeamRoleReview key={currentEvent.id} eventId={currentEvent.id} cs={cs} onApplied={()=>setRevision(v=>v+1)}/></div>}
+      {currentEvent?.id&&canReview&&<div hidden={activeSection!=='review'}><TeamRoleReview key={currentEvent.id} eventId={currentEvent.id} onApplied={()=>setRevision(v=>v+1)}/></div>}
       {activeSection==='review'&&!currentEvent&&<EmptyState title={t('roles.select')} description={t('roles.selectHelp')}/>}
       <div hidden={activeSection!=='catalog'} className={styles.catalog}>
       {currentEvent?.id&&<div className={styles.summary}>
