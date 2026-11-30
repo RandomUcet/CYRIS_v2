@@ -19,5 +19,6 @@ test('clock mutations use scoped existing endpoint, confirmation and freshness g
 test('generation summary is scope-filtered and never reports stale data as current',()=>{
  const s=read('components/excon/ExconGenerationJobs.tsx');
  for(const term of ['row.eventId===eventId','document.hidden','setRows(null);setFailed(true)','QUEUED','RUNNING','getScenarioDataBatches(eventId)'])assert.ok(s.includes(term),term);
- assert.doesNotMatch(s,/apiClient\.(?:generate|publish|pause|cleanup)/);
+ for(const guard of ['!allowed','!writable','readOnly','mutation.current','window.confirm','row.eventId!==eventId','row.generation?.pauseRequested','Date.now()-lastCheck.current>60000','apiClient.pauseScenarioDraft(eventId,row.id)'])assert.ok(s.includes(guard),guard);
+ assert.doesNotMatch(s,/apiClient\.(?:generate|publish|cleanup)/);
 });

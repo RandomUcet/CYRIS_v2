@@ -12,6 +12,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
   const tr = (cz: string, en: string) => cs ? cz : en;
   const [holds, setHolds] = useState<OperationalHold[]>([]);
   const [listReady,setListReady]=useState(false);
+  const [listError,setListError]=useState('');
   const [rosterReady,setRosterReady]=useState(false);
   const [units, setUnits] = useState<UnitResponse[]>([]);
   const [members, setMembers] = useState<MembershipResponse[]>([]);
@@ -38,9 +39,9 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       try{
         const list=await apiClient.listOperationalHolds(eventId);
         if (!active) return;
-        if (list.ok && list.data) { setHolds(list.data); setListReady(true); }
-        else {setListReady(false);setError(list.error ?? tr('Nelze načíst provozní pauzy.', 'Unable to load holds.'));}
-      }catch{if(active){setListReady(false);setError(tr('Nelze načíst provozní pauzy.', 'Unable to load holds.'));}}
+        if (list.ok && list.data) { setHolds(list.data); setListReady(true);setListError(''); }
+        else {setListReady(false);setListError(list.error ?? tr('Nelze načíst provozní pauzy.', 'Unable to load holds.'));}
+      }catch{if(active){setListReady(false);setListError(tr('Nelze načíst provozní pauzy.', 'Unable to load holds.'));}}
       finally{pending=false;}
     };
     setListReady(false);setRosterReady(false);
@@ -122,6 +123,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       </fieldset>
       <button className="btn btn-primary" type="submit" disabled={busy || !listReady || !confirmed || reason.trim().length < 5 || (targetType !== 'EVENT' && (!targetId||!rosterReady))}>{tr('Aktivovat pauzu', 'Activate pause')}</button>
     </form>
+    {listError&&<p role="alert" className={styles.warning}>{listError}</p>}
     {error && <p role="alert" className={styles.warning}>{error}</p>}
     {notice && <p role="status" className={styles.notice}>{notice}</p>}
     <h3 style={{ marginTop: '1rem' }}>{tr('Aktivní omezení', 'Current holds')}</h3>

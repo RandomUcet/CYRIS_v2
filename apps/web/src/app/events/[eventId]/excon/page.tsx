@@ -224,7 +224,7 @@ function DashboardPage({eventId}:{eventId:string}) {
 
         <div className={styles.overviewGrid}>
           <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
-          <ExconGenerationJobs key={eventId} eventId={eventId}/>
+          <ExconGenerationJobs key={eventId} eventId={eventId} writable={allowed&&!['CLOSED','ARCHIVED'].includes(snapshot.event.status)}/>
         </div>
 
 
