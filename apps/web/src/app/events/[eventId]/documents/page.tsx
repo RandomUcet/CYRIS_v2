@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useId } from 'react';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -12,10 +12,21 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { workspaceLabel } from '@/lib/workspace-navigation';
 import { FileText, Upload, Download, RefreshCw, X, History, FileCheck } from 'lucide-react';
 import type { DocumentItem, DocumentDetail } from '@cyris/contracts';
 
+/** Native modal top layer also isolates the nested version editor from its parent. */
+function DocumentDialog({children,title,onClose,busy=false,drawer=false}:{children:React.ReactNode;title:string;onClose:()=>void;busy?:boolean;drawer?:boolean}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog=ref.current;
+    if(!dialog)return;
+    const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    dialog.showModal();
+    return()=>{dialog.close();if(previous?.isConnected)previous.focus();};
+  },[]);
+  return <dialog ref={ref} aria-label={title} className={drawer?styles.drawer:styles.modal} onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>{children}</dialog>;
+}
 export default function DocumentsPage(){
   const {eventId}=useParams<{eventId:string}>();
   const {currentUser,viewAs}=useAuth();
@@ -23,8 +34,8 @@ export default function DocumentsPage(){
 }
 function DocumentsWorkspace({eventId}:{eventId:string}){
   const {hasPermission,viewAs}=useAuth();
-  const { formatTime, locale, t } = usePreferences();
-  const tr = (label: string) => workspaceLabel(locale, label);
+  const { formatTime, t } = usePreferences();
+  const labelValue=(prefix:string,value:string)=>{const key=prefix+value;const label=t(key);return label===key?value:label;};
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,6 +70,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const [showVersionModal, setShowVersionModal] = useState(false);
   const [versionNote, setVersionNote] = useState('');
   const [versionFile, setVersionFile] = useState<File | null>(null);
+  const fieldId=useId();
 
   const canUpload=!viewAs&&(hasPermission('document.create',eventId)||hasPermission('platform.manage'));
   const canVersion=!viewAs&&(hasPermission('document.version',eventId)||hasPermission('platform.manage'));
@@ -85,10 +97,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         if(page>last){setPage(last);return;}
         setDocuments(res.data.items);setTotal(res.data.total);
       } else {
-        setError(res.error || 'Failed to load documents');
+        setError(res.error || t('docs.loadFailed'));
       }
     } catch (err: any) {
-      if(alive.current&&request===listRequest.current)setError(err.message || 'Network error');
+      if(alive.current&&request===listRequest.current)setError(err.message || t('docs.networkError'));
     } finally {
       if(alive.current&&request===listRequest.current)setLoading(false);
     }
@@ -107,8 +119,8 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       const res=await apiClient.getDocument(eventId,docId);
       if(!alive.current||request!==detailRequest.current)return;
       if(res.ok&&res.data&&res.data.id===docId)setSelectedDoc(res.data);
-      else setError(res.error||(locale==='cs'?'Detail dokumentu není dostupný.':'Unable to load document'));
-    }catch{if(alive.current&&request===detailRequest.current)setError(locale==='cs'?'Detail dokumentu není dostupný.':'Unable to load document');}
+      else setError(res.error||(t('docs.detailError')));
+    }catch{if(alive.current&&request===detailRequest.current)setError(t('docs.detailError'));}
     finally{if(alive.current&&request===detailRequest.current)setDetailLoading(false);}
   };
 
@@ -130,7 +142,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     e.preventDefault();
     if(!canUpload||uploading||uploadLock.current)return;
     if (!uploadForm.file) {
-      setUploadError('Please select a file to upload');
+      setUploadError(t('docs.missingFile'));
       return;
     }
     uploadLock.current=true;setUploading(true);
@@ -153,10 +165,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         setUploadForm({ title: '', description: '', documentType: 'REPORT', visibility: 'EVENT', file: null });
         fetchDocuments();
       } else {
-        setUploadError(res.error || 'Upload failed');
+        setUploadError(res.error || t('docs.uploadFailed'));
       }
     } catch (err: any) {
-      setUploadError(err.message || 'Error reading file');
+      setUploadError(err.message || t('docs.readFailed'));
     } finally {
       uploadLock.current=false;setUploading(false);
     }
@@ -184,10 +196,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         setVersionNote('');
         fetchDocuments();
       } else {
-        setUploadError(res.error || 'Failed to upload new version');
+        setUploadError(res.error || t('docs.versionFailed'));
       }
     } catch (err: any) {
-      setUploadError(err.message || 'Error reading file');
+      setUploadError(err.message || t('docs.readFailed'));
     } finally {
       uploadLock.current=false;setUploading(false);
     }
@@ -204,7 +216,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       key: 'documentNumber',
       header: t('docs.identifier'),
       width: '120px',
-      render: (d) => <RecordIdentifier id={d.documentNumber || d.id.slice(0, 8)} prefix="DOC" />,
+      render: (d) => d.documentNumber?<RecordIdentifier id={d.documentNumber} prefix="DOC" />:<span>{t('docs.noNumber')}</span>,
     },
     {
       key: 'title',
@@ -329,7 +341,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         <div className={workStyles.heading}><h1>{t('docs.title')}</h1><p>{t('docs.subtitle')}</p></div>
         <div className={workStyles.actions}>
           <button type="button" className="btn btn-secondary" disabled={loading} onClick={fetchDocuments}><RefreshCw size={15} aria-hidden="true"/>{t('action.refresh')}</button>
-          {canUpload&&<button type="button" className="btn btn-primary" onClick={()=>setShowUploadModal(true)}><Upload size={15} aria-hidden="true"/>{t('docs.upload')}</button>}
+          {canUpload&&<button type="button" className="btn btn-primary" onClick={()=>{setUploadError(null);setShowUploadModal(true);}}><Upload size={15} aria-hidden="true"/>{t('docs.upload')}</button>}
         </div>
       </header>
       <form className={styles.filters} onSubmit={e=>{e.preventDefault();setPage(1);setSubmitted(search.trim());}}>
@@ -363,38 +375,11 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       </div>
       {/* DOCUMENT DETAIL DRAWER */}
       {selectedDoc && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.7)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            zIndex: 100,
-          }}
-          onClick={closeDetail}
-        >
-          <div
-            style={{
-              width: 'min(620px, 100vw)',
-              maxWidth: '100vw',
-              height: '100%',
-              background: 'var(--bg-panel)',
-              borderLeft: '1px solid var(--border-default)',
-              padding: '24px',
-              overflowY: 'auto',
-              boxSizing: 'border-box',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '16px',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <DocumentDialog title={selectedDoc.title} onClose={closeDetail} busy={uploading} drawer>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div style={{minWidth:0,overflowWrap:'anywhere'}}>
                 <span style={{ fontSize: '11px', color: 'var(--accent-primary)', fontWeight: 600, textTransform: 'uppercase' }}>
-                  {selectedDoc.documentNumber || selectedDoc.id}
+                  {selectedDoc.documentNumber || t('docs.noNumber')}
                 </span>
                 <h2 style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', margin: '4px 0 0 0' }}>
                   {selectedDoc.title}
@@ -406,7 +391,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
               <button
                 onClick={closeDetail}
                 style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
-                aria-label={locale==='cs'?'Zavřít dokument':'Close document'}
+                aria-label={t('docs.close')}
               >
                 <X size={18} />
               </button>
@@ -420,21 +405,21 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,180px),1fr))', gap: '10px' }}>
               <div style={{ background: 'var(--bg-surface)', padding: '10px', borderRadius: '6px' }}>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{tr("Category")}</span>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{t('docs.category')}</span>
                 <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
-                  {selectedDoc.documentType}
+                  {labelValue('docs.type.',selectedDoc.documentType)}
                 </div>
               </div>
               <div style={{ background: 'var(--bg-surface)', padding: '10px', borderRadius: '6px' }}>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{tr("Text Extraction")}</span>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{t('docs.textStatus')}</span>
                 <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
-                  {selectedDoc.textExtractionStatus}
+                  {labelValue('docs.text.',selectedDoc.textExtractionStatus)}
                 </div>
               </div>
             </div>
 
             <div style={{ background: 'var(--bg-surface)', padding: '12px', borderRadius: '6px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{tr("Cryptographic SHA-256 Hash")}</span>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{t('docs.hash')}</span>
               <div style={{ fontFamily: 'monospace', fontSize: '11px', color: 'var(--text-primary)', wordBreak: 'break-all', marginTop: '4px' }}>
                 {selectedDoc.sha256}
               </div>
@@ -443,7 +428,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
             {selectedDoc.extractedText && (
               <div style={{ background: 'var(--bg-surface)', padding: '12px', borderRadius: '6px' }}>
                 <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
-                  {locale==='cs'?'Extrahovaný text dokumentu':'Extracted normalized text'}
+                  {t('docs.extracted')}
                 </span>
                 <pre
                   style={{
@@ -470,11 +455,11 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                 <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <History size={15} /> {locale==='cs'?'Historie verzí':'Version history'} ({selectedDoc.versions.length})
+                  <History size={15} /> {t('docs.versions')} ({selectedDoc.versions.length})
                 </span>
                 {canVersion && (
                   <button
-                    onClick={() => setShowVersionModal(true)}
+                    onClick={()=>{setUploadError(null);setVersionFile(null);setVersionNote('');setShowVersionModal(true);}}
                     style={{
                       fontSize: '11px',
                       padding: '4px 8px',
@@ -485,7 +470,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
                       cursor: 'pointer',
                     }}
                   >
-                    {locale==='cs'?'+ Nová verze':'+ New version'}
+                    {t('docs.addVersion')}
                   </button>
                 )}
               </div>
@@ -505,10 +490,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
                   >
                     <div style={{minWidth:0,overflowWrap:'anywhere'}}>
                       <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        Version {v.versionNumber} · {v.filename}
+                        {t('docs.version',{number:v.versionNumber})} · {v.filename}
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        {v.changeNote || 'Standard revision'} · {formatTime(v.uploadedAt)}
+                        {v.changeNote || t('docs.standardRevision')} · {formatTime(v.uploadedAt)}
                       </div>
                     </div>
                     <a
@@ -527,7 +512,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
                         gap: '4px',
                       }}
                     >
-                      <Download size={12} /> {tr("Download")}
+                      <Download size={12} /> {t('docs.download')}
                     </a>
                   </div>
                 ))}
@@ -554,42 +539,18 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
                   boxSizing: 'border-box',
                 }}
               >
-                <Download size={16} /> {tr("Download Current Version")}
+                <Download size={16} /> {t('docs.downloadCurrent')}
               </a>
             </div>
-          </div>
-        </div>
+        </DocumentDialog>
       )}
 
       {/* UPLOAD DOCUMENT MODAL */}
       {showUploadModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 110,
-          }}
-          onClick={()=>{if(!uploadLock.current)setShowUploadModal(false);}}
-        >
-          <div
-            style={{
-              width: '460px',
-              maxWidth: '90vw',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: '8px',
-              padding: '24px',
-              boxSizing: 'border-box',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <DocumentDialog title={t('docs.uploadDocument')} onClose={()=>setShowUploadModal(false)} busy={uploading}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>{tr("Upload Document")}</h3>
-              <button onClick={()=>{if(!uploadLock.current)setShowUploadModal(false);}} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>{t('docs.uploadDocument')}</h3>
+              <button type="button" disabled={uploading} aria-label={t('action.close')} onClick={()=>{if(!uploadLock.current)setShowUploadModal(false);}} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
                 <X size={18} />
               </button>
             </div>
@@ -602,59 +563,43 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
 
             <form onSubmit={handleUploadSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Document Title *
-                </label>
+                <label htmlFor={fieldId+'-title'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.documentTitle')}</label>
                 <input
                   type="text"
                   required
-                  value={uploadForm.title}
+                  id={fieldId+'-title'} value={uploadForm.title}
                   onChange={(e) => setUploadForm({ ...uploadForm, title: e.target.value })}
-                  placeholder={tr("e.g. Server Compromise Forensic Report")}
+                  placeholder={t('docs.titleExample')}
                   style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '13px', boxSizing: 'border-box' }}
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  {tr("Category")}
-                </label>
+                <label htmlFor={fieldId+'-category'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.category')}</label>
                 <select
-                  value={uploadForm.documentType}
+                  id={fieldId+'-category'} value={uploadForm.documentType}
                   onChange={(e) => setUploadForm({ ...uploadForm, documentType: e.target.value })}
                   style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '13px', boxSizing: 'border-box' }}
                 >
-                  <option value="REPORT">{tr("REPORT")}</option>
-                  <option value="FORENSIC_REPORT">FORENSIC_REPORT</option>
-                  <option value="LAB_REPORT">LAB_REPORT</option>
-                  <option value="PHOTO">{tr("PHOTO")}</option>
-                  <option value="INTERVIEW">{tr("INTERVIEW")}</option>
-                  <option value="COURT_FILING">COURT_FILING</option>
-                  <option value="EXHIBIT">{tr("EXHIBIT")}</option>
-                  <option value="BRIEFING_ATTACHMENT">BRIEFING_ATTACHMENT</option>
-                  <option value="OTHER">{tr("OTHER")}</option>
+                  {Object.values(DocumentType).map(type=><option key={type} value={type}>{labelValue('docs.type.',type)}</option>)}
                 </select>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Description (optional)
-                </label>
+                <label htmlFor={fieldId+'-description'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.optionalDescription')}</label>
                 <textarea
                   rows={2}
-                  value={uploadForm.description}
+                  id={fieldId+'-description'} value={uploadForm.description}
                   onChange={(e) => setUploadForm({ ...uploadForm, description: e.target.value })}
-                  placeholder={tr("Summary or operational notes...")}
+                  placeholder={t('docs.descriptionExample')}
                   style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '13px', boxSizing: 'border-box' }}
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Select File *
-                </label>
+                <label htmlFor={fieldId+'-file'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.selectFile')}</label>
                 <input
-                  type="file"
+                  type="file" id={fieldId+'-file'}
                   required
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
@@ -671,55 +616,31 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
                 <button
                   type="button"
-                  onClick={()=>{if(!uploadLock.current)setShowUploadModal(false);}}
+                  onClick={()=>{if(!uploadLock.current)setShowUploadModal(false);}} disabled={uploading}
                   style={{ padding: '8px 14px', background: 'var(--bg-surface)', border: 'none', borderRadius: '6px', color: 'var(--text-secondary)', fontSize: '13px', cursor: 'pointer' }}
                 >
-                  {tr("Cancel")}
+                  {t('action.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={uploading}
                   style={{ padding: '8px 16px', background: 'var(--accent-primary)', border: 'none', borderRadius: '6px', color: '#ffffff', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
                 >
-                  {uploading ? 'Uploading...' : 'Upload'}
+                  {uploading ? t('docs.uploading') : t('docs.upload')}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </DocumentDialog>
       )}
 
       {/* UPLOAD VERSION MODAL */}
       {showVersionModal && selectedDoc && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 120,
-          }}
-          onClick={()=>{if(!uploadLock.current)setShowVersionModal(false);}}
-        >
-          <div
-            style={{
-              width: '420px',
-              maxWidth: '90vw',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: '8px',
-              padding: '24px',
-              boxSizing: 'border-box',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <DocumentDialog title={t('docs.addVersion')} onClose={()=>setShowVersionModal(false)} busy={uploading}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-                Upload New Revision
+                {t('docs.addVersion')}
               </h3>
-              <button onClick={()=>{if(!uploadLock.current)setShowVersionModal(false);}} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <button type="button" disabled={uploading} aria-label={t('action.close')} onClick={()=>{if(!uploadLock.current)setShowVersionModal(false);}} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
                 <X size={18} />
               </button>
             </div>
@@ -727,24 +648,20 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
             {uploadError&&<p role="alert" style={{color:'var(--text-primary)',background:'var(--status-danger-bg)',padding:10}}>{uploadError}</p>}
             <form onSubmit={handleVersionSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Revision Note
-                </label>
+                <label htmlFor={fieldId+'-note'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.revisionNote')}</label>
                 <input
                   type="text"
-                  value={versionNote}
+                  id={fieldId+'-note'} value={versionNote}
                   onChange={(e) => setVersionNote(e.target.value)}
-                  placeholder={tr("e.g. Added section 3 technical timeline")}
+                  placeholder={t('docs.revisionExample')}
                   style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: '6px', color: 'var(--text-primary)', fontSize: '13px', boxSizing: 'border-box' }}
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Select Updated File *
-                </label>
+                <label htmlFor={fieldId+'-version-file'} style={{ display: 'block', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)', marginBottom: '4px' }}>{t('docs.selectUpdatedFile')}</label>
                 <input
-                  type="file"
+                  type="file" id={fieldId+'-version-file'}
                   required
                   onChange={(e) => setVersionFile(e.target.files?.[0] || null)}
                   style={{ width: '100%', color: 'var(--text-muted)', fontSize: '12px' }}
@@ -754,22 +671,21 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
                 <button
                   type="button"
-                  onClick={()=>{if(!uploadLock.current)setShowVersionModal(false);}}
+                  onClick={()=>{if(!uploadLock.current)setShowVersionModal(false);}} disabled={uploading}
                   style={{ padding: '8px 14px', background: 'var(--bg-surface)', border: 'none', borderRadius: '6px', color: 'var(--text-secondary)', fontSize: '13px', cursor: 'pointer' }}
                 >
-                  {tr("Cancel")}
+                  {t('action.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={uploading}
                   style={{ padding: '8px 16px', background: 'var(--accent-primary)', border: 'none', borderRadius: '6px', color: '#ffffff', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
                 >
-                  {uploading ? 'Uploading...' : 'Save Version'}
+                  {uploading ? t('docs.uploading') : t('docs.saveVersion')}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </DocumentDialog>
       )}
     </AppShell>
   );
