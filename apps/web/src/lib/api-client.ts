@@ -1013,11 +1013,12 @@ export class CyrisApiClient {
 
   async listDocuments(
     eventId: string,
-    query?: { documentType?: string; status?: string; page?: number; limit?: number }
+    query?: { documentType?: string; status?: string; q?: string; page?: number; limit?: number }
   ): Promise<{ ok: boolean; data?: { items: DocumentItem[]; total: number; page: number; limit: number }; error?: string }> {
     const params = new URLSearchParams();
     if (query?.documentType) params.set('documentType', query.documentType);
     if (query?.status) params.set('status', query.status);
+    if (query?.q?.trim()) params.set('q', query.q.trim());
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
