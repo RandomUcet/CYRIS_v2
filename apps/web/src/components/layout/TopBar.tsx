@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import styles from './TopBar.module.css';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { Menu, Search, ChevronDown, User, LogOut, Calendar, Shield, Activity, Send } from 'lucide-react';
+import { Menu, Search, ChevronDown, User, LogOut, Calendar, Shield, Send } from 'lucide-react';
 import { StatusBadge } from '../common/Badges';
 import { EventSwitcherModal } from './EventSwitcherModal';
 import { NotificationCenter } from './NotificationCenter';
@@ -79,7 +80,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
   return (
     <>
       <header
-        className="app-topbar"
+        className={`app-topbar ${styles.bar}`}
         style={{
           height: 'var(--topbar-height)',
           background: 'var(--bg-panel)',
@@ -112,7 +113,9 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                 height: '28px',
                 cursor: 'pointer',
               }}
-              className="workspace-event-button"
+              className={`workspace-event-button ${styles.event}`}
+              aria-label={selectedEvent.name + ' · ' + t('status.'+selectedEvent.status.toLowerCase().replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase())) + ' · ' + t('topbar.switchEvent')}
+              aria-haspopup="dialog" aria-expanded={isSwitcherOpen}
               title={t('topbar.switchEvent')}
             >
               <Calendar size={12} style={{ color: 'var(--accent-active)' }} />
@@ -126,7 +129,8 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
             {readiness && readiness.eventId === selectedEvent.id && (
               <Link
                 href={`/events/${readiness.eventId}/command${hasPermission('command.read', readiness.eventId) ? '' : '/wallboard'}`}
-                className="workspace-defcon-indicator"
+                className={`workspace-defcon-indicator ${styles.readiness}`}
+                data-stale={readinessStale || !readiness.initialized || !readiness.level}
                 title={locale === 'cs' ? 'Stupeň připravenosti cvičení' : 'Exercise readiness'}
                 style={{
                   display: 'flex',
@@ -136,14 +140,14 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                   height: '28px',
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 'var(--radius-xs)',
-                  color: readinessStale ? 'var(--status-warning)' : readiness.initialized && readiness.level ? DEFCON_COLORS[readiness.level] : 'var(--status-warning)',
+                  color: 'var(--text-primary)',
                   fontSize: '10px',
                   fontWeight: 700,
                   textDecoration: 'none',
                 }}
               >
-                <Activity size={12} />
-                {readinessStale ? 'DEFCON STALE' : readiness.initialized ? `DEFCON ${readiness.level ?? '?'}` : 'DEFCON ?'}
+                <span aria-hidden="true" className={styles.signal} style={{backgroundColor:readinessStale||!readiness.initialized||!readiness.level?'var(--status-warning)':DEFCON_COLORS[readiness.level]}}/>
+                {readinessStale ? (locale==='cs'?'DEFCON · neověřeno':'DEFCON · stale') : readiness.initialized ? `DEFCON ${readiness.level ?? '?'}` : 'DEFCON ?'}
               </Link>
             )}
             </React.Fragment>
@@ -174,6 +178,9 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
           <button
             type="button"
             onClick={onOpenSearch}
+            className={styles.search}
+            aria-label={locale==='cs'?'Vyhledat v CYRIS':'Search CYRIS'}
+            title={t('topbar.search')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -189,11 +196,12 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
             }}
           >
             <Search size={12} style={{ color: 'var(--accent-active)' }} />
-            <span>{t('topbar.search')}</span>
+            <span>{locale==='cs'?'Hledat v CYRIS':'Search CYRIS'}</span>
             <kbd style={{ fontSize: '9px', padding: '1px 4px' }}>⌘K</kbd>
           </button>
 
-          {canBroadcast&&<button type="button" className="topbar-broadcast-trigger"
+          {canBroadcast&&<button type="button" className={`topbar-broadcast-trigger ${styles.broadcast}`}
+            aria-label={locale==='cs'?'Nová zpráva účastníkům':'New exercise notice'}
             title={locale==='cs'?'Odeslat zprávu účastníkům (⌘/Ctrl + Shift + M)':'Send exercise notice (⌘/Ctrl + Shift + M)'}
             aria-haspopup="dialog" aria-expanded={quickBroadcastOpen}
             onClick={()=>setQuickBroadcastOpen(true)}>
@@ -212,7 +220,8 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                 onClick={() => setIsUserMenuOpen((p) => !p)}
                 aria-haspopup="dialog"
                 aria-expanded={isUserMenuOpen}
-                className="workspace-user-button"
+                className={`workspace-user-button ${styles.account}`}
+                aria-label={currentUser.user.displayName || currentUser.user.email}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -236,13 +245,13 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                   style={{
                     position: 'absolute',
                     right: 0,
-                    top: '34px',
+                    top: 'calc(100% + 6px)',
                     width: '240px',
                     background: 'var(--bg-panel)',
                     border: '1px solid var(--border-strong)',
                     borderRadius: 'var(--radius-sm)',
                     padding: '8px',
-                    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+                    boxShadow: '0 5px 16px rgba(0, 0, 0, 0.15)',
                     zIndex: 50,
                   }}
                   className="workspace-user-menu"
@@ -267,6 +276,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                         <button
                           key={l.code}
                           type="button"
+                          aria-pressed={locale===l.code}
                           onClick={() => void setLocale(l.code)}
                           style={{
                             display: 'flex',
@@ -295,6 +305,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                     </div>
                     <select
                       value={timezone}
+                      aria-label={t('pref.timezone')}
                       onChange={(e) => void setTimezone(e.target.value)}
                       style={{
                         width: '100%',

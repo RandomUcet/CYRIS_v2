@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
 import type { EventResponse, WorkspaceResolutionResponse } from '@cyris/contracts';
@@ -42,12 +42,30 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
   const [workspace, setWorkspace] = useState<WorkspaceResolutionResponse | null>(null);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
-  const workspaceRequest=useRef(0);
-  const eventsRequest=useRef(0);
-  const scope = JSON.stringify([currentUser?.user.id,viewAs,selectedEventId,currentUser?.memberships,currentUser?.platformPermissions]);
+  const workspaceRequest = useRef(0);
+  const eventsRequest = useRef(0);
+  const scope = useMemo(
+    () =>
+      JSON.stringify([
+        currentUser?.user.id ?? null,
+        viewAs?.id ?? null,
+        viewAs?.eventId ?? null,
+        selectedEventId,
+        currentUser?.memberships ?? null,
+        currentUser?.platformPermissions ?? null,
+      ]),
+    [
+      currentUser?.user.id,
+      viewAs?.id,
+      viewAs?.eventId,
+      selectedEventId,
+      currentUser?.memberships,
+      currentUser?.platformPermissions,
+    ]
+  );
   const latestScope = useRef(scope);
   latestScope.current = scope;
-  const [loadedScope,setLoadedScope]=useState('');
+  const [loadedScope, setLoadedScope] = useState('');
 
   const refreshEvents = useCallback(async () => {
     const request = ++eventsRequest.current;
@@ -116,30 +134,50 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     return ()=>{++workspaceRequest.current;};
   }, [refreshWorkspace]);
 
-  const selectEvent = (eventId: string) => {
-    setSelectedEventId(eventId);
-    if (typeof window !== 'undefined' && !viewAs) {
-      localStorage.setItem('cyris_selected_event', eventId);
-    }
-  };
+  const selectEvent = useCallback(
+    (eventId: string) => {
+      setSelectedEventId(eventId);
+      if (typeof window !== 'undefined' && !viewAs) {
+        localStorage.setItem('cyris_selected_event', eventId);
+      }
+    },
+    [viewAs]
+  );
 
-  const selectedEvent = events.find((e) => e.id === selectedEventId) ?? null;
+  const selectedEvent = useMemo(
+    () => events.find((e) => e.id === selectedEventId) ?? null,
+    [events, selectedEventId]
+  );
+  const scopedWorkspace = loadedScope === scope ? workspace : null;
+
+  const value = useMemo<EventContextType>(
+    () => ({
+      events,
+      selectedEventId,
+      selectedEvent,
+      currentEvent: selectedEvent,
+      workspace: scopedWorkspace,
+      loadingEvents,
+      loadingWorkspace,
+      selectEvent,
+      refreshEvents,
+      refreshWorkspace,
+    }),
+    [
+      events,
+      selectedEventId,
+      selectedEvent,
+      scopedWorkspace,
+      loadingEvents,
+      loadingWorkspace,
+      selectEvent,
+      refreshEvents,
+      refreshWorkspace,
+    ]
+  );
 
   return (
-    <EventContext.Provider
-      value={{
-        events,
-        selectedEventId,
-        selectedEvent,
-        currentEvent: selectedEvent,
-        workspace: loadedScope===scope ? workspace : null,
-        loadingEvents,
-        loadingWorkspace,
-        selectEvent,
-        refreshEvents,
-        refreshWorkspace,
-      }}
-    >
+    <EventContext.Provider value={value}>
       {children}
     </EventContext.Provider>
   );

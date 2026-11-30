@@ -3,6 +3,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import {KeyRound,RefreshCw,Search,Shield,ShieldOff} from 'lucide-react';
 import type {RoleResponse} from '@cyris/contracts';
+import layout from '@/components/admin/AdminWorkspace.module.css';
 import {AppShell} from '@/components/layout/AppShell';
 import {useEvent} from '@/contexts/EventContext';
 import {useAuth} from '@/contexts/AuthContext';
@@ -51,18 +52,17 @@ export default function AdminRolesPage(){
       .some(part=>part.toLocaleLowerCase().includes(text)));
   },[records,query]);
 
-  return <AppShell title={tr('Role a oprávnění','Roles and permissions')}
+  return <AppShell
     breadcrumbs={[{label:tr('Administrace','Administration'),href:'/admin'},{label:tr('Role a oprávnění','Roles and permissions')}]}>
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <KeyRound size={23} aria-hidden="true"/>
+    <div className={layout.workspace}>
+      <header className={layout.header}>
+        <div className={layout.heading}>
           <div>
             <h1>{tr('Role a oprávnění','Roles and permissions')}</h1>
             <p>{tr('Zobrazuje skutečně přidělená oprávnění a jejich rozsahy ve vybraném cvičení. Žádné oprávnění se nepředpokládá.','Shows actual permission grants and scopes in the selected exercise. No grant is inferred.')}</p>
           </div>
         </div>
-        <div className={styles.toolbar}>
+        <div className={layout.actions}>
           <label htmlFor="admin-role-exercise">{tr('Cvičení','Exercise')}
             <select id="admin-role-exercise" aria-label={tr('Cvičení','Exercise')} value={currentEvent?.id??''} onChange={e=>selectEvent(e.target.value)} disabled={loadingEvents||!events.length}>
               <option value="" disabled>{tr('Vyberte cvičení','Select an exercise')}</option>
@@ -98,8 +98,8 @@ export default function AdminRolesPage(){
         <section className={styles.tableWrap} aria-label={tr('Katalog rolí','Role catalog')}>
           <table>
             <thead><tr>
-              <th>{tr('Kód role','Role code')}</th>
               <th>{tr('Název a popis','Name and description')}</th>
+              <th>{tr('Kód role','Role code')}</th>
               <th>{tr('Rozsah oprávnění','Permission scope')}</th>
               <th>{tr('Přidělená oprávnění','Granted permissions')}</th>
             </tr></thead>
@@ -107,8 +107,8 @@ export default function AdminRolesPage(){
               const scopes=roleScopes(role.permissions);
               const permissions=rolePermissionKeys(role.permissions);
               return <tr key={role.id}>
-                <td><code>{role.slug}</code></td>
                 <td><strong>{role.name}</strong>{role.description&&<p>{role.description}</p>}</td>
+                <td><code className={layout.technicalCode}>{role.slug}</code></td>
                 <td><div className={styles.scopes}>
                   {scopes.length?scopes.map(scope=><span className={styles.scope} key={scope}>{scope}</span>):
                     <span className={styles.emptyScope}>{tr('Bez přidělených oprávnění','No granted permissions')}</span>}

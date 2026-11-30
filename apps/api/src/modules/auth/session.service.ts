@@ -38,7 +38,7 @@ export class SessionService {
   ) {}
 
   private get redis() {
-    return this.queueService.client;
+    return this.queueService.interactiveClient ?? this.queueService.client;
   }
 
   /**

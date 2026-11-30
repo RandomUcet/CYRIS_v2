@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import layout from '@/components/admin/AdminWorkspace.module.css';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -557,45 +558,17 @@ export default function AdminEventsPage() {
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Administration', href: '/admin/events' },
+        { label: 'Administration', href: '/admin' },
         { label: t('page.events.title') },
       ]}
     >
-      <div className={styles.workspace}>
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--border-default)',
-            paddingBottom: '16px',
-            flexWrap:'wrap',gap:12,
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '18px',
-                fontWeight: 700,
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              <Calendar size={18} color="var(--accent-primary)" />
-              {t('page.events.title')}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              {t('page.events.subtitle')}
-            </p>
+      <div className={layout.workspace}>
+        <header className={layout.header}>
+          <div className={layout.heading}>
+            <h1>{t('nav.events')}</h1>
+            <p>{t('page.events.subtitle')}</p>
           </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className={layout.actions}>
             <button
               onClick={fetchEvents}
               className="btn btn-secondary"
@@ -612,11 +585,11 @@ export default function AdminEventsPage() {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                {t('action.create')} {t('nav.events')}
+                {cs?'Vytvořit cvičení':'Create exercise'}
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         {!loading&&!error&&events.length>0&&<section className={styles.filters} aria-label={cs?'Filtry cvičení':'Exercise filters'}>
           <label><span>{cs?'Hledat cvičení':'Search exercises'}</span><input className="field-input" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={cs?'Název, kód nebo popis…':'Name, code or description…'}/></label>

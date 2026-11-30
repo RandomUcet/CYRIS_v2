@@ -74,7 +74,7 @@ test('event administration and read-only participant preview against isolated Po
     await db.insert(roles).values({ id: platformRole, name: 'Fixture administrator', slug: `admin-${platformRole}` });
     await db.insert(rolePermissions).values({ roleId: platformRole, permissionKey: Permissions.PLATFORM_MANAGE, scope: 'PLATFORM' });
     await db.insert(roleAssignments).values({ roleId: platformRole, userId: admin.id });
-    const manager = await service.createRole(eventA, { name: 'Organizer', slug: 'fixture-organizer', permissions: [{ permissionKey: Permissions.ROLE_MANAGE, scope: 'EVENT' }] }, admin.id);
+    const manager = await service.createRole(eventA, { name: 'Organizer', slug: 'fixture-organizer', permissions: [{ permissionKey: Permissions.ROLE_MANAGE, scope: 'EVENT' }, {permissionKey:Permissions.CASE_READ,scope:'EVENT'}] }, admin.id);
     await service.assignRole(eventA, { roleId: manager!.id, membershipId: organizerMembership }, admin.id);
 
     await t.test('organizer can manage event roles but cannot grant or revoke platform authority', async () => {
@@ -85,6 +85,15 @@ test('event administration and read-only participant preview against isolated Po
       const [assignment] = await db.select().from(roleAssignments).where(eq(roleAssignments.roleId, platformRole));
       await assert.rejects(service.revokeRole(eventA, assignment!.id, organizer.id), NotFoundException);
       assert.equal(await authz.authorize({ user: admin, permission: Permissions.PLATFORM_MANAGE }), true);
+      const restricted=await service.createRole(eventA,{name:'Restricted fixture',slug:'restricted-fixture',permissions:[{permissionKey:Permissions.SCENARIO_SECRET_READ,scope:'EVENT'}]},admin.id);
+      const restrictedGrant=await service.assignRole(eventA,{roleId:restricted!.id,membershipId:organizerMembership},admin.id);
+      // Use a second permission the organizer does not hold; remove the temporary grant as admin.
+      await service.revokeRole(eventA,restrictedGrant!.id,admin.id);
+      await assert.rejects(service.createRole(eventA,{name:'Escalation',slug:'secret-role',permissions:[{permissionKey:Permissions.SCENARIO_SECRET_READ,scope:'OWN'}]},organizer.id),ForbiddenException);
+      await assert.rejects(service.assignRole(eventA,{roleId:restricted!.id,membershipId:organizerMembership},organizer.id),ForbiddenException);
+      await assert.rejects(service.updateRole(eventA,restricted!.id,{name:'Unauthorized rename'},organizer.id),ForbiddenException);
+      await assert.rejects(service.updateRole(eventA,manager!.id,{permissions:[{permissionKey:Permissions.ROLE_MANAGE,scope:'EVENT'},{permissionKey:Permissions.EVALUATION_PUBLISH,scope:'EVENT'}]},organizer.id),ForbiddenException);
+      assert.equal(await authz.authorize({user:organizer,permission:Permissions.EVALUATION_PUBLISH,context:{eventId:eventA}}),false);
       assert.equal(AssignRoleRequestSchema.safeParse({ roleId: manager!.id }).success, false);
       assert.equal(AssignRoleRequestSchema.safeParse({ roleId: manager!.id, userId: participant.id, membershipId: participantMembership }).success, false);
     });

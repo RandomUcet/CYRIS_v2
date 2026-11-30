@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { useParams } from 'next/navigation';
@@ -14,7 +15,8 @@ export default function TeamDisplaysPage() {
   const result = useTeamDisplays(eventId);
   const cs = usePreferences().locale === 'cs';
   return <AppShell title={cs ? 'Týmové obrazovky' : 'Team displays'}>
-    <section className="display-directory">
+    <section className={`display-directory ${workStyles.directory}`} aria-label={cs?'Dostupné obrazovky':'Available displays'}>
+      <p className={workStyles.directoryIntro}>{cs?'Vyberte informační obrazovku pro své pracoviště. Zobrazení se řídí oprávněními ke cvičení.':'Select an information display for your workspace. Displays follow exercise access permissions.'}</p>
       {result && !result.error && <Link target={viewAs ? undefined : '_blank'} rel="noopener" href={`/events/${eventId}/command/wallboard`}>
         <span className="team-code"><Monitor size={16} />CCT</span>
         <strong>{cs ? 'Společná obrazovka cvičení' : 'Exercise display'}</strong><ExternalLink size={16} />

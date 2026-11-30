@@ -20,7 +20,6 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 import { Permissions, PermissionScopes } from '@cyris/shared';
 import {
   CreateRelationshipRequestSchema,
-  CreateActivityEventRequestSchema,
   type ResourceItem,
   type ResourceRelationshipItem,
   type ActivityEventItem,
@@ -36,19 +35,7 @@ export class ResourcesController {
     private readonly resourceAccessService: ResourceAccessService
   ) {}
 
-  @Post('resources')
-  @RequirePermission(Permissions.EVENT_READ, PermissionScopes.EVENT)
-  async registerResource(
-    @Param('eventId') eventId: string,
-    @Body('resourceType') resourceType: string,
-    @Body('id') id?: string
-  ): Promise<ResourceItem> {
-    if (!resourceType || typeof resourceType !== 'string') {
-      throw new BadRequestException('resourceType is required');
-    }
-    return this.resourceService.registerResource(eventId, resourceType, id ? { id } : undefined);
-  }
-
+  // Resource registration is exclusively a typed domain-service operation.
   @Get('resources/:resourceId')
   @RequirePermission(Permissions.EVENT_READ, PermissionScopes.EVENT)
   async getResource(
@@ -182,42 +169,7 @@ export class ResourcesController {
     return { success: true };
   }
 
-  @Post('activity')
-  @RequirePermission(Permissions.EVENT_READ, PermissionScopes.EVENT)
-  async recordActivity(
-    @Param('eventId') eventId: string,
-    @Body() body: unknown,
-    @CurrentUser() user: AuthenticatedUser
-  ): Promise<ActivityEventItem> {
-    const parse = CreateActivityEventRequestSchema.safeParse(body);
-    if (!parse.success) {
-      throw new BadRequestException(parse.error.errors[0]?.message ?? 'Invalid activity payload');
-    }
-
-    if (parse.data.resourceId) {
-      const resource = await this.resourceService.getResource(parse.data.resourceId);
-      if (!resource || resource.eventId !== eventId) {
-        throw new BadRequestException('Activity resource must belong to this exercise');
-      }
-      await this.resourceAccessService.assertCanAccessResource(
-        user,
-        parse.data.resourceId,
-        Permissions.TIMELINE_READ
-      );
-    }
-
-    return this.activityService.recordActivity({
-      eventId,
-      resourceId: parse.data.resourceId,
-      activityType: parse.data.activityType,
-      actorUserId: user.id,
-      title: parse.data.title,
-      summary: parse.data.summary,
-      metadata: parse.data.metadata,
-      visibility: parse.data.visibility,
-    });
-  }
-
+  // Operational timeline entries originate from authorized domain actions.
   @Get('activity')
   @RequirePermission(Permissions.EVENT_READ, PermissionScopes.EVENT)
   async getActivityFeed(

@@ -12,6 +12,7 @@ const nextConfig = {
     outputFileTracingRoot: new URL('../../', import.meta.url).pathname,
     // The managed Spark profile may take 120 s to produce one validated draft page.
     proxyTimeout: 135_000,
+    optimizePackageImports: ['lucide-react'],
   },
   transpilePackages: ['@cyris/contracts'],
   async rewrites() {

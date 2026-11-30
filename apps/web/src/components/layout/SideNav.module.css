@@ -1,0 +1,20 @@
+.tools .modeLabel{padding:8px 14px 0;color:#a0adba;font-size:10px;font-weight:650;letter-spacing:.055em}
+.tools :global(.workspace-mode-switch) a{min-height:36px;border-radius:3px}
+.tools :global(.workspace-module-filter) input{background:#20252b;color:#f1f5f9;border-color:#4a5663;min-height:34px}
+.tools :global(.workspace-module-filter) input::placeholder{color:#a0adba}
+.group{margin:0 0 4px!important;padding:0 0 4px!important;border-bottom:1px solid #343d47}
+.groupTrigger{display:flex;width:100%;min-height:36px;gap:8px;padding:7px 10px;align-items:center;text-align:left;background:transparent;color:#c2cad4;border:1px solid transparent;border-radius:3px;font:inherit;font-weight:600;cursor:pointer}
+.groupTrigger[data-current=true]{color:#fff;border-inline-start:2px solid #f28a4e}
+.groupTrigger:hover,.groupTrigger:focus-visible{background:#293039}
+.groupTrigger:focus-visible{outline:2px solid #f28a4e;outline-offset:-2px}
+.groupIcon{display:flex;flex-shrink:0;color:#a0adba}
+.groupLabel{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.expanded{transform:rotate(180deg)}
+.groupItems{padding-inline-start:9px}
+.groupItems[hidden]{display:none!important}
+:global(.is-rail) .groupTrigger{justify-content:center;padding:7px 0}
+.navLink:hover{background:#293039!important}
+.navLink:global(.is-current):hover{background:#303b47!important}
+.footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-shrink:0;border-top:1px solid #343d47;color:#a0adba;background:#161a1f;padding:10px 12px;font-size:11px}
+.footer small{font-variant-numeric:tabular-nums;font-size:11px}
+@media(max-width:700px){.groupTrigger,.tools :global(.workspace-mode-switch) a,.navLink{min-height:44px!important}}

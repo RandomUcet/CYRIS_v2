@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
+import styles from './RegistryWorkspace.module.css';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -32,7 +33,11 @@ export default function RegistryPage() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const { hasPermission, viewAs,currentUser } = useAuth();
-  const { formatDate, t } = usePreferences();
+  const { formatDate, t, locale } = usePreferences();
+  const cs=locale==='cs';
+  const names:Record<RegistryTab,[string,string]>={persons:['Osoby','Persons'],organisations:['Organizace','Organisations'],vehicles:['Vozidla','Vehicles'],devices:['Zařízení','Devices'],locations:['Místa','Locations'],weapons:['Zbraně','Weapons'],licences:['Oprávnění a licence','Licences & permits']};
+  const name=names;
+  const tr=(cz:string,en:string)=>cs?cz:en;
 
   const [activeTab, setActiveTab] = useState<RegistryTab>('persons');
   const [dataList, setDataList] = useState<any[]>([]);
@@ -442,40 +447,10 @@ export default function RegistryPage() {
         { label: 'Registry' },
       ]}
     >
-      <div style={{ padding: '20px 24px' }}>
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '16px',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                fontWeight: 700,
-                color: 'var(--color-text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              <Database size={20} color="var(--color-accent-ops)" />
-              {t('page.registry.title')}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--color-text-dim)' }}>
-              {t('page.registry.subtitle')}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+      <div className={styles.page}>
+        <header className={styles.header}>
+          <div><h1>{t('page.registry.title')}</h1><p>{t('page.registry.subtitle')}</p></div>
+          <div className={styles.actions}>
             <button
               onClick={fetchData}
               className="btn btn-secondary"
@@ -495,22 +470,13 @@ export default function RegistryPage() {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                Register {activeTab.slice(0, -1)}
+                {tr('Nový záznam','New record')}
               </button>
             )}
           </div>
-        </div>
+        </header>
 
-        {/* Tab Strip */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '6px',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '10px',
-          }}
-        >
+        <nav className={styles.tabs} aria-label={tr('Kategorie registru','Registry categories')}>
           {[
             { id: 'persons', label: 'Persons', icon: <Users size={14} /> },
             { id: 'organisations', label: 'Organisations', icon: <Building2 size={14} /> },
@@ -529,7 +495,8 @@ export default function RegistryPage() {
                   setSearch('');
                   setProvenanceFilter('');
                 }}
-                className={`btn ${isActive ? 'btn-primary' : 'btn-ghost'}`}
+                className={styles.tab}
+                aria-pressed={isActive}
                 style={{
                   fontSize: '12px',
                   display: 'inline-flex',
@@ -539,17 +506,17 @@ export default function RegistryPage() {
                 }}
               >
                 {tab.icon}
-                {tab.label}
+                {name[tab.id as RegistryTab][cs?0:1]}
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {/* Filter Bar */}
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder={`Search ${activeTab} by name, identifier, plate or attributes...`}
+          searchPlaceholder={tr('Hledat název, identifikátor nebo údaj…','Search name, identifier or attribute…')}
           onReset={() => {
             setSearch('');
             setProvenanceFilter('');

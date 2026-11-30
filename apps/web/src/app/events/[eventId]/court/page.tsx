@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -179,24 +180,15 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         { label: 'Court & Legal Proceedings', href: `/events/${eventId}/court` },
       ]}
     >
-      <div className="workspace-container">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
-          <div>
-            <h1 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-text-bright)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Award size={20} color="var(--color-accent-ops)" />
-              Judicial Docket & Legal Proceedings
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-              Tribunal / Court docket managing legal charges, exhibits, hearings, and official judicial verdicts.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-            <button className="btn btn-secondary" onClick={fetchCourtCases} title="Refresh docket">
+      <div className={workStyles.page}>
+        <header className={workStyles.header}>
+          <div className={workStyles.heading}><h1>{cs?'Soudní spisy':'Court docket'}</h1><p>{cs?'Příprava spisů, podání, jednání, důkazy a rozhodnutí.':'Case preparation, filings, hearings, evidence and decisions.'}</p></div>
+          <div className={workStyles.actions}>
+            <button className="btn btn-secondary" onClick={fetchCourtCases} title={cs?'Obnovit spisy':'Refresh docket'} aria-label={cs?'Obnovit spisy':'Refresh docket'}>
               <RefreshCw size={14} />
             </button>
-            {!viewAs&&(hasPermission('court.read',eventId)||hasPermission('court.request.read',eventId)||hasPermission('scenario.manage',eventId))&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}><BookOpen size={14}/> Legal Intelligence</Link>}
-            {hasPermission('court.request.read',eventId)&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-requests'}><FileText size={14}/> Žádosti o podklady</Link>}
+            {!viewAs&&(hasPermission('court.read',eventId)||hasPermission('court.request.read',eventId)||hasPermission('scenario.manage',eventId))&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}><BookOpen size={14}/> {cs?'Právní knihovna':'Legal library'}</Link>}
+            {hasPermission('court.request.read',eventId)&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-requests'}><FileText size={14}/> {cs?'Žádosti o podklady':'Evidence requests'}</Link>}
             {canCreate && (
               <button className="btn btn-primary" onClick={() => { setFormError(null); setShowCreateModal(true); }}>
                 <Plus size={14} style={{ marginRight: '6px' }} />
@@ -204,12 +196,12 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search court docket by CRT-ID or matter title..."
+          searchPlaceholder={cs?'Hledat číslo spisu nebo název věci…':'Search case number or title…'}
           filters={[
             {
               label: 'Proceeding Status',

@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import layout from '@/components/admin/AdminWorkspace.module.css';
+import { usePreferences } from '@/contexts/PreferencesContext';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -24,6 +26,9 @@ interface UnitItem {
 
 export default function AdminUnitsPage() {
   const { hasPermission } = useAuth();
+  const { locale } = usePreferences();
+  const cs = locale === 'cs';
+  const tr = (cz: string, en: string) => cs ? cz : en;
   const { currentEvent, events, selectEvent, refreshWorkspace } = useEvent();
   const [units, setUnits] = useState<UnitItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -150,9 +155,9 @@ export default function AdminUnitsPage() {
 
   const columns: Column<UnitItem>[] = [
     {
-      header: 'Slug / Code',
+      header: tr('Kód','Code'),
       accessor: (item) => (
-        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-primary)', fontSize: '12px' }}>
+        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)', fontSize: '12px', overflowWrap: 'anywhere' }}>
           {item.slug}
         </span>
       ),
@@ -160,7 +165,7 @@ export default function AdminUnitsPage() {
       width: '140px',
     },
     {
-      header: 'Type / Parent',
+      header: tr('Typ / nadřazená jednotka','Type / parent'),
       accessor: (item) => (
         <div style={{ fontSize: '11px' }}>
           <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-active)' }}>
@@ -175,7 +180,7 @@ export default function AdminUnitsPage() {
       ),
     },
     {
-      header: 'Unit / Team Name',
+      header: tr('Jednotka / tým','Unit / team'),
       accessor: (item) => (
         <div>
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.name}</div>
@@ -187,39 +192,23 @@ export default function AdminUnitsPage() {
       sortKey: 'name',
     },
     {
-      header: 'Assigned Capabilities',
+      header: tr('Kompetence','Capabilities'),
       accessor: (item) => {
         const caps = item.capabilities ?? [];
         return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            {caps.length === 0 ? (
-              <span style={{ fontSize: '11px', color: 'var(--text-dim)', fontStyle: 'italic' }}>
-                No capabilities assigned
-              </span>
-            ) : (
-              caps.map((c) => (
-                <span
-                  key={c}
-                  style={{
-                    fontSize: '10px',
-                    fontFamily: 'var(--font-mono)',
-                    padding: '1px 6px',
-                    borderRadius: 'var(--radius-xs)',
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-default)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {c}
-                </span>
-              ))
-            )}
+          <div className={layout.capabilities}>
+            {caps.length === 0 ? <span>{tr('Bez kompetencí','No capabilities assigned')}</span> : <>
+              <strong>{caps.length} {tr('kompetencí','capabilities')}</strong>
+              <details><summary>{tr('Zobrazit seznam','View list')}</summary>
+                <ul>{caps.map(c=><li key={c}><code>{c}</code></li>)}</ul>
+              </details>
+            </>}
           </div>
         );
       },
     },
     {
-      header: 'Actions',
+      header: tr('Akce','Actions'),
       accessor: (item) => (
         canManage ? (
           <button
@@ -239,7 +228,7 @@ export default function AdminUnitsPage() {
             }}
           >
             <Sliders size={11} style={{ color: 'var(--accent-active)' }} />
-            Capabilities
+            {tr('Upravit kompetence','Edit capabilities')}
           </button>
         ) : null
       ),
@@ -254,43 +243,16 @@ export default function AdminUnitsPage() {
         { label: 'Units & Teams' },
       ]}
     >
-      <div style={{ padding: '24px 32px' }}>
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--border-default)',
-            paddingBottom: '14px',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '18px',
-                fontWeight: 700,
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '0.04em',
-                textTransform: 'uppercase',
-              }}
-            >
-              <Network size={18} style={{ color: 'var(--accent-active)' }} />
-              Organizational Units & Capabilities
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--text-secondary)' }}>
-              Configure functional units and assign workspace capabilities for {currentEvent?.name || 'active event'}.
-            </p>
+      <div className={layout.workspace}>
+        <header className={layout.header}>
+          <div className={layout.heading}>
+            <h1>{tr('Jednotky a týmy','Units & teams')}</h1>
+            <p>{tr('Správa organizačních jednotek a jejich kompetencí.','Manage organizational units and workspace capabilities.')} {currentEvent?.name ?? ''}</p>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className={layout.actions}>
             {events.length > 0 && (
               <select
+                aria-label={tr('Cvičení','Exercise')}
                 value={currentEvent?.id || ''}
                 onChange={(e) => selectEvent(e.target.value)}
                 style={{
@@ -317,7 +279,7 @@ export default function AdminUnitsPage() {
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              Refresh
+              {tr('Obnovit','Refresh')}
             </button>
             {canManage && (
               <button
@@ -326,11 +288,11 @@ export default function AdminUnitsPage() {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
               >
                 <Plus size={14} />
-                Create Unit
+                {tr('Vytvořit jednotku','Create unit')}
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         {/* Units DataTable */}
         {loading ? (

@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -107,16 +108,16 @@ export default function OverviewPage() {
 
   return (
     <AppShell breadcrumbs={[{ label: 'Overview' }]}>
-      <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '24px 32px', width: '100%' }}>
+      <div className={workStyles.page}>
         {/* Clean Operational Page Context (No decorative KPI boxes) */}
-        <div style={{ marginBottom: '16px' }}>
+        <header className={workStyles.overviewHeader}>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span className="cyris-signal-marker" />
-              <h1 style={{ fontSize: '18px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-primary)' }}>
+              <h1>
                 {selectedEvent?.name ?? 'Cybertron Exercise'}
               </h1>
-              <StatusBadge status={selectedEvent?.status ?? 'ACTIVE'} />
+              {selectedEvent&&<StatusBadge status={selectedEvent.status} />}
             </div>
             <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
               {formatTime(new Date())}
@@ -125,7 +126,7 @@ export default function OverviewPage() {
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
             {unitContextStr} {selectedEvent?.description ? `— ${selectedEvent.description}` : ''}
           </div>
-        </div>
+        </header>
 
         {/* Ambient Briefing Trigger Bar */}
         <CatchMeUpWidget />

@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -221,40 +222,10 @@ function LabWorkspace({eventId}:{eventId:string}){
         { label: 'Laboratory' },
       ]}
     >
-      <div style={{ padding: '20px 24px' }}>
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '16px',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '20px',
-                fontWeight: 700,
-                color: 'var(--color-text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              <FlaskConical size={20} color="var(--color-accent-ops)" />
-              {cs ? 'Laboratorní požadavky' : 'Laboratory requests'}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--color-text-dim)' }}>
-              {cs ? 'Zadání rozborů, přidělené vzorky a výsledky.' : 'Requests, assigned samples and results.'}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+      <div className={workStyles.page}>
+        <header className={workStyles.header}>
+          <div className={workStyles.heading}><h1>{cs?'Laboratorní požadavky':'Laboratory requests'}</h1><p>{cs?'Zadání rozborů, přidělené vzorky a výsledky.':'Requests, assigned samples and results.'}</p></div>
+          <div className={workStyles.actions}>
             <button
               onClick={fetchAnalyses}
               className="btn btn-secondary"
@@ -262,7 +233,7 @@ function LabWorkspace({eventId}:{eventId:string}){
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
-              Refresh
+              {cs?'Obnovit':'Refresh'}
             </button>
             {canRequest && (
               <button
@@ -275,13 +246,13 @@ function LabWorkspace({eventId}:{eventId:string}){
               </button>
             )}
           </div>
-        </div>
+        </header>
 
         {/* Filter Bar */}
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search analysis identifier, title or objective..."
+          searchPlaceholder={cs?'Hledat identifikátor, název nebo účel…':'Search identifier, title or objective…'}
           filters={[
             {
               label: 'Workflow Stage',
@@ -303,22 +274,22 @@ function LabWorkspace({eventId}:{eventId:string}){
           }}
           totalResults={filteredAnalyses.length}
         />
-        <div style={{ display: 'flex', gap: '8px', margin: '12px 0' }}>
+        <div className={workStyles.views} role="group" aria-label={cs?'Pracovní pohled':'Work view'}>
           {([
-            ['all', 'All work'],
+            ['all', cs?'Vše dostupné':'All accessible'],
             ['mine', cs?'Moje práce':'My work'],
             ['requested',cs?'Moje žádanky':'My requests'],
-            ['unassigned', 'Unassigned'],
-            ['unit', 'Unit work'],
-            ['completed', 'Completed'],
+            ['unassigned', cs?'Nepřevzaté':'Unassigned'],
+            ['unit', cs?'Práce týmu':'Unit work'],
+            ['completed', cs?'Dokončené':'Completed'],
           ] as const).map(([value, label]) => (
             <button key={value} type="button" onClick={() => setWorkspace(value)}
-              className={`btn ${workspace === value ? 'btn-primary' : 'btn-secondary'}`}>
+              className={workStyles.view} aria-pressed={workspace===value}>
               {label}
             </button>
           ))}
           {workspace === 'unit' && (
-            <select value={selectedUnitId} onChange={(e) => setSelectedUnitId(e.target.value)} className="input-field">
+            <select aria-label={cs?'Laboratorní tým':'Laboratory unit'} value={selectedUnitId} onChange={(e) => setSelectedUnitId(e.target.value)} className="input-field">
               <option value="">All laboratory units</option>
               {labUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
             </select>

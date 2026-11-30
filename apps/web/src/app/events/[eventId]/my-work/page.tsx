@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
+import styles from './MyWork.module.css';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { StatusBadge } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
@@ -108,14 +109,14 @@ function WorkQueue({ eventId }: { eventId: string }) {
 
   return (
     <AppShell breadcrumbs={[{ label: 'Operations' }, { label: 'My Work' }]}>
-      <div className="my-work-page">
-        <div style={{ marginBottom: 16 }}>
+      <div className={`my-work-page ${styles.page}`}>
+        <header className={styles.header}>
           {team && team.unitNames.length > 0 && <p className="work-team-name">{team.unitNames.join(' · ')}</p>}
-          <h1 style={{ margin: 0, fontSize: '1.5rem' }}>{cs ? 'Moje práce' : 'My Work'}</h1>
+          <h1>{cs ? 'Moje práce' : 'My Work'}</h1>
           <p className="my-work-subtitle">
             {t('myWork.subtitle')}
           </p>
-        </div>
+        </header>
         {team && team.unitNames.length > 0 && (
           <nav className="work-shortcuts" aria-label={cs ? 'Pracoviště týmu' : 'Team workspaces'}>
             <Link target={viewAs ? undefined : "_blank"} rel="noopener" href={`/events/${eventId}/boards${team.unitIds.length === 1 ? '/' + team.unitIds[0] : ''}`}>
@@ -124,35 +125,20 @@ function WorkQueue({ eventId }: { eventId: string }) {
               <Link key={item.href} href={item.href}>{workspaceItemLabel(locale, item)} <span aria-hidden="true">→</span></Link>)}
           </nav>
         )}
-        <details className="work-guide" open={guideOpen} onToggle={e=>setGuideOpen(e.currentTarget.open)}>
-          <summary>{cs?'Jak začít pracovat':'How to get started'}</summary>
-          <div><p>{cs?'Zde najdete přidělenou práci i vlastní odeslané žádanky a výsledky. Otevřete záznam a pracujte podle jeho dostupných akcí. Nové pokyny najdete v části Briefingy.':'Find assigned work, outgoing requests and results here. Open the record and use its available actions. Open Briefings for new instructions.'}</p>
-          <Link href={`/events/${eventId}/support`}>{cs?'Potřebujete pomoc? Obraťte se na podporu.':'Need help? Contact support.'}</Link></div>
-        </details>
-        {!!team?.teamGuides?.length&&<details className="work-guide">
-          <summary>{cs?'Metodiky a checklisty týmu':'Team guides and checklists'}</summary>
-          <div style={{display:'grid',gap:12}}>
-            <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Výchozí cvičební pomůcky k odbornému posouzení instruktorem. Nejde o schválené odborné postupy ani záznam splnění.':'Exercise starter prompts for instructor review. Not approved professional procedures or completion records.'}</p>
-            {team.teamGuides.map(guide=><section key={guide.unitId}>
-              <h3 style={{fontSize:14,marginBottom:6}}>{guide.unitName} <small>{guide.version}</small></h3>
-              <ol style={{paddingLeft:20,display:'grid',gap:6}}>{guide.items.map((item,index)=><li key={index}>{cs?item.cs:item.en}</li>)}</ol>
-            </section>)}
-          </div>
-        </details>}
-        <div className="my-work-toolbar" role="group" aria-label={cs?'Pracovní pohled':'Work view'}>
+        <Link className="service-mini" href={`/events/${eventId}/service-status`}>
+          <span><strong>{t('serviceStatus.title')}</strong><small>{serviceStatusError?(cs?'Stav není dostupný':'Status unavailable'):serviceStatus?(serviceStatus.items.length ? serviceStatus.items.map(item => serviceModuleLabels[item.service][cs ? 'cs' : 'en']).join(' · ') : (cs ? 'Všechny vaše služby jsou dostupné' : 'All your services are available')):t('serviceStatus.loading')}</small></span>
+          <span className={'service-pill '+(serviceStatusError?'unknown':serviceStatus?.current.activeCount?'restricted':serviceStatus?'normal':'unknown')}>{serviceStatus&&!serviceStatusError?t('serviceStatus.impact.'+serviceStatus.current.impact.toLowerCase()):'—'}</span>
+          <span aria-hidden="true">›</span>
+        </Link>
+
+        <div className={`my-work-toolbar ${styles.views}`} role="group" aria-label={cs?'Pracovní pohled':'Work view'}>
           {(availableViews as MyWorkView[]).map((option) => (
             <button
               key={option}
               type="button"
               aria-pressed={view===option}
               onClick={() => selectView(option)}
-              style={{
-                padding: '8px 12px',
-                borderRadius: 6,
-                border: '1px solid var(--color-border-subtle)',
-                background: view === option ? 'var(--bg-active)' : 'transparent',
-                color: 'var(--color-text-main)',
-              }}
+              className={styles.viewButton}
             >
               {workViewCopy(option,cs).label}
             </button>
@@ -176,12 +162,6 @@ function WorkQueue({ eventId }: { eventId: string }) {
           </select>}
           <button type="button" disabled={fetching || needsUnitSelection} onClick={() => setRefreshNonce(n => n + 1)}>{refreshing?(cs?'Obnovuji…':'Refreshing…'):t('action.refresh')}</button>
         </div>
-        <Link className="service-mini" href={`/events/${eventId}/service-status`}>
-          <span><strong>{t('serviceStatus.title')}</strong><small>{serviceStatusError?(cs?'Stav není dostupný':'Status unavailable'):serviceStatus?(serviceStatus.items.length ? serviceStatus.items.map(item => serviceModuleLabels[item.service][cs ? 'cs' : 'en']).join(' · ') : (cs ? 'Všechny vaše služby jsou dostupné' : 'All your services are available')):t('serviceStatus.loading')}</small></span>
-          <span className={'service-pill '+(serviceStatusError?'unknown':serviceStatus?.current.activeCount?'restricted':serviceStatus?'normal':'unknown')}>{serviceStatus&&!serviceStatusError?t('serviceStatus.impact.'+serviceStatus.current.impact.toLowerCase()):'—'}</span>
-          <span aria-hidden="true">›</span>
-        </Link>
-
         <section className="work-results" aria-labelledby="work-results-heading" aria-busy={loading}>
         <header className="work-results-header"><div><h2 id="work-results-heading">{viewCopy.label}</h2><p>{viewCopy.description}</p></div>{displayResult&&!error&&lastUpdated&&<small>{cs?'Aktualizováno':'Updated'} <time dateTime={lastUpdated}>{formatTime(lastUpdated)}</time>{refreshing?' · '+(cs?'Obnovuji…':'Refreshing…'):''}</small>}</header>
         {loading && <LoadingState />}
@@ -193,7 +173,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
         )}
         {!loading && !error && !needsUnitSelection && displayResult && displayResult.items.length > 0 && (
           <>
-            <div className="my-work-list">
+            <div className={`my-work-list ${styles.list}`}>
               {displayResult.items.map((item) => (
                 <Link
                   key={`${item.kind}-${item.id}`}
@@ -215,6 +195,23 @@ function WorkQueue({ eventId }: { eventId: string }) {
           </>
         )}
         </section>
+        <aside className={styles.guides} aria-label={cs?'Pracovní pomůcky':'Work guidance'}>
+        <details className="work-guide" open={guideOpen} onToggle={e=>setGuideOpen(e.currentTarget.open)}>
+          <summary>{cs?'Jak začít pracovat':'How to get started'}</summary>
+          <div><p>{cs?'Zde najdete přidělenou práci i vlastní odeslané žádanky a výsledky. Otevřete záznam a pracujte podle jeho dostupných akcí. Nové pokyny najdete v části Briefingy.':'Find assigned work, outgoing requests and results here. Open the record and use its available actions. Open Briefings for new instructions.'}</p>
+          <Link href={`/events/${eventId}/support`}>{cs?'Potřebujete pomoc? Obraťte se na podporu.':'Need help? Contact support.'}</Link></div>
+        </details>
+        {!!team?.teamGuides?.length&&<details className="work-guide">
+          <summary>{cs?'Metodiky a checklisty týmu':'Team guides and checklists'}</summary>
+          <div style={{display:'grid',gap:12}}>
+            <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Výchozí cvičební pomůcky k odbornému posouzení instruktorem. Nejde o schválené odborné postupy ani záznam splnění.':'Exercise starter prompts for instructor review. Not approved professional procedures or completion records.'}</p>
+            {team.teamGuides.map(guide=><section key={guide.unitId}>
+              <h3 style={{fontSize:14,marginBottom:6}}>{guide.unitName} <small>{guide.version}</small></h3>
+              <ol style={{paddingLeft:20,display:'grid',gap:6}}>{guide.items.map((item,index)=><li key={index}>{cs?item.cs:item.en}</li>)}</ol>
+            </section>)}
+          </div>
+        </details>}
+        </aside>
       </div>
     </AppShell>
   );

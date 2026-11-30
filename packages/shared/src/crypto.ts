@@ -12,6 +12,14 @@ export interface EncryptedSecretPayload {
  * Validates and decodes the CYRIS_MASTER_KEY into a strictly 32-byte (256-bit) Buffer.
  * Supports both base64-encoded and hex-encoded 32-byte keys.
  */
+function decodeCanonicalBase64(value:string):Buffer {
+  if(typeof value!=='string'||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))
+    throw new Error('Invalid base64 encoding');
+  const decoded=Buffer.from(value,'base64');
+  if(decoded.toString('base64')!==value)throw new Error('Invalid base64 encoding');
+  return decoded;
+}
+
 export function parseMasterKey(keyInput: string): Buffer {
   if (!keyInput || typeof keyInput !== 'string') {
     throw new Error('CYRIS_MASTER_KEY must be a non-empty string.');
@@ -27,7 +35,7 @@ export function parseMasterKey(keyInput: string): Buffer {
 
   // Try base64
   try {
-    const buf = Buffer.from(trimmed, 'base64');
+    const buf = decodeCanonicalBase64(trimmed);
     if (buf.length === 32) return buf;
   } catch {
     // fall through to error
@@ -54,7 +62,7 @@ export function encryptSecret(
 
   // 12-byte IV is standard for GCM (NIST SP 800-38D)
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', keyBuf, iv);
+  const cipher = createCipheriv('aes-256-gcm', keyBuf, iv,{authTagLength:16});
 
   const encryptedBuf = Buffer.concat([
     cipher.update(plaintext, 'utf-8'),
@@ -90,11 +98,11 @@ export function decryptSecret(
   }
 
   const keyBuf = Buffer.isBuffer(masterKey) ? masterKey : parseMasterKey(masterKey);
-  const ivBuf = Buffer.from(payload.iv, 'base64');
-  const authTagBuf = Buffer.from(payload.authTag, 'base64');
-  const encryptedBuf = Buffer.from(payload.encryptedValue, 'base64');
-
-  const decipher = createDecipheriv('aes-256-gcm', keyBuf, ivBuf);
+  const ivBuf=decodeCanonicalBase64(payload.iv);
+  const authTagBuf=decodeCanonicalBase64(payload.authTag);
+  const encryptedBuf=decodeCanonicalBase64(payload.encryptedValue);
+  if(ivBuf.length!==12||authTagBuf.length!==16)throw new Error('Invalid encrypted secret envelope');
+  const decipher=createDecipheriv('aes-256-gcm',keyBuf,ivBuf,{authTagLength:16});
   decipher.setAuthTag(authTagBuf);
 
   try {

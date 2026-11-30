@@ -1,0 +1,3 @@
+.signature{color:var(--text-primary,#313131)!important}
+.signal{fill:#e15c19}
+:global(.app-sidebar) .signature,:global(.board-top) .signature{color:#f2f6fa!important}

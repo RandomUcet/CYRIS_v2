@@ -1,4 +1,5 @@
 'use client';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter,useSearchParams } from 'next/navigation';
@@ -211,40 +212,31 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
         { label: 'Forensics & Technical Operations', href: `/events/${eventId}/forensics` },
       ]}
     >
-      <div className="workspace-container">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-          <div>
-            <h1 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-text-bright)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Cpu size={20} color="var(--color-accent-ops)" />
-              Digital Forensics & Technical Operations
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-              Specialist digital acquisition, disk/memory analysis, reverse engineering, and technical indicators.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
+      <div className={workStyles.page}>
+        <header className={workStyles.header}>
+          <div className={workStyles.heading}><h1>{cs?'Digitální forenzní analýza':'Digital forensics'}</h1><p>{cs?'Žádanky, odborné rozbory, přidělení a výsledky.':'Requests, specialist analyses, assignments and results.'}</p></div>
+          <div className={workStyles.actions}>
             <Link href={`/events/${eventId}/forensics/indicators`} className="btn btn-secondary">
               <Hash size={14} style={{ marginRight: '6px' }} />
-              Technical Indicators
+              {cs?'Technické indikátory':'Technical indicators'}
             </Link>
-            <button className="btn btn-secondary" onClick={fetchAnalyses} title="Refresh analysis queue">
+            <button className="btn btn-secondary" onClick={fetchAnalyses} title={cs?'Obnovit žádanky':'Refresh analysis queue'} aria-label={cs?'Obnovit žádanky':'Refresh analysis queue'}>
               <RefreshCw size={14} />
             </button>
             {canRequest && (
               <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
                 <Plus size={14} style={{ marginRight: '6px' }} />
-                Request Forensic Analysis
+                {cs?'Zadat forenzní rozbor':'Request forensic analysis'}
               </button>
             )}
           </div>
-        </div>
+        </header>
 
-        <div style={{display:'flex',gap:6,marginBottom:12,flexWrap:'wrap'}}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={scope===value?'btn btn-primary':'btn btn-secondary'} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?(cs?'Vše dostupné':'All accessible'):value==='requested'?(cs?'Moje žádanky':'My requests'):(cs?'Moje práce a nepřevzaté žádanky týmu':'My work and unclaimed team requests')}</button>)}</div>
+        <div className={workStyles.views} role="group" aria-label={cs?'Pracovní pohled':'Work view'}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={workStyles.view} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?(cs?'Vše dostupné':'All accessible'):value==='requested'?(cs?'Moje žádanky':'My requests'):(cs?'Moje práce a nepřevzaté žádanky týmu':'My work and unclaimed team requests')}</button>)}</div>
         <FilterBar
           searchValue={search}
           onSearchChange={value=>{setSearch(value);setPage(1);}}
-          searchPlaceholder="Search by FOR-ID, purpose, or type..."
+          searchPlaceholder={cs?'Hledat identifikátor, účel nebo typ…':'Search identifier, purpose or type…'}
           filters={[
             {
               label: 'Status',
@@ -297,7 +289,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
               canRequest ? (
                 <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
                   <Plus size={14} style={{ marginRight: '6px' }} />
-                  Request Forensic Analysis
+                  {cs?'Zadat forenzní rozbor':'Request forensic analysis'}
                 </button>
               ) : undefined
             }
@@ -320,14 +312,14 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
           <button className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(p=>p+1)}>{cs?'Další':'Next'}</button>
         </nav>}
 
-        {/* Modal: Request Forensic Analysis */}
+        {/* Modal: Request forensic analysis */}
         {showCreateModal && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Request Forensic Analysis" style={{ maxWidth: '580px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs?'Zadat forenzní rozbor':'Request forensic analysis'} style={{ maxWidth: '580px' }}>
               <div className="modal-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Cpu size={18} style={{ color: 'var(--color-accent-ops)' }} />
-                  <h3 className="modal-title">Request Forensic Analysis</h3>
+                  <h3 className="modal-title">{cs?'Zadat forenzní rozbor':'Request forensic analysis'}</h3>
                 </div>
                 <button
                   className="btn btn-ghost btn-sm"

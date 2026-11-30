@@ -4,17 +4,21 @@ import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/commo
 import { eq, and, inArray, or, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
+import { activeUnitGrant } from '../authorization/active-unit-grants.js';
 import {
   events,
   eventMemberships,
   organizationalUnits,
   membershipUnitAssignments,
   unitCapabilities,
+  roleAssignments,
+  roles,
+  rolePermissions,
   scenarioDeliveries,
   scenarioBriefingReceipts,
   MembershipStatus,
 } from '@cyris/db';
-import { Permissions } from '@cyris/shared';
+import { Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
 import {
   UnitCapabilityKeys,
   type WorkspaceResolutionResponse,
@@ -138,79 +142,131 @@ export class WorkspaceResolverService {
       );
     }
 
-    // 4. Resolve Authorizations in event context
-    const [
-      canReadCases,
-      canReadIncidents,
-      canReadEvidence,
-      canReadRegistry,
-      canManageUnits,
-      canReadAudit,
-      canReadScenario,
-      canReadBriefings,
-      canReadForensics,
-      canReadCourt,
-      canReadDocuments,
-      canReadTasks,
-      canReadMedical,
-      canReadEvaluation,
-      canUseLab,
-    ] = await Promise.all([
-      isPlatformAdmin || this.authzService.hasEventCapability({user, permission: Permissions.CASE_READ, eventId, resourceScopes: ['OWN','ASSIGNED']}),
-      isPlatformAdmin || this.authzService.hasEventCapability({user, permission: Permissions.INCIDENT_READ, eventId, resourceScopes: ['OWN','ASSIGNED']}),
-      isPlatformAdmin || this.authzService.hasEventCapability({user, permission: Permissions.EVIDENCE_READ, eventId, resourceScopes: ['OWN','ASSIGNED']}),
-      isPlatformAdmin || this.authzService.hasEventCapability({user, permission: Permissions.REGISTRY_READ, eventId, resourceScopes: ['OWN','ASSIGNED']}),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.UNIT_MANAGE,
-        context: { eventId },
-      }),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.AUDIT_READ,
-        context: { eventId },
-      }),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.SCENARIO_READ,
-        context: { eventId },
-      }),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.BRIEFING_READ,
-        context: { eventId },
-      }),
-      isPlatformAdmin || (async()=>await this.authzService.hasEventCapability({user, permission: Permissions.FORENSICS_READ, eventId, resourceScopes: ['OWN','ASSIGNED']})||await this.authzService.hasEventCapability({user,permission:Permissions.FORENSICS_REQUEST,eventId,resourceScopes:['OWN','ASSIGNED']}))(),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.COURT_READ,
-        context: { eventId },
-      }),
-      isPlatformAdmin || this.authzService.hasEventCapability({user, permission: Permissions.DOCUMENT_READ, eventId, resourceScopes: ['OWN','ASSIGNED']}),
-      isPlatformAdmin || this.authzService.hasEventCapability({
-        user, permission: Permissions.TASK_READ, eventId, resourceScopes: ['OWN', 'ASSIGNED'],
-      }),
-      isPlatformAdmin || this.authzService.hasEventCapability({
-        user, permission: Permissions.MEDICAL_READ, eventId, resourceScopes: ['OWN', 'ASSIGNED'],
-      }),
-      this.authzService.authorize({
-        user,
-        permission: Permissions.EVALUATION_READ,
-        context: { eventId },
-      }),
-      isPlatformAdmin || (async()=>await this.authzService.hasEventCapability({user,permission:Permissions.LAB_READ,eventId,resourceScopes:['OWN','ASSIGNED']})||await this.authzService.hasEventCapability({user,permission:Permissions.LAB_REQUEST,eventId,resourceScopes:['OWN','ASSIGNED']}))(),
-    ]);
+    // 4. Resolve Authorizations in event context (batched in O(1) queries)
+    const resourceCapabilityPermissions: readonly PermissionKey[] = [
+      Permissions.CASE_READ,
+      Permissions.INCIDENT_READ,
+      Permissions.EVIDENCE_READ,
+      Permissions.REGISTRY_READ,
+      Permissions.FORENSICS_READ,
+      Permissions.FORENSICS_REQUEST,
+      Permissions.DOCUMENT_READ,
+      Permissions.TASK_READ,
+      Permissions.MEDICAL_READ,
+      Permissions.LAB_READ,
+      Permissions.LAB_REQUEST,
+      Permissions.TIMELINE_READ,
+      Permissions.INDICATOR_READ,
+    ];
+    const exactEventPermissions: readonly PermissionKey[] = [
+      Permissions.UNIT_MANAGE,
+      Permissions.AUDIT_READ,
+      Permissions.SCENARIO_READ,
+      Permissions.BRIEFING_READ,
+      Permissions.COURT_READ,
+      Permissions.EVALUATION_READ,
+      Permissions.COURT_CHARGE_MANAGE,
+      Permissions.COURT_DECISION_CREATE,
+      Permissions.COURT_REQUEST_READ,
+      Permissions.MEMBERSHIP_MANAGE,
+      Permissions.ROLE_MANAGE,
+      Permissions.SCENARIO_MANAGE,
+      Permissions.COMMAND_READ,
+    ];
+
+    const activeUnitSet = new Set(unitIds);
+    let resourceCaps: ReadonlySet<PermissionKey> = new Set();
+    const exactAuthorized = new Set<string>();
+
+    if (!isPlatformAdmin && user.status === 'ACTIVE' && membership) {
+      const [caps, platformExactRows, eventExactRows] = await Promise.all([
+        this.authzService.eventCapabilities({
+          user,
+          eventId,
+          permissions: resourceCapabilityPermissions,
+          resourceScopes: ['OWN', 'ASSIGNED'],
+        }),
+        this.db
+          .select({ permissionKey: rolePermissions.permissionKey })
+          .from(roleAssignments)
+          .innerJoin(roles, eq(roleAssignments.roleId, roles.id))
+          .innerJoin(rolePermissions, eq(roles.id, rolePermissions.roleId))
+          .where(
+            and(
+              eq(roleAssignments.userId, user.id),
+              isNull(roleAssignments.membershipId),
+              isNull(roleAssignments.unitId),
+              isNull(roles.eventId),
+              eq(rolePermissions.scope, PermissionScopes.PLATFORM),
+              inArray(rolePermissions.permissionKey, [...exactEventPermissions])
+            )
+          ),
+        this.db
+          .select({
+            permissionKey: rolePermissions.permissionKey,
+            assignmentUnitId: roleAssignments.unitId,
+          })
+          .from(roleAssignments)
+          .innerJoin(roles, eq(roleAssignments.roleId, roles.id))
+          .innerJoin(rolePermissions, eq(roles.id, rolePermissions.roleId))
+          .where(
+            and(
+              eq(roleAssignments.membershipId, membership.id),
+              eq(roles.eventId, eventId),
+              isNull(roleAssignments.userId),
+              eq(rolePermissions.scope, PermissionScopes.EVENT),
+              inArray(rolePermissions.permissionKey, [...exactEventPermissions])
+            )
+          ),
+      ]);
+
+      resourceCaps = caps;
+      for (const row of platformExactRows) {
+        exactAuthorized.add(row.permissionKey);
+      }
+      for (const row of eventExactRows) {
+        if (
+          row.permissionKey !== Permissions.PLATFORM_MANAGE &&
+          activeUnitGrant(row.assignmentUnitId, activeUnitSet)
+        ) {
+          exactAuthorized.add(row.permissionKey);
+        }
+      }
+    }
+
+    const hasResourceCap = (permission: PermissionKey): boolean =>
+      isPlatformAdmin || resourceCaps.has(permission);
+    const hasExactEventAuth = ({ permission }: { permission: PermissionKey }): boolean =>
+      isPlatformAdmin || exactAuthorized.has(permission);
+
+    const canReadCases = hasResourceCap(Permissions.CASE_READ);
+    const canReadIncidents = hasResourceCap(Permissions.INCIDENT_READ);
+    const canReadEvidence = hasResourceCap(Permissions.EVIDENCE_READ);
+    const canReadRegistry = hasResourceCap(Permissions.REGISTRY_READ);
+    const canManageUnits = hasExactEventAuth({ permission: Permissions.UNIT_MANAGE });
+    const canReadAudit = hasExactEventAuth({ permission: Permissions.AUDIT_READ });
+    const canReadScenario = hasExactEventAuth({ permission: Permissions.SCENARIO_READ });
+    const canReadBriefings = hasExactEventAuth({ permission: Permissions.BRIEFING_READ });
+    const canReadForensics =
+      hasResourceCap(Permissions.FORENSICS_READ) || hasResourceCap(Permissions.FORENSICS_REQUEST);
+    const canReadCourt = hasExactEventAuth({ permission: Permissions.COURT_READ });
+    const canReadDocuments = hasResourceCap(Permissions.DOCUMENT_READ);
+    const canReadTasks = hasResourceCap(Permissions.TASK_READ);
+    const canReadMedical = hasResourceCap(Permissions.MEDICAL_READ);
+    const canReadEvaluation = hasExactEventAuth({ permission: Permissions.EVALUATION_READ });
+    const canUseLab =
+      hasResourceCap(Permissions.LAB_READ) || hasResourceCap(Permissions.LAB_REQUEST);
 
     // Personal judicial roles must work even before a unit capability is assigned.
-    const [canFileCharges, canIssueJudicialDecisions] = await Promise.all([
-      this.authzService.authorize({ user, permission: Permissions.COURT_CHARGE_MANAGE, context: { eventId } }),
-      this.authzService.authorize({ user, permission: Permissions.COURT_DECISION_CREATE, context: { eventId } }),
-    ]);
-    const canReadLegalRequests = await this.authzService.authorize({
-      user, permission: Permissions.COURT_REQUEST_READ, context: { eventId },
-    });
-    const canManageMembers = await this.authzService.authorize({ user, permission: Permissions.MEMBERSHIP_MANAGE, context: { eventId } });
-    const canManageRoles = await this.authzService.authorize({ user, permission: Permissions.ROLE_MANAGE, context: { eventId } });
+    const canFileCharges = hasExactEventAuth({ permission: Permissions.COURT_CHARGE_MANAGE });
+    const canIssueJudicialDecisions = hasExactEventAuth({ permission: Permissions.COURT_DECISION_CREATE });
+    const canReadLegalRequests = hasExactEventAuth({ permission: Permissions.COURT_REQUEST_READ });
+    const canManageMembers = hasExactEventAuth({ permission: Permissions.MEMBERSHIP_MANAGE });
+    const canManageRoles = hasExactEventAuth({ permission: Permissions.ROLE_MANAGE });
+    const canGenerateJsoc = hasExactEventAuth({ permission: Permissions.SCENARIO_MANAGE });
+    const canCommand = hasExactEventAuth({ permission: Permissions.COMMAND_READ });
+    const canTimeline = hasResourceCap(Permissions.TIMELINE_READ);
+    const canReadIndicators = hasResourceCap(Permissions.INDICATOR_READ);
     const canAdmin = isPlatformAdmin || canManageUnits || canReadAudit || canManageMembers || canManageRoles;
 
     // 5. Compose Navigation Structure (Deduplicated union)
@@ -848,9 +904,6 @@ export class WorkspaceResolverService {
 
     // JSOC visibility is derived from both capability and permission, not just a team name.
     // EXCON can also inspect and generate the exercise-only telemetry.
-    const canGenerateJsoc=await this.authzService.authorize({
-      user,permission:Permissions.SCENARIO_MANAGE,context:{eventId},
-    });
     if(canGenerateJsoc||(capabilities.includes(UnitCapabilityKeys.TECHNICAL_OPERATIONS)&&canReadForensics)){
       sections.push({
         id:'jsoc-section',title:'Technical Simulation',
@@ -919,11 +972,6 @@ export class WorkspaceResolverService {
 
     // These endpoints require exact event-level grants; resource-filtered
     // list endpoints instead use capability checks above.
-    const [canCommand,canTimeline,canReadIndicators] = await Promise.all([
-      this.authzService.authorize({user,permission:Permissions.COMMAND_READ,context:{eventId}}),
-      isPlatformAdmin || this.authzService.hasEventCapability({user,permission:Permissions.TIMELINE_READ,eventId,resourceScopes:['OWN','ASSIGNED']}),
-      isPlatformAdmin || this.authzService.hasEventCapability({user,permission:Permissions.INDICATOR_READ,eventId,resourceScopes:['OWN','ASSIGNED']}),
-    ]);
     const availability = {
       member:true,command:canCommand,timeline:canTimeline,tasks:canReadTasks,briefings:canReadBriefings,
       documents:canReadDocuments,cases:canReadCases,incidents:canReadIncidents,registry:canReadRegistry,

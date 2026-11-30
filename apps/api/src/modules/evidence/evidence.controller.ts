@@ -8,6 +8,7 @@ import {
   Query,
   UseGuards,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -18,6 +19,8 @@ import {
   UpdateEvidenceRequestSchema,
   TransferEvidenceRequestSchema,
   CustodyRecipientQuerySchema,
+  DispatchEvidenceRequestSchema,
+  ResolveEvidenceDispatchRequestSchema,
 } from '@cyris/contracts';
 
 @Controller('events/:eventId/evidence')
@@ -87,6 +90,23 @@ export class EvidenceController {
       throw new BadRequestException(parsed.error.errors[0]?.message ?? 'Invalid transfer payload');
     }
     return this.evidenceService.transferCustody(eventId, evidenceId, parsed.data, user);
+  }
+
+  @Post(':evidenceId/dispatches')
+  async dispatchCustody(@Param('eventId',ParseUUIDPipe) eventId:string,
+    @Param('evidenceId',ParseUUIDPipe) evidenceId:string,@Body() body:unknown,@CurrentUser() user:AuthenticatedUser){
+    const parsed=DispatchEvidenceRequestSchema.safeParse(body);
+    if(!parsed.success)throw new BadRequestException(parsed.error.errors[0]?.message??'Invalid dispatch');
+    return this.evidenceService.dispatchCustody(eventId,evidenceId,parsed.data,user);
+  }
+
+  @Post(':evidenceId/dispatches/:dispatchId/resolve')
+  async resolveCustodyDispatch(@Param('eventId',ParseUUIDPipe) eventId:string,
+    @Param('evidenceId',ParseUUIDPipe) evidenceId:string,@Param('dispatchId',ParseUUIDPipe) dispatchId:string,
+    @Body() body:unknown,@CurrentUser() user:AuthenticatedUser){
+    const parsed=ResolveEvidenceDispatchRequestSchema.safeParse(body);
+    if(!parsed.success)throw new BadRequestException(parsed.error.errors[0]?.message??'Invalid resolution');
+    return this.evidenceService.resolveCustodyDispatch(eventId,evidenceId,dispatchId,parsed.data,user);
   }
 
   @Get(':evidenceId/transfers')

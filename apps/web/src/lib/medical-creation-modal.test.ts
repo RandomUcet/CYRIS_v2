@@ -7,7 +7,7 @@ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
 
 test('medical create form uses the full responsive stacking and modal styling',()=>{
   assert.match(page,/className="dialog-overlay medical-dialog-overlay"/);
-  assert.match(page,/className="dialog-surface medical-dialog-surface"/);
+  assert.match(page,/className=\{`dialog-surface medical-dialog-surface \$\{workStyles\.medicalDialog\}`\}/);
   assert.match(page,/className="dialog-body medical-dialog-body"/);
   assert.match(css,/\.medical-dialog-overlay\s*\{[^}]*z-index:\s*1100/);
   assert.match(css,/\.medical-dialog-body\s*\{[^}]*overflow-y:\s*auto/);
