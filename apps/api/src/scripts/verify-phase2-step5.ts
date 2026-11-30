@@ -697,7 +697,7 @@ async function runPhase2Step5Verification() {
 
     // 34. Registry
     const registryEntitiesList = await registryService.listPersons(activeEvent.id, adminActor);
-    assert(Array.isArray(registryEntitiesList), 'Registry: Entity directory query operational');
+    assert(Array.isArray(registryEntitiesList.items), 'Registry: Entity directory query operational');
 
     // 35. Incident
     const incidentList = await investigationService.listIncidents(activeEvent.id, adminActor);
