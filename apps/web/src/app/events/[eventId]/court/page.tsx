@@ -14,25 +14,30 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { Award, Plus, RefreshCw, X, ArrowRight, BookOpen, Clock, Folder, CheckCircle2, FileText } from 'lucide-react';
-import type { CourtCaseListItemDto, CourtCaseStatus } from '@cyris/contracts';
+import { Award, Plus, RefreshCw, X, ArrowRight, BookOpen, FileText, Shield } from 'lucide-react';
+import type { CourtCaseListItemDto } from '@cyris/contracts';
+import { ct } from './court-i18n';
+import { resolveCourtRoleProfile } from './court-workspace-model';
 
 export default function CourtDocketPage() {
   const params = useParams();
   const eventId = params.eventId as string;
   const { currentUser, viewAs } = useAuth();
   const scope = [eventId, currentUser?.user.id, viewAs?.id].join(':');
-  return <CourtDocketWorkspace key={scope} eventId={eventId}/>;
+  return <CourtDocketWorkspace key={scope} eventId={eventId} />;
 }
-function CourtDocketWorkspace({eventId}:{eventId:string}) {
-  const router=useRouter();
-  const { hasPermission,viewAs } = useAuth();
+
+function CourtDocketWorkspace({ eventId }: { eventId: string }) {
+  const router = useRouter();
+  const { hasPermission, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
-  const cs = locale === 'cs';
+  const tr = (key: Parameters<typeof ct>[1]) => ct(locale, key);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
 
   const [courtCases, setCourtCases] = useState<CourtCaseListItemDto[]>([]);
@@ -46,7 +51,9 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
   // Modal: Create Court Case
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!submitting) setShowCreateModal(false);
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
@@ -54,7 +61,22 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
     originatingCaseId: '',
   });
 
-  const canCreate = !viewAs && hasPermission('court.create',eventId);
+  const canCreate = !viewAs && hasPermission('court.create', eventId);
+  const roleProfile = resolveCourtRoleProfile({
+    viewAsActive: Boolean(viewAs),
+    canCreateCase: hasPermission('court.create', eventId),
+    canUpdateCase: hasPermission('court.update', eventId),
+    canAssignParty: hasPermission('court.assign', eventId),
+    canManageCharges: hasPermission('court.charge.manage', eventId),
+    canSubmitExhibit: hasPermission('court.exhibit.submit', eventId),
+    canDecideExhibit: hasPermission('court.exhibit.decide', eventId),
+    canManageHearing: hasPermission('court.hearing.manage', eventId),
+    canCreateFiling: hasPermission('court.filing.create', eventId),
+    canCreateDecision: hasPermission('court.decision.create', eventId),
+    canReadRequests: hasPermission('court.request.read', eventId),
+    canCreateRequest: hasPermission('court.request.create', eventId),
+    canRespondRequest: hasPermission('court.request.respond', eventId),
+  });
 
   const fetchCourtCases = async () => {
     setLoading(true);
@@ -66,8 +88,8 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
       } else {
         setError(res.error || 'Failed to load court docket');
       }
-    } catch (err: any) {
-      setError(err.message || 'Network error');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Network error');
     } finally {
       setLoading(false);
     }
@@ -75,7 +97,7 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
 
   useEffect(() => {
     if (eventId) {
-      fetchCourtCases();
+      void fetchCourtCases();
     }
   }, [eventId]);
 
@@ -85,7 +107,8 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         !search ||
         c.courtCaseNumber?.toLowerCase().includes(search.toLowerCase()) ||
         c.title?.toLowerCase().includes(search.toLowerCase()) ||
-        c.summary?.toLowerCase().includes(search.toLowerCase());
+        c.summary?.toLowerCase().includes(search.toLowerCase()) ||
+        c.originatingCaseNumber?.toLowerCase().includes(search.toLowerCase());
 
       const matchStatus = !statusFilter || c.status === statusFilter;
       return matchSearch && matchStatus;
@@ -96,7 +119,7 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
     e.preventDefault();
     if (!canCreate || submitting) return;
     if (!formData.title.trim()) {
-      setFormError(cs ? 'Zadejte název věci.' : 'Enter a case title.');
+      setFormError(tr('docket.titleRequired'));
       return;
     }
 
@@ -116,10 +139,10 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         setFormData({ title: '', summary: '', originatingCaseId: '' });
         router.push(`/events/${eventId}/court/${res.data.id}`);
       } else {
-        setFormError(res.error || (cs ? 'Soudní spis se nepodařilo založit.' : 'Could not create the court case.'));
+        setFormError(res.error || tr('docket.createError'));
       }
     } catch {
-      setFormError(cs ? 'Soudní spis se nepodařilo založit.' : 'Could not create the court case.');
+      setFormError(tr('docket.createError'));
     } finally {
       setSubmitting(false);
     }
@@ -127,34 +150,49 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
 
   const columns: Column<CourtCaseListItemDto>[] = [
     {
-      header: 'Docket / Number',
+      header: tr('docket.colNumber'),
       accessor: (row) => <RecordIdentifier value={row.courtCaseNumber} />,
       width: '130px',
     },
     {
-      header: 'Title / Legal Matter',
+      header: tr('docket.colTitle'),
       accessor: (row) => (
         <div>
           <div style={{ fontWeight: 600, color: 'var(--color-text-bright)' }}>{row.title}</div>
           {row.summary && (
             <div style={{ fontSize: '12px', color: 'var(--color-text-dim)', marginTop: '2px' }}>
-              {row.summary.slice(0, 100)}...
+              {row.summary.length > 100 ? `${row.summary.slice(0, 100)}…` : row.summary}
             </div>
           )}
         </div>
       ),
     },
     {
-      header: 'Status',
+      header: tr('docket.colOrigin'),
+      accessor: (row) =>
+        row.originatingCaseId && row.originatingCaseNumber ? (
+          <Link
+            href={`/events/${eventId}/cases/${row.originatingCaseId}`}
+            onClick={(e) => e.stopPropagation()}
+            className="badge badge-neutral"
+            style={{ textDecoration: 'none' }}
+          >
+            {row.originatingCaseNumber}
+          </Link>
+        ) : (
+          <span style={{ color: 'var(--color-text-dim)', fontSize: '12px' }}>—</span>
+        ),
+      width: '140px',
+    },
+    {
+      header: tr('docket.colStatus'),
       accessor: (row) => <StatusBadge status={row.status} />,
       width: '130px',
     },
     {
-      header: 'Opened',
+      header: tr('docket.colOpened'),
       accessor: (row) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
-          {formatDate(row.openedAt)}
-        </span>
+        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{formatDate(row.openedAt)}</span>
       ),
       width: '110px',
     },
@@ -166,54 +204,96 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
           className="btn btn-secondary btn-sm"
           style={{ padding: '3px 8px' }}
         >
-          Proceeding <ArrowRight size={13} style={{ marginLeft: '4px' }} />
+          {tr('docket.openProceeding')} <ArrowRight size={13} style={{ marginLeft: '4px' }} />
         </Link>
       ),
-      width: '110px',
+      width: '135px',
     },
   ];
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Event', href: `/events/${eventId}/overview` },
-        { label: 'Court & Legal Proceedings', href: `/events/${eventId}/court` },
+        { label: tr('breadcrumb.event'), href: `/events/${eventId}/overview` },
+        { label: tr('breadcrumb.court'), href: `/events/${eventId}/court` },
       ]}
     >
       <div className={workStyles.page}>
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>{cs?'Soudní spisy':'Court docket'}</h1><p>{cs?'Příprava spisů, podání, jednání, důkazy a rozhodnutí.':'Case preparation, filings, hearings, evidence and decisions.'}</p></div>
+          <div className={workStyles.heading}>
+            <h1>{tr('docket.title')}</h1>
+            <p>{tr('docket.subtitle')}</p>
+          </div>
           <div className={workStyles.actions}>
-            <button className="btn btn-secondary" onClick={fetchCourtCases} title={cs?'Obnovit spisy':'Refresh docket'} aria-label={cs?'Obnovit spisy':'Refresh docket'}>
+            <button
+              className="btn btn-secondary"
+              onClick={fetchCourtCases}
+              title={tr('docket.refresh')}
+              aria-label={tr('docket.refresh')}
+            >
               <RefreshCw size={14} />
             </button>
-            {!viewAs&&(hasPermission('court.read',eventId)||hasPermission('court.request.read',eventId)||hasPermission('scenario.manage',eventId))&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}><BookOpen size={14}/> {cs?'Právní knihovna':'Legal library'}</Link>}
-            {hasPermission('court.request.read',eventId)&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-requests'}><FileText size={14}/> {cs?'Žádosti o podklady':'Evidence requests'}</Link>}
+            {!viewAs &&
+              (hasPermission('court.read', eventId) ||
+                hasPermission('court.request.read', eventId) ||
+                hasPermission('scenario.manage', eventId)) && (
+                <Link className="btn btn-secondary" href={`/events/${eventId}/legal-library`}>
+                  <BookOpen size={14} /> {tr('docket.legalLibrary')}
+                </Link>
+              )}
+            {hasPermission('court.request.read', eventId) && (
+              <Link className="btn btn-secondary" href={`/events/${eventId}/legal-requests`}>
+                <FileText size={14} /> {tr('docket.requests')}
+              </Link>
+            )}
             {canCreate && (
-              <button className="btn btn-primary" onClick={() => { setFormError(null); setShowCreateModal(true); }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setFormError(null);
+                  setShowCreateModal(true);
+                }}
+              >
                 <Plus size={14} style={{ marginRight: '6px' }} />
-                {cs ? 'Založit soudní spis' : 'Create court case'}
+                {tr('docket.create')}
               </button>
             )}
           </div>
         </header>
 
+        <div
+          className="card"
+          style={{
+            padding: '10px 14px',
+            marginBottom: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+            fontSize: '13px',
+          }}
+        >
+          <Shield size={15} style={{ color: 'var(--color-accent-ops)', flexShrink: 0 }} aria-hidden />
+          <strong>{tr(roleProfile.labelKey)}</strong>
+          <span style={{ color: 'var(--color-text-dim)' }}>{tr('role.boundaryNote')}</span>
+        </div>
+
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder={cs?'Hledat číslo spisu nebo název věci…':'Search case number or title…'}
+          searchPlaceholder={tr('docket.searchPlaceholder')}
           filters={[
             {
-              label: 'Proceeding Status',
+              label: tr('docket.statusFilter'),
               value: statusFilter,
               options: [
-                { label: 'All Statuses', value: '' },
-                { label: 'Preparation', value: 'PREPARATION' },
-                { label: 'Filed', value: 'FILED' },
-                { label: 'Active', value: 'ACTIVE' },
-                { label: 'Deliberation', value: 'DELIBERATION' },
-                { label: 'Decided', value: 'DECIDED' },
-                { label: 'Closed', value: 'CLOSED' },
+                { label: tr('docket.allStatuses'), value: '' },
+                { label: tr('status.PREPARATION'), value: 'PREPARATION' },
+                { label: tr('status.FILED'), value: 'FILED' },
+                { label: tr('status.ACTIVE'), value: 'ACTIVE' },
+                { label: tr('status.DELIBERATION'), value: 'DELIBERATION' },
+                { label: tr('status.DECIDED'), value: 'DECIDED' },
+                { label: tr('status.CLOSED'), value: 'CLOSED' },
               ],
               onChange: setStatusFilter,
             },
@@ -221,17 +301,13 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
         />
 
         {loading ? (
-          <LoadingState message="Loading judicial docket..." />
+          <LoadingState message={tr('docket.loading')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchCourtCases} />
         ) : filteredCases.length === 0 ? (
           <EmptyState
-            title="Docket is Empty"
-            description={
-              search || statusFilter
-                ? 'No legal matters match the current filter criteria.'
-                : 'No court cases or prosecutions have been initiated.'
-            }
+            title={tr('docket.emptyTitle')}
+            description={search || statusFilter ? tr('docket.emptyFiltered') : tr('docket.emptyDefault')}
           />
         ) : (
           <div style={{ marginTop: '16px' }}>
@@ -244,18 +320,18 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
           </div>
         )}
 
-        {/* Modal: Initiate Legal Matter */}
+        {/* Modal: Create Court Case */}
         {showCreateModal && canCreate && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs ? 'Soudní spis' : 'Court case'} style={{ maxWidth: '540px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={tr('docket.create')} style={{ maxWidth: '540px' }}>
               <div className="modal-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Award size={18} style={{ color: 'var(--color-accent-ops)' }} />
-                  <h3 className="modal-title">{cs ? 'Soudní spis' : 'Court case'}</h3>
+                  <h3 className="modal-title">{tr('docket.create')}</h3>
                 </div>
                 <button
                   type="button"
-                  aria-label={cs ? 'Zavřít formulář' : 'Close form'}
+                  aria-label={tr('action.close')}
                   className="btn btn-ghost btn-sm"
                   disabled={submitting}
                   onClick={() => setShowCreateModal(false)}
@@ -284,7 +360,9 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                   )}
 
                   <div>
-                    <label htmlFor="court-matter-title" className="field-label">{cs ? 'Název věci' : 'Case title'} *</label>
+                    <label htmlFor="court-matter-title" className="field-label">
+                      {tr('docket.caseTitleLabel')} *
+                    </label>
                     <input
                       type="text"
                       className="field-input"
@@ -298,7 +376,9 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                   </div>
 
                   <div>
-                    <label htmlFor="court-matter-summary" className="field-label">{cs ? 'Shrnutí (volitelné)' : 'Summary (optional)'}</label>
+                    <label htmlFor="court-matter-summary" className="field-label">
+                      {tr('docket.summaryLabel')}
+                    </label>
                     <textarea
                       className="field-input"
                       rows={3}
@@ -314,11 +394,11 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                     <ResourcePicker
                       eventId={eventId}
                       value={formData.originatingCaseId}
-                      onChange={(value) => setFormData(current => ({ ...current, originatingCaseId: value }))}
+                      onChange={(value) => setFormData((current) => ({ ...current, originatingCaseId: value }))}
                       types="case"
                       disabled={submitting}
-                      label={cs ? 'Vyšetřovací spis (volitelné)' : 'Originating investigation (optional)'}
-                      placeholder={cs ? 'Hledat podle čísla nebo názvu…' : 'Search by case number or title…'}
+                      label={tr('docket.originLabel')}
+                      placeholder={tr('docket.originPlaceholder')}
                     />
                   </div>
                 </div>
@@ -330,10 +410,10 @@ function CourtDocketWorkspace({eventId}:{eventId:string}) {
                     onClick={() => setShowCreateModal(false)}
                     disabled={submitting}
                   >
-                    {cs ? 'Zrušit' : 'Cancel'}
+                    {tr('action.cancel')}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? (cs ? 'Ukládám…' : 'Creating…') : (cs ? 'Založit soudní spis' : 'Create court case')}
+                    {submitting ? tr('action.saving') : tr('docket.create')}
                   </button>
                 </div>
               </form>
