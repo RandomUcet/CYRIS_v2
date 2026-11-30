@@ -12,12 +12,13 @@ import type {ExerciseIntelligenceOverview} from '@cyris/contracts';
 
 export default function PresentationPage(){
  const {eventId}=useParams<{eventId:string}>(),{currentUser,viewAs,hasPermission,loading}=useAuth();
- if(loading)return <AppShell title="CYRIS Intelligence"><p role="status">…</p></AppShell>;
- if(viewAs||!hasPermission('scenario.manage',eventId))return <AppShell title="CYRIS Intelligence"><p role="alert">EXCON only / Pouze organizátoři</p></AppShell>;
+ const {t}=usePreferences();
+ if(loading)return <AppShell title={t("workspace.excon.intelligence")}><p role="status">{t("workspace.intel.loading")}</p></AppShell>;
+ if(viewAs||!hasPermission('scenario.manage',eventId))return <AppShell title={t("workspace.excon.intelligence")}><p role="alert">{t("workspace.intel.denied")}</p></AppShell>;
  return <Presentation key={JSON.stringify([eventId,currentUser?.user.id])} eventId={eventId}/>;
 }
 function Presentation({eventId}:{eventId:string}){
- const {locale}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
+ const {locale,t,formatTime}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
  const [data,setData]=useState<ExerciseIntelligenceOverview|null>(null),[error,setError]=useState(false),[now,setNow]=useState(Date.now),[full,setFull]=useState(false),[fullscreenError,setFullscreenError]=useState(false);
  const root=useRef<HTMLElement|null>(null);
  useEffect(()=>{
@@ -36,8 +37,8 @@ function Presentation({eventId}:{eventId:string}){
  },[eventId]);
  const stale=!data||!Number.isFinite(Date.parse(data.asOf))||now-Date.parse(data.asOf)>45000||Date.parse(data.asOf)-now>15000;
  const value=data&&!stale?data:null;
- const seconds=(ms:number|null|undefined)=>ms==null?'—':(ms/1000).toLocaleString(cs?'cs-CZ':'en-GB',{maximumFractionDigits:1})+' s';
- const number=(n:number|undefined)=>n===undefined?'—':n.toLocaleString(cs?'cs-CZ':'en-GB');
+ const seconds=(ms:number|null|undefined)=>ms==null?'—':(ms/1000).toLocaleString(locale,{maximumFractionDigits:1})+' s';
+ const number=(n:number|undefined)=>n===undefined?'—':n.toLocaleString(locale);
  const cards=[
   [tr('AI pokusy · 24 h','AI attempts · 24 h'),number(value?.usage.total),tr('Záznamy ukončených pokusů','Recorded completed attempts')],
   [tr('Úspěšné AI pokusy','Successful AI attempts'),number(value?.usage.successful),tr('Za posledních 24 h','Last 24 h')],
@@ -50,7 +51,7 @@ function Presentation({eventId}:{eventId:string}){
  ];
  const operations=(value?.usage.byOperation??[]).slice(0,8),max=Math.max(1,...operations.map(o=>o.count));
  async function toggle(){setFullscreenError(false);try{if(document.fullscreenElement)await document.exitFullscreen();else if(root.current?.requestFullscreen)await root.current.requestFullscreen();else setFullscreenError(true);}catch{setFullscreenError(true);}}
- return <AppShell title="CYRIS Intelligence"><div className={`excon-optimized ${workStyles.presentation}`}>
+ return <AppShell title={t("workspace.excon.intelligence")}><div className={`excon-optimized ${workStyles.presentation}`}>
  <section className={`intel-presentation ${workStyles.presentationSurface}`} ref={root}>
  <header className="intel-present-top"><div className="wall-title"><CyrisWordmark/><div><h1>{tr('Průběh cvičení','Exercise operations')}</h1><p>CzechCybertron / CYLAB</p></div></div><div className="intel-actions"><button type="button" onClick={()=>void toggle()}>{full?tr('Ukončit celou obrazovku','Exit fullscreen'):tr('Celá obrazovka','Fullscreen')}</button><Link href={'/events/'+eventId+'/excon/intelligence'}>{tr('Zpět','Back')}</Link></div></header>
  {fullscreenError&&<p role="status">{tr('Celá obrazovka není dostupná.','Fullscreen unavailable.')}</p>}
@@ -60,6 +61,6 @@ function Presentation({eventId}:{eventId:string}){
  <section><h2>{tr('Využití podle operací','Usage by operation')}</h2>
  <div className="intel-present-bars">{operations.map(o=><div key={o.operation}><p>{o.operation} · {number(o.count)}</p><progress max={max} value={o.count} aria-label={o.operation}/></div>)}</div>
  {!operations.length&&<p>{tr('Žádné dostupné záznamy.','No available records.')}</p>}</section></div>
- <footer className="intel-present-footer"><span>{tr('Interní prezentační režim · pouze agregované údaje','Internal presentation · aggregate data only')}</span><span>{value?new Date(value.asOf).toLocaleString(cs?'cs-CZ':'en-GB'):'—'}</span></footer>
+ <footer className="intel-present-footer"><span>{tr('Interní prezentační režim · pouze agregované údaje','Internal presentation · aggregate data only')}</span><span>{value?formatTime(value.asOf):'—'}</span></footer>
  </section></div></AppShell>;
 }

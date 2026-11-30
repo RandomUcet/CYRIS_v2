@@ -64,6 +64,39 @@ try{
   assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
   await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
   }
+  // Real signed-in navigation, active-state semantics and two locale variants.
+  await page.goto(base+'/admin/users?tab=ldap');
+  const sections=page.locator('.access-workspace-tabs.module-section-nav');
+  await sections.getByRole('button',{name:'LDAP accounts',exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.access-workspace-tabs button[aria-pressed=true]')?.textContent?.trim()==='LDAP accounts');
+  await sections.getByRole('button',{name:'Administrators & preview',exact:true}).click();
+  assert.equal(await sections.getByRole('button',{name:'Administrators & preview',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.screenshot({path:join(output,'admin-section-navigation.png'),fullPage:true});
+  await page.goto(base+'/events/'+fixture.event+'/excon');
+  const agenda=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+  await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).waitFor();
+  assert.equal(await agenda.count(),1);
+  await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).click();
+  const intelligence=page.locator('.intel-workspace-nav.module-section-nav');
+  await intelligence.getByRole('button',{name:'AI diagnostics',exact:true}).click();
+  assert.equal(await intelligence.getByRole('button',{name:'AI diagnostics',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.screenshot({path:join(output,'excon-intelligence-navigation.png'),fullPage:true});
+  const pref=base+'/api/preferences/me';
+  try {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'cs'}})).ok());
+    await page.goto(base+'/admin/users?tab=ldap');
+    await page.waitForFunction(()=>document.documentElement.lang==='cs');
+    await page.setViewportSize({width:390,height:844});
+    const csSections=page.locator('.access-workspace-tabs.module-section-nav');
+    await csSections.getByRole('button',{name:'LDAP účty',exact:true}).waitFor();
+    assert.ok(await csSections.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'section navigation must wrap on mobile');
+    await page.screenshot({path:join(output,'admin-section-navigation-cs-mobile.png'),fullPage:true});
+    await page.goto(base+'/events/'+fixture.event+'/excon');
+    await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
+    await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+  } finally {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
