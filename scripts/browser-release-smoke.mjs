@@ -45,6 +45,7 @@ try{
   const selector=page.locator('#admin-role-exercise');
   await selector.waitFor({state:'visible'});
   await selector.selectOption(fixture.event);
+  await page.getByRole('button',{name:'Team role profile review',exact:true}).click();
   await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
   const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
   const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
@@ -63,6 +64,95 @@ try{
   assert.equal(after.memberCount,initial.memberCount);
   assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
   await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
+  }
+  // Real signed-in navigation, active-state semantics and two locale variants.
+  await page.goto(base+'/admin/users?tab=ldap');
+  const sections=page.locator('.access-workspace-tabs.module-section-nav');
+  await sections.getByRole('button',{name:'LDAP accounts',exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.access-workspace-tabs button[aria-pressed=true]')?.textContent?.trim()==='LDAP accounts');
+  await sections.getByRole('button',{name:'Administrators & preview',exact:true}).click();
+  assert.equal(await sections.getByRole('button',{name:'Administrators & preview',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.screenshot({path:join(output,'admin-section-navigation.png'),fullPage:true});
+  await page.goto(base+'/events/'+fixture.event+'/excon');
+  const agenda=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+  await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).waitFor();
+  assert.equal(await agenda.count(),1);
+  await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).click();
+  const intelligence=page.locator('.intel-workspace-nav.module-section-nav');
+  await intelligence.getByRole('button',{name:'AI diagnostics',exact:true}).click();
+  assert.equal(await intelligence.getByRole('button',{name:'AI diagnostics',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.screenshot({path:join(output,'excon-intelligence-navigation.png'),fullPage:true});
+  const pref=base+'/api/preferences/me';
+  try {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'cs'}})).ok());
+    await page.goto(base+'/admin/users?tab=ldap');
+    await page.waitForFunction(()=>document.documentElement.lang==='cs');
+    await page.setViewportSize({width:390,height:844});
+    const csSections=page.locator('.access-workspace-tabs.module-section-nav');
+    await csSections.getByRole('button',{name:'LDAP účty',exact:true}).waitFor();
+    assert.ok(await csSections.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'section navigation must wrap on mobile');
+    await page.screenshot({path:join(output,'admin-section-navigation-cs-mobile.png'),fullPage:true});
+    await page.goto(base+'/events/'+fixture.event+'/excon');
+    await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
+    await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+  } finally {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
+  // Actual document upload, server-side search, native nested modal, and revision.
+  // All writes target the disposable CI fixture only.
+  {
+    await page.setViewportSize({width:1440,height:1000});
+    await page.goto(base+'/events/'+fixture.event+'/documents');
+    const title='Browser document revision acceptance';
+    const endpoint=base+'/api/events/'+fixture.event+'/documents';
+    const upload=page.getByRole('button',{name:'Upload file',exact:true});
+    await upload.click();
+    const modal=page.getByRole('dialog',{name:'Upload document',exact:true});
+    await modal.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.closest('dialog[open]')!==null);
+    await modal.getByLabel('Document title *',{exact:true}).fill(title);
+    await modal.getByLabel('Select file *',{exact:true}).setInputFiles({name:'browser-report.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic CI report version 1')});
+    await page.screenshot({path:join(output,'document-upload-desktop.png'),fullPage:true});
+    const [created]=await Promise.all([page.waitForResponse(r=>r.url()===endpoint+'/upload'&&r.request().method()==='POST'),modal.getByRole('button',{name:'Upload file',exact:true}).click()]);
+    assert.ok(created.ok(),'Document upload HTTP '+created.status());
+    const payload=await created.json(),doc=payload.data??payload;
+    assert.ok(doc.id);
+    await modal.waitFor({state:'hidden'});
+    await page.getByRole('searchbox',{name:'Search title, filename or document number',exact:true}).fill(title);
+    const [searched]=await Promise.all([page.waitForResponse(r=>{const url=new URL(r.url());return url.pathname===new URL(endpoint).pathname&&url.searchParams.get('q')===title&&r.request().method()==='GET';}),page.getByRole('button',{name:'Apply',exact:true}).click()]);
+    assert.ok(searched.ok());
+    const response=await searched.json(),results=response.data??response;
+    assert.ok(results.items.some(d=>d.id===doc.id));
+    const row=page.getByRole('row').filter({hasText:title});
+    await row.waitFor();
+    await row.focus();
+    await row.press('Enter');
+    const detail=page.getByRole('dialog',{name:title,exact:true});
+    await detail.waitFor();
+    const newVersion=detail.getByRole('button',{name:'New version',exact:true});
+    await newVersion.click();
+    const revision=page.getByRole('dialog',{name:'New version',exact:true});
+    await revision.waitFor();
+    await revision.getByLabel('Revision note',{exact:true}).fill('Cancelled draft');
+    assert.equal(await revision.evaluate(el=>el.matches(':modal')),true);
+    await page.keyboard.press('Escape');
+    await revision.waitFor({state:'hidden'});
+    await detail.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='New version');
+    await newVersion.click();
+    await revision.waitFor();
+    assert.equal(await revision.getByLabel('Revision note',{exact:true}).inputValue(),'');
+    await revision.getByLabel('Revision note',{exact:true}).fill('CI second revision');
+    await revision.getByLabel('Select updated file *',{exact:true}).setInputFiles({name:'browser-report-v2.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic CI report version 2')});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(output,'document-version-mobile.png'),fullPage:true});
+    const [saved]=await Promise.all([page.waitForResponse(r=>r.url()===endpoint+'/'+doc.id+'/versions'&&r.request().method()==='POST'),revision.getByRole('button',{name:'Save version',exact:true}).click()]);
+    assert.ok(saved.ok(),'Document version HTTP '+saved.status());
+    await revision.waitFor({state:'hidden'});
+    await detail.getByText('Version 2 · browser-report-v2.txt',{exact:true}).waitFor();
+    await page.screenshot({path:join(output,'document-detail-mobile.png'),fullPage:true});
+    await page.keyboard.press('Escape');
+    await detail.waitFor({state:'hidden'});
   }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
@@ -128,6 +218,30 @@ try{
   const requester=await login(fixture.requesterEmail);
   await requester.page.waitForURL(/\/events\/.+\/my-work/);
   const eventRoot=base+'/events/'+fixture.event,apiRoot=base+'/api/events/'+fixture.event;
+  await requester.page.goto(eventRoot + '/forensics');
+  const requestButton = requester.page.getByRole('button', { name: /^(Request forensic analysis|Zadat forenzní rozbor)$/i, exact: true }).first();
+  await requestButton.click();
+  const requestForm = requester.page.getByRole('dialog', { name: /^(Request forensic analysis|Zadat forenzní rozbor)$/i });
+  const picker = requestForm.getByRole('combobox', { name: 'Evidence item (optional)', exact: true });
+  await picker.fill('EV-BROWSER-USB');
+  const choice = requestForm.getByRole('option', { name: /Browser USB sample/ });
+  await choice.waitFor();
+  await picker.press('ArrowDown');
+  assert.equal(await picker.getAttribute('aria-activedescendant'), await choice.getAttribute('id'));
+  await picker.press('Escape');
+  await choice.waitFor({ state: 'hidden' });
+  assert.equal(await requestForm.isVisible(), true, 'Escape dismisses the list before the request dialog');
+  assert.equal(await picker.inputValue(), 'EV-BROWSER-USB');
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  const clearSelection = requestForm.getByRole('button', { name: /Clear Evidence item/ });
+  await clearSelection.waitFor();
+  assert.equal(await clearSelection.evaluate(button => button === document.activeElement), true);
+  await clearSelection.press('Enter');
+  assert.equal(await picker.evaluate(input => input === document.activeElement), true);
+  await picker.press('Escape');
+  await requestForm.waitFor({ state: 'hidden' });
+
   const purpose='Browser USB examination request',conclusion='Browser verified synthetic USB report';
   const submission=await requester.context.request.post(apiRoot+'/forensics',{data:{
     purpose,analysisType:'DISK_IMAGE',priority:'MEDIUM',visibility:'EVENT',
@@ -409,9 +523,37 @@ try{
   await category.waitFor();
   assert.equal(await category.inputValue(),'MINOR','Reopening preserves current category');
   await triage.getByRole('button',{name:'Cancel',exact:true}).click();
+  // Preserve actual medical workflow and canonical authorization after registry pagination.
+  assert.equal((await medical.context.request.get(apiRoot+'/registry/persons')).status(),403,'Medical operator must not gain general registry access');
+  const destinationsEndpoint=medicalEndpoint+'/transfer-destinations';
+  const destinationPreflight=await medical.context.request.get(destinationsEndpoint+'?limit=50');
+  assert.equal(destinationPreflight.status(),200);
+  const destinationPayload=await destinationPreflight.json(),destinationPage=destinationPayload.data??destinationPayload;
+  assert.equal(destinationPage.total,56,'Destination count excludes restricted and foreign rows');
+  assert.equal(destinationPage.items.length,50);
+  await mp.getByRole('button',{name:'Transfer',exact:true}).click();
+  const handoff=mp.getByRole('dialog',{name:'Transfer Casualty Disposition',exact:true});
+  const destination=handoff.getByLabel('Destination location',{exact:true});
+  await handoff.getByText('Locations 1–50 of 56',{exact:true}).waitFor();
+  assert.equal(await destination.locator('option').filter({hasText:'Browser remote destination'}).count(),0);
+  await handoff.getByRole('button',{name:'Next',exact:true}).click();
+  await handoff.getByText('Locations 51–56 of 56',{exact:true}).waitFor();
+  await destination.selectOption({label:'Browser remote destination'});
+  await handoff.getByLabel('Search all accessible destination locations',{exact:true}).fill('Browser remote destination');
+  await handoff.getByRole('button',{name:'Apply',exact:true}).click();
+  await handoff.getByText('Locations 1–1 of 1',{exact:true}).waitFor();
+  assert.equal(await destination.inputValue(),'','Changing search clears prior selection');
+  assert.equal(await destination.locator('option').filter({hasText:'Browser remote destination'}).count(),1);
+  assert.equal(await destination.locator('option').filter({hasText:/foreign|restricted/}).count(),0);
+  await destination.selectOption({label:'Browser remote destination'});
+  assert.equal(await handoff.getByRole('button',{name:'Execute Transfer',exact:true}).isEnabled(),true);
+  await mp.screenshot({path:join(output,'medical-handoff-destination-mobile.png'),fullPage:true});
+  await handoff.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal((await readMedical()).status,'TRIAGED','Cancelled handoff must not mutate record');
   assert.equal((await medical.context.request.get(base+'/api/events/'+fixture.foreign+'/medical/'+patient.id)).status(),404);
   const unrelated=await login(fixture.requesterEmail);
   assert.equal((await unrelated.context.request.get(medicalEndpoint)).status(),403);
+  assert.equal((await unrelated.context.request.get(destinationsEndpoint)).status(),403);
   assert.equal((await unrelated.context.request.post(medicalEndpoint+'/triage',{data:{triageCategory:'DELAYED'}})).status(),403);
   // Print uses the same canonical record access, not an unrestricted export.
   const medicalPrint=eventRoot+'/medical/'+patient.id+'/print';

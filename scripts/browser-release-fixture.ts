@@ -58,6 +58,21 @@ async function main(){
     await tx.execute(sql`INSERT INTO evidence(id,evidence_number,title,description,evidence_type,status,owning_unit_id,current_holder_id) VALUES(${usb},'EV-BROWSER-USB','Browser USB sample','Private source detail for access test','DIGITAL','SECURED',${bpsUnit},${requester})`);
     await tx.execute(sql`INSERT INTO resources(id,event_id,resource_type,visibility,owning_unit_id,owner_user_id) VALUES(${sample},${event},'evidence','EVENT',${bpsUnit},${requester})`);
     await tx.execute(sql`INSERT INTO evidence(id,evidence_number,title,description,evidence_type,status,owning_unit_id,current_holder_id) VALUES(${sample},'EV-BROWSER-SAMPLE','Browser fingerprint sample','Synthetic exercise sample','FINGERPRINT','SECURED',${bpsUnit},${requester})`);
+    // Real paginated destination fixture; the earliest accessible location is
+    // deliberately beyond the first 50 results. Foreign and restricted rows
+    // share its search term and must not be offered to the medical operator.
+    const destination=randomUUID(),foreignDestination=randomUUID(),hiddenDestination=randomUUID();
+    await tx.execute(sql`INSERT INTO resources(id,event_id,resource_type,visibility) VALUES
+      (${destination},${event},'location','EVENT'),(${foreignDestination},${foreign},'location','EVENT'),(${hiddenDestination},${event},'location','RESTRICTED')`);
+    await tx.execute(sql`INSERT INTO locations(id,identifier,name,created_at) VALUES
+      (${destination},'LOC-BROWSER-TARGET','Browser remote destination','2026-01-01T00:00:00Z'),
+      (${foreignDestination},'LOC-BROWSER-FOREIGN','Browser remote destination foreign','2026-01-01T00:00:00Z'),
+      (${hiddenDestination},'LOC-BROWSER-HIDDEN','Browser remote destination restricted','2026-01-01T00:00:00Z')`);
+    for(let i=0;i<55;i++){
+      const id=randomUUID();
+      await tx.execute(sql`INSERT INTO resources(id,event_id,resource_type,visibility) VALUES(${id},${event},'location','EVENT')`);
+      await tx.execute(sql`INSERT INTO locations(id,identifier,name,created_at) VALUES(${id},${'LOC-BROWSER-PAGE-'+i},${'Browser nearby location '+i},'2026-02-01T00:00:00Z')`);
+    }
     await tx.execute(sql`INSERT INTO organizational_units(id,event_id,name,slug) VALUES(${team},${event},'Browser investigation team','investigation')`);
     await tx.execute(sql`INSERT INTO event_memberships(id,event_id,user_id) VALUES(${membership},${event},${participant})`);
     await tx.execute(sql`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${membership},${team})`);

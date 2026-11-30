@@ -19,6 +19,7 @@ import { AuthGuard } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import { RegistryService } from './registry.service.js';
+import { parseRegistryListQuery, setRegistryPaginationHeaders } from './registry-pagination.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -100,10 +101,14 @@ export class RegistryController {
 
   @Get('persons')
   async listPersons(
-    @Param('eventId') eventId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
   ) {
-    return this.registryService.listPersons(eventId, user);
+    const page = await this.registryService.listPersons(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('persons')
@@ -147,10 +152,14 @@ export class RegistryController {
 
   @Get('organisations')
   async listOrganisations(
-    @Param('eventId') eventId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
   ) {
-    return this.registryService.listOrganisations(eventId, user);
+    const page = await this.registryService.listOrganisations(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('organisations')
@@ -194,10 +203,14 @@ export class RegistryController {
 
   @Get('locations')
   async listLocations(
-    @Param('eventId') eventId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
   ) {
-    return this.registryService.listLocations(eventId, user);
+    const page = await this.registryService.listLocations(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('locations')
@@ -241,10 +254,14 @@ export class RegistryController {
 
   @Get('vehicles')
   async listVehicles(
-    @Param('eventId') eventId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
   ) {
-    return this.registryService.listVehicles(eventId, user);
+    const page = await this.registryService.listVehicles(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('vehicles')
@@ -288,10 +305,14 @@ export class RegistryController {
 
   @Get('devices')
   async listDevices(
-    @Param('eventId') eventId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
   ) {
-    return this.registryService.listDevices(eventId, user);
+    const page = await this.registryService.listDevices(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('devices')
@@ -332,8 +353,15 @@ export class RegistryController {
   }
 
   @Get('weapons')
-  async listWeapons(@Param('eventId') eventId: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.registryService.listWeapons(eventId, user);
+  async listWeapons(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) reply?: FastifyReply
+  ) {
+    const page = await this.registryService.listWeapons(eventId, user, parseRegistryListQuery(query));
+    setRegistryPaginationHeaders(reply, page);
+    return page;
   }
 
   @Post('weapons')

@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
+import { canAccessAdminRoute } from '@/lib/admin-route-guard';
 import { StatusBadge } from '@/components/common/Badges';
 
 const adminLinks = [
@@ -15,13 +16,15 @@ const adminLinks = [
   { href: '/admin/users', icon: Users, titleKey: 'nav.users', descriptionKey: 'admin.overview.users' },
   { href: '/admin/roles', icon: KeyRound, titleKey: 'nav.roles', descriptionKey: 'admin.overview.roles' },
   { href: '/admin/settings/modules', icon: Activity, titleKey: 'nav.modules', descriptionKey: 'admin.overview.modules' },
+  { href: '/admin/settings/identity', icon: KeyRound, titleKey: 'nav.identity', descriptionKey: 'workspace.admin.identity' },
+  { href: '/admin/settings/integrations', icon: Activity, titleKey: 'nav.integrations', descriptionKey: 'workspace.admin.integrations' },
   { href: '/admin/audit', icon: ClipboardCheck, titleKey: 'nav.audit', descriptionKey: 'admin.overview.audit' },
 ];
 
 export default function AdminOverviewPage() {
-  const { t,locale } = usePreferences();
+  const { t } = usePreferences();
   const { events } = useEvent();
-  const { isPlatformAdmin } = useAuth();
+  const { isPlatformAdmin, viewAs, hasPermission } = useAuth();
 
   return (
     <AppShell breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.adminOverview') }]}>
@@ -50,7 +53,7 @@ export default function AdminOverviewPage() {
         <section className={layout.section}>
           <h2>{t('admin.overview.administrationTitle')}</h2>
         <div className="admin-overview-list">
-          {adminLinks.filter(link => link.href !== '/admin/settings/modules' || isPlatformAdmin).map(({ href, icon: Icon, titleKey, descriptionKey }) => (
+          {adminLinks.filter(link => canAccessAdminRoute(link.href, { isPlatformAdmin, viewAs, hasPermission })).map(({ href, icon: Icon, titleKey, descriptionKey }) => (
             <Link className="admin-overview-row" href={href} key={href}>
               <span className="admin-overview-row-icon"><Icon size={18} /></span>
               <span>
@@ -59,10 +62,10 @@ export default function AdminOverviewPage() {
               </span>
             </Link>
           ))}
-          {isPlatformAdmin && <Link className="admin-overview-row" href="/admin/health">
+          {canAccessAdminRoute('/admin/health', { isPlatformAdmin, viewAs, hasPermission }) && <Link className="admin-overview-row" href="/admin/health">
             <span className="admin-overview-row-icon"><Activity size={18}/></span>
-            <span><strong>{locale==='cs'?'Zdraví systému':'System health'}</strong>
-              <small>{locale==='cs'?'Skutečný stav API a provozních závislostí. Nejde o DEFCON ani simulované odstávky.':'Actual API and dependency health; separate from DEFCON and exercise disruptions.'}</small></span>
+            <span><strong>{t('workspace.admin.health')}</strong>
+              <small>{t('workspace.admin.healthDescription')}</small></span>
           </Link>}
         </div>
         </section>

@@ -37,6 +37,7 @@ export function useDialogAccessibility(open: boolean, onRequestClose: () => void
     });
 
     const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -57,10 +58,10 @@ export function useDialogAccessibility(open: boolean, onRequestClose: () => void
         first.focus();
       }
     };
-    document.addEventListener('keydown', handleKey, true);
+    document.addEventListener('keydown', handleKey);
     return () => {
       cancelAnimationFrame(frame);
-      document.removeEventListener('keydown', handleKey, true);
+      document.removeEventListener('keydown', handleKey);
       document.body.style.overflow = previousOverflow;
       if (previousFocus?.isConnected) previousFocus.focus();
     };

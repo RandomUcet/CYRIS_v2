@@ -5,7 +5,9 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
-import { eq, and, desc, sql, isNull, or, gt } from 'drizzle-orm';
+import { eq, and, desc, sql, isNull, or, gt, ilike } from 'drizzle-orm';
+import { parseRegistryListQuery, escapeRegistryLikePattern } from '../registry/registry-pagination.js';
+import { assertServiceOperation } from '../disruptions/disruption-policy.js';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -48,6 +50,7 @@ import type {
   TransferMedicalEncounterRequest,
   CloseMedicalEncounterRequest,
   MedicalQueryFilters,
+  RegistryPage,
 } from '@cyris/contracts';
 
 type MedicalLinkedReferences = {
@@ -685,6 +688,37 @@ export class MedicalService {
   }
 
   /**
+   * Medical operators need a minimal location label/ID for handoff, not
+   * registry.read over every domain. Existing authorized private registry
+   * destinations remain available; never disclose a private row implicitly.
+   */
+  async listTransferDestinations(eventId:string,encounterId:string,rawQuery:unknown,user:AuthenticatedUser):Promise<RegistryPage<{id:string;name:string}>> {
+    await this.assertEncounterInEvent(eventId,encounterId);
+    await this.resourceAccessService.assertCanAccessResource(user,encounterId,Permissions.MEDICAL_TRANSFER);
+    await this.resourceAccessService.assertCanAccessResource(user,encounterId,Permissions.MEDICAL_READ);
+    const impacts=await this.resourceAccessService.getModuleImpacts(eventId,user);
+    assertServiceOperation(impacts.get('medical'),'write');
+    assertServiceOperation(impacts.get('registry'),'read');
+    const query=parseRegistryListQuery(rawQuery);
+    const conditions=[eq(resources.eventId,eventId),eq(resources.resourceType,'location')];
+    if(query.provenance)conditions.push(eq(locations.provenance,query.provenance));
+    if(query.q){
+      const pattern=escapeRegistryLikePattern(query.q);
+      // Search only the minimal fields returned to a medical operator.
+      conditions.push(or(ilike(locations.name,pattern),ilike(locations.identifier,pattern))!);
+    }
+    const candidates=await this.db.select({id:locations.id,name:locations.name,visibility:resources.visibility})
+      .from(locations).innerJoin(resources,eq(resources.id,locations.id)).where(and(...conditions))
+      .orderBy(desc(locations.createdAt),desc(locations.id));
+    const privateIds=candidates.filter(row=>row.visibility!=='EVENT').map(row=>row.id);
+    const allowed=privateIds.length?await this.resourceAccessService.filterAccessibleResourceIds(user,eventId,privateIds,Permissions.REGISTRY_READ):new Set<string>();
+    const visible=candidates.filter(row=>row.visibility==='EVENT'||allowed.has(row.id));
+    const items=visible.slice(query.offset,query.offset+query.limit).map(({id,name})=>({id,name}));
+    const hasMore=query.offset+items.length<visible.length;
+    return {items,total:visible.length,limit:query.limit,offset:query.offset,hasMore,nextOffset:hasMore?query.offset+items.length:null};
+  }
+
+  /**
    * Transfers casualty to another facility or location (aid station, ambulance, hospital).
    */
   async transferEncounter(
@@ -705,9 +739,8 @@ export class MedicalService {
     if (dto.receivingUnitId && dto.receivingUnitId !== existing.assignedUnitId) {
       await this.assertMedicalReceivingUnit(existing.eventId, dto.receivingUnitId);
     }
-    const [destination] = await this.db.select({name:locations.name}).from(locations)
-      .where(eq(locations.id, dto.targetLocationId)).limit(1);
-    if (!destination) throw new NotFoundException('Transfer location not found');
+    const impacts=await this.resourceAccessService.getModuleImpacts(existing.eventId,user);
+    assertServiceOperation(impacts.get('registry'),'read');
 
     const now = new Date();
     await this.db.transaction(async tx => {
@@ -722,6 +755,15 @@ export class MedicalService {
       if (['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(locked.status)) {
         throw new ConflictException('Medical handoff requires an active patient; receive transfers before another handoff');
       }
+      // Resolve the destination again under the transaction. A guessed or
+      // newly restricted ID must not bypass the picker or leak its name.
+      const [destination]=await tx.select({name:locations.name,visibility:resources.visibility})
+        .from(locations).innerJoin(resources,eq(resources.id,locations.id))
+        .where(and(eq(locations.id,dto.targetLocationId),eq(resources.eventId,locked.eventId),eq(resources.resourceType,'location')))
+        .for('share',{of:[locations,resources]}).limit(1);
+      if(!destination)throw new NotFoundException('Transfer location not found');
+      if(destination.visibility!=='EVENT'&&!await this.resourceAccessService.canAccessResource(user,dto.targetLocationId,Permissions.REGISTRY_READ,tx))
+        throw new ForbiddenException('Transfer location requires explicit access');
       const nextUnitId = dto.receivingUnitId ?? locked.assignedUnitId;
       const teamChanged = nextUnitId !== locked.assignedUnitId;
 

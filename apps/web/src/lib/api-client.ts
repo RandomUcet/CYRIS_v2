@@ -135,6 +135,15 @@ import type {
   ScenarioDraftMediaUpload,
   ScenarioDraftMediaItem,
   RegistryPickerResult,
+  RegistryListQueryInput,
+  RegistryPage,
+  PersonResponse,
+  OrganisationResponse,
+  LocationResponse,
+  VehicleResponse,
+  DeviceResponse,
+  WeaponResponse,
+  LicenceResponse,
   JsocLogQuery,
   JsocLogPage,
   GenerateJsocLogs,
@@ -419,9 +428,19 @@ export class CyrisApiClient {
       `/events/${eventId}/registry/search?q=${encodeURIComponent(query)}&limit=20${types?'&types='+encodeURIComponent(types):''}`,signal);
   }
 
+  private registryListUrl(eventId: string, kind: string, query?: RegistryListQueryInput): string {
+    const params = new URLSearchParams();
+    if (query?.limit !== undefined) params.set('limit', String(query.limit));
+    if (query?.offset !== undefined) params.set('offset', String(query.offset));
+    if (query?.q && query.q.trim().length > 0) params.set('q', query.q.trim());
+    if (query?.provenance) params.set('provenance', query.provenance);
+    const qs = params.toString();
+    return `/events/${eventId}/registry/${kind}${qs ? `?${qs}` : ''}`;
+  }
+
   resolveRegistryPicker(eventId:string,id:string,signal?:AbortSignal){return this.fetchJson<RegistryPickerResult>(`/events/${eventId}/registry/picker/${id}`,signal);}
-  async getPersons(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/persons`);
+  async getPersons(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<PersonResponse>>(this.registryListUrl(eventId, 'persons', query), signal);
   }
   async getPerson(eventId: string, personId: string,signal?:AbortSignal) {
     return this.fetchJson<any>(`/events/${eventId}/registry/persons/${personId}`,signal);
@@ -432,8 +451,8 @@ export class CyrisApiClient {
   async updatePerson(eventId: string, personId: string, data: any) {
     return this.patchJson<any>(`/events/${eventId}/registry/persons/${personId}`, data);
   }
-  async getOrganisations(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/organisations`);
+  async getOrganisations(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<OrganisationResponse>>(this.registryListUrl(eventId, 'organisations', query), signal);
   }
   async getOrganisation(eventId: string, orgId: string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/organisations/${orgId}`);
@@ -444,8 +463,8 @@ export class CyrisApiClient {
   async updateOrganisation(eventId: string, orgId: string, data: any) {
     return this.patchJson<any>(`/events/${eventId}/registry/organisations/${orgId}`, data);
   }
-  async getVehicles(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/vehicles`);
+  async getVehicles(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<VehicleResponse>>(this.registryListUrl(eventId, 'vehicles', query), signal);
   }
   async getVehicle(eventId: string, vehicleId: string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/vehicles/${vehicleId}`);
@@ -554,8 +573,8 @@ export class CyrisApiClient {
   }
 
   // Registry Devices & Locations
-  async getDevices(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/devices`);
+  async getDevices(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<DeviceResponse>>(this.registryListUrl(eventId, 'devices', query), signal);
   }
   async getDevice(eventId: string, deviceId: string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/devices/${deviceId}`);
@@ -569,8 +588,8 @@ export class CyrisApiClient {
   async getRegistryRecordActions(eventId:string,id:string) {
     return this.fetchJson<{edit:boolean;link:boolean;timeline:boolean}>(`/events/${eventId}/registry/records/${id}/actions`);
   }
-  async getLicences(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/licences`);
+  async getLicences(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<LicenceResponse>>(this.registryListUrl(eventId, 'licences', query), signal);
   }
   async getLicence(eventId: string,id:string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/licences/${id}`);
@@ -581,8 +600,8 @@ export class CyrisApiClient {
   async updateLicence(eventId:string,id:string,data:any) {
     return this.patchJson<any>(`/events/${eventId}/registry/licences/${id}`,data);
   }
-  async getWeapons(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/weapons`);
+  async getWeapons(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<WeaponResponse>>(this.registryListUrl(eventId, 'weapons', query), signal);
   }
   async getWeapon(eventId: string, weaponId: string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/weapons/${weaponId}`);
@@ -645,8 +664,15 @@ export class CyrisApiClient {
   getRegistryPrimaryMediaUrl(eventId: string, resourceId: string) {
     return `${this.baseUrl}/events/${eventId}/registry/${resourceId}/primary-media`;
   }
-  async getLocations(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/registry/locations`);
+  async getMedicalTransferDestinations(eventId:string,encounterId:string,query:RegistryListQueryInput,signal?:AbortSignal) {
+    const params=new URLSearchParams();
+    if(query.limit!==undefined)params.set('limit',String(query.limit));
+    if(query.offset!==undefined)params.set('offset',String(query.offset));
+    if(query.q)params.set('q',query.q);
+    return this.fetchJson<RegistryPage<{id:string;name:string}>>(`/events/${eventId}/medical/${encounterId}/transfer-destinations?${params}`,signal);
+  }
+  async getLocations(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
+    return this.fetchJson<RegistryPage<LocationResponse>>(this.registryListUrl(eventId, 'locations', query), signal);
   }
   async getLocation(eventId: string, locId: string) {
     return this.fetchJson<any>(`/events/${eventId}/registry/locations/${locId}`);
@@ -994,11 +1020,12 @@ export class CyrisApiClient {
 
   async listDocuments(
     eventId: string,
-    query?: { documentType?: string; status?: string; page?: number; limit?: number }
+    query?: { documentType?: string; status?: string; q?: string; page?: number; limit?: number }
   ): Promise<{ ok: boolean; data?: { items: DocumentItem[]; total: number; page: number; limit: number }; error?: string }> {
     const params = new URLSearchParams();
     if (query?.documentType) params.set('documentType', query.documentType);
     if (query?.status) params.set('status', query.status);
+    if (query?.q?.trim()) params.set('q', query.q.trim());
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';

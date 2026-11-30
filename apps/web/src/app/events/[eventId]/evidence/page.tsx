@@ -1,7 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -12,8 +12,26 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import {evidenceChecklistItems,evidenceChecklistV1,type EvidenceChecklistSubmission,type PendingEvidenceCustody} from '@cyris/contracts';
+import {EvidenceStatusSchema,evidenceChecklistItems,evidenceChecklistV1,type EvidenceStatus,type EvidenceChecklistSubmission,type PendingEvidenceCustody} from '@cyris/contracts';
 import { FolderOpen, Plus, RefreshCw, X, ShieldAlert, ArrowRight } from 'lucide-react';
+
+const evidenceTypes = {
+  DIGITAL: { cs: 'Digitální', en: 'Digital' },
+  PHYSICAL: { cs: 'Fyzický', en: 'Physical' },
+  FINGERPRINT: { cs: 'Daktyloskopická stopa', en: 'Fingerprint' },
+  DOCUMENT: { cs: 'Dokument', en: 'Document' },
+  BIOLOGICAL: { cs: 'Biologický', en: 'Biological' },
+  CHEMICAL: { cs: 'Chemický', en: 'Chemical' },
+};
+const evidenceStatusLabels: Record<EvidenceStatus, { cs: string; en: string }> = {
+  REGISTERED: { cs: 'Registrován', en: 'Registered' },
+  SECURED: { cs: 'Zajištěn', en: 'Secured' },
+  IN_TRANSIT: { cs: 'V přepravě', en: 'In transit' },
+  STORED: { cs: 'Uložen', en: 'Stored' },
+  UNDER_ANALYSIS: { cs: 'Probíhá analýza', en: 'Under analysis' },
+  RELEASED: { cs: 'Vydán', en: 'Released' },
+  DISPOSED: { cs: 'Zlikvidován', en: 'Disposed' },
+};
 
 interface EvidenceItem {
   id: string;
@@ -52,6 +70,7 @@ export default function EvidenceListPage() {
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
@@ -103,11 +122,11 @@ export default function EvidenceListPage() {
 
   useEffect(() => {
     const caseId = searchParams.get('caseId');
-    if (caseId) {
+    if (caseId && canCreate) {
       setFormData((current) => ({ ...current, caseId }));
       setShowCreateModal(true);
     }
-  }, [searchParams]);
+  }, [searchParams, canCreate]);
 
   const filteredEvidence = useMemo(() => {
     return evidenceList.filter((e) => {
@@ -130,6 +149,7 @@ export default function EvidenceListPage() {
 
   const handleCreateEvidence = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreate || submittingRef.current) return;
     if (!formData.title.trim()) {
       setFormError('Evidence title is required');
       return;
@@ -137,6 +157,7 @@ export default function EvidenceListPage() {
 
     const items=evidenceChecklistItems(formData.evidenceType);
     if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(cs?'Vyplň všechny body checklistu a zdůvodni výjimky.':'Complete all checklist items and explain exceptions.');return;}
+    submittingRef.current = true;
     setSubmitting(true);
     setFormError(null);
     try {
@@ -161,6 +182,7 @@ export default function EvidenceListPage() {
     } catch (err: any) {
       setFormError(err.message || 'Error registering evidence');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -239,7 +261,7 @@ export default function EvidenceListPage() {
       <div className={workStyles.page}>
         {/* Header */}
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>Evidence register</h1><p>Physical and digital evidence, custody and laboratory requests.</p></div>
+          <div className={workStyles.heading}><h1>{cs ? 'Registr důkazů' : 'Evidence register'}</h1><p>{cs ? 'Fyzické a digitální důkazy, předávání a laboratorní žádanky.' : 'Physical and digital evidence, custody and laboratory requests.'}</p></div>
           <div className={workStyles.actions}>
             <button
               onClick={fetchEvidence}
@@ -279,12 +301,8 @@ export default function EvidenceListPage() {
               label: 'Type',
               value: typeFilter,
               options: [
-                { label: 'All Types', value: '' },
-                { label: 'Digital', value: 'DIGITAL' },
-                { label: 'Physical', value: 'PHYSICAL' },
-                { label: 'Document', value: 'DOCUMENT' },
-                { label: 'Biological', value: 'BIOLOGICAL' },
-                { label: 'Chemical', value: 'CHEMICAL' },
+                { label: cs ? 'Všechny typy' : 'All Types', value: '' },
+                ...Object.entries(evidenceTypes).map(([value, labels]) => ({ value, label: cs ? labels.cs : labels.en })),
               ],
               onChange: setTypeFilter,
             },
@@ -292,12 +310,8 @@ export default function EvidenceListPage() {
               label: 'Status',
               value: statusFilter,
               options: [
-                { label: 'All Statuses', value: '' },
-                { label: 'Secured', value: 'SECURED' },
-                { label: 'In Custody', value: 'IN_CUSTODY' },
-                { label: 'In Lab', value: 'IN_LAB' },
-                { label: 'Released', value: 'RELEASED' },
-                { label: 'Archived', value: 'ARCHIVED' },
+                { label: cs ? 'Všechny stavy' : 'All Statuses', value: '' },
+                ...EvidenceStatusSchema.options.map(value => ({ value, label: cs ? evidenceStatusLabels[value].cs : evidenceStatusLabels[value].en })),
               ],
               onChange: setStatusFilter,
             },
@@ -336,7 +350,7 @@ export default function EvidenceListPage() {
         )}
 
         {/* Modal: Register Evidence */}
-        {showCreateModal && (
+        {showCreateModal && canCreate && (
           <div
             className="dialog-overlay"
             role="presentation"
@@ -364,6 +378,7 @@ export default function EvidenceListPage() {
                   </span>
                 </div>
                 <button
+                  type="button" disabled={submitting} aria-label={cs ? 'Zavřít' : 'Close'}
                   onClick={() => setShowCreateModal(false)}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
                 >
@@ -390,11 +405,11 @@ export default function EvidenceListPage() {
 
                 <div className="dialog-body">
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Evidence Title *
+                  <label htmlFor="evidence-title" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                    {cs ? 'Název důkazu *' : 'Evidence Title *'}
                   </label>
                   <input
-                    type="text"
+                    id="evidence-title" type="text" disabled={submitting}
                     required
                     placeholder="e.g. SanDisk 64GB USB Drive (Found at Server Room)"
                     value={formData.title}
@@ -407,36 +422,31 @@ export default function EvidenceListPage() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      Evidence Type
+                    <label htmlFor="evidence-type" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                      {cs ? 'Typ důkazu' : 'Evidence Type'}
                     </label>
                     <select
-                      value={formData.evidenceType}
+                      id="evidence-type" disabled={submitting} value={formData.evidenceType}
                       onChange={(e) => {setFormData({ ...formData, evidenceType: e.target.value });setChecklist({});}}
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      <option value="DIGITAL">Digital</option>
-                      <option value="PHYSICAL">Physical</option>
-                      <option value="FINGERPRINT">{cs?"Daktyloskopická stopa":"Fingerprint"}</option>
-                      <option value="DOCUMENT">Document</option>
-                      <option value="BIOLOGICAL">Biological</option>
-                      <option value="CHEMICAL">Chemical</option>
+                      {Object.entries(evidenceTypes).map(([value, labels]) => <option key={value} value={value}>{cs ? labels.cs : labels.en}</option>)}
                     </select>
                   </div>
 
                 </div>
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Linked Case (Optional)
+                  <label htmlFor="evidence-case" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                    {cs ? 'Propojený případ (nepovinné)' : 'Linked Case (Optional)'}
                   </label>
                   <select
-                    value={formData.caseId}
+                    id="evidence-case" value={formData.caseId}
                     onChange={(e) => setFormData({ ...formData, caseId: e.target.value })}
                     className="select-field"
                     style={{ width: '100%' }}
-                    disabled={casesLoading}
+                    disabled={casesLoading || submitting}
                   >
                     <option value="">{casesLoading ? 'Loading cases...' : 'No linked case'}</option>
                     {availableCases.map((item) => (
@@ -448,11 +458,11 @@ export default function EvidenceListPage() {
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Description / Seizure Notes
+                  <label htmlFor="evidence-description" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                    {cs ? 'Popis / okolnosti zajištění' : 'Description / Seizure Notes'}
                   </label>
                   <textarea
-                    rows={3}
+                    id="evidence-description" disabled={submitting} rows={3}
                     placeholder="Physical condition, serial numbers, seizure circumstances..."
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}

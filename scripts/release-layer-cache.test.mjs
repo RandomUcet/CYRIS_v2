@@ -62,11 +62,12 @@ test('next release rehearses the latest immutable published baseline and derives
   const ci=readFileSync(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
   const smoke=readFileSync(new URL('../deploy/tests/upgrade-image-smoke.sh',import.meta.url),'utf8');
   const db=readFileSync(new URL('../packages/db/src/retention-upgrade.test.ts',import.meta.url),'utf8');
-  assert.ok(ci.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3; do'));
+  assert.ok(ci.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4; do'));
   assert.ok(ci.includes('createdb -U cyris_test -T template0 cyris_upgrade_252'));
   assert.ok(ci.includes('CYRIS_VERSION="$(cat VERSION)"'));
   assert.ok(smoke.includes('2.5.2) checksum=ed5b40126d3008a97e1de3a17f7d0dc90e3d027b20b6907e278ecc6f28c04eb9; count=43'));
   assert.ok(smoke.includes('2.5.3) checksum=20b2e5cb5a145fb69c7c622ce722964a0f26072f50a522e9220aa25023fbc000; count=43'));
+  assert.ok(smoke.includes('2.5.4) checksum=ce7a6e66a0a95f9f0c66d17ccbbf469e8829ac0d97a1088036ec84c0a087f78f; count=45'));
   assert.ok(smoke.includes('candidate="$(cat VERSION)"'));
   assert.ok(smoke.includes('probe "$candidate"'));
   assert.ok(smoke.includes('== "$candidate_count"'));
@@ -95,7 +96,7 @@ test('candidate cache keeps all three locally built runtime images and mandatory
   assert.ok(step.includes('cache-to: type=gha,mode=max,scope=cyris-ci-'+role+',ignore-error=true'));
  }
  assert.ok(upgrade.includes('docker image inspect "cyris-upgrade-candidate-$role:local"'));
- assert.ok(upgrade.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3; do'));
+ assert.ok(upgrade.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4; do'));
  assert.ok(!upgrade.includes('continue-on-error'));
 });
 

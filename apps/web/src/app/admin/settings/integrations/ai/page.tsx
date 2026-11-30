@@ -16,8 +16,7 @@ type Operation = { id: string; kind: 'toggle' | 'test' | 'delete' | 'inference' 
 
 export default function AdminAIIntegrationsPage() {
   const { isPlatformAdmin, loading: authLoading } = useAuth();
-  const { locale } = usePreferences();
-  const cs = locale === 'cs';
+  const { t } = usePreferences();
   const [providers, setProviders] = useState<AIProviderResponse[] | null>(null);
   const [fetchError, setFetchError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -27,6 +26,7 @@ export default function AdminAIIntegrationsPage() {
   const [test, setTest] = useState<{ id: string; result: TestConnectionResponse } | null>(null);
   const [editor, setEditor] = useState<AIProviderResponse | 'new' | null>(null);
   const listRequest = useRef(0);
+  const operationLock = useRef(false);
 
   const loadProviders = useCallback(async () => {
     const request = ++listRequest.current;
@@ -40,12 +40,12 @@ export default function AdminAIIntegrationsPage() {
     } catch (cause) {
       if (request === listRequest.current) {
         setFetchError((cause instanceof Error && cause.message) ||
-          (cs ? 'Nastavení AI se nepodařilo načíst.' : 'Unable to load AI settings.'));
+          (t('ai.settings.load')));
       }
     } finally {
       if (request === listRequest.current) setRefreshing(false);
     }
-  }, [cs]);
+  }, [t]);
 
   useEffect(() => {
     if (isPlatformAdmin) void loadProviders();
@@ -56,15 +56,17 @@ export default function AdminAIIntegrationsPage() {
     // Enabling a provider is a single selection across all providers.
     setProviders(previous => {
       const otherProviders = (previous ?? []).filter(item => item.id !== provider.id);
-      return [provider, ...otherProviders.map(item =>
-        provider.enabled && item.enabled ? { ...item, enabled: false } : item)];
+      const updated = otherProviders.map(item => provider.enabled && item.enabled ? { ...item, enabled: false } : item);
+      if (!previous?.some(item => item.id === provider.id)) return [...updated, provider];
+      const byId = new Map([...updated, provider].map(item => [item.id, item]));
+      return previous.map(item => byId.get(item.id)!);
     });
   }
 
   async function runOperation(provider: AIProviderResponse, kind: Operation['kind']) {
-    if (kind === 'delete' && !window.confirm(cs
-      ? `Odstranit poskytovatele „${provider.name}“ včetně uloženého klíče?`
-      : `Delete “${provider.name}” and its saved key?`)) return;
+    if (operationLock.current || refreshing || editor) return;
+    if (kind === 'delete' && !window.confirm(t('ai.settings.deleteConfirm', { provider: provider.name }))) return;
+    operationLock.current = true;
 
     const { id } = provider;
     setOperation({ id, kind });
@@ -98,25 +100,26 @@ export default function AdminAIIntegrationsPage() {
       }
     } catch (cause) {
       const fallback = kind === 'test'||kind==='inference'
-        ? (cs ? 'Kontrolu se nepodařilo dokončit.' : 'The check could not be completed.')
-        : (cs ? 'Změnu se nepodařilo uložit.' : 'The change could not be saved.');
+        ? (t('ai.settings.checkFailed'))
+        : (t('ai.settings.saveFailed'));
       setActionError({ id, message: (cause instanceof Error && cause.message) || fallback });
     } finally {
+      operationLock.current = false;
       setOperation(null);
     }
   }
 
-  const title = cs ? 'Integrace a AI' : 'Integrations & AI';
+  const title = t('nav.integrations');
   if (authLoading) return <AppShell><LoadingState /></AppShell>;
   if (!isPlatformAdmin) {
-    return <AppShell><ErrorState title={cs ? 'Přístup odepřen' : 'Access restricted'}
-      message={cs ? 'Nastavení AI je dostupné správci platformy.' : 'AI settings require a platform administrator account.'} /></AppShell>;
+    return <AppShell><ErrorState title={t('ai.settings.denied')}
+      message={t('ai.settings.denied')} /></AppShell>;
   }
 
   const spark = providers?.find(provider => provider.systemProfile === 'DGX_SPARK');
   const others = (providers ?? []).filter(provider => provider.systemProfile !== 'DGX_SPARK');
   const otherActive = others.find(provider => provider.enabled);
-  const busy = refreshing || operation !== null;
+  const busy = refreshing || operation !== null || editor !== null;
   function card(provider: AIProviderResponse) {
     return <ProviderCard key={provider.id} provider={provider} busy={busy}
       pending={operation?.id === provider.id ? operation.kind : null}
@@ -131,27 +134,27 @@ export default function AdminAIIntegrationsPage() {
       otherActive={provider.systemProfile ? otherActive?.name : undefined} />;
   }
 
-  return <AppShell title={title} breadcrumbs={[{ label: 'Administration', href: '/admin' }, { label: title }]}
+  return <AppShell title={title} breadcrumbs={[{ label: t('nav.administration'), href: '/admin' }, { label: title }]}
     actions={<button className="btn btn-secondary" type="button" disabled={busy}
       onClick={() => { setTest(null); setActionError(null); void loadProviders(); }}>
-      <RefreshCw size={15} aria-hidden="true" />{cs ? 'Obnovit' : 'Refresh'}
+      <RefreshCw size={15} aria-hidden="true" />{t('action.refresh')}
     </button>}>
     <div className={styles.page}>
+      <header className={styles.pageHeader}><h1>{title}</h1><p>{t('ai.settings.description')}</p></header>
       {fetchError && <ErrorState message={fetchError} onRetry={busy ? undefined : loadProviders} />}
       {providers === null && !fetchError && <LoadingState />}
       {providers && <>
         {spark ? card(spark) : <ErrorState
-          title={cs ? 'Chybí profil CYRIS DGX Spark' : 'CYRIS DGX Spark profile is missing'}
-          message={cs ? 'Ověřte, že byly na serveru provedeny databázové migrace CYRIS.' : 'Check that the CYRIS database migrations have been applied.'} />}
-        <details className={styles.others}>
-          <summary>{cs ? 'Další poskytovatelé' : 'Other providers'} ({others.length})</summary>
-          <div className={styles.othersBody}>
-            {others.map(card)}
+          title={t('ai.settings.missing')}
+          message={t('ai.settings.migration')} />}
+        <section className={styles.others} aria-labelledby="additional-ai-providers">
+          <header className={styles.groupHeader}><h2 id="additional-ai-providers">{t('ai.settings.other')} ({others.length})</h2>
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setEditor('new')}>
-              <Plus size={15} aria-hidden="true" />{cs ? 'Přidat poskytovatele' : 'Add provider'}
+              <Plus size={15} aria-hidden="true" />{t('ai.settings.add')}
             </button>
-          </div>
-        </details>
+          </header>
+          <div className={styles.othersBody}>{others.length ? others.map(card) : <p className={styles.help}>{t('ai.settings.empty')}</p>}</div>
+        </section>
       </>}
       {editor && <ProviderEditor key={editor === 'new' ? 'new' : editor.id}
         provider={editor === 'new' ? null : editor} onClose={() => setEditor(null)}

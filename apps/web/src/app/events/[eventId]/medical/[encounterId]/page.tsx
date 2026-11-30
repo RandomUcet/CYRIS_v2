@@ -92,7 +92,7 @@ export default function MedicalDetailPage() {
   const eventId = params.eventId as string;
   const encounterId = params.encounterId as string;
   const { user, hasPermission, viewAs } = useAuth();
-  const {formatTime, locale} = usePreferences();
+  const {formatTime, locale, t} = usePreferences();
   const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value : value;
 
   const [encounter, setEncounter] = useState<MedicalEncounterDetail | null>(null);
@@ -143,6 +143,15 @@ export default function MedicalDetailPage() {
   });
 
   const [transferLocations, setTransferLocations] = useState<Array<{id:string;name:string}>>([]);
+  const transferPageSize=50;
+  const [transferLocationSearch,setTransferLocationSearch]=useState('');
+  const [transferLocationQuery,setTransferLocationQuery]=useState('');
+  const [transferOffset,setTransferOffset]=useState(0);
+  const [transferNextOffset,setTransferNextOffset]=useState<number|null>(null);
+  const [transferLocationTotal,setTransferLocationTotal]=useState(0);
+  const [transferReload,setTransferReload]=useState(0);
+  const [transferUnitsLoading,setTransferUnitsLoading]=useState(false);
+  const [transferUnitsUnavailable,setTransferUnitsUnavailable]=useState(false);
   const [transferUnits, setTransferUnits] = useState<Array<{id:string;name:string}>>([]);
   const [transferOptionsLoading, setTransferOptionsLoading] = useState(false);
   const [transferOptionsError, setTransferOptionsError] = useState('');
@@ -151,20 +160,41 @@ export default function MedicalDetailPage() {
 
   useEffect(() => {
     if (!showTransferModal || !eventId) return;
-    let active = true;
-    setTransferOptionsLoading(true);
-    setTransferOptionsError('');
-    void Promise.all([apiClient.getLocations(eventId), apiClient.getUnits(eventId)]).then(([loc, units]) => {
-      if (!active) return;
-      if (!loc.ok || !loc.data) throw new Error(loc.error || 'Nelze načíst cílové lokality');
-      setTransferLocations(loc.data);
-      // Team selection is optional and may be unavailable to some roles.
-      setTransferUnits(units.ok && Array.isArray(units.data) ? units.data.filter((unit: {archivedAt?: string | null; capabilities?: string[]}) => !unit.archivedAt && unit.capabilities?.includes('medical_operations')) : []);
-    }).catch((err) => {
-      if (active) setTransferOptionsError(err instanceof Error ? err.message : 'Nelze načíst možnosti předání');
-    }).finally(() => { if (active) setTransferOptionsLoading(false); });
-    return () => { active = false; };
-  }, [showTransferModal, eventId]);
+    let active=true;
+    const controller=new AbortController();
+    setTransferOptionsLoading(true);setTransferOptionsError('');setTransferLocations([]);setTransferNextOffset(null);setTransferLocationTotal(0);
+    void apiClient.getMedicalTransferDestinations(eventId,encounterId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal).then(loc=>{
+      if(!active)return;
+      if(!loc.ok||!loc.data)throw Error(loc.error||t('medical.destinationLoadError'));
+      const page=loc.data;
+      if(page.hasMore&&(page.nextOffset===null||page.nextOffset<=transferOffset))throw Error(t('medical.destinationLoadError'));
+      setTransferLocations(page.items);setTransferLocationTotal(page.total);setTransferNextOffset(page.hasMore?page.nextOffset:null);
+      setTransferForm(prev=>prev.locationId&&!page.items.some(item=>item.id===prev.locationId)?{...prev,locationId:undefined}:prev);
+    }).catch(err=>{
+      if(active)setTransferOptionsError(err instanceof Error?err.message:t('medical.destinationLoadError'));
+    }).finally(()=>{if(active)setTransferOptionsLoading(false);});
+    return()=>{active=false;controller.abort();};
+  },[showTransferModal,eventId,encounterId,transferOffset,transferLocationQuery,transferReload,t]);
+
+  useEffect(()=>{
+    if(!showTransferModal||!eventId)return;
+    let active=true;
+    setTransferUnitsLoading(true);setTransferUnitsUnavailable(false);setTransferUnits([]);
+    void apiClient.getUnits(eventId).then(units=>{
+      if(!active)return;
+      if(!units.ok||!Array.isArray(units.data))throw Error('Unavailable');
+      const available=units.data.filter((unit:{archivedAt?:string|null;capabilities?:string[]})=>!unit.archivedAt&&unit.capabilities?.includes('medical_operations'));
+      setTransferUnits(available);
+      setTransferForm(prev=>prev.receivingUnitId&&!available.some(unit=>unit.id===prev.receivingUnitId)?{...prev,receivingUnitId:undefined}:prev);
+    }).catch(()=>{if(active){setTransferUnitsUnavailable(true);setTransferForm(prev=>({...prev,receivingUnitId:undefined}));}}).finally(()=>{if(active)setTransferUnitsLoading(false);});
+    return()=>{active=false;};
+  },[showTransferModal,eventId]);
+
+  function changeDestinationPage(offset:number,query=transferLocationQuery){
+    setTransferForm(prev=>({...prev,locationId:undefined}));
+    setTransferOptionsLoading(true);setTransferOptionsError('');setTransferLocations([]);setTransferNextOffset(null);
+    setTransferOffset(offset);setTransferLocationQuery(query);setTransferReload(n=>n+1);
+  }
 
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -283,8 +313,9 @@ export default function MedicalDetailPage() {
 
   const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!transferForm.locationId) {
-      setActionError(locale === 'cs' ? 'Vyberte cílovou lokalitu.' : 'Select a destination location.');
+    if (!canTransfer || actionPending || transferOptionsLoading || transferUnitsLoading || !!transferOptionsError) return;
+    if (!transferForm.locationId || !transferLocations.some(loc=>loc.id===transferForm.locationId)) {
+      setActionError(t('medical.destinationRequired'));
       return;
     }
     if (actionPending) return;
@@ -425,7 +456,7 @@ export default function MedicalDetailPage() {
           )}
           {canTransfer && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
-              onClick={() => setShowTransferModal(true)}
+              onClick={()=>{setTransferForm(prev=>({...prev,locationId:undefined,receivingUnitId:undefined}));setTransferLocationSearch('');changeDestinationPage(0,'');setShowTransferModal(true);}}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded transition"
             >
               <Truck size={13} />
@@ -1018,26 +1049,39 @@ export default function MedicalDetailPage() {
 
             <div className="dialog-body medical-dialog-body">
               <div>
-                <label className="medical-dialog-label" htmlFor="transfer-destination-location">{locale === 'cs' ? 'Cílová lokalita' : 'Destination location'}</label>
+                <label className="medical-dialog-label" htmlFor="transfer-location-search">{t('medical.destinationSearch')}</label>
+                <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
+                  <input id="transfer-location-search" type="search" className="medical-dialog-control" maxLength={120} value={transferLocationSearch} disabled={actionPending} onChange={e=>setTransferLocationSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();changeDestinationPage(0,transferLocationSearch.trim());}}} style={{flex:'1 1 180px',minWidth:0}}/>
+                  <button type="button" className="btn btn-secondary" disabled={actionPending} onClick={()=>changeDestinationPage(0,transferLocationSearch.trim())}>{t('docs.apply')}</button>
+                  <button type="button" className="btn btn-ghost" disabled={actionPending} onClick={()=>{setTransferLocationSearch('');changeDestinationPage(0,'');}}>{t('docs.clear')}</button>
+                </div>
+                <label className="medical-dialog-label" htmlFor="transfer-destination-location">{t('medical.destinationLabel')}</label>
                 <select id="transfer-destination-location" required value={transferForm.locationId || ''}
                   onChange={(e) => setTransferForm(prev => ({...prev, locationId: e.target.value || undefined}))}
-                  className="medical-dialog-control" disabled={transferOptionsLoading || !!transferOptionsError}>
-                  <option value="">{transferOptionsLoading ? (locale === 'cs' ? 'Načítání lokalit…' : 'Loading locations…') : (locale === 'cs' ? 'Vyberte lokalitu' : 'Select location')}</option>
+                  className="medical-dialog-control" disabled={actionPending || transferOptionsLoading || !!transferOptionsError}>
+                  <option value="">{transferOptionsLoading?t('medical.destinationLoading'):t('medical.destinationSelect')}</option>
                   {transferLocations.map(loc => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
                 </select>
+                {!transferOptionsLoading&&!transferOptionsError&&<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginTop:8}}>
+                  <span role="status">{t('medical.destinationRange',{from:transferLocations.length?transferOffset+1:0,to:transferLocations.length?transferOffset+transferLocations.length:0,total:transferLocationTotal})}</span>
+                  <button type="button" className="btn btn-secondary" disabled={actionPending||transferOffset===0} onClick={()=>changeDestinationPage(Math.max(0,transferOffset-transferPageSize))}>{t('docs.previous')}</button>
+                  <button type="button" className="btn btn-secondary" disabled={actionPending||transferNextOffset===null} onClick={()=>{if(transferNextOffset!==null)changeDestinationPage(transferNextOffset);}}>{t('docs.next')}</button>
+                </div>}
+                {transferOptionsError&&<button type="button" className="btn btn-secondary" disabled={actionPending} onClick={()=>changeDestinationPage(transferOffset)}>{t('state.retry')}</button>}
               </div>
               <div>
                 <label className="medical-dialog-label" htmlFor="transfer-receiving-team">{locale === 'cs' ? 'Přijímající tým (volitelné)' : 'Receiving team (optional)'}</label>
                 <select id="transfer-receiving-team" value={transferForm.receivingUnitId || ''}
                   onChange={(e) => setTransferForm(prev => ({...prev, receivingUnitId: e.target.value || undefined}))}
-                  className="medical-dialog-control" disabled={transferOptionsLoading}>
+                  className="medical-dialog-control" disabled={actionPending||transferUnitsLoading||transferUnitsUnavailable}>
                   <option value="">{locale === 'cs' ? 'Ponechat současný tým' : 'Keep current team'}</option>
                   {transferUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
                 </select>
               </div>
+              {transferUnitsUnavailable&&<p role="status">{t('medical.destinationUnitsUnavailable')}</p>}
               {transferOptionsError && <p className="medical-dialog-error" role="alert">{transferOptionsError}</p>}
               {!transferOptionsLoading && !transferOptionsError && transferLocations.length === 0 &&
-                <p className="medical-dialog-error" role="status">{locale === 'cs' ? 'V registru nejsou dostupné žádné lokality pro předání.' : 'No destination locations are available in the registry.'}</p>}
+                <p className="medical-dialog-error" role="status">{t('medical.destinationNone')}</p>}
               <div>
                 <label className="medical-dialog-label">{trDialog("Destination Disposition")}</label>
                 <select
@@ -1077,7 +1121,7 @@ export default function MedicalDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={actionPending || transferOptionsLoading || !!transferOptionsError || transferLocations.length === 0}
+                disabled={actionPending || transferOptionsLoading || transferUnitsLoading || !!transferOptionsError || !transferForm.locationId || !transferLocations.some(loc=>loc.id===transferForm.locationId)}
                 className="btn btn-primary"
               >
                 {actionPending ? trDialog('Transferring...') : trDialog('Execute Transfer')}

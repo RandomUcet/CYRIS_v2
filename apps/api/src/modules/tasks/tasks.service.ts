@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, inArray, sql, isNull, or } from 'drizzle-orm';
+import { eq, and, desc, inArray, notInArray, sql, isNull, or } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -395,30 +395,44 @@ export class TasksService {
     }
     await this.disruptionsService.assertTaskReadAllowed(row.task.eventId, user, row.task.assignedUnitId);
 
-    // Resolve assigned unit/user labels
-    let assignedUnitName: string | undefined;
-    if (row.task.assignedUnitId) {
-      const [u] = await this.db
-        .select({ name: organizationalUnits.name })
-        .from(organizationalUnits)
-        .where(eq(organizationalUnits.id, row.task.assignedUnitId))
-        .limit(1);
-      assignedUnitName = u?.name;
-    }
+    // Resolve assigned unit/user labels and related resources in parallel
+    const [assignedUnitRows, assignedUserRows, relations] = await Promise.all([
+      row.task.assignedUnitId
+        ? this.db
+            .select({ name: organizationalUnits.name })
+            .from(organizationalUnits)
+            .where(eq(organizationalUnits.id, row.task.assignedUnitId))
+            .limit(1)
+        : Promise.resolve([]),
+      row.task.assignedUserId
+        ? this.db
+            .select({ displayName: users.displayName })
+            .from(users)
+            .where(eq(users.id, row.task.assignedUserId))
+            .limit(1)
+        : Promise.resolve([]),
+      this.db
+        .select({
+          rel: resourceRelationships,
+          targetResource: resources,
+        })
+        .from(resourceRelationships)
+        .innerJoin(resources, eq(resourceRelationships.targetResourceId, resources.id))
+        .where(
+          and(
+            eq(resourceRelationships.sourceResourceId, taskId),
+            isNull(resourceRelationships.removedAt),
+            eq(resources.eventId, row.task.eventId)
+          )
+        ),
+    ]);
 
-    let assignedUserDisplayName: string | undefined;
-    if (row.task.assignedUserId) {
-      const [u] = await this.db
-        .select({ displayName: users.displayName })
-        .from(users)
-        .where(eq(users.id, row.task.assignedUserId))
-        .limit(1);
-      assignedUserDisplayName = u?.displayName;
-    }
+    const assignedUnitName = assignedUnitRows[0]?.name;
+    const assignedUserDisplayName = assignedUserRows[0]?.displayName;
 
     // Resolve source resource if any
     let sourceResource: { id: string; resourceType: string; title?: string } | null = null;
-    if (row.task.sourceResourceId && await this.canReadLinkedResource(row.task.eventId, row.task.sourceResourceId, user)) {
+    if (row.task.sourceResourceId && (await this.canReadLinkedResource(row.task.eventId, row.task.sourceResourceId, user))) {
       const [s] = await this.db
         .select({ id: resources.id, resourceType: resources.resourceType })
         .from(resources)
@@ -429,22 +443,12 @@ export class TasksService {
       }
     }
 
-    // Related resources
-    const relations = await this.db
-      .select({
-        rel: resourceRelationships,
-        targetResource: resources,
-      })
-      .from(resourceRelationships)
-      .innerJoin(resources, eq(resourceRelationships.targetResourceId, resources.id))
-      .where(and(eq(resourceRelationships.sourceResourceId, taskId), isNull(resourceRelationships.removedAt), eq(resources.eventId, row.task.eventId)));
-
-    const visibleRelations = [];
-    for (const relation of relations) {
-      if (await this.canReadLinkedResource(row.task.eventId, relation.targetResource.id, user)) {
-        visibleRelations.push(relation);
-      }
-    }
+    const readableRelationIds = await this.filterReadableLinkedResources(
+      row.task.eventId,
+      relations.map((relation) => relation.targetResource.id),
+      user
+    );
+    const visibleRelations = relations.filter((relation) => readableRelationIds.has(relation.targetResource.id));
     return {
       availableActions: await this.availableActions(row.task, user),
       ...this.mapTaskItem(row.task, {
@@ -535,17 +539,31 @@ export class TasksService {
       Permissions.TASK_READ
     );
 
-    const allowedRows: typeof rows = [];
-    for (const r of rows) {
-      if (!accessibleTaskIds.has(r.task.id)) continue;
-      try {
-        await this.disruptionsService.assertTaskReadAllowed(eventId, user, r.task.assignedUnitId);
-      } catch (error) {
-        if (error instanceof ForbiddenException) continue;
-        throw error;
-      }
-      allowedRows.push(r);
-    }
+    const candidateRows = rows.filter((r) => accessibleTaskIds.has(r.task.id));
+    const distinctAssignedUnits = Array.from(
+      new Set(
+        candidateRows
+          .map((r) => r.task.assignedUnitId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const blockedAssignedUnits = new Set<string>();
+    await Promise.all(
+      distinctAssignedUnits.map(async (unitId) => {
+        try {
+          await this.disruptionsService.assertTaskReadAllowed(eventId, user, unitId);
+        } catch (error) {
+          if (error instanceof ForbiddenException) {
+            blockedAssignedUnits.add(unitId);
+            return;
+          }
+          throw error;
+        }
+      })
+    );
+    const allowedRows = candidateRows.filter(
+      (r) => !r.task.assignedUnitId || !blockedAssignedUnits.has(r.task.assignedUnitId)
+    );
 
     if (allowedRows.length === 0) {
       return [];
@@ -558,8 +576,6 @@ export class TasksService {
           .filter((id): id is string => Boolean(id))
       )
     );
-    const readableSourceIds = await this.filterReadableLinkedResources(eventId, sourceIds, user);
-
     const unitIds = Array.from(
       new Set(
         allowedRows
@@ -575,7 +591,8 @@ export class TasksService {
       )
     );
 
-    const [unitRows, userRows] = await Promise.all([
+    const [readableSourceIds, unitRows, userRows] = await Promise.all([
+      this.filterReadableLinkedResources(eventId, sourceIds, user),
       unitIds.length > 0
         ? this.db
             .select({ id: organizationalUnits.id, name: organizationalUnits.name })
@@ -610,129 +627,460 @@ export class TasksService {
     return accessible;
   }
 
-  async listMyWork(eventId:string,query:MyWorkQuery,user:AuthenticatedUser):Promise<MyWorkResponse>{
-    const domains=[{read:Permissions.TASK_READ,request:Permissions.TASK_CREATE,module:'tasks'},{read:Permissions.LAB_READ,request:Permissions.LAB_REQUEST,module:'lab'},{read:Permissions.FORENSICS_READ,request:Permissions.FORENSICS_REQUEST,module:'forensics'},{read:Permissions.MEDICAL_READ,request:Permissions.MEDICAL_READ,module:'medical'}] as const;
-    const access=await Promise.all(domains.map(async d=>({
-      ...d,readable:await this.canUseModule(eventId,user,d.read),requestable:await this.canUseModule(eventId,user,d.request),
-      eventWide:await this.authorizationService.authorize({user,permission:d.read,context:{eventId}}),
-      unitWide:query.unitId?await this.authorizationService.authorize({user,permission:d.read,context:{eventId,unitId:query.unitId}}):false,
-    })));
-    const canReadCourtRequests=await this.authorizationService.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}});
-    if(!canReadCourtRequests&&!access.some(d=>d.readable||d.requestable))throw new ForbiddenException('Work queues are not available in this exercise');
-    const units=await this.db.select({id:organizationalUnits.id,name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
-    const availableUnits:Array<{id:string;name:string}>=[];
-    for(const unit of units){
-      if((await Promise.all(access.map(d=>this.authorizationService.authorize({user,permission:d.read,context:{eventId,unitId:unit.id}})))).some(Boolean))availableUnits.push(unit);
-    }
-    const canViewEvent=access.some(d=>d.eventWide);
-    const [canApproveLab,canApproveForensics]=await Promise.all([
-      access[1]!.readable?this.canUseModule(eventId,user,Permissions.LAB_APPROVE):false,
-      access[2]!.readable?this.canUseModule(eventId,user,Permissions.FORENSICS_APPROVE):false,
-    ]);
-    const canApprove=canApproveLab||canApproveForensics;
-    if(query.view==='unit'&&!query.unitId)throw new BadRequestException('unitId is required for a unit work queue');
-    if(!isMyWorkViewAllowed(query.view,access.some(d=>d.unitWide)&&availableUnits.some(u=>u.id===query.unitId),canViewEvent,Boolean(query.unitId),canApprove))throw new ForbiddenException('Work queue scope is not authorized');
-    const impacts=await this.disruptionsService.getModuleImpacts(eventId,user);
-    const show=(d:typeof access[number])=>impacts.get(d.module)!=='UNAVAILABLE'&&(query.view==='approval'?(!impacts.has(d.module)&&(d.module==='lab'?canApproveLab:d.module==='forensics'?canApproveForensics:false)):query.view==='event'?d.eventWide:query.view==='unit'?d.unitWide:query.view==='requested'?d.readable||d.requestable:d.readable);
-    const legalVisible=canReadCourtRequests&&impacts.get('court')!=='UNAVAILABLE'&&(query.view==='requested'||(query.view==='personal'&&await this.authorizationService.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}})));
-    const medicalVisible=show(access[3]!)&&['personal','unit','event'].includes(query.view);
-    const availableKinds:MyWorkItem['kind'][]=[];
-    if(show(access[0]!))availableKinds.push('TASK');
-    if(show(access[1]!))availableKinds.push('LAB_ANALYSIS');
-    if(show(access[2]!))availableKinds.push('FORENSIC_ANALYSIS');
-    if(legalVisible)availableKinds.push('COURT_REQUEST');
-    if(medicalVisible)availableKinds.push('MEDICAL_ENCOUNTER');
-    const includesKind=(kind:MyWorkItem['kind'])=>availableKinds.includes(kind)&&(!query.kind||query.kind===kind);
-    const [taskRows,labRows,forensicRows]=await Promise.all([
-      includesKind('TASK')?this.db.select({row:operationalTasks}).from(operationalTasks).innerJoin(resources,eq(resources.id,operationalTasks.id)).where(and(eq(operationalTasks.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'operational_task'),query.view==='personal'?eq(operationalTasks.assignedUserId,user.id):query.view==='requested'?eq(operationalTasks.createdByUserId,user.id):query.view==='unit'?eq(operationalTasks.assignedUnitId,query.unitId!):undefined)):[],
-      includesKind('LAB_ANALYSIS')?this.db.select({row:labAnalyses}).from(labAnalyses).innerJoin(resources,eq(resources.id,labAnalyses.id)).where(and(eq(resources.eventId,eventId),eq(resources.resourceType,'lab_analysis'),query.view==='approval'?eq(labAnalyses.status,'COMPLETED'):query.view==='personal'?eq(labAnalyses.assignedToUserId,user.id):query.view==='requested'?eq(labAnalyses.requestedByUserId,user.id):query.view==='unit'?eq(labAnalyses.assignedUnitId,query.unitId!):undefined)):[],
-      includesKind('FORENSIC_ANALYSIS')?this.db.select({row:forensicAnalyses}).from(forensicAnalyses).innerJoin(resources,eq(resources.id,forensicAnalyses.id)).where(and(eq(forensicAnalyses.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'forensic_analysis'),query.view==='approval'?eq(forensicAnalyses.status,'COMPLETED'):query.view==='personal'?eq(forensicAnalyses.assignedToUserId,user.id):query.view==='requested'?eq(forensicAnalyses.requestedByUserId,user.id):query.view==='unit'?eq(forensicAnalyses.assignedUnitId,query.unitId!):undefined)):[],
-    ]);
-    const items:MyWorkItem[]=[];
-    // Medical records are not outgoing requests. Never expose clinical prose or patient identities in this mixed queue.
-    if(includesKind('MEDICAL_ENCOUNTER')){
-      const memberUnits=query.view==='personal'?await this.db.select({unitId:membershipUnitAssignments.unitId}).from(eventMemberships)
-        .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
-        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
-        .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))):[];
-      const ownUnits=memberUnits.map(u=>u.unitId);
-      const target=query.view==='personal'?or(eq(medicalEncounters.assignedUserId,user.id),ownUnits.length?and(isNull(medicalEncounters.assignedUserId),inArray(medicalEncounters.assignedUnitId,ownUnits)):undefined):query.view==='unit'?eq(medicalEncounters.assignedUnitId,query.unitId!):undefined;
-      const medicalRows=await this.db.select({id:medicalEncounters.id,number:medicalEncounters.medicalNumber,status:medicalEncounters.status,assignedUserId:medicalEncounters.assignedUserId,assignedUnitId:medicalEncounters.assignedUnitId,updatedAt:medicalEncounters.updatedAt}).from(medicalEncounters).innerJoin(resources,eq(resources.id,medicalEncounters.id))
-        .where(and(eq(medicalEncounters.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'medical_encounter'),inArray(medicalEncounters.status,['RECEIVED','TRIAGED','UNDER_CARE','STABILIZED','TRANSFERRED']),target));
-      const readableMedicalIds = await this.resourceAccessService.filterAccessibleResourceIds(
+  async listMyWork(eventId: string, query: MyWorkQuery, user: AuthenticatedUser): Promise<MyWorkResponse> {
+    const domains = [
+      { read: Permissions.TASK_READ, request: Permissions.TASK_CREATE, module: 'tasks' },
+      { read: Permissions.LAB_READ, request: Permissions.LAB_REQUEST, module: 'lab' },
+      { read: Permissions.FORENSICS_READ, request: Permissions.FORENSICS_REQUEST, module: 'forensics' },
+      { read: Permissions.MEDICAL_READ, request: Permissions.MEDICAL_READ, module: 'medical' },
+    ] as const;
+
+    const capabilityPermissions: PermissionKey[] = [
+      Permissions.TASK_READ,
+      Permissions.TASK_CREATE,
+      Permissions.LAB_READ,
+      Permissions.LAB_REQUEST,
+      Permissions.FORENSICS_READ,
+      Permissions.FORENSICS_REQUEST,
+      Permissions.MEDICAL_READ,
+      Permissions.LAB_APPROVE,
+      Permissions.FORENSICS_APPROVE,
+    ];
+
+    const [
+      capabilities,
+      eventWideReadFlags,
+      eventWideRequestFlags,
+      unitWideReadFlags,
+      canReadCourtRequests,
+      approveLabEventWide,
+      approveForensicsEventWide,
+    ] = await Promise.all([
+      this.authorizationService.eventCapabilities({
         user,
         eventId,
-        medicalRows.map((row) => row.id),
-        Permissions.MEDICAL_READ
-      );
-      for(const row of medicalRows){
-        if(!readableMedicalIds.has(row.id))continue;
-        items.push({id:row.id,eventId,kind:'MEDICAL_ENCOUNTER',identifier:row.number,title:row.number,status:row.status,assignedToUserId:row.assignedUserId,assignedUnitId:row.assignedUnitId,assignedUnitName:units.find(u=>u.id===row.assignedUnitId)?.name,updatedAt:row.updatedAt.toISOString(),href:`/events/${eventId}/medical/${row.id}`});
-      }
+        permissions: capabilityPermissions,
+        resourceScopes: ['OWN', 'ASSIGNED'],
+      }),
+      Promise.all(
+        domains.map((d) =>
+          this.authorizationService.authorize({ user, permission: d.read, context: { eventId } })
+        )
+      ),
+      Promise.all(
+        domains.map((d) =>
+          d.request === d.read
+            ? Promise.resolve(false)
+            : this.authorizationService.authorize({ user, permission: d.request, context: { eventId } })
+        )
+      ),
+      query.unitId
+        ? Promise.all(
+            domains.map((d) =>
+              this.authorizationService.authorize({
+                user,
+                permission: d.read,
+                context: { eventId, unitId: query.unitId },
+              })
+            )
+          )
+        : Promise.resolve(domains.map(() => false)),
+      this.authorizationService.authorize({
+        user,
+        permission: Permissions.COURT_REQUEST_READ,
+        context: { eventId },
+      }),
+      this.authorizationService.authorize({
+        user,
+        permission: Permissions.LAB_APPROVE,
+        context: { eventId },
+      }),
+      this.authorizationService.authorize({
+        user,
+        permission: Permissions.FORENSICS_APPROVE,
+        context: { eventId },
+      }),
+    ]);
+
+    const access = domains.map((d, idx) => {
+      const eventWide = eventWideReadFlags[idx]!;
+      const readable = eventWide || capabilities.has(d.read);
+      const requestable =
+        d.request === d.read
+          ? readable
+          : eventWideRequestFlags[idx]! || capabilities.has(d.request);
+      return {
+        ...d,
+        readable,
+        requestable,
+        eventWide,
+        unitWide: unitWideReadFlags[idx]!,
+      };
+    });
+
+    if (!canReadCourtRequests && !access.some((d) => d.readable || d.requestable)) {
+      throw new ForbiddenException('Work queues are not available in this exercise');
     }
-    const names=new Map(units.map(u=>[u.id,u.name]));
+
+    const canViewEvent = access.some((d) => d.eventWide);
+    const canApproveLab = access[1]!.readable && (approveLabEventWide || capabilities.has(Permissions.LAB_APPROVE));
+    const canApproveForensics =
+      access[2]!.readable && (approveForensicsEventWide || capabilities.has(Permissions.FORENSICS_APPROVE));
+    const canApprove = canApproveLab || canApproveForensics;
+
+    if (query.view === 'unit' && !query.unitId) {
+      throw new BadRequestException('unitId is required for a unit work queue');
+    }
+
+    const [units, impacts, activeMemberUnits, canRespondCourtRequests] = await Promise.all([
+      this.db
+        .select({ id: organizationalUnits.id, name: organizationalUnits.name })
+        .from(organizationalUnits)
+        .where(and(eq(organizationalUnits.eventId, eventId), isNull(organizationalUnits.archivedAt))),
+      this.disruptionsService.getModuleImpacts(eventId, user),
+      !canViewEvent || query.view === 'personal'
+        ? this.authorizationService.getActiveEventUnitIds(user, eventId)
+        : Promise.resolve<ReadonlySet<string>>(new Set()),
+      canReadCourtRequests && query.view === 'personal'
+        ? this.authorizationService.authorize({
+            user,
+            permission: Permissions.COURT_REQUEST_RESPOND,
+            context: { eventId },
+          })
+        : Promise.resolve(false),
+    ]);
+
+    let availableUnits: Array<{ id: string; name: string }>;
+    if (canViewEvent) {
+      availableUnits = units;
+    } else {
+      const candidateUnits = units.filter((u) => activeMemberUnits.has(u.id));
+      const unitAllowedFlags = await Promise.all(
+        candidateUnits.map(async (unit) => {
+          const checks = await Promise.all(
+            access.map((d) =>
+              this.authorizationService.authorize({
+                user,
+                permission: d.read,
+                context: { eventId, unitId: unit.id },
+              })
+            )
+          );
+          return checks.some(Boolean);
+        })
+      );
+      availableUnits = candidateUnits.filter((_, idx) => unitAllowedFlags[idx]);
+    }
+
+    if (
+      !isMyWorkViewAllowed(
+        query.view,
+        access.some((d) => d.unitWide) && availableUnits.some((u) => u.id === query.unitId),
+        canViewEvent,
+        Boolean(query.unitId),
+        canApprove
+      )
+    ) {
+      throw new ForbiddenException('Work queue scope is not authorized');
+    }
+
+    const show = (d: (typeof access)[number]) =>
+      impacts.get(d.module) !== 'UNAVAILABLE' &&
+      (query.view === 'approval'
+        ? !impacts.has(d.module) &&
+          (d.module === 'lab' ? canApproveLab : d.module === 'forensics' ? canApproveForensics : false)
+        : query.view === 'event'
+          ? d.eventWide
+          : query.view === 'unit'
+            ? d.unitWide
+            : query.view === 'requested'
+              ? d.readable || d.requestable
+              : d.readable);
+
+    const legalVisible =
+      canReadCourtRequests &&
+      impacts.get('court') !== 'UNAVAILABLE' &&
+      (query.view === 'requested' || (query.view === 'personal' && canRespondCourtRequests));
+    const medicalVisible = show(access[3]!) && ['personal', 'unit', 'event'].includes(query.view);
+    const availableKinds: MyWorkItem['kind'][] = [];
+    if (show(access[0]!)) availableKinds.push('TASK');
+    if (show(access[1]!)) availableKinds.push('LAB_ANALYSIS');
+    if (show(access[2]!)) availableKinds.push('FORENSIC_ANALYSIS');
+    if (legalVisible) availableKinds.push('COURT_REQUEST');
+    if (medicalVisible) availableKinds.push('MEDICAL_ENCOUNTER');
+
+    const includesKind = (kind: MyWorkItem['kind']) =>
+      availableKinds.includes(kind) && (!query.kind || query.kind === kind);
+
+    const ownUnits = query.view === 'personal' ? Array.from(activeMemberUnits) : [];
+    const medicalTarget =
+      query.view === 'personal'
+        ? or(
+            eq(medicalEncounters.assignedUserId, user.id),
+            ownUnits.length
+              ? and(isNull(medicalEncounters.assignedUserId), inArray(medicalEncounters.assignedUnitId, ownUnits))
+              : undefined
+          )
+        : query.view === 'unit'
+          ? eq(medicalEncounters.assignedUnitId, query.unitId!)
+          : undefined;
+
+    const [taskRows, labRows, forensicRows, medicalRows, legalItems] = await Promise.all([
+      includesKind('TASK') && query.view !== 'approval'
+        ? this.db
+            .select({
+              id: operationalTasks.id,
+              taskNumber: operationalTasks.taskNumber,
+              title: operationalTasks.title,
+              status: operationalTasks.status,
+              assignedUserId: operationalTasks.assignedUserId,
+              assignedUnitId: operationalTasks.assignedUnitId,
+              updatedAt: operationalTasks.updatedAt,
+            })
+            .from(operationalTasks)
+            .innerJoin(resources, eq(resources.id, operationalTasks.id))
+            .where(
+              and(
+                eq(operationalTasks.eventId, eventId),
+                eq(resources.eventId, eventId),
+                eq(resources.resourceType, 'operational_task'),
+                query.view !== 'requested'
+                  ? notInArray(operationalTasks.status, ['COMPLETED', 'CANCELLED'])
+                  : undefined,
+                query.view === 'personal'
+                  ? eq(operationalTasks.assignedUserId, user.id)
+                  : query.view === 'requested'
+                    ? eq(operationalTasks.createdByUserId, user.id)
+                    : query.view === 'unit'
+                      ? eq(operationalTasks.assignedUnitId, query.unitId!)
+                      : undefined
+              )
+            )
+        : Promise.resolve([]),
+      includesKind('LAB_ANALYSIS')
+        ? this.db
+            .select({
+              id: labAnalyses.id,
+              analysisNumber: labAnalyses.analysisNumber,
+              analysisType: labAnalyses.analysisType,
+              status: labAnalyses.status,
+              assignedToUserId: labAnalyses.assignedToUserId,
+              assignedUnitId: labAnalyses.assignedUnitId,
+              approvedAt: labAnalyses.approvedAt,
+              updatedAt: labAnalyses.updatedAt,
+            })
+            .from(labAnalyses)
+            .innerJoin(resources, eq(resources.id, labAnalyses.id))
+            .where(
+              and(
+                eq(resources.eventId, eventId),
+                eq(resources.resourceType, 'lab_analysis'),
+                query.view === 'approval'
+                  ? eq(labAnalyses.status, 'COMPLETED')
+                  : query.view !== 'requested'
+                    ? notInArray(labAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
+                    : undefined,
+                query.view === 'personal'
+                  ? eq(labAnalyses.assignedToUserId, user.id)
+                  : query.view === 'requested'
+                    ? eq(labAnalyses.requestedByUserId, user.id)
+                    : query.view === 'unit'
+                      ? eq(labAnalyses.assignedUnitId, query.unitId!)
+                      : undefined
+              )
+            )
+        : Promise.resolve([]),
+      includesKind('FORENSIC_ANALYSIS')
+        ? this.db
+            .select({
+              id: forensicAnalyses.id,
+              analysisNumber: forensicAnalyses.analysisNumber,
+              analysisType: forensicAnalyses.analysisType,
+              status: forensicAnalyses.status,
+              assignedToUserId: forensicAnalyses.assignedToUserId,
+              assignedUnitId: forensicAnalyses.assignedUnitId,
+              approvedAt: forensicAnalyses.approvedAt,
+              updatedAt: forensicAnalyses.updatedAt,
+            })
+            .from(forensicAnalyses)
+            .innerJoin(resources, eq(resources.id, forensicAnalyses.id))
+            .where(
+              and(
+                eq(forensicAnalyses.eventId, eventId),
+                eq(resources.eventId, eventId),
+                eq(resources.resourceType, 'forensic_analysis'),
+                query.view === 'approval'
+                  ? eq(forensicAnalyses.status, 'COMPLETED')
+                  : query.view !== 'requested'
+                    ? notInArray(forensicAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
+                    : undefined,
+                query.view === 'personal'
+                  ? eq(forensicAnalyses.assignedToUserId, user.id)
+                  : query.view === 'requested'
+                    ? eq(forensicAnalyses.requestedByUserId, user.id)
+                    : query.view === 'unit'
+                      ? eq(forensicAnalyses.assignedUnitId, query.unitId!)
+                      : undefined
+              )
+            )
+        : Promise.resolve([]),
+      // Medical records are not outgoing requests. Never expose clinical prose or patient identities in this mixed queue.
+      includesKind('MEDICAL_ENCOUNTER')
+        ? this.db
+            .select({
+              id: medicalEncounters.id,
+              number: medicalEncounters.medicalNumber,
+              status: medicalEncounters.status,
+              assignedUserId: medicalEncounters.assignedUserId,
+              assignedUnitId: medicalEncounters.assignedUnitId,
+              updatedAt: medicalEncounters.updatedAt,
+            })
+            .from(medicalEncounters)
+            .innerJoin(resources, eq(resources.id, medicalEncounters.id))
+            .where(
+              and(
+                eq(medicalEncounters.eventId, eventId),
+                eq(resources.eventId, eventId),
+                eq(resources.resourceType, 'medical_encounter'),
+                inArray(medicalEncounters.status, ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED', 'TRANSFERRED']),
+                medicalTarget
+              )
+            )
+        : Promise.resolve([]),
+      includesKind('COURT_REQUEST')
+        ? listCourtWork(this.db, this.authorizationService, this.resourceAccessService, eventId, user, query.view)
+        : Promise.resolve([]),
+    ]);
+
+    const names = new Map(units.map((u) => [u.id, u.name]));
     const taskCandidates = taskRows
-      .map(({ row: r }): MyWorkItem => ({
-        id: r.id, eventId, kind: 'TASK', identifier: r.taskNumber, title: r.title, status: r.status,
-        assignedToUserId: r.assignedUserId, assignedUnitId: r.assignedUnitId,
-        updatedAt: r.updatedAt.toISOString(), href: `/events/${eventId}/tasks/${r.id}`,
-      }))
+      .map(
+        (r): MyWorkItem => ({
+          id: r.id,
+          eventId,
+          kind: 'TASK',
+          identifier: r.taskNumber,
+          title: r.title,
+          status: r.status,
+          assignedToUserId: r.assignedUserId,
+          assignedUnitId: r.assignedUnitId,
+          updatedAt: r.updatedAt.toISOString(),
+          href: `/events/${eventId}/tasks/${r.id}`,
+        })
+      )
       .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
+
     const labCandidates = labRows
-      .map(({ row: r }): MyWorkItem => ({
-        id: r.id, eventId, kind: 'LAB_ANALYSIS', identifier: r.analysisNumber, title: r.analysisType, status: r.status,
-        assignedToUserId: r.assignedToUserId, assignedUnitId: r.assignedUnitId,
-        reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
-        updatedAt: r.updatedAt.toISOString(), href: `/events/${eventId}/lab/${r.id}`,
-      }))
+      .map(
+        (r): MyWorkItem => ({
+          id: r.id,
+          eventId,
+          kind: 'LAB_ANALYSIS',
+          identifier: r.analysisNumber,
+          title: r.analysisType,
+          status: r.status,
+          assignedToUserId: r.assignedToUserId,
+          assignedUnitId: r.assignedUnitId,
+          reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
+          updatedAt: r.updatedAt.toISOString(),
+          href: `/events/${eventId}/lab/${r.id}`,
+        })
+      )
       .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
+
     const forensicCandidates = forensicRows
-      .map(({ row: r }): MyWorkItem => ({
-        id: r.id, eventId, kind: 'FORENSIC_ANALYSIS', identifier: r.analysisNumber, title: r.analysisType, status: r.status,
-        assignedToUserId: r.assignedToUserId, assignedUnitId: r.assignedUnitId,
-        reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
-        updatedAt: r.updatedAt.toISOString(), href: `/events/${eventId}/forensics/${r.id}`,
-      }))
+      .map(
+        (r): MyWorkItem => ({
+          id: r.id,
+          eventId,
+          kind: 'FORENSIC_ANALYSIS',
+          identifier: r.analysisNumber,
+          title: r.analysisType,
+          status: r.status,
+          assignedToUserId: r.assignedToUserId,
+          assignedUnitId: r.assignedUnitId,
+          reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
+          updatedAt: r.updatedAt.toISOString(),
+          href: `/events/${eventId}/forensics/${r.id}`,
+        })
+      )
       .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
 
-    const [readableTaskIds, readableLabIds, readableForensicIds, approvableLabIds, approvableForensicIds] =
-      await Promise.all([
-        this.resourceAccessService.filterAccessibleResourceIds(
-          user,
-          eventId,
-          taskCandidates.map((item) => item.id),
-          Permissions.TASK_READ
-        ),
-        this.resourceAccessService.filterAccessibleResourceIds(
-          user,
-          eventId,
-          labCandidates.map((item) => item.id),
-          Permissions.LAB_READ
-        ),
-        this.resourceAccessService.filterAccessibleResourceIds(
-          user,
-          eventId,
-          forensicCandidates.map((item) => item.id),
-          Permissions.FORENSICS_READ
-        ),
-        query.view === 'approval'
-          ? this.resourceAccessService.filterAccessibleResourceIds(
-              user,
-              eventId,
-              labCandidates.filter((item) => item.status === 'COMPLETED').map((item) => item.id),
-              Permissions.LAB_APPROVE
-            )
-          : Promise.resolve(new Set<string>()),
-        query.view === 'approval'
-          ? this.resourceAccessService.filterAccessibleResourceIds(
-              user,
-              eventId,
-              forensicCandidates.filter((item) => item.status === 'COMPLETED').map((item) => item.id),
-              Permissions.FORENSICS_APPROVE
-            )
-          : Promise.resolve(new Set<string>()),
-      ]);
+    const [
+      readableTaskIds,
+      readableLabIds,
+      readableForensicIds,
+      readableMedicalIds,
+      approvableLabIds,
+      approvableForensicIds,
+    ] = await Promise.all([
+      taskCandidates.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            taskCandidates.map((item) => item.id),
+            Permissions.TASK_READ
+          )
+        : Promise.resolve(new Set<string>()),
+      labCandidates.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            labCandidates.map((item) => item.id),
+            Permissions.LAB_READ
+          )
+        : Promise.resolve(new Set<string>()),
+      forensicCandidates.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            forensicCandidates.map((item) => item.id),
+            Permissions.FORENSICS_READ
+          )
+        : Promise.resolve(new Set<string>()),
+      medicalRows.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            medicalRows.map((row) => row.id),
+            Permissions.MEDICAL_READ
+          )
+        : Promise.resolve(new Set<string>()),
+      query.view === 'approval' && labCandidates.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            labCandidates.filter((item) => item.status === 'COMPLETED').map((item) => item.id),
+            Permissions.LAB_APPROVE
+          )
+        : Promise.resolve(new Set<string>()),
+      query.view === 'approval' && forensicCandidates.length > 0
+        ? this.resourceAccessService.filterAccessibleResourceIds(
+            user,
+            eventId,
+            forensicCandidates.filter((item) => item.status === 'COMPLETED').map((item) => item.id),
+            Permissions.FORENSICS_APPROVE
+          )
+        : Promise.resolve(new Set<string>()),
+    ]);
 
+    const items: MyWorkItem[] = [];
+    for (const row of medicalRows) {
+      if (!readableMedicalIds.has(row.id)) continue;
+      items.push({
+        id: row.id,
+        eventId,
+        kind: 'MEDICAL_ENCOUNTER',
+        identifier: row.number,
+        title: row.number,
+        status: row.status,
+        assignedToUserId: row.assignedUserId,
+        assignedUnitId: row.assignedUnitId,
+        assignedUnitName: row.assignedUnitId ? names.get(row.assignedUnitId) : undefined,
+        updatedAt: row.updatedAt.toISOString(),
+        href: `/events/${eventId}/medical/${row.id}`,
+      });
+    }
     for (const item of taskCandidates) {
       if (query.view === 'approval') continue;
       if (!readableTaskIds.has(item.id)) continue;
@@ -748,12 +1096,32 @@ export class TasksService {
       if (query.view === 'approval' && (item.status !== 'COMPLETED' || !approvableForensicIds.has(item.id))) continue;
       items.push({ ...item, assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined });
     }
-    if(includesKind('COURT_REQUEST')){
-      const legalItems=await listCourtWork(this.db,this.authorizationService,this.resourceAccessService,eventId,user,query.view);
-      items.push(...legalItems.map(item=>({...item,assignedUnitName:item.assignedUnitId?names.get(item.assignedUnitId):undefined})));
+    if (legalItems.length > 0) {
+      items.push(
+        ...legalItems.map((item) => ({
+          ...item,
+          assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined,
+        }))
+      );
     }
-    const paged=sortAndPaginateMyWork(items,query.page,query.limit);
-    return {items:paged.items,total:paged.total,page:query.page,limit:query.limit,view:query.view,availableKinds,availableViews:['personal',...(availableUnits.length?['unit' as const]:[]),...(canViewEvent?['event' as const]:[]),'requested',...(canApprove?['approval' as const]:[])],availableUnits};
+
+    const paged = sortAndPaginateMyWork(items, query.page, query.limit);
+    return {
+      items: paged.items,
+      total: paged.total,
+      page: query.page,
+      limit: query.limit,
+      view: query.view,
+      availableKinds,
+      availableViews: [
+        'personal',
+        ...(availableUnits.length ? ['unit' as const] : []),
+        ...(canViewEvent ? ['event' as const] : []),
+        'requested',
+        ...(canApprove ? ['approval' as const] : []),
+      ],
+      availableUnits,
+    };
   }
 
   private async validateAssignmentTargets(
