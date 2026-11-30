@@ -145,8 +145,12 @@ export class SearchService {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const hits = searchResult.hits || [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const results: SearchResultItem[] = hits.map((hit: any) => {
+      const rawEntries: Array<{
+        canonicalId: string;
+        resourceType: string;
+        eventId?: string;
+        item: SearchResultItem;
+      }> = hits.map((hit: any) => {
         const doc = hit.document;
         const highlights: string[] = [];
 
@@ -159,7 +163,7 @@ export class SearchService {
           }
         }
 
-        return {
+        const item: SearchResultItem = {
           id: doc.id,
           canonicalId: doc.canonicalId,
           type: doc.resourceType,
@@ -171,11 +175,27 @@ export class SearchService {
           status: doc.status || undefined,
           tags: doc.tags || [],
         };
+
+        return {
+          canonicalId: String(doc.canonicalId ?? ''),
+          resourceType: String(doc.resourceType ?? ''),
+          eventId: doc.eventId ? String(doc.eventId) : undefined,
+          item,
+        };
       });
+
+      // Verify returned hits against authoritative PostgreSQL state so transiently stale
+      // or resurrected Typesense docs (RESTRICTED/SCENARIO/deleted/private-input) are never disclosed.
+      const authorizedEntries = await this.searchAuthzService.filterAuthorizedHits(rawEntries);
+      const droppedCount = rawEntries.length - authorizedEntries.length;
+      const results = authorizedEntries.map((entry) => entry.item);
+      const rawFound = Number(searchResult.found || 0);
+      const total =
+        droppedCount > 0 ? Math.max(results.length, rawFound - droppedCount) : rawFound;
 
       return {
         query: query.q || '',
-        total: searchResult.found || 0,
+        total,
         page,
         limit,
         results,
