@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { BadRequestException, ConflictException, ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { and, eq, sql } from 'drizzle-orm';
-import { closeDatabaseConnection, getDbClient, integrations, auditEvents, roleAssignments, rolePermissions, roles, type CyrisDatabase } from '@cyris/db';
+import { closeDatabaseConnection, getDbClient, integrations, auditEvents, roleAssignments, rolePermissions, roles, users, type CyrisDatabase } from '@cyris/db';
 import { AIProviderResponseSchema } from '@cyris/contracts';
 import { Permissions, PermissionScopes } from '@cyris/shared';
 import { AuditService } from '../audit/audit.service.js';
@@ -56,10 +56,11 @@ test('managed Spark works without hardware, survives upgrades and only accepts a
   try {
     await db.execute(sql`CREATE SCHEMA ${schema}`);
     await scoped(async tx => {
-      for (const table of ['integrations', 'integration_secrets', 'audit_events', 'outbox_events', 'roles', 'role_assignments', 'role_permissions']) {
+      for (const table of ['integrations', 'integration_secrets', 'audit_events', 'outbox_events', 'users', 'roles', 'role_assignments', 'role_permissions']) {
         await tx.execute(sql`CREATE TABLE ${schema}.${sql.identifier(table)} (LIKE public.${sql.identifier(table)} INCLUDING ALL)`);
       }
       await tx.execute(sql`INSERT INTO integrations SELECT * FROM public.integrations WHERE system_profile = 'DGX_SPARK'`);
+      await tx.insert(users).values({ id: user.id, email: `spark-${user.id}@test.invalid`, displayName: 'Spark test user', status: 'ACTIVE' });
     });
     for (const legacy of [false, true]) {
       await t.test(legacy ? 'adopts the prior deployment ID and switch, preserving another host with the same name' : 'a clean migration creates an inactive profile', async () => {
@@ -108,6 +109,13 @@ test('managed Spark works without hardware, survives upgrades and only accepts a
         await tx.insert(roles).values({ id: roleId, name: 'Platform administrator', slug: 'spark-test-admin' });
         await tx.insert(rolePermissions).values({ roleId, permissionKey: Permissions.PLATFORM_MANAGE, scope: PermissionScopes.PLATFORM });
         await tx.insert(roleAssignments).values({ roleId, userId: user.id });
+        assert.equal(await guard.canActivate(context), true);
+        // The request still claims ACTIVE; canonical DB state must override it.
+        await tx.update(users).set({ status: 'DISABLED' }).where(eq(users.id, user.id));
+        await assert.rejects(guard.canActivate(context), ForbiddenException);
+        await tx.delete(users).where(eq(users.id, user.id));
+        await assert.rejects(guard.canActivate(context), ForbiddenException);
+        await tx.insert(users).values({ id: user.id, email: `spark-${user.id}@test.invalid`, displayName: 'Spark test user', status: 'ACTIVE' });
         assert.equal(await guard.canActivate(context), true);
       });
     });

@@ -289,11 +289,13 @@ export class AuthorizationService {
         permissionKey: rolePermissions.permissionKey,
       })
       .from(roleAssignments)
+      .innerJoin(users, eq(users.id, roleAssignments.userId))
       .innerJoin(roles, eq(roleAssignments.roleId, roles.id))
       .innerJoin(rolePermissions, eq(roles.id, rolePermissions.roleId))
       .where(
         and(
           eq(roleAssignments.userId, userId),
+          eq(users.status, 'ACTIVE'),
           isNull(roleAssignments.membershipId),
           isNull(roleAssignments.unitId),
           isNull(roles.eventId),
