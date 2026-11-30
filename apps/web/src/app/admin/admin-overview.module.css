@@ -1,0 +1,20 @@
+.workspaceGrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start}
+.workspaceGrid section{min-width:0}
+.workspaceGrid h2{font-size:15px;font-weight:650;margin:0 0 8px}
+.sectionHeading,.eventHeading{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.sectionHeading>span{color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.eventList{list-style:none;padding:0;margin:0;border-top:1px solid var(--border-default)}
+.eventList li{border-bottom:1px solid var(--border-default);padding:10px 0}
+.eventHeading>div{min-width:0;overflow-wrap:anywhere}
+.eventHeading small{display:block;color:var(--text-secondary);font-size:12px}
+.eventActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.eventActions a{min-height:34px;max-width:100%;white-space:normal}
+.toolList{border-top:1px solid var(--border-default)}
+.toolRow{display:grid;grid-template-columns:20px minmax(0,1fr) 16px;align-items:center;gap:10px;border-bottom:1px solid var(--border-default);padding:8px 4px;color:var(--text-primary);min-height:48px;text-decoration:none}
+.toolRow:hover{background:var(--bg-surface);text-decoration:none}
+.toolRow span{min-width:0}
+.toolRow strong,.toolRow small{display:block;overflow-wrap:anywhere}
+.toolRow small{font-size:12px;color:var(--text-secondary);line-height:1.4}
+.toolRow svg{color:var(--text-secondary)}
+@media(max-width:1000px){.workspaceGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.eventActions a,.toolRow{min-height:44px}}

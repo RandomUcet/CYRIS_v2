@@ -26,6 +26,38 @@ async function login(email){
 try{
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
+  // Real administrator landing page and data preparation at laptop and phone widths.
+  {
+    await page.goto(base+'/admin');
+    const operations=page.getByRole('region',{name:'Operations',exact:true});
+    const dataLink=operations.locator('a[href="/events/'+fixture.event+'/scenario-data"]');
+    await dataLink.waitFor();
+    assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),1);
+    const tools=page.locator('section[aria-labelledby="admin-tools"]');
+    await tools.locator('a[href="/admin/health"]').waitFor();
+    assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'admin-overview-dense-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
+    await page.setViewportSize({width:1600,height:1000});
+    await dataLink.click();
+    await page.getByRole('heading',{name:'Data preparation',exact:true}).waitFor();
+    const history=page.locator('#generation-history');
+    await history.getByRole('heading',{name:'Generation history',exact:true}).waitFor();
+    const preview=page.getByRole('button',{name:'Preview dataset',exact:true});
+    await preview.waitFor();
+    await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()==='Preview dataset')?.disabled);
+    await preview.click();
+    await page.getByRole('button',{name:'Add to registry',exact:true}).waitFor();
+    // Preview only: no publication or cleanup performed.
+    await page.screenshot({path:join(output,'data-preparation-dense-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'data-preparation-dense-mobile.png'),fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+  }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
   await page.getByText('Browser archived exercise',{exact:false}).first().waitFor();
