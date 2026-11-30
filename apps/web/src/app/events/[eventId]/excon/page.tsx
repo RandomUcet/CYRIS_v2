@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
-  AlertTriangle, ArrowRight, BellRing, Clock3, ClipboardList,
-  FileBarChart2, Gauge, RefreshCw, Radio, ShieldAlert, Sparkles, Users,
+  AlertTriangle, ArrowRight, Clock3,
+  RefreshCw, Radio, ShieldAlert, Users,
 } from 'lucide-react';
 import type { ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
@@ -18,15 +18,6 @@ import { apiClient } from '@/lib/api-client';
 
 type Dashboard = ExconDashboardResponse;
 
-const actionLinks = [
-  {suffix:'/scenario/control',key:'workspace.excon.runSheet',group:'operations',icon:ClipboardList,permission:'scenario.read'},
-  {suffix:'/broadcast',key:'workspace.excon.broadcast',group:'operations',icon:BellRing,permission:'scenario.manage'},
-  {suffix:'/command',key:'workspace.excon.command',group:'operations',icon:Gauge,permission:'command.read'},
-  {suffix:'/support',key:'workspace.excon.support',group:'operations',icon:Users,permission:null},
-  {suffix:'/excon/intelligence',key:'workspace.excon.intelligence',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/scenario-data',key:'workspace.excon.data',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/evaluation/after-action',key:'workspace.excon.review',group:'preparation',icon:FileBarChart2,permission:'evaluation.read'},
-] as const;
 
 function percentage(n:number,total:number) {
   return total>0?Math.max(0,Math.min(100,Math.round(100*n/total))):0;
@@ -104,7 +95,7 @@ function DashboardPage({eventId}:{eventId:string}) {
   if(!authLoading&&!allowed) {
     return <AppShell breadcrumbs={[{label:'EXCON'}]}>
       <div className="excon-optimized mx-auto max-w-5xl p-6">
-        <h1 className="text-xl font-bold text-slate-100">{tr('EXCON – řízení cvičení','EXCON – exercise control')}</h1>
+        <h1 className="text-xl font-bold text-slate-100">{tr('EXCON – řízení operace','EXCON – operations control')}</h1>
         <p role="alert" className="mt-4 rounded border border-amber-800 bg-amber-950/30 p-4 text-slate-200">
           {tr('K souhrnu mají přístup pouze organizátoři s oprávněním spravovat scénář. Náhled účastníka zůstává oddělený.',
           'This overview requires exercise scenario management rights. Participant preview remains restricted.')}
@@ -119,7 +110,7 @@ function DashboardPage({eventId}:{eventId:string}) {
   const freshness=snapshotFreshness(snapshot?.asOf,now,autoRefresh,Boolean(error));
 
   return <AppShell breadcrumbs={[
-    {label:tr('Cvičení','Exercise'),href:base+'/overview'},
+    {label:tr('Operace','Operation'),href:base+'/overview'},
     {label:'EXCON'}
   ]}>
     <div className={`excon-optimized excon-console ${styles.console}`}>
@@ -129,7 +120,7 @@ function DashboardPage({eventId}:{eventId:string}) {
             {t('workspace.excon.title')}
           </h1>
           <p className={styles.subtitle}>
-            {snapshot?snapshot.event.name:tr('Načítání cvičení…','Loading exercise…')}
+            {snapshot?snapshot.event.name:tr('Načítání operace…','Loading operation…')}
             {snapshot?' · '+t('status.'+snapshot.event.status.toLowerCase()):''}
           </p>
         </div>
@@ -155,7 +146,7 @@ function DashboardPage({eventId}:{eventId:string}) {
       {snapshot && <>
         {snapshot.holds.active>0&&<section role="status" className="rounded-xl border border-amber-700 bg-amber-950/30 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-200"><ShieldAlert size={17}/>
-            {tr('Aktivní provozní blokace cvičení','Active exercise-wide operational holds')} · {snapshot.holds.active}</div>
+            {tr('Aktivní provozní blokace','Active operational holds')} · {snapshot.holds.active}</div>
           <p className="mt-1 text-sm text-amber-100/90">
             {tr('Dotčené oblasti: ','Affected modules: ')}{snapshot.holds.modules.join(', ')}
             {' · '}{tr('Automatické odesílání se řídí pravidly blokací.','Automatic deliveries respect the active holds.')}
@@ -174,24 +165,19 @@ function DashboardPage({eventId}:{eventId:string}) {
         </section>
 
       </>}
-      <nav className={styles.agendaNav} aria-label={t('workspace.excon.areas')}>
-        {(['operations','preparation'] as const).map(group=>{
-          const links=actionLinks.filter(item=>item.group===group&&(!item.permission||hasPermission(item.permission,eventId)));
-          return links.length>0&&<div key={group} className={styles.agendaGroup}>
-            <h2>{t('workspace.excon.'+group)}</h2>
-            <div>{links.map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={16} aria-hidden="true"/><span>{t(item.key)}</span><ArrowRight size={14} aria-hidden="true"/></Link>)}</div>
-          </div>;
-        })}
-      </nav>
+      <div className={styles.contextLinks}>
+        {hasPermission('command.read',eventId)&&<Link href={base+'/command'}>{t('workspace.excon.command')}<ArrowRight size={14}/></Link>}
+        <Link href={base+'/support'}>{t('workspace.excon.support')}<ArrowRight size={14}/></Link>
+      </div>
 
       {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
         {tr('Načítám stav scénáře, zpráv a zapojení týmů…','Loading scenario, messaging and team engagement…')}
       </div>:snapshot?<>
 
-        <section className="excon-status-strip" aria-label={tr('Stav cvičení','Exercise status')}>
+        <section className="excon-status-strip" aria-label={tr('Stav operace','Operation status')}>
           {[
             {label:tr('DEFCON','DEFCON'),value:snapshot.defcon.level?'DEFCON '+snapshot.defcon.level:tr('Nenastaven','Not set'),hint:snapshot.defcon.updatedAt?format(snapshot.defcon.updatedAt):tr('Zatím bez změny','No change yet'),icon:ShieldAlert},
-            {label:tr('Aktivní účty','Active members'),value:snapshot.participation.activeUsers,hint:tr('V tomto cvičení','In this exercise'),icon:Users},
+            {label:tr('Aktivní účty','Active members'),value:snapshot.participation.activeUsers,hint:tr('V této operaci','In this operation'),icon:Users},
             {label:tr('Aktivní týmy','Active teams'),value:snapshot.participation.activeTeams,hint:tr('Bez archivovaných','Non-archived'),icon:Radio},
             {label:tr('Fáze scénáře','Scenario phases'),value:snapshot.phases.completed+' / '+snapshot.phases.total,hint:snapshot.activePhase?snapshot.activePhase.code+' · '+snapshot.activePhase.title:tr('Žádná aktivní fáze','No active phase'),icon:Clock3},
           ].map(item=><article key={item.label} className="excon-status-cell">

@@ -32,9 +32,10 @@ test('legal inbox is top-aligned and EXCON white text is scoped to readable colo
 test('EXCON attention precedes quick actions and scope changes cancel old requests',()=>{
  const source=read('../app/events/[eventId]/excon/page.tsx');
  assert.ok(source.includes('Vyžaduje pozornost'));
- assert.ok(source.indexOf('Vyžaduje pozornost')<source.indexOf('className={styles.agendaNav}'));
- assert.equal((source.match(/className=\{styles.agendaNav\}/g)||[]).length,1);
- assert.ok(source.indexOf('className={styles.agendaNav}')<source.indexOf('{authLoading||loading&&!snapshot?'),'agenda remains available while dashboard is loading');
+ assert.ok(source.indexOf('Vyžaduje pozornost')<source.indexOf('className={styles.contextLinks}'));
+ assert.equal((source.match(/className=\{styles.contextLinks\}/g)||[]).length,1);
+ assert.ok(source.indexOf('className={styles.contextLinks}')<source.indexOf('{authLoading||loading&&!snapshot?'));
+ assert.match(read('../components/layout/AppShell.tsx'),/<OperationControlNav \/>/);
  assert.match(source,/controllerRef\.current\?\.abort\(\)/);
  assert.match(source,/result\.data\?\.event\.id===eventId/);
 });

@@ -30,9 +30,9 @@ try{
   {
     await page.goto(base+'/admin');
     const operations=page.getByRole('region',{name:'Operations',exact:true});
-    const dataLink=operations.locator('a[href="/events/'+fixture.event+'/scenario-data"]');
-    await dataLink.waitFor();
-    assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),1);
+    const controlLink=operations.locator('a[href="/events/'+fixture.event+'/excon"]');
+    await controlLink.waitFor();
+    assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
     const tools=page.locator('section[aria-labelledby="admin-tools"]');
     await tools.locator('a[href="/admin/health"]').waitFor();
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -42,7 +42,11 @@ try{
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1600,height:1000});
-    await dataLink.click();
+    await controlLink.click();
+    const controlNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+    await controlNav.getByRole('link',{name:'Data preparation',exact:true}).click();
+    await controlNav.locator('a[aria-current=page][href$="/scenario-data"]').waitFor();
+    assert.equal(await controlNav.locator('a[href$="/command"]').count(),0);
     await page.getByRole('heading',{name:'Data preparation',exact:true}).waitFor();
     const history=page.locator('#generation-history');
     await history.getByRole('heading',{name:'Generation history',exact:true}).waitFor();
