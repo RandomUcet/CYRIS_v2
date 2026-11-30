@@ -336,13 +336,27 @@ try{
   await requester.page.screenshot({path:join(output,'specialist-requester-result.png'),fullPage:true});
   // Independent chemical laboratory workflow, using real canonical roles.
   const labPurpose='Browser fingerprint comparison request',labConclusion='Synthetic fingerprint comparison report';
-  const registration=await requester.context.request.post(apiRoot+'/evidence',{data:{title:'Browser registered fingerprint sample',evidenceType:'FINGERPRINT',status:'SECURED',owningUnitId:fixture.bpsUnit,currentHolderType:'USER',currentHolderId:fixture.requesterId,visibility:'EVENT'}});
+  const collectionAnswers=['identity','condition','handling','package','custody','sample-context'].map(id=>({id,state:id==='package'?'NOT_APPLICABLE':'DONE',...(id==='package'?{note:'Synthetic exercise exception'}:{})}));
+  const registrationData={title:'Browser registered fingerprint sample',evidenceType:'FINGERPRINT',status:'SECURED',owningUnitId:fixture.bpsUnit,currentHolderType:'USER',currentHolderId:fixture.requesterId,visibility:'EVENT'};
+  const invalidRegistration=await requester.context.request.post(apiRoot+'/evidence',{data:{...registrationData,collectionChecklist:{version:'collection-v1',answers:collectionAnswers.map(a=>a.id==='sample-context'?{...a,id:'digital-context'}:a)}}});
+  assert.equal(invalidRegistration.status(),400,'Digital checklist must not be accepted for a physical sample');
+  const registration=await requester.context.request.post(apiRoot+'/evidence',{data:{...registrationData,collectionChecklist:{version:'collection-v1',answers:collectionAnswers}}});
   assert.equal(registration.status(),201);
   const registrationPayload=await registration.json(),sampleRecord=registrationPayload.data??registrationPayload;
   assert.ok(sampleRecord.id);assert.equal(sampleRecord.currentHolderId,fixture.requesterId);
   const evidenceEndpoint=apiRoot+'/evidence/'+sampleRecord.id,evidenceDetail=eventRoot+'/evidence/'+sampleRecord.id;
   const readEvidence=async()=>{const r=await requester.context.request.get(evidenceEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
+  const collectionReceipt=(await readEvidence()).collectionChecklist;
+  assert.equal(collectionReceipt.version,'collection-v1');
+  assert.equal(collectionReceipt.recordedBy,fixture.requesterId);
+  assert.equal(collectionReceipt.evidenceType,'FINGERPRINT');
+  assert.equal(collectionReceipt.answers[3].note,'Synthetic exercise exception');
+  assert.equal(collectionReceipt.answers[5].id,'sample-context');
+  assert.ok(collectionReceipt.answers.every(a=>a.cs&&a.en&&a.de&&a.pl));
   await requester.page.goto(evidenceDetail);
+  await requester.page.getByRole('heading',{name:'Collection checklist receipt',exact:true}).waitFor();
+  await requester.page.getByText('Synthetic exercise exception',{exact:false}).waitFor();
+  await requester.page.screenshot({path:join(output,'specialist-evidence-collection-receipt.png'),fullPage:true});
   await requester.page.getByRole('button',{name:'Dispatch evidence',exact:true}).first().click();
   await requester.page.getByLabel('Reason for transfer (required)',{exact:false}).fill('Synthetic sample dispatch to laboratory');
   await requester.page.getByLabel('Recipient type',{exact:true}).selectOption('UNIT');
@@ -408,6 +422,7 @@ try{
   const received=await readEvidence();
   assert.equal(received.currentHolderType,'UNIT');assert.equal(received.currentHolderId,fixture.chemicalUnit);
   assert.equal(received.custodyHistory.length,2);assert.equal(received.pendingCustody,null);
+  assert.deepEqual(received.collectionChecklist,collectionReceipt,'Lab intake must not rewrite the original collection receipt');
   assert.equal(received.custodyHistory.find(x=>x.id===dispatched.pendingCustody.dispatchId)?.transferredByUserId,fixture.labAnalyst);
   assert.equal((await chem.context.request.get(evidenceEndpoint)).status(),403);
   const requesterReceipt=(await readLab(requester.context)).evidenceItems.find(e=>e.id===sampleRecord.id)?.receipt;
