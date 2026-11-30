@@ -83,15 +83,12 @@ function JsocWorkspace({eventId}:{eventId:string}){
     setSearch('');setSubmitted('');setCategory('');setSeverity('');setPage(1);
   }
   return <AppShell title={t('jsoc.title')}
-    breadcrumbs={[{label:t('jsoc.simulation')},{label:t('jsoc.title')}]}
+    breadcrumbs={[{label:t('jsoc.title')}]}
     actions={<button type="button" className="btn btn-secondary" disabled={loading} onClick={()=>setVersion(v=>v+1)}>
       <RefreshCw size={15}/>{t('action.refresh')}
     </button>}>
     <div className={styles.page}>
-      <div className={styles.banner} role="status">
-        <span className={styles.simulation}><ShieldCheck size={18}/>{t('jsoc.simulation')}</span>
-        <p>{t('jsoc.banner')}</p>
-      </div>
+      <p className={styles.sourceLine}>{t('jsoc.banner')}</p>
       <details className={styles.guideDisclosure}><summary>{t('jsoc.guide')}</summary><section className={styles.guide} aria-label={t('jsoc.guide')}>
         <div><strong>{t('jsoc.what')}</strong><p>{t('jsoc.whatHelp')}</p></div>
         <div><strong>{t('jsoc.participant')}</strong><p>{t('jsoc.participantHelp')}</p></div>
