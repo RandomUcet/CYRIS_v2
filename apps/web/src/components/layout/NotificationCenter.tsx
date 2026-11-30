@@ -170,7 +170,7 @@ export function NotificationCenter(){
       <div className={styles.itemTop}>
         <div className={styles.itemMeta}>
           <span className={styles.severity} data-severity={item.severity} aria-hidden="true"/>
-          <span>{t('notification.severity.'+item.severity)}</span>
+          <span>{item.severity==='URGENT'?t('notification.severity.URGENT'):item.severity==='ACTION'?t('notification.severity.ACTION'):t('notification.severity.INFO')}</span>
           <time dateTime={item.createdAt}>{formatTime(item.createdAt)}</time>
           {kindKey&&<span className={styles.itemKind}>{t(kindKey)}</span>}
         </div>
