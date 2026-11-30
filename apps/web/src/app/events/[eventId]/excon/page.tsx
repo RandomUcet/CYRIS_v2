@@ -10,6 +10,7 @@ import {
 import type { ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { exconAttention, snapshotFreshness } from '@/lib/excon-workspace';
+import { DefconPanel } from '@/components/command/DefconPanel';
 import { ExconScenarioTimeline } from '@/components/excon/ExconScenarioTimeline';
 import styles from './ExconConsole.module.css';
 import { useAuth } from '@/contexts/AuthContext';
@@ -46,6 +47,8 @@ function DashboardPage({eventId}:{eventId:string}) {
   const [refreshing,setRefreshing]=useState(false);
   const [error,setError]=useState('');
   const [autoRefresh,setAutoRefresh]=useState(true);
+  const [showDefcon,setShowDefcon]=useState(false);
+  const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
   const [now,setNow]=useState(()=>Date.now());
   const controllerRef=useRef<AbortController|null>(null);
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),10000);return()=>window.clearInterval(timer);},[]);
@@ -90,6 +93,12 @@ function DashboardPage({eventId}:{eventId:string}) {
     document.addEventListener('visibilitychange',poll);
     return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
   },[refresh,authLoading,allowed,autoRefresh]);
+
+  useEffect(()=>{
+    const changed=()=>{if(!document.hidden)void refresh();};
+    window.addEventListener('cyris:defcon-updated',changed);
+    return ()=>window.removeEventListener('cyris:defcon-updated',changed);
+  },[refresh]);
 
   const base='/events/'+eventId;
   if(!authLoading&&!allowed) {
@@ -166,9 +175,12 @@ function DashboardPage({eventId}:{eventId:string}) {
 
       </>}
       <div className={styles.contextLinks}>
+        {canControlDefcon&&<button type="button" className="btn btn-secondary" aria-expanded={showDefcon} onClick={()=>setShowDefcon(value=>!value)}>{t('control.defcon')}</button>}
         {hasPermission('command.read',eventId)&&<Link href={base+'/command'}>{t('workspace.excon.command')}<ArrowRight size={14}/></Link>}
         <Link href={base+'/support'}>{t('workspace.excon.support')}<ArrowRight size={14}/></Link>
       </div>
+
+      {canControlDefcon&&showDefcon&&<DefconPanel key={eventId} eventId={eventId}/>}
 
       {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
         {tr('Načítám stav scénáře, zpráv a zapojení týmů…','Loading scenario, messaging and team engagement…')}

@@ -43,6 +43,10 @@ try{
     await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1600,height:1000});
     await controlLink.click();
+    const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
+    await defconToggle.click();
+    await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();
+    await defconToggle.click();
     const controlNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
     await controlNav.getByRole('link',{name:'Data preparation',exact:true}).click();
     await controlNav.locator('a[aria-current=page][href$="/scenario-data"]').waitFor();
@@ -200,6 +204,10 @@ try{
   await work.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
+  await work.goto(base+'/events/'+fixture.event+'/excon');
+  await work.getByRole('alert').filter({hasText:'This overview requires exercise scenario management rights'}).waitFor();
+  assert.equal(await work.getByRole('navigation',{name:'EXCON workspaces',exact:true}).count(),0);
+  assert.equal(await work.getByRole('button',{name:'Manage DEFCON',exact:true}).count(),0);
   const forbidden=await participant.request.get(base+'/api/events/'+fixture.archived+'/retention-plan');
   assert.equal(forbidden.status(),403);
   assert.equal((await participant.request.get(reviewEndpoint)).status(),403);

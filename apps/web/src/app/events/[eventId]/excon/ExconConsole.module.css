@@ -23,3 +23,5 @@
 .contextLinks a{display:inline-flex;gap:6px;align-items:center;min-height:36px;font-size:13px;color:var(--text-primary)}
 .contextLinks a:focus-visible{outline:2px solid var(--border-focus)}
 @media(max-width:700px){.contextLinks a{min-height:44px}}
+
+.contextLinks button{min-height:36px}@media(max-width:700px){.contextLinks button{min-height:44px}}
