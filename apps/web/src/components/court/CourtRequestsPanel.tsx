@@ -114,6 +114,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId, onChanged }: { eventI
           <option value="">{tr('Všechny oprávněné týmy','All eligible teams')}</option>
           {units.filter(x=>!x.archivedAt).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
         </select></label>
+        {unitId&&<p className={styles.wide}>{tr('Zadání a předmět uvidí oprávnění členové adresovaného týmu; ostatní obsah soudního spisu se tím nezpřístupní.','Authorized members of the addressed team can read the subject and instructions; this does not disclose the judicial case.')}</p>}
         <label className={styles.wide}>{tr('Předmět','Subject')}<input required minLength={4} maxLength={255}
           value={subject} onChange={e=>setSubject(e.target.value)}
           placeholder={tr('Např. Žádost o znalecký posudek k zajištěnému zařízení','e.g. Expert opinion on seized device')}/></label>

@@ -4,7 +4,7 @@ import {
 import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import {
   courtCases, courtRequests, courtRequestUpdates, membershipUnitAssignments, eventMemberships, organizationalUnits,
-  resources, MembershipStatus, roleAssignments, rolePermissions, roles, notifications, users, labAnalyses, forensicAnalyses
+  resources, events, MembershipStatus, roleAssignments, rolePermissions, roles, notifications, users, labAnalyses, forensicAnalyses
 } from '@cyris/db';
 import { generateId, Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
 import type { CourtRequestItem, CourtRequestUpdate, CreateCourtRequest, ReplyCourtRequest } from '@cyris/contracts';
@@ -114,11 +114,12 @@ export class CourtRequestsService {
   }
 
   private async visibleRequests(eventId: string, user: AuthenticatedUser,
-    rows: (typeof courtRequests.$inferSelect)[]) {
+    rows: (typeof courtRequests.$inferSelect)[], allowAssigned=false) {
     const isAdministrator = await this.authz.authorize({ user, permission: Permissions.PLATFORM_MANAGE });
     const isLegalRequester = await this.authz.authorize({
       user, permission: Permissions.COURT_REQUEST_CREATE, context: { eventId },
     });
+    const mayRespond=await this.authz.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}});
     const memberships = await this.db.select({ unitId: membershipUnitAssignments.unitId })
       .from(eventMemberships).innerJoin(membershipUnitAssignments,
         eq(membershipUnitAssignments.membershipId, eventMemberships.id))
@@ -131,17 +132,23 @@ export class CourtRequestsService {
       const canSeeRecipient = isAdministrator || isLegalRequester ||
         row.requestedByUserId === user.id ||
         !row.requestedFromUnitId || unitIds.has(row.requestedFromUnitId);
-      if (canSeeRecipient && await this.access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ)) {
-        accessible.push(this.view(row));
+      // Addressed requests disclose their own contents, never the underlying case.
+      const assigned=Boolean(row.requestedFromUnitId&&unitIds.has(row.requestedFromUnitId)&&mayRespond);
+      if(!canSeeRecipient)continue;
+      const canOpenCase=await this.access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ);
+      if(canOpenCase||(allowAssigned&&assigned)){
+        accessible.push({...this.view(row),canOpenCase,canRespond:allowAssigned&&assigned&&['OPEN','IN_PROGRESS'].includes(row.status)});
       }
     }
     return this.visibleLinks(eventId,user,await this.withHistory(accessible));
   }
   async listEvent(eventId: string, user: AuthenticatedUser): Promise<CourtRequestItem[]> {
     await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
-    const rows = await this.db.select().from(courtRequests).where(eq(courtRequests.eventId,eventId))
+    const rows = await this.db.select({row:courtRequests}).from(courtRequests)
+      .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
+      .where(and(eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case')))
       .orderBy(desc(courtRequests.createdAt)).limit(300);
-    return this.visibleRequests(eventId,user,rows);
+    return this.visibleRequests(eventId,user,rows.map(item=>item.row),true);
   }
 
   async list(eventId: string, courtCaseId: string, user: AuthenticatedUser): Promise<CourtRequestItem[]> {
@@ -204,7 +211,7 @@ export class CourtRequestsService {
               id: generateId(), userId: row.userId, eventId, type: 'COURT_REQUEST_CREATED',
               severity: 'ACTION', templateKey: 'court.request.created',
               templateParams: {}, resourceId: courtCaseId,
-              actionUrl: '/events/' + eventId + '/court/' + courtCaseId + '?tab=requests',
+              actionUrl: '/events/' + eventId + '/legal-requests',
               sourceEventId: created!.id,
             }))).onConflictDoNothing();
         }
@@ -213,18 +220,33 @@ export class CourtRequestsService {
     });
   }
 
+  async replyAssigned(eventId:string,requestId:string,input:ReplyCourtRequest,user:AuthenticatedUser):Promise<CourtRequestItem>{
+    await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
+    await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_RESPOND);
+    const [target]=await this.db.select({caseId:courtRequests.courtCaseId,unitId:courtRequests.requestedFromUnitId,eventStatus:events.status}).from(courtRequests)
+      .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id)).innerJoin(events,eq(events.id,courtRequests.eventId))
+      .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
+    if(!target||!target.unitId)throw new NotFoundException('Addressed request not found');
+    if(['CLOSED','ARCHIVED'].includes(target.eventStatus))throw new ConflictException('Operation is read-only');
+    return this.applyReply(eventId,target.caseId,requestId,input,user,true);
+  }
   async reply(eventId: string, courtCaseId: string, requestId: string,
     input: ReplyCourtRequest, user: AuthenticatedUser): Promise<CourtRequestItem> {
     await this.assertCase(eventId, courtCaseId, user);
+    return this.applyReply(eventId,courtCaseId,requestId,input,user,false);
+  }
+  private async applyReply(eventId:string,courtCaseId:string,requestId:string,input:ReplyCourtRequest,user:AuthenticatedUser,assignedOnly:boolean):Promise<CourtRequestItem>{
     await this.assertPermission(eventId, user, Permissions.COURT_REQUEST_RESPOND);
+    if(assignedOnly)await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
     const [request] = await this.db.select().from(courtRequests).where(and(
       eq(courtRequests.id, requestId), eq(courtRequests.courtCaseId, courtCaseId),
       eq(courtRequests.eventId, eventId),
     )).limit(1);
     if (!request) throw new NotFoundException('Legal request not found');
-    if (request.requestedFromUnitId && !(await this.authz.authorize({
+    if(assignedOnly&&!request.requestedFromUnitId)throw new NotFoundException('Addressed request not found');
+    if (request.requestedFromUnitId && (assignedOnly||!(await this.authz.authorize({
       user, permission: Permissions.PLATFORM_MANAGE,
-    }))) {
+    })))) {
       const [membership] = await this.db.select({ unitId: membershipUnitAssignments.unitId })
         .from(eventMemberships).innerJoin(membershipUnitAssignments,
           eq(membershipUnitAssignments.membershipId, eventMemberships.id))
@@ -255,6 +277,14 @@ export class CourtRequestsService {
       }
     }
     const updatedRow = await this.db.transaction(async tx => {
+      if(assignedOnly){
+        const [current]=await tx.select({id:eventMemberships.id}).from(eventMemberships).innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id)).innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId)).innerJoin(events,eq(events.id,eventMemberships.eventId)).where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.id,request.requestedFromUnitId!),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
+        if(!current)throw new ForbiddenException('Addressed team membership required');
+        const [operation]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
+        if(!operation||['CLOSED','ARCHIVED'].includes(operation.status))throw new ConflictException('Operation is read-only');
+        await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
+        await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_RESPOND);
+      }
       const [updated] = await tx.update(courtRequests).set({
         status: input.status, response: input.response,
         linkedResourceId: input.linkedResourceId ?? null,

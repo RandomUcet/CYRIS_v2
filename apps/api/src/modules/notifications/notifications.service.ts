@@ -333,8 +333,8 @@ export class NotificationsService {
           const [request]=await db.select({author:courtRequests.requestedByUserId,unitId:courtRequests.requestedFromUnitId}).from(courtRequests)
             .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
             .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtRequests.courtCaseId,resourceId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
-          if(!request||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}})||!await access.canAccessResource(user,resourceId,Permissions.COURT_READ))return false;
-          if(templateKey==='court.request.responded')return request.author===userId;
+          if(!request||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}}))return false;
+          if(templateKey==='court.request.responded')return request.author===userId&&await access.canAccessResource(user,resourceId,Permissions.COURT_READ);
           if(!request.unitId||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}}))return false;
           const [member]=await db.select({id:eventMemberships.id}).from(eventMemberships)
             .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))

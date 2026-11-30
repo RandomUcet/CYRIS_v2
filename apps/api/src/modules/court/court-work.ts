@@ -8,7 +8,7 @@ import type { AuthorizationService } from '../authorization/authorization.servic
 import type { ResourceAccessService } from '../resources/resource-access.service.js';
 
 /** Same event-level legal-request grant as the canonical court requests API.
- * A queue is a navigation aid, never an alternative authority to read the matter. */
+ * Targeted responders receive the request only, not the underlying matter. */
 export async function listCourtWork(
   db:DatabaseService['client'],auth:AuthorizationService,access:ResourceAccessService,
   eventId:string,user:AuthenticatedUser,view:MyWorkView
@@ -35,10 +35,11 @@ export async function listCourtWork(
       eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),targetFilter));
   const result:MyWorkItem[]=[];
   for(const {row,number} of rows){
-    if(!await access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ))continue;
-    result.push({id:row.id,eventId,kind:'COURT_REQUEST',identifier:number,title:row.subject,
+    const canOpenCase=await access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ);
+    if(view==='requested'&&!canOpenCase)continue;
+    result.push({id:row.id,eventId,kind:'COURT_REQUEST',identifier:canOpenCase?number:'—',title:row.subject,
       status:row.status,assignedToUserId:null,assignedUnitId:row.requestedFromUnitId,
-      updatedAt:row.updatedAt.toISOString(),href:`/events/${eventId}/court/${row.courtCaseId}?tab=requests`});
+      updatedAt:row.updatedAt.toISOString(),href:view==='personal'?`/events/${eventId}/legal-requests`:`/events/${eventId}/court/${row.courtCaseId}?tab=requests`});
   }
   return result;
 }
