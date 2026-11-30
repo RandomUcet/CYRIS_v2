@@ -714,7 +714,7 @@ skipWithoutVerifiedDatabase(
           BadRequestException
         );
 
-        // Archive REVOKED licence -> allowed, and subsequent edits rejected
+        // Archive REVOKED licence -> allowed, and subsequent edits & linking rejected
         const archivedDossier = await controller.transitionStatus(
           eventA,
           createdLicence.id,
@@ -732,6 +732,186 @@ skipWithoutVerifiedDatabase(
             ),
           BadRequestException
         );
+        await assert.rejects(
+          async () =>
+            controller.addLinkedObject(
+              eventA,
+              createdLicence.id,
+              { targetResourceId: weaponUnlicensedOwnedId, relationshipType: 'RELATED_TO' },
+              freshUser(investigatorA)
+            ),
+          BadRequestException
+        );
+
+        // Verify unrelated audit rows sharing resourceType='licence' + resourceId never leak into dossier history
+        await tx.insert(auditEvents).values([
+          {
+            id: generateId(),
+            eventId: eventA,
+            category: 'admin',
+            action: 'admin.internal.note',
+            resourceType: 'licence',
+            resourceId: createdLicence.id,
+            metadata: { reason: 'INTERNAL_ADMIN_SECRET_DO_NOT_LEAK' },
+          },
+          {
+            id: generateId(),
+            eventId: eventA,
+            category: 'registry',
+            action: 'exercise.disruption.triggered',
+            resourceType: 'licence',
+            resourceId: createdLicence.id,
+            metadata: { reason: 'DISRUPTION_CONTROL_SECRET_DO_NOT_LEAK' },
+          },
+        ]);
+        const filteredAuditDossier = await controller.dossier(
+          eventA,
+          createdLicence.id,
+          freshUser(investigatorA)
+        );
+        const filteredAuditJson = JSON.stringify(filteredAuditDossier.history);
+        assert.equal(filteredAuditJson.includes('INTERNAL_ADMIN_SECRET_DO_NOT_LEAK'), false);
+        assert.equal(filteredAuditJson.includes('DISRUPTION_CONTROL_SECRET_DO_NOT_LEAK'), false);
+        assert.equal(filteredAuditJson.includes('admin.internal.note'), false);
+        assert.equal(filteredAuditJson.includes('exercise.disruption.triggered'), false);
+
+        // --- TEST C2: Reassignment principal auth parity, anti-oracle, and fail-closed history redaction ---
+        const restrictedHolderId = generateId();
+        const scenarioIssuerId = generateId();
+        await tx.insert(resources).values([
+          {
+            id: restrictedHolderId,
+            eventId: eventA,
+            resourceType: 'person',
+            visibility: 'RESTRICTED',
+            ownerUserId: organizerA.id,
+          },
+          {
+            id: scenarioIssuerId,
+            eventId: eventA,
+            resourceType: 'organisation',
+            visibility: 'SCENARIO',
+            ownerUserId: organizerA.id,
+          },
+        ]);
+        await tx.insert(persons).values({
+          id: restrictedHolderId,
+          identifier: 'PER-SEC901',
+          displayName: 'Covert Witness Alpha',
+        });
+        await tx.insert(organisations).values({
+          id: scenarioIssuerId,
+          identifier: 'ORG-SEC901',
+          name: 'Covert ExCon Directorate',
+        });
+
+        // Investigator cannot reassign to a RESTRICTED holder or SCENARIO issuer -> 403
+        await assert.rejects(
+          async () =>
+            controller.reassignPrincipals(
+              eventA,
+              futureLicence.id,
+              { holderId: restrictedHolderId, reason: 'Attempt assign restricted holder' },
+              freshUser(investigatorA)
+            ),
+          ForbiddenException
+        );
+        await assert.rejects(
+          async () =>
+            controller.reassignPrincipals(
+              eventA,
+              futureLicence.id,
+              { issuerId: scenarioIssuerId, reason: 'Attempt assign scenario issuer' },
+              freshUser(investigatorA)
+            ),
+          ForbiddenException
+        );
+
+        // Organizer assigns RESTRICTED holder to futureLicence with sensitive reason
+        const orgRestrictedReassign = await controller.reassignPrincipals(
+          eventA,
+          futureLicence.id,
+          {
+            holderId: restrictedHolderId,
+            reason: 'Confidential witness protection transfer',
+          },
+          freshUser(organizerA)
+        );
+        assert.equal(orgRestrictedReassign.holder?.id, restrictedHolderId);
+        assert.ok(
+          orgRestrictedReassign.history.some(
+            (h) =>
+              h.action === 'registry.licence.reassigned' &&
+              h.reason === 'Confidential witness protection transfer'
+          )
+        );
+
+        // Investigator cannot overwrite an existing RESTRICTED holder -> 403 (must authorize existing edge!)
+        await assert.rejects(
+          async () =>
+            controller.reassignPrincipals(
+              eventA,
+              futureLicence.id,
+              { holderId: secondHolderPersonId, reason: 'Attempt overwrite restricted holder' },
+              freshUser(investigatorA)
+            ),
+          ForbiddenException
+        );
+
+        // Investigator probing the hidden RESTRICTED holder UUID gets 403 (NOT 400 "already assigned" oracle!)
+        await assert.rejects(
+          async () =>
+            controller.reassignPrincipals(
+              eventA,
+              futureLicence.id,
+              { holderId: restrictedHolderId, reason: 'Probe hidden holder UUID' },
+              freshUser(investigatorA)
+            ),
+          ForbiddenException
+        );
+
+        // Investigator dossier omits restricted holder AND completely omits the reassignment history row + reason
+        const invFutureDossier1 = await controller.dossier(
+          eventA,
+          futureLicence.id,
+          freshUser(investigatorA)
+        );
+        assert.equal(invFutureDossier1.holder, null);
+        assert.equal(
+          invFutureDossier1.history.some((h) => h.action === 'registry.licence.reassigned'),
+          false
+        );
+        const invFutureJson1 = JSON.stringify(invFutureDossier1);
+        assert.equal(invFutureJson1.includes('Covert Witness Alpha'), false);
+        assert.equal(invFutureJson1.includes('PER-SEC901'), false);
+        assert.equal(invFutureJson1.includes(restrictedHolderId), false);
+        assert.equal(invFutureJson1.includes('Confidential witness protection transfer'), false);
+
+        // Even after organizer reassigns back from RESTRICTED holder to an EVENT holder,
+        // investigator STILL does not see either reassignment row referencing the RESTRICTED previousHolderId
+        await controller.reassignPrincipals(
+          eventA,
+          futureLicence.id,
+          {
+            holderId: secondHolderPersonId,
+            reason: 'Covert phase concluded for witness',
+          },
+          freshUser(organizerA)
+        );
+        const invFutureDossier2 = await controller.dossier(
+          eventA,
+          futureLicence.id,
+          freshUser(investigatorA)
+        );
+        assert.equal(invFutureDossier2.holder?.id, secondHolderPersonId);
+        assert.equal(
+          invFutureDossier2.history.some((h) => h.action === 'registry.licence.reassigned'),
+          false
+        );
+        const invFutureJson2 = JSON.stringify(invFutureDossier2);
+        assert.equal(invFutureJson2.includes('Covert phase concluded for witness'), false);
+        assert.equal(invFutureJson2.includes('Covert Witness Alpha'), false);
+        assert.equal(invFutureJson2.includes(restrictedHolderId), false);
 
         // Verify chronological immutable audit & activity history
         const historyActions = archivedDossier.history.map((h) => h.action);

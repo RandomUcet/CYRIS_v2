@@ -200,6 +200,24 @@ function readStringArrayField(record: Record<string, unknown> | null | undefined
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const LICENCE_DOSSIER_AUDIT_ACTIONS = [
+  'registry.licence.created',
+  'registry.licence.updated',
+  'registry.licence.suspended',
+  'registry.licence.revoked',
+  'registry.licence.reinstated',
+  'registry.licence.archived',
+  'registry.licence.reassigned',
+  'registry.licence.linked',
+] as const;
+
+const REASSIGN_PRINCIPAL_META_KEYS = [
+  'previousHolderId',
+  'newHolderId',
+  'previousIssuerId',
+  'newIssuerId',
+] as const;
+
 @Injectable()
 export class LicencesService {
   constructor(
@@ -823,8 +841,10 @@ export class LicencesService {
       .where(
         and(
           eq(auditEvents.eventId, eventId),
+          eq(auditEvents.category, 'registry'),
           eq(auditEvents.resourceType, 'licence'),
-          eq(auditEvents.resourceId, id)
+          eq(auditEvents.resourceId, id),
+          inArray(auditEvents.action, [...LICENCE_DOSSIER_AUDIT_ACTIONS])
         )
       )
       .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id))
@@ -904,6 +924,18 @@ export class LicencesService {
       const resolvedLinkedTarget = resolveHistoryRef(meta, 'targetResourceId');
       if (auditRow.action === 'registry.licence.linked' && linkedTargetId && !resolvedLinkedTarget) {
         continue;
+      }
+
+      // Fail-closed: if a reassignment event references ANY principal the caller cannot read,
+      // omit the entire history row so neither existence nor justification reason leaks it.
+      if (auditRow.action === 'registry.licence.reassigned') {
+        const hasUnauthorizedPrincipal = REASSIGN_PRINCIPAL_META_KEYS.some((key) => {
+          const principalId = readStringField(meta, key);
+          return Boolean(principalId && !resolveHistoryRef(meta, key));
+        });
+        if (hasUnauthorizedPrincipal) {
+          continue;
+        }
       }
 
       const statusChange =
@@ -1358,6 +1390,31 @@ export class LicencesService {
         );
       }
 
+      // 1. Validate & authorize caller-supplied target principals BEFORE any comparison
+      // against existing principals (prevents hidden UUID existence oracles).
+      const inputValidations: Array<readonly [string, readonly string[]]> = [];
+      if (input.holderId) {
+        inputValidations.push([input.holderId, ['person', 'organisation']]);
+      }
+      if (input.issuerId) {
+        inputValidations.push([input.issuerId, ['organisation']]);
+      }
+      for (const [targetId, allowedTypes] of inputValidations) {
+        const target = await this.registry.getResource(targetId, tx);
+        if (!target || target.eventId !== eventId || !allowedTypes.includes(target.resourceType)) {
+          throw new BadRequestException(
+            'New holder or issuing authority is not a valid registry entity in this exercise'
+          );
+        }
+        await this.access.assertCanAccessResource(user, targetId, Permissions.REGISTRY_READ, tx);
+        await this.access.assertCanAccessResource(
+          user,
+          targetId,
+          Permissions.REGISTRY_RELATIONSHIP_MANAGE,
+          tx
+        );
+      }
+
       const activePrincipalEdges = await tx
         .select()
         .from(resourceRelationships)
@@ -1373,6 +1430,42 @@ export class LicencesService {
 
       const holderEdges = activePrincipalEdges.filter((e) => e.relationshipType === 'HOLDS_LICENCE');
       const issuerEdges = activePrincipalEdges.filter((e) => e.relationshipType === 'ISSUED_LICENCE');
+
+      // 2. Authorize existing principals BEFORE comparing or removing their active edges
+      // (matches ResourcesController.removeRelationship authorization parity).
+      if (input.holderId) {
+        for (const edge of holderEdges) {
+          await this.access.assertCanAccessResource(
+            user,
+            edge.sourceResourceId,
+            Permissions.REGISTRY_READ,
+            tx
+          );
+          await this.access.assertCanAccessResource(
+            user,
+            edge.sourceResourceId,
+            Permissions.REGISTRY_RELATIONSHIP_MANAGE,
+            tx
+          );
+        }
+      }
+      if (input.issuerId) {
+        for (const edge of issuerEdges) {
+          await this.access.assertCanAccessResource(
+            user,
+            edge.sourceResourceId,
+            Permissions.REGISTRY_READ,
+            tx
+          );
+          await this.access.assertCanAccessResource(
+            user,
+            edge.sourceResourceId,
+            Permissions.REGISTRY_RELATIONSHIP_MANAGE,
+            tx
+          );
+        }
+      }
+
       const previousHolderId = holderEdges[0]?.sourceResourceId ?? null;
       const previousIssuerId = issuerEdges[0]?.sourceResourceId ?? null;
 
@@ -1390,30 +1483,6 @@ export class LicencesService {
       const issuerChanged = Boolean(input.issuerId && input.issuerId !== previousIssuerId);
       if (!holderChanged && !issuerChanged) {
         throw new BadRequestException('Selected holder and issuer are already assigned to this licence');
-      }
-
-      const validations: Array<readonly [string, readonly string[]]> = [];
-      if (holderChanged && input.holderId) {
-        validations.push([input.holderId, ['person', 'organisation']]);
-      }
-      if (issuerChanged && input.issuerId) {
-        validations.push([input.issuerId, ['organisation']]);
-      }
-
-      for (const [targetId, allowedTypes] of validations) {
-        const target = await this.registry.getResource(targetId, tx);
-        if (!target || target.eventId !== eventId || !allowedTypes.includes(target.resourceType)) {
-          throw new BadRequestException(
-            'New holder or issuing authority is not a valid registry entity in this exercise'
-          );
-        }
-        await this.access.assertCanAccessResource(user, targetId, Permissions.REGISTRY_READ, tx);
-        await this.access.assertCanAccessResource(
-          user,
-          targetId,
-          Permissions.REGISTRY_RELATIONSHIP_MANAGE,
-          tx
-        );
       }
 
       const now = new Date();
@@ -1517,6 +1586,17 @@ export class LicencesService {
     await this.access.assertCanAccessResource(user, id, Permissions.REGISTRY_RELATIONSHIP_MANAGE);
 
     await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ status: licences.status })
+        .from(licences)
+        .where(eq(licences.id, id))
+        .for('update')
+        .limit(1);
+      if (!current) throw new NotFoundException('Licence not found');
+      if (current.status === 'ARCHIVED') {
+        throw new BadRequestException('Cannot link objects to an archived licence');
+      }
+
       const target = await this.registry.getResource(input.targetResourceId, tx);
       if (
         !target ||

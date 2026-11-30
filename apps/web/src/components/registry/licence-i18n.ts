@@ -43,6 +43,7 @@ export interface LicenceDictionary {
   reassignDialogTitle: string;
   newHolderLabel: string;
   newIssuerLabel: string;
+  reassignSelectPrincipalError: string;
   reasonLabel: string;
   reasonPlaceholder: string;
   reasonRequiredHint: string;
@@ -144,6 +145,7 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     reassignDialogTitle: 'Reassign Licence Holder or Issuing Authority',
     newHolderLabel: 'New holder (person or organisation)',
     newIssuerLabel: 'New issuing authority (organisation)',
+    reassignSelectPrincipalError: 'Select a new holder, a new issuing authority, or both.',
     reasonLabel: 'Justification / reason',
     reasonPlaceholder: 'Document the operational or legal basis for this change…',
     reasonRequiredHint: 'Minimum 3 characters; recorded permanently in audit history.',
@@ -287,6 +289,7 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     reassignDialogTitle: 'Změna držitele nebo vydávajícího orgánu',
     newHolderLabel: 'Nový držitel (osoba nebo organizace)',
     newIssuerLabel: 'Nový vydávající orgán (organizace)',
+    reassignSelectPrincipalError: 'Vyberte nového držitele, nový vydávající orgán, nebo obojí.',
     reasonLabel: 'Odůvodnění změny',
     reasonPlaceholder: 'Uveďte operační nebo právní důvod změny…',
     reasonRequiredHint: 'Minimálně 3 znaky; trvale zapsáno do auditní historie.',
@@ -429,6 +432,7 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     reassignDialogTitle: 'Lizenzinhaber oder Aussteller neu zuweisen',
     newHolderLabel: 'Neuer Inhaber (Person oder Organisation)',
     newIssuerLabel: 'Neue ausstellende Stelle (Organisation)',
+    reassignSelectPrincipalError: 'Wählen Sie einen neuen Inhaber, eine neue ausstellende Stelle oder beides aus.',
     reasonLabel: 'Begründung',
     reasonPlaceholder: 'Operative oder rechtliche Begründung dokumentieren…',
     reasonRequiredHint: 'Mindestens 3 Zeichen; dauerhaft im Audit-Verlauf gespeichert.',
@@ -572,6 +576,7 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     reassignDialogTitle: 'Zmień posiadacza lub organ wydający licencję',
     newHolderLabel: 'Nowy posiadacz (osoba lub organizacja)',
     newIssuerLabel: 'Nowy organ wydający (organizacja)',
+    reassignSelectPrincipalError: 'Wybierz nowego posiadacza, nowy organ wydający lub oba.',
     reasonLabel: 'Uzasadnienie',
     reasonPlaceholder: 'Opisz podstawę operacyjną lub prawną zmiany…',
     reasonRequiredHint: 'Minimum 3 znaki; trwale zapisane w historii audytu.',

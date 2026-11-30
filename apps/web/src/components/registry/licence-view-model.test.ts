@@ -147,6 +147,8 @@ test('4-locale dictionary provides complete localized copy for cs, en, de, pl', 
     assert.ok(dict.tabLabel.length > 3);
     assert.ok(dict.ownershipDistinctTitle.length > 5);
     assert.ok(dict.ownershipDistinctBody.length > 20);
+    assert.ok(dict.reassignSelectPrincipalError.length > 10);
+    assert.notEqual(dict.reassignSelectPrincipalError, dict.newHolderLabel);
     assert.ok(dict.printSimulationBanner.includes('CYRIS'));
     assert.ok(dict.printDocumentTitle.length > 5);
     for (const cat of ['DRIVING', 'FIREARMS', 'PROFESSIONAL', 'BUSINESS', 'SECURITY', 'OTHER']) {

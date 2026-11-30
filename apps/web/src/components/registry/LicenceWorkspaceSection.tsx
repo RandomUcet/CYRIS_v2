@@ -173,7 +173,7 @@ export function LicenceWorkspaceSection({
     event.preventDefault();
     if (reassignBusy || !canEdit || !canManageLinks) return;
     if (!nextHolderId && !nextIssuerId) {
-      setReassignError(dict.newHolderLabel);
+      setReassignError(dict.reassignSelectPrincipalError);
       return;
     }
     if (reassignReason.trim().length < 3) {
