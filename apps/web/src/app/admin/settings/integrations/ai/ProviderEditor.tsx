@@ -15,14 +15,14 @@ interface Props {
 export function ProviderEditor({ provider, onClose, onSaved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
-  const { locale } = usePreferences();
-  const cs = locale === 'cs';
+  const { t } = usePreferences();
   const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
   const [error, setError] = useState('');
   const [removeKey, setRemoveKey] = useState(false);
   const title = provider
-    ? (cs ? 'Upravit poskytovatele' : 'Edit provider')
-    : (cs ? 'Přidat poskytovatele' : 'Add provider');
+    ? (t('ai.settings.edit'))
+    : (t('ai.settings.add'));
 
   useEffect(() => {
     const element = dialog.current;
@@ -32,6 +32,8 @@ export function ProviderEditor({ provider, onClose, onSaved }: Props) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitLock.current) return;
+    submitLock.current = true;
     const form = new FormData(event.currentTarget);
     const value = (key: string) => String(form.get(key) ?? '').trim();
     const common = {
@@ -63,61 +65,60 @@ export function ProviderEditor({ provider, onClose, onSaved }: Props) {
       onSaved(response.data);
     } catch (cause) {
       setError((cause instanceof Error && cause.message) ||
-        (cs ? 'Poskytovatele se nepodařilo uložit.' : 'Unable to save the provider.'));
+        (t('ai.settings.editorFailed')));
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   }
 
   return <dialog ref={dialog} aria-labelledby={heading} className={styles.dialog}
-    onCancel={event => { event.preventDefault(); if (!submitting) onClose(); }}>
+    onCancel={event => { event.preventDefault(); if (!submitLock.current) onClose(); }}>
     <h2 id={heading}>{title}</h2>
     <form onSubmit={submit}>
       <fieldset disabled={submitting}>
-        <label>{cs ? 'Název poskytovatele' : 'Provider name'}
+        <label>{t('ai.settings.name')}
           <input name="name" required maxLength={128} defaultValue={provider?.name} autoFocus />
         </label>
-        <label>{cs ? 'Adresa chatu' : 'Chat endpoint'}
+        <label>{t('ai.settings.chatEndpoint')}
           <input name="endpoint" type="url" required defaultValue={provider?.endpoint} placeholder="https://host/v1" />
         </label>
-        <label>{cs ? 'Model chatu' : 'Chat model'}
+        <label>{t('ai.settings.chatModel')}
           <input name="chatModel" required defaultValue={provider?.chatModel} />
         </label>
-        <label>{cs ? 'Adresa embeddingů' : 'Embedding endpoint'}
+        <label>{t('ai.settings.embeddingEndpoint')}
           <input name="embeddingEndpoint" type="url" defaultValue={provider?.embeddingEndpoint ?? ''} />
-          <small>{cs ? 'Pokud obě služby sdílejí adresu, ponechte pole prázdné.' :
-            'Leave empty if both services share an endpoint.'}</small>
+          <small>{t('ai.settings.sharedEndpoint')}</small>
         </label>
-        <label>{cs ? 'Model embeddingů (volitelný)' : 'Embedding model (optional)'}
+        <label>{t('ai.settings.embeddingModel')}
           <input name="embeddingModel" defaultValue={provider?.embeddingModel ?? ''} />
         </label>
-        <label>{cs ? 'Klíč API (volitelný)' : 'API key (optional)'}
+        <label>{t('ai.settings.optionalKey')}
           <input name="apiKey" type="password" autoComplete="new-password" disabled={removeKey} />
-          {provider?.hasApiKey && <small>{cs ? 'Klíč je uložený. Nová hodnota ho nahradí.' :
-            'A key is saved. Enter a new value to replace it.'}</small>}
+          {provider?.hasApiKey && <small>{t('ai.settings.replaceKey')}</small>}
         </label>
         {provider?.hasApiKey && <label className={styles.checkbox}>
           <input type="checkbox" checked={removeKey} onChange={event => setRemoveKey(event.target.checked)} />
-          {cs ? 'Odstranit uložený klíč' : 'Remove saved key'}
+          {t('ai.settings.removeKey')}
         </label>}
-        <label>{cs ? 'Časový limit v sekundách' : 'Request timeout in seconds'}
+        <label>{t('ai.settings.timeoutSeconds')}
           <input name="timeoutSeconds" type="number" required min={5} max={300}
             defaultValue={provider?.timeoutSeconds ?? 60} />
         </label>
         <label className={styles.checkbox}>
           <input name="tlsVerify" type="checkbox" defaultChecked={provider?.tlsVerify ?? true} />
-          {cs ? 'Ověřovat certifikát TLS' : 'Verify TLS certificate'}
+          {t('ai.settings.verifyTLS')}
         </label>
         <label className={styles.checkbox}>
           <input name="enabled" type="checkbox" defaultChecked={provider?.enabled ?? false} />
-          {cs ? 'Používat jako aktivního poskytovatele' : 'Use as active provider'}
+          {t('ai.settings.activeProvider')}
         </label>
       </fieldset>
       {error && <p role="alert" className={styles.error}>{error}</p>}
       <div className={styles.footer}>
-        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={submitting}>{cs ? 'Zrušit' : 'Cancel'}</button>
+        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={submitting}>{t('action.cancel')}</button>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? (cs ? 'Ukládání…' : 'Saving…') : (cs ? 'Uložit' : 'Save')}
+          {submitting ? (t('ai.settings.saving')) : (t('action.save'))}
         </button>
       </div>
     </form>
