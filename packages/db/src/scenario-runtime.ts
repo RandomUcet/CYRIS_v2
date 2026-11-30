@@ -310,7 +310,17 @@ async function executeLockedRelease(tx: Transaction, inject: Inject, releaseType
         principalId: (action.targetType === 'USER' ? action.targetUserId : action.targetUnitId)!, grantedByUserId: userId ?? null }).onConflictDoNothing();
       disclosedResourcesCount++;
     } else if (action.actionType === 'CHANGE_RESOURCE_VISIBILITY' && action.resourceId && action.newVisibility) {
-      await tx.update(resources).set({ visibility: action.newVisibility, updatedAt: now }).where(and(eq(resources.id, action.resourceId), eq(resources.eventId, eventId)));
+      const [updated] = await tx
+        .update(resources)
+        .set({ visibility: action.newVisibility, updatedAt: now })
+        .where(and(eq(resources.id, action.resourceId), eq(resources.eventId, eventId)))
+        .returning({ id: resources.id, resourceType: resources.resourceType });
+      if (updated) {
+        await tx.insert(outboxEvents).values({
+          eventType: 'search.upsert',
+          payload: { type: updated.resourceType, id: updated.id },
+        });
+      }
       disclosedResourcesCount++;
     }
   }
@@ -334,9 +344,16 @@ export async function releaseScenarioInject(db: CyrisDatabase, eventId: string, 
   });
 }
 
-export async function reconcileScenarioInject(db: CyrisDatabase, injectId: string): Promise<{ isReady: boolean; blockedReasons: string[] }> {
+export async function reconcileScenarioInject(
+  db: CyrisDatabase,
+  injectId: string,
+  options?: { skipLocked?: boolean }
+): Promise<{ isReady: boolean; blockedReasons: string[] }> {
   return db.transaction(async tx => {
-    const [inject] = await tx.select().from(scenarioInjects).where(eq(scenarioInjects.id, injectId)).for('update');
+    const query = tx.select().from(scenarioInjects).where(eq(scenarioInjects.id, injectId));
+    const [inject] = options?.skipLocked
+      ? await query.for('update', { skipLocked: true })
+      : await query.for('update');
     if (!inject || ['RELEASED', 'CANCELLED', 'DRAFT'].includes(inject.status)) return { isReady: false, blockedReasons: [] };
     if (await isOperationalAutoReleaseHeld(tx, inject.eventId)) {
       return { isReady: false, blockedReasons: ['Exercise is paused by an operator'] };
@@ -354,10 +371,30 @@ export async function reconcileScenarioInject(db: CyrisDatabase, injectId: strin
 }
 
 export async function reconcileScenario(db: CyrisDatabase, eventId?: string, onError?: (error: unknown, injectId: string) => void): Promise<number> {
-  const rows = await db.select({ id: scenarioInjects.id }).from(scenarioInjects)
-    .where(and(inArray(scenarioInjects.status, ['READY', 'BLOCKED', 'SCHEDULED']), eventId ? eq(scenarioInjects.eventId, eventId) : undefined));
+  const now = new Date();
+  const notHeld = sql`NOT EXISTS (
+    SELECT 1 FROM ${operationalHolds} oh
+    WHERE oh.event_id = ${events.id}
+      AND oh.target_type = 'EVENT'
+      AND oh.module IN ('ALL', 'scenario', 'briefings')
+      AND oh.restored_at IS NULL
+      AND oh.starts_at <= ${now.toISOString()}::timestamptz
+      AND (oh.expires_at IS NULL OR oh.expires_at > ${now.toISOString()}::timestamptz)
+  )`;
+
+  const rows = await db
+    .select({ id: scenarioInjects.id })
+    .from(scenarioInjects)
+    .innerJoin(events, eq(events.id, scenarioInjects.eventId))
+    .where(and(
+      inArray(scenarioInjects.status, ['READY', 'BLOCKED', 'SCHEDULED']),
+      inArray(events.status, ['PREPARATION', 'ACTIVE']),
+      notHeld,
+      eventId ? eq(scenarioInjects.eventId, eventId) : undefined,
+    ));
+
   for (const row of rows) {
-    try { await reconcileScenarioInject(db, row.id); }
+    try { await reconcileScenarioInject(db, row.id, { skipLocked: true }); }
     catch (error) { if (!onError) throw error; onError(error, row.id); }
   }
   return rows.length;

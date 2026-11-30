@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import {
@@ -8,6 +8,42 @@ import {
   resourceAssignments,
 } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
+const ASSIGNMENT_BATCH_SIZE = 500;
+
+async function fetchAssignmentsByResourceId(
+  db: CyrisDb,
+  resourceIds: string[]
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (resourceIds.length === 0) return map;
+
+  for (let i = 0; i < resourceIds.length; i += ASSIGNMENT_BATCH_SIZE) {
+    const chunk = resourceIds.slice(i, i + ASSIGNMENT_BATCH_SIZE);
+    const rows = await db
+      .select({
+        resourceId: resourceAssignments.resourceId,
+        userId: resourceAssignments.userId,
+      })
+      .from(resourceAssignments)
+      .where(inArray(resourceAssignments.resourceId, chunk));
+
+    for (const row of rows) {
+      if (!row.userId) continue;
+      let list = map.get(row.resourceId);
+      if (!list) {
+        list = [];
+        map.set(row.resourceId, list);
+      }
+      if (!list.includes(row.userId)) {
+        list.push(row.userId);
+      }
+    }
+  }
+
+  return map;
+}
 
 export class IncidentSearchProjectionProvider implements SearchProjectionProvider {
   getSupportedTypes(): string[] {
@@ -36,53 +72,66 @@ export class IncidentSearchProjectionProvider implements SearchProjectionProvide
       .map((a) => a.userId)
       .filter((u): u is string => Boolean(u));
 
-    if (row.incident.leadUserId && !assignedUserIds.includes(row.incident.leadUserId)) {
-      assignedUserIds.push(row.incident.leadUserId);
-    }
-
-    const desc = row.incident.description || '';
-    const searchable = `${row.incident.incidentNumber} ${row.incident.title} ${desc} ${row.incident.priority} ${row.incident.status}`;
-
-    return {
-      id: `incident:${row.incident.id}`,
-      canonicalId: row.incident.id,
-      resourceType: 'incident',
-      eventId: row.resource.eventId,
-      title: `${row.incident.incidentNumber}: ${row.incident.title}`,
-      subtitle: `Incident · ${row.incident.status} · Priority: ${row.incident.priority}`,
-      content: desc,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.incident.id, row.incident.incidentNumber],
-      tags: ['incident', row.incident.status.toLowerCase(), row.incident.priority.toLowerCase()],
-      status: row.incident.status,
-      requiredPermission: Permissions.INCIDENT_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.incident.owningUnitId ? [row.incident.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds,
-      route: `/events/${row.resource.eventId}/incidents/${row.incident.id}`,
-      createdAt: row.incident.createdAt ? row.incident.createdAt.getTime() : 0,
-      updatedAt: row.incident.updatedAt ? row.incident.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.incident, row.resource, assignedUserIds);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ incident: incidents, resource: resources })
       .from(incidents)
-      .innerJoin(resources, eq(incidents.id, resources.id));
+      .innerJoin(resources, eq(incidents.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    if (rows.length === 0) return [];
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'incident', r.incident.id);
-      if (doc) docs.push(doc);
+    const assignmentsMap = await fetchAssignmentsByResourceId(
+      db,
+      rows.map((r) => r.incident.id)
+    );
+
+    return rows.map((r) =>
+      this.mapToDocument(r.incident, r.resource, [...(assignmentsMap.get(r.incident.id) ?? [])])
+    );
+  }
+
+  private mapToDocument(
+    incident: typeof incidents.$inferSelect,
+    resource: typeof resources.$inferSelect,
+    assignedUserIds: string[]
+  ): SearchDocument {
+    if (incident.leadUserId && !assignedUserIds.includes(incident.leadUserId)) {
+      assignedUserIds.push(incident.leadUserId);
     }
-    return docs;
+
+    const desc = incident.description || '';
+    const searchable = `${incident.incidentNumber} ${incident.title} ${desc} ${incident.priority} ${incident.status}`;
+
+    return {
+      id: `incident:${incident.id}`,
+      canonicalId: incident.id,
+      resourceType: 'incident',
+      eventId: resource.eventId,
+      title: `${incident.incidentNumber}: ${incident.title}`,
+      subtitle: `Incident · ${incident.status} · Priority: ${incident.priority}`,
+      content: desc,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [incident.id, incident.incidentNumber],
+      tags: ['incident', incident.status.toLowerCase(), incident.priority.toLowerCase()],
+      status: incident.status,
+      requiredPermission: Permissions.INCIDENT_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: incident.owningUnitId ? [incident.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds,
+      route: `/events/${resource.eventId}/incidents/${incident.id}`,
+      createdAt: incident.createdAt ? incident.createdAt.getTime() : 0,
+      updatedAt: incident.updatedAt ? incident.updatedAt.getTime() : 0,
+    };
   }
 }
 
@@ -113,52 +162,65 @@ export class CaseSearchProjectionProvider implements SearchProjectionProvider {
       .map((a) => a.userId)
       .filter((u): u is string => Boolean(u));
 
-    if (row.caseRow.leadUserId && !assignedUserIds.includes(row.caseRow.leadUserId)) {
-      assignedUserIds.push(row.caseRow.leadUserId);
-    }
-
-    const summary = row.caseRow.summary || '';
-    const searchable = `${row.caseRow.caseNumber} ${row.caseRow.title} ${summary} ${row.caseRow.priority} ${row.caseRow.status}`;
-
-    return {
-      id: `case:${row.caseRow.id}`,
-      canonicalId: row.caseRow.id,
-      resourceType: 'case',
-      eventId: row.resource.eventId,
-      title: `${row.caseRow.caseNumber}: ${row.caseRow.title}`,
-      subtitle: `Case · ${row.caseRow.status} · Priority: ${row.caseRow.priority}`,
-      content: summary,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.caseRow.id, row.caseRow.caseNumber],
-      tags: ['case', row.caseRow.status.toLowerCase(), row.caseRow.priority.toLowerCase()],
-      status: row.caseRow.status,
-      requiredPermission: Permissions.CASE_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.caseRow.owningUnitId ? [row.caseRow.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds,
-      route: `/events/${row.resource.eventId}/cases/${row.caseRow.id}`,
-      createdAt: row.caseRow.createdAt ? row.caseRow.createdAt.getTime() : 0,
-      updatedAt: row.caseRow.updatedAt ? row.caseRow.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.caseRow, row.resource, assignedUserIds);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ caseRow: cases, resource: resources })
       .from(cases)
-      .innerJoin(resources, eq(cases.id, resources.id));
+      .innerJoin(resources, eq(cases.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    if (rows.length === 0) return [];
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'case', r.caseRow.id);
-      if (doc) docs.push(doc);
+    const assignmentsMap = await fetchAssignmentsByResourceId(
+      db,
+      rows.map((r) => r.caseRow.id)
+    );
+
+    return rows.map((r) =>
+      this.mapToDocument(r.caseRow, r.resource, [...(assignmentsMap.get(r.caseRow.id) ?? [])])
+    );
+  }
+
+  private mapToDocument(
+    caseRow: typeof cases.$inferSelect,
+    resource: typeof resources.$inferSelect,
+    assignedUserIds: string[]
+  ): SearchDocument {
+    if (caseRow.leadUserId && !assignedUserIds.includes(caseRow.leadUserId)) {
+      assignedUserIds.push(caseRow.leadUserId);
     }
-    return docs;
+
+    const summary = caseRow.summary || '';
+    const searchable = `${caseRow.caseNumber} ${caseRow.title} ${summary} ${caseRow.priority} ${caseRow.status}`;
+
+    return {
+      id: `case:${caseRow.id}`,
+      canonicalId: caseRow.id,
+      resourceType: 'case',
+      eventId: resource.eventId,
+      title: `${caseRow.caseNumber}: ${caseRow.title}`,
+      subtitle: `Case · ${caseRow.status} · Priority: ${caseRow.priority}`,
+      content: summary,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [caseRow.id, caseRow.caseNumber],
+      tags: ['case', caseRow.status.toLowerCase(), caseRow.priority.toLowerCase()],
+      status: caseRow.status,
+      requiredPermission: Permissions.CASE_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: caseRow.owningUnitId ? [caseRow.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds,
+      route: `/events/${resource.eventId}/cases/${caseRow.id}`,
+      createdAt: caseRow.createdAt ? caseRow.createdAt.getTime() : 0,
+      updatedAt: caseRow.updatedAt ? caseRow.updatedAt.getTime() : 0,
+    };
   }
 }

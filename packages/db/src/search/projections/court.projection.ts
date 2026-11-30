@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { courtCases, resources } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
 
 export class CourtCaseSearchProjectionProvider implements SearchProjectionProvider {
   getSupportedTypes(): string[] {
@@ -22,48 +24,51 @@ export class CourtCaseSearchProjectionProvider implements SearchProjectionProvid
       return null;
     }
 
-    const content = row.court.summary || '';
-    const searchable = `${row.court.courtCaseNumber} ${row.court.title} ${row.court.status} ${content}`;
-
-    return {
-      id: `court_case:${row.court.id}`,
-      canonicalId: row.court.id,
-      resourceType: 'court_case',
-      eventId: row.resource.eventId,
-      title: `${row.court.courtCaseNumber}: ${row.court.title}`,
-      subtitle: `Court Case · ${row.court.status}`,
-      content,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers: [row.court.id, row.court.courtCaseNumber],
-      tags: ['court', 'legal', row.court.status.toLowerCase()],
-      status: row.court.status,
-      requiredPermission: Permissions.COURT_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.resource.owningUnitId ? [row.resource.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds: [],
-      route: `/events/${row.resource.eventId}/court/${row.court.id}`,
-      createdAt: row.court.createdAt ? row.court.createdAt.getTime() : 0,
-      updatedAt: row.court.updatedAt ? row.court.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.court, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ court: courtCases, resource: resources })
       .from(courtCases)
-      .innerJoin(resources, eq(courtCases.id, resources.id));
+      .innerJoin(resources, eq(courtCases.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.court, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'court_case', r.court.id);
-      if (doc) docs.push(doc);
-    }
-    return docs;
+  private mapToDocument(
+    court: typeof courtCases.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const content = court.summary || '';
+    const searchable = `${court.courtCaseNumber} ${court.title} ${court.status} ${content}`;
+
+    return {
+      id: `court_case:${court.id}`,
+      canonicalId: court.id,
+      resourceType: 'court_case',
+      eventId: resource.eventId,
+      title: `${court.courtCaseNumber}: ${court.title}`,
+      subtitle: `Court Case · ${court.status}`,
+      content,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers: [court.id, court.courtCaseNumber],
+      tags: ['court', 'legal', court.status.toLowerCase()],
+      status: court.status,
+      requiredPermission: Permissions.COURT_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: resource.owningUnitId ? [resource.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds: [],
+      route: `/events/${resource.eventId}/court/${court.id}`,
+      createdAt: court.createdAt ? court.createdAt.getTime() : 0,
+      updatedAt: court.updatedAt ? court.updatedAt.getTime() : 0,
+    };
   }
 }

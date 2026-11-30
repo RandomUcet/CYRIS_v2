@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { SearchDocument } from '@cyris/contracts';
 import { normalizeSearchText, Permissions } from '@cyris/shared';
 import { documents, resources } from '../../schema/index.js';
 import type { CyrisDb, SearchProjectionProvider } from '../projection.interface.js';
+
+const INDEXABLE_VISIBILITIES = ['EVENT', 'UNIT'] as const;
 
 export class DocumentSearchProjectionProvider implements SearchProjectionProvider {
   getSupportedTypes(): string[] {
@@ -22,52 +24,55 @@ export class DocumentSearchProjectionProvider implements SearchProjectionProvide
       return null;
     }
 
-    const content = [row.doc.description, row.doc.extractedText].filter(Boolean).join(' ');
-    const searchable = `${row.doc.documentNumber || ''} ${row.doc.title} ${row.doc.originalFilename} ${row.doc.documentType} ${content}`;
-    const identifiers = [row.doc.id];
-    if (row.doc.documentNumber) {
-      identifiers.push(row.doc.documentNumber);
-    }
-
-    return {
-      id: `document:${row.doc.id}`,
-      canonicalId: row.doc.id,
-      resourceType: 'document',
-      eventId: row.resource.eventId,
-      title: row.doc.documentNumber ? `${row.doc.documentNumber}: ${row.doc.title}` : row.doc.title,
-      subtitle: `${row.doc.documentType} · ${row.doc.originalFilename}`,
-      content,
-      normalizedContent: normalizeSearchText(searchable),
-      identifiers,
-      tags: ['document', row.doc.documentType.toLowerCase(), row.doc.status.toLowerCase()],
-      status: row.doc.status,
-      requiredPermission: Permissions.DOCUMENT_READ,
-      visibility: row.resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
-      unitIds: row.resource.owningUnitId ? [row.resource.owningUnitId] : [],
-      ownerUserId: row.resource.ownerUserId || '',
-      assignedUserIds: [],
-      route: `/events/${row.resource.eventId}/documents/${row.doc.id}`,
-      createdAt: row.doc.createdAt ? row.doc.createdAt.getTime() : 0,
-      updatedAt: row.doc.updatedAt ? row.doc.updatedAt.getTime() : 0,
-    };
+    return this.mapToDocument(row.doc, row.resource);
   }
 
   async listAllDocuments(db: CyrisDb, _type: string, eventId?: string): Promise<SearchDocument[]> {
-    const query = db
+    const visibilityFilter = inArray(resources.visibility, [...INDEXABLE_VISIBILITIES]);
+    const whereClause = eventId
+      ? and(eq(resources.eventId, eventId), visibilityFilter)
+      : visibilityFilter;
+
+    const rows = await db
       .select({ doc: documents, resource: resources })
       .from(documents)
-      .innerJoin(resources, eq(documents.id, resources.id));
+      .innerJoin(resources, eq(documents.id, resources.id))
+      .where(whereClause);
 
-    const rows = eventId
-      ? await query.where(eq(resources.eventId, eventId))
-      : await query;
+    return rows.map((r) => this.mapToDocument(r.doc, r.resource));
+  }
 
-    const docs: SearchDocument[] = [];
-    for (const r of rows) {
-      if (r.resource.visibility === 'RESTRICTED' || r.resource.visibility === 'SCENARIO') continue;
-      const doc = await this.buildDocument(db, 'document', r.doc.id);
-      if (doc) docs.push(doc);
+  private mapToDocument(
+    doc: typeof documents.$inferSelect,
+    resource: typeof resources.$inferSelect
+  ): SearchDocument {
+    const content = [doc.description, doc.extractedText].filter(Boolean).join(' ');
+    const searchable = `${doc.documentNumber || ''} ${doc.title} ${doc.originalFilename} ${doc.documentType} ${content}`;
+    const identifiers = [doc.id];
+    if (doc.documentNumber) {
+      identifiers.push(doc.documentNumber);
     }
-    return docs;
+
+    return {
+      id: `document:${doc.id}`,
+      canonicalId: doc.id,
+      resourceType: 'document',
+      eventId: resource.eventId,
+      title: doc.documentNumber ? `${doc.documentNumber}: ${doc.title}` : doc.title,
+      subtitle: `${doc.documentType} · ${doc.originalFilename}`,
+      content,
+      normalizedContent: normalizeSearchText(searchable),
+      identifiers,
+      tags: ['document', doc.documentType.toLowerCase(), doc.status.toLowerCase()],
+      status: doc.status,
+      requiredPermission: Permissions.DOCUMENT_READ,
+      visibility: resource.visibility === 'UNIT' ? 'UNIT' : 'EVENT',
+      unitIds: resource.owningUnitId ? [resource.owningUnitId] : [],
+      ownerUserId: resource.ownerUserId || '',
+      assignedUserIds: [],
+      route: `/events/${resource.eventId}/documents/${doc.id}`,
+      createdAt: doc.createdAt ? doc.createdAt.getTime() : 0,
+      updatedAt: doc.updatedAt ? doc.updatedAt.getTime() : 0,
+    };
   }
 }
