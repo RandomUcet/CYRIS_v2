@@ -6,13 +6,14 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import type { CourtRequestItem, CreateCourtRequest, UnitResponse } from '@cyris/contracts';
+import { legalRequestLabel, legalAttachmentType } from '@/lib/legal-request-labels';
 import { requestOverdue, legalRequestQueue, legalRequestCounts } from '@/lib/legal-request-queue';
 import styles from './CourtRequestsPanel.module.css';
 
 const kinds: CreateCourtRequest['kind'][] = ['EVIDENCE','DOCUMENT','FORENSIC_REPORT',
   'LAB_REPORT','MEDICAL_REPORT','EXPERT_OPINION','OTHER'];
 
-export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; courtCaseId: string }) {
+export function CourtRequestsPanel({ eventId, courtCaseId, onChanged }: { eventId: string; courtCaseId: string; onChanged?:()=>void }) {
   const { hasPermission, viewAs } = useAuth();
   const { locale, formatTime } = usePreferences();
   const cs = locale === 'cs';
@@ -35,7 +36,8 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
   const [replyStatus, setReplyStatus] = useState<'IN_PROGRESS'|'FULFILLED'|'DECLINED'>('FULFILLED');
   const [replyText, setReplyText] = useState('');
   const [linkedId, setLinkedId] = useState('');
-  const [linkedType, setLinkedType] = useState<'document'|'evidence'>('document');
+  const [linkedType, setLinkedType] = useState('document');
+  const label=(value:string)=>legalRequestLabel(locale,value);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,7 +73,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
       if (!result.ok) throw new Error(result.error || 'Request failed');
       setSubject(''); setDetails(''); setUnitId(''); setDueAt('');
       setNotice(tr('Žádost byla odeslána.','Request filed.'));
-      setRefresh(x=>x+1);
+      setRefresh(x=>x+1);onChanged?.();
     } catch (e) { setError(e instanceof Error ? e.message : 'Error'); }
     finally { mutation.current=false; setBusy(false); }
   }
@@ -87,7 +89,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
       if (!result.ok) throw new Error(result.error || 'Reply failed');
       setActiveReply(null); setReplyText(''); setLinkedId('');
       setNotice(tr('Odpověď byla zaznamenána do spisu.','Response recorded in the legal matter.'));
-      setRefresh(x=>x+1);
+      setRefresh(x=>x+1);onChanged?.();
     } catch (e) { setError(e instanceof Error ? e.message : 'Error'); }
     finally { mutation.current=false; setBusy(false); }
   }
@@ -96,8 +98,8 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
   return <section className={styles.workspace} aria-label={tr('Žádosti o podklady pro soud', 'Court disclosure requests')}>
     <header className={styles.header}>
       <div><h2><FileSearch size={19} aria-hidden/> {tr('Žádosti o důkazy, zprávy a posudky','Evidence, reports and expert requests')}</h2>
-        <p>{tr('Formální komunikace mezi státním zástupcem, soudem a odbornými týmy v rámci cvičení.',
-          'Formal requests between prosecution, the court and specialist exercise teams.')}</p></div>
+        <p>{tr('Formální komunikace mezi státním zástupcem, soudem a odbornými týmy v rámci operace.',
+          'Formal requests between prosecution, the court and specialist teams.')}</p></div>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>
         <RefreshCw size={15} aria-hidden/> {tr('Obnovit','Refresh')}</button>
     </header>
@@ -106,7 +108,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
       <div className={styles.fields}>
         <label>{tr('Požadovaný podklad','Requested material')}<select value={kind}
           onChange={e=>setKind(e.target.value as CreateCourtRequest['kind'])}>
-          {kinds.map(value=><option value={value} key={value}>{value.replaceAll('_',' ')}</option>)}
+          {kinds.map(value=><option value={value} key={value}>{label(value)}</option>)}
         </select></label>
         <label>{tr('Adresovaný tým','Receiving team')}<select value={unitId} onChange={e=>setUnitId(e.target.value)}>
           <option value="">{tr('Všechny oprávněné týmy','All eligible teams')}</option>
@@ -125,18 +127,18 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
     </form>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p className={styles.note} role="status">{notice}</p>}
-    <div className={styles.queueTools}><span>{tr('Nevyřízené','Pending')}: {counts.pending} · {tr('Po termínu','Overdue')}: {counts.overdue}</span><label>{tr('Stav','Status')} <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>{['ALL','PENDING','OPEN','IN_PROGRESS','FULFILLED','DECLINED','CANCELLED'].map(value=><option key={value} value={value}>{value==='ALL'?tr('Všechny','All'):value.replaceAll('_',' ')}</option>)}</select></label></div>
+    <div className={styles.queueTools}><span>{tr('Nevyřízené','Pending')}: {counts.pending} · {tr('Po termínu','Overdue')}: {counts.overdue}</span><label>{tr('Stav','Status')} <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>{['ALL','PENDING','OPEN','IN_PROGRESS','FULFILLED','DECLINED','CANCELLED'].map(value=><option key={value} value={value}>{label(value)}</option>)}</select></label></div>
     {loading ? <p>{tr('Načítám žádosti…','Loading requests…')}</p> : visible.length===0
       ? <p className={styles.note}>{requests.length?tr('Žádosti neodpovídají filtru.','No requests match the filter.'):tr('Zatím zde nejsou žádné žádosti.','No requests in this matter yet.')}</p>
       : <div className={styles.requests}>{visible.map(req=><article className={styles.request} key={req.id}>
         <div className={styles.row}><div><strong>{req.subject}</strong>
-          <p className={styles.sub}>{req.kind.replaceAll('_',' ')} · {formatTime(req.createdAt)}</p></div>
-          <span className={styles.status}>{req.status}</span></div>
+          <p className={styles.sub}>{label(req.kind)} · {formatTime(req.createdAt)}</p></div>
+          <span className={styles.status}>{label(req.status)}</span></div>
         <p className={styles.description}>{req.details}</p>
         {req.dueAt&&<p className={styles.sub}>{tr('Termín','Due')}: {new Date(req.dueAt).toLocaleString(cs?'cs-CZ':'en-GB')}{requestOverdue(req,now)?' · '+tr('Po termínu','Overdue'):''}</p>}
         {req.response&&<div className={styles.response}><strong>{tr('Odpověď','Response')}</strong>
           <p>{req.response}</p>
-          {req.linkedResourceId&&<small>{tr('Připojený záznam','Linked record')}: {req.linkedResourceId}</small>}
+          {req.linkedResourceId&&<small>{tr('Připojený záznam','Linked record')}: {tr('Přiloženo','Attached')}</small>}
         </div>}
         {req.history.length > 0 && <details className={styles.response}>
           <summary style={{cursor:'pointer',fontWeight:650}}>
@@ -144,10 +146,10 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
           </summary>
           <ol style={{listStyle:'decimal',paddingLeft:20,display:'grid',gap:12,marginTop:10}}>
             {req.history.map(update=><li key={update.id} style={{overflowWrap:'anywhere'}}>
-              <strong>{update.status.replaceAll('_',' ')} · {formatTime(update.createdAt)}</strong>
+              <strong>{label(update.status)} · {formatTime(update.createdAt)}</strong>
               <p style={{whiteSpace:'pre-wrap'}}>{update.response}</p>
               {update.linkedResourceId&&<small>
-                {tr('Připojený záznam','Linked record')}: {update.linkedResourceId}
+                {tr('Připojený záznam','Linked record')}: {tr('Přiloženo','Attached')}
               </small>}
             </li>)}
           </ol>
@@ -163,20 +165,23 @@ export function CourtRequestsPanel({ eventId, courtCaseId }: { eventId: string; 
             <label>{tr('Odpověď / posudek','Response / expert statement')}<textarea required minLength={5}
               rows={4} maxLength={8000} value={replyText} onChange={e=>setReplyText(e.target.value)}/></label>
             <label>{tr('Druh přílohy (volitelně)','Record type (optional)')}
-              <select value={linkedType} onChange={e=>{setLinkedType(e.target.value as typeof linkedType);setLinkedId('')}}>
+              <select value={linkedType} disabled={Boolean(legalAttachmentType(req.kind))} onChange={e=>{setLinkedType(e.target.value);setLinkedId('')}}>
                 <option value="document">{tr('Dokument / zpráva','Document / report')}</option>
-                <option value="evidence">{tr('Důkaz','Evidence')}</option>
+                <option value="evidence">{label('EVIDENCE')}</option>
+                <option value="lab_analysis">{label('LAB_REPORT')}</option>
+                <option value="forensic_analysis">{label('FORENSIC_REPORT')}</option>
+                <option value="medical_encounter">{label('MEDICAL_REPORT')}</option>
               </select>
             </label>
             <ResourcePicker eventId={eventId} value={linkedId} onChange={setLinkedId}
-              label={tr('Připojit již existující záznam','Attach an existing record')} types={linkedType}/>
+              label={tr('Připojit již existující záznam','Attach an existing record')} types={linkedType} disabled={busy||loading}/>
             <div className={styles.actions}>
               <button type="button" className="btn btn-secondary" onClick={()=>setActiveReply(null)}>{tr('Zrušit','Cancel')}</button>
               <button className="btn btn-primary" disabled={busy || loading || replyRevision!==req.revision || replyText.trim().length<5}>{tr('Zapsat odpověď','Submit response')}</button>
             </div>
           </form>
           : <button type="button" className="btn btn-secondary" onClick={()=>{
-              setActiveReply(req.id);setReplyRevision(req.revision);setReplyText('');setLinkedId('');setReplyStatus('FULFILLED');
+              setActiveReply(req.id);setReplyRevision(req.revision);setReplyText('');setLinkedId('');setLinkedType(legalAttachmentType(req.kind)??'document');setReplyStatus('FULFILLED');
             }}>{tr('Vyřídit žádost','Respond')}</button>)}
       </article>)}</div>}
   </section>;
