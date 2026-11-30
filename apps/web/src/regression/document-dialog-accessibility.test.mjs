@@ -1,0 +1,6 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('document editors use native modal isolation, accessible labels and retain upload guards',()=>{const s=read('app/events/[eventId]/documents/page.tsx');assert.match(s,/dialog.showModal\(\)/);assert.equal((s.match(/<DocumentDialog title=/g)||[]).length,3);assert.match(s,/if\(!busy\)onClose\(\)/);assert.match(s,/uploadLock.current/);assert.match(s,/htmlFor=\{fieldId\+'-version-file'\}/);assert.doesNotMatch(s,/selectedDoc.documentNumber \|\| selectedDoc.id/);assert.doesNotMatch(s,/\btr\(/);});
+test('new locale entries exist in all catalogs',()=>{const d=read('lib/i18n.ts');for(const k of ["docs.detailError","docs.close","docs.hash","docs.extracted","docs.versions","docs.addVersion","docs.version","docs.standardRevision","docs.downloadCurrent","docs.uploadDocument","docs.documentTitle","docs.titleExample","docs.optionalDescription","docs.descriptionExample","docs.selectFile","docs.selectUpdatedFile","docs.uploading","docs.revisionNote","docs.revisionExample","docs.saveVersion","docs.missingFile","docs.uploadFailed","docs.readFailed","docs.versionFailed","docs.loadFailed","docs.networkError","docs.noNumber"])assert.equal(d.split("'"+k+"':").length-1,4,k);});
