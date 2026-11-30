@@ -523,6 +523,26 @@ try{
   await category.waitFor();
   assert.equal(await category.inputValue(),'MINOR','Reopening preserves current category');
   await triage.getByRole('button',{name:'Cancel',exact:true}).click();
+  // Preserve actual medical workflow and canonical authorization after registry pagination.
+  await mp.getByRole('button',{name:'Transfer',exact:true}).click();
+  const handoff=mp.getByRole('dialog',{name:'Transfer Casualty Disposition',exact:true});
+  const destination=handoff.getByLabel('Destination location',{exact:true});
+  await handoff.getByText('Locations 1–50 of 56',{exact:true}).waitFor();
+  assert.equal(await destination.locator('option').filter({hasText:'Browser remote destination'}).count(),0);
+  await handoff.getByRole('button',{name:'Next',exact:true}).click();
+  await handoff.getByText('Locations 51–56 of 56',{exact:true}).waitFor();
+  await destination.selectOption({label:'Browser remote destination'});
+  await handoff.getByLabel('Search all accessible destination locations',{exact:true}).fill('Browser remote destination');
+  await handoff.getByRole('button',{name:'Apply',exact:true}).click();
+  await handoff.getByText('Locations 1–1 of 1',{exact:true}).waitFor();
+  assert.equal(await destination.inputValue(),'','Changing search clears prior selection');
+  assert.equal(await destination.locator('option').filter({hasText:'Browser remote destination'}).count(),1);
+  assert.equal(await destination.locator('option').filter({hasText:/foreign|restricted/}).count(),0);
+  await destination.selectOption({label:'Browser remote destination'});
+  assert.equal(await handoff.getByRole('button',{name:'Execute Transfer',exact:true}).isEnabled(),true);
+  await mp.screenshot({path:join(output,'medical-handoff-destination-mobile.png'),fullPage:true});
+  await handoff.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal((await readMedical()).status,'TRIAGED','Cancelled handoff must not mutate record');
   assert.equal((await medical.context.request.get(base+'/api/events/'+fixture.foreign+'/medical/'+patient.id)).status(),404);
   const unrelated=await login(fixture.requesterEmail);
   assert.equal((await unrelated.context.request.get(medicalEndpoint)).status(),403);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 test('medical handoff dialog includes a real required destination and only medical team choices',()=>{
   const p=readFileSync(new URL('../app/events/[eventId]/medical/[encounterId]/page.tsx',import.meta.url),'utf8');
-  assert.ok(p.includes('apiClient.getLocations(eventId)'));
+  assert.ok(p.includes('apiClient.getLocations(eventId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
   assert.ok(p.includes('apiClient.getUnits(eventId)'));
   assert.ok(p.includes("unit.capabilities?.includes('medical_operations')"));
   assert.ok(p.includes('id="transfer-destination-location" required'));
@@ -13,6 +13,9 @@ test('medical handoff dialog includes a real required destination and only medic
   assert.ok(p.includes('const disposition = [transferForm.disposition, notes].filter(Boolean).join'));
   assert.ok(p.includes('setActionPending(true)'));
   assert.ok(p.includes('transferLocations.length === 0'));
+  assert.ok(p.includes('transferLocations.some(loc=>loc.id===transferForm.locationId)'));
+  assert.ok(p.includes('!canTransfer || actionPending || transferOptionsLoading'));
+  assert.ok(p.includes('changeDestinationPage(transferNextOffset)'));
   assert.ok(p.includes('role="status"'));
 });
 
