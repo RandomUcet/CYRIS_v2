@@ -1459,7 +1459,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                     />
                   </div>
                   <div>
-                    <label className="field-label">{tr('requests.deadline')} *</label>
+                    <label className="field-label">{tr('hearings.scheduledAt')} *</label>
                     <input
                       type="datetime-local"
                       className="field-input"
@@ -1536,9 +1536,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
         {/* Modal: Issue Judicial Decision */}
         {showDecisionModal && canCreateDecision && (
           <div className="modal-backdrop" role="presentation">
-            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={tr('decisions.issue')} style={{ maxWidth: '520px' }}>
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={tr('decisions.modalTitle')} style={{ maxWidth: '520px' }}>
               <div className="modal-header">
-                <h3 className="modal-title">{tr('decisions.issue')}</h3>
+                <h3 className="modal-title">{tr('decisions.modalTitle')}</h3>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -1634,10 +1634,10 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                         })
                       }
                     >
-                      <option value="evidence">evidence</option>
-                      <option value="document">document</option>
-                      <option value="lab_analysis">lab_analysis</option>
-                      <option value="forensic_analysis">forensic_analysis</option>
+                      <option value="evidence">{tr('resourceType.evidence')}</option>
+                      <option value="document">{tr('resourceType.document')}</option>
+                      <option value="lab_analysis">{tr('resourceType.lab_analysis')}</option>
+                      <option value="forensic_analysis">{tr('resourceType.forensic_analysis')}</option>
                     </select>
                   </div>
                   <ResourcePicker
@@ -1684,7 +1684,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                           ))
                         : memberships.map((m) => (
                             <option key={m.userId} value={m.userId}>
-                              {m.user?.displayName || m.user?.email || m.id}
+                              {m.user?.displayName || m.user?.email || tr('disclosures.unnamedParticipant')}
                             </option>
                           ))}
                     </select>

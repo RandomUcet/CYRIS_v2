@@ -195,6 +195,14 @@ export class CourtService {
       .limit(1);
     if (!row) throw new NotFoundException('Linked source not found in this exercise');
     if (options?.rejectScenario && row.visibility === ResourceVisibility.SCENARIO) {
+      const canReadScenario = await this.resourceAccessService.canAccessResource(
+        user,
+        id,
+        sourceReadPermission[kind]
+      );
+      if (!canReadScenario) {
+        throw new NotFoundException('Linked source not found in this exercise');
+      }
       throw new ForbiddenException('Scenario-only records cannot be linked into court proceedings');
     }
     await this.resourceAccessService.assertCanAccessResource(user, id, sourceReadPermission[kind]);
@@ -689,8 +697,8 @@ export class CourtService {
     dto: UpdateChargeStatusRequest,
     user: AuthenticatedUser
   ): Promise<Charge> {
-    const requiredPermission = requiredChargeStatusPermission(dto.status);
-    await this.resourceAccessService.assertCanAccessResource(user, courtCaseId, requiredPermission);
+    const initialPermission = requiredChargeStatusPermission(dto.status);
+    await this.resourceAccessService.assertCanAccessResource(user, courtCaseId, initialPermission);
 
     const [courtCase] = await this.db
       .select({
@@ -717,6 +725,13 @@ export class CourtService {
 
     if (!existing) {
       throw new NotFoundException(`Charge '${chargeId}' not found in this court case`);
+    }
+
+    // Once a judicial disposition exists (anything other than FILED), ONLY judicial authority
+    // (COURT_DECISION_CREATE) may modify or revert the charge status.
+    const transitionPermission = requiredChargeStatusPermission(dto.status, existing.status);
+    if (transitionPermission !== initialPermission) {
+      await this.resourceAccessService.assertCanAccessResource(user, courtCaseId, transitionPermission);
     }
 
     const now = new Date();
@@ -1540,6 +1555,34 @@ export class CourtService {
     if (!source) {
       throw new NotFoundException('Target resource not found in this exercise');
     }
+
+    // Eliminate existence/visibility/type oracles: check readability FIRST before revealing
+    // whether a resource is SCENARIO-scoped or non-disclosable.
+    const readPermForType: Readonly<Record<string, PermissionKey>> = {
+      ...DISCLOSABLE_RESOURCE_PERMISSIONS,
+      case: Permissions.CASE_READ,
+      incident: Permissions.INCIDENT_READ,
+      person: Permissions.REGISTRY_READ,
+      organisation: Permissions.REGISTRY_READ,
+      location: Permissions.REGISTRY_READ,
+      vehicle: Permissions.REGISTRY_READ,
+      device: Permissions.REGISTRY_READ,
+      weapon: Permissions.REGISTRY_READ,
+      licence: Permissions.REGISTRY_READ,
+      medical_encounter: Permissions.MEDICAL_READ,
+      operational_task: Permissions.TASK_READ,
+      task: Permissions.TASK_READ,
+      court_case: Permissions.COURT_READ,
+    };
+    const readPerm = Object.hasOwn(readPermForType, source.resourceType)
+      ? readPermForType[source.resourceType]
+      : undefined;
+    const canReadSource = readPerm
+      ? await this.resourceAccessService.canAccessResource(user, dto.resourceId, readPerm)
+      : false;
+    if (!canReadSource) {
+      throw new NotFoundException('Target resource not found in this exercise');
+    }
     if (source.visibility === ResourceVisibility.SCENARIO) {
       throw new ForbiddenException('Scenario-only records cannot be disclosed through court proceedings');
     }
@@ -1547,10 +1590,6 @@ export class CourtService {
       throw new BadRequestException('Only evidence, documents, and approved specialist reports can be disclosed');
     }
     const disclosableType = source.resourceType as DisclosableResourceType;
-    const requiredReadPerm = DISCLOSABLE_RESOURCE_PERMISSIONS[disclosableType];
-
-    // Verify caller can legitimately read the source resource
-    await this.resourceAccessService.assertCanAccessResource(user, dto.resourceId, requiredReadPerm);
 
     // Block unapproved lab or forensic drafts from ever being disclosed
     if (disclosableType === 'lab_analysis') {
@@ -1573,7 +1612,9 @@ export class CourtService {
       }
     }
 
-    // For RESTRICTED or UNIT resources, prevent bare read-grant recipients from re-disclosing
+    // For RESTRICTED resources, ONLY owner, judicial authority, or platform admin may grant disclosure
+    // (a bare read-grant recipient in owningUnitId must NOT be able to re-disclose RESTRICTED records).
+    // For UNIT resources, active members of owningUnitId may also grant disclosure.
     if (source.visibility === ResourceVisibility.RESTRICTED || source.visibility === ResourceVisibility.UNIT) {
       const isOwner = source.ownerUserId === user.id;
       const isJudicialOrder = await this.resourceAccessService.canAccessResource(
@@ -1587,7 +1628,13 @@ export class CourtService {
         Permissions.PLATFORM_MANAGE
       );
       let isOwningUnitMember = false;
-      if (source.owningUnitId && !isOwner && !isJudicialOrder && !isPlatformAdmin) {
+      if (
+        source.visibility === ResourceVisibility.UNIT &&
+        source.owningUnitId &&
+        !isOwner &&
+        !isJudicialOrder &&
+        !isPlatformAdmin
+      ) {
         const [unitMember] = await this.db
           .select({ id: membershipUnitAssignments.id })
           .from(eventMemberships)
@@ -1608,7 +1655,7 @@ export class CourtService {
       }
       if (!isOwner && !isOwningUnitMember && !isJudicialOrder && !isPlatformAdmin) {
         throw new ForbiddenException(
-          'Only the resource owner, owning unit, or judicial authority can disclose restricted records'
+          'Only the resource owner, owning unit (for unit-scoped records), or judicial authority can disclose restricted records'
         );
       }
     }
@@ -2407,7 +2454,7 @@ export class CourtService {
       .from(courtCases)
       .leftJoin(cases, eq(courtCases.originatingCaseId, cases.id))
       .where(and(...conditions))
-      .orderBy(desc(courtCases.createdAt))
+      .orderBy(desc(courtCases.createdAt), desc(courtCases.id))
       .limit(500);
 
     const accessibleCaseIds = await this.resourceAccessService.filterAccessibleResourceIds(

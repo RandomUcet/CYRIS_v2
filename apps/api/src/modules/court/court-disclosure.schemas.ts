@@ -135,8 +135,8 @@ export function requiredFilingRolePermission(filingType: string): PermissionKey 
   return null;
 }
 
-export function requiredChargeStatusPermission(status: string): PermissionKey {
-  if (status === 'FILED') {
+export function requiredChargeStatusPermission(targetStatus: string, currentStatus?: string): PermissionKey {
+  if (targetStatus === 'FILED' && (!currentStatus || currentStatus === 'FILED')) {
     return Permissions.COURT_CHARGE_MANAGE;
   }
   return Permissions.COURT_DECISION_CREATE;

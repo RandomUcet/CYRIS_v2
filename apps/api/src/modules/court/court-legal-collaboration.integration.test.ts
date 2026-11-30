@@ -92,12 +92,14 @@ test(
     };
 
     const prosecutor = makeUser('Prosecutor Novak');
+    const prosecutorTeammate = makeUser('Prosecutor Teammate Horak');
     const judge = makeUser('Judge Svobodova');
     const defence = makeUser('Defence Counsel Dvorak');
     const specialist = makeUser('Forensic Specialist Kral');
+    const organizer = makeUser('Exercise Organizer Marek');
     const nonLegal = makeUser('Logistics Operator');
     const foreignJudge = makeUser('Foreign Event Judge');
-    const allUsers = [prosecutor, judge, defence, specialist, nonLegal, foreignJudge];
+    const allUsers = [prosecutor, prosecutorTeammate, judge, defence, specialist, organizer, nonLegal, foreignJudge];
 
     const memberships = new Map<string, string>();
 
@@ -244,6 +246,25 @@ test(
       await seedMemberWithRole(eventA, nonLegal, unitForensicsA, 'team-member', 'Team Member', [
         Permissions.EVENT_READ,
         Permissions.UNIT_READ,
+      ]);
+
+      // Prosecutor teammate in SAME owningUnitId (unitProsecutionA) with court exhibit submit & evidence read
+      await seedMemberWithRole(eventA, prosecutorTeammate, unitProsecutionA, 'prosecution-teammate', 'Státní zastupitelství – kolega', [
+        Permissions.EVENT_READ,
+        Permissions.COURT_READ,
+        Permissions.COURT_EXHIBIT_READ,
+        Permissions.COURT_EXHIBIT_SUBMIT,
+        Permissions.EVIDENCE_READ,
+      ]);
+
+      // Exercise organizer with SCENARIO_READ + court disclosure authority
+      await seedMemberWithRole(eventA, organizer, unitCourtA, 'exercise-organizer-test', 'Exercise Organizer', [
+        Permissions.EVENT_READ,
+        Permissions.COURT_READ,
+        Permissions.COURT_EXHIBIT_READ,
+        Permissions.COURT_EXHIBIT_SUBMIT,
+        Permissions.EVIDENCE_READ,
+        Permissions.SCENARIO_READ,
       ]);
 
       // Foreign-event judge/prosecutor (full court permissions in Event B ONLY)
@@ -501,6 +522,12 @@ test(
           judge
         );
         assert.equal(admittedCharge.status, 'ADMITTED');
+
+        // Prosecutor MUST be denied reverting a Judge's charge disposition (ADMITTED/CONVICTED) back to FILED!
+        await assert.rejects(
+          courtController.updateChargeStatus(eventA, courtCaseId, chargeId, { status: 'FILED' }, prosecutor),
+          ForbiddenException
+        );
       });
 
       // 3. Defence role separation + strict isolation from undisclosed restricted records & Specialist sub-resource gating
@@ -715,7 +742,51 @@ test(
           BadRequestException
         );
 
-        // Cannot disclose SCENARIO resource
+        // Existence/visibility oracle prevention: non-scenario Prosecutor gets identical 404 NotFoundException
+        // for SCENARIO resource, unreadable RESTRICTED resource, and random nonexistent UUID!
+        const unreadableRestrictedEv = generateId();
+        await db.insert(resources).values({
+          id: unreadableRestrictedEv,
+          eventId: eventA,
+          resourceType: 'evidence',
+          visibility: ResourceVisibility.RESTRICTED,
+          ownerUserId: specialist.id,
+          owningUnitId: unitForensicsA,
+        });
+        await db.insert(evidence).values({
+          id: unreadableRestrictedEv,
+          evidenceNumber: 'E-SPEC-PRIV',
+          title: 'Specialist Restricted Evidence',
+          evidenceType: 'digital',
+          currentHolderId: specialist.id,
+        });
+
+        for (const probeId of [evScenario, unreadableRestrictedEv, generateId()]) {
+          await assert.rejects(
+            courtController.discloseResource(
+              eventA,
+              courtCaseId,
+              {
+                resourceId: probeId,
+                principalType: 'USER',
+                principalId: defence.id,
+                reason: 'Probing visibility/existence oracle via disclosure',
+              },
+              prosecutor
+            ),
+            (err: unknown) =>
+              err instanceof NotFoundException &&
+              err.message === 'Target resource not found in this exercise'
+          );
+        }
+
+        // Non-scenario Prosecutor also gets 404 (not 403) when trying to submit SCENARIO evidence as exhibit
+        await assert.rejects(
+          courtController.submitExhibit(eventA, courtCaseId, { evidenceId: evScenario }, prosecutor),
+          NotFoundException
+        );
+
+        // Organizer WITH SCENARIO_READ CAN read evScenario, so attempting to disclose or link it returns 403 ForbiddenException!
         await assert.rejects(
           courtController.discloseResource(
             eventA,
@@ -724,10 +795,14 @@ test(
               resourceId: evScenario,
               principalType: 'USER',
               principalId: defence.id,
-              reason: 'Attempting to disclose scenario truth',
+              reason: 'Organizer attempting to disclose scenario truth',
             },
-            prosecutor
+            organizer
           ),
+          ForbiddenException
+        );
+        await assert.rejects(
+          courtController.submitExhibit(eventA, courtCaseId, { evidenceId: evScenario }, organizer),
           ForbiddenException
         );
 
@@ -806,6 +881,39 @@ test(
               reason: 'Unauthorized re-disclosure attempt by Defence',
             },
             defence
+          ),
+          ForbiddenException
+        );
+
+        // Non-owner teammate in the SAME owningUnitId (unitProsecutionA) who receives an explicit read grant
+        // on a RESTRICTED resource MUST NOT be able to re-disclose it (403 ForbiddenException)!
+        await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: evRestrictedA,
+            principalType: 'USER',
+            principalId: prosecutorTeammate.id,
+            reason: 'Read-only review grant for prosecution teammate.',
+          },
+          prosecutor
+        );
+        assert.equal(
+          await access.canAccessResource(prosecutorTeammate, evRestrictedA, Permissions.EVIDENCE_READ),
+          true,
+          'Teammate should have read access after explicit grant'
+        );
+        await assert.rejects(
+          courtController.discloseResource(
+            eventA,
+            courtCaseId,
+            {
+              resourceId: evRestrictedA,
+              principalType: 'USER',
+              principalId: nonLegal.id,
+              reason: 'Teammate in owningUnitId attempting unauthorized re-disclosure of RESTRICTED item',
+            },
+            prosecutorTeammate
           ),
           ForbiddenException
         );

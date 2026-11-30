@@ -76,7 +76,7 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
     URL.revokeObjectURL(url);
   };
 
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <p role="alert">Nelze zobrazit tiskový náhled: {error}</p>;
   if (!report) return <p>{tr('docket.loading')}</p>;
 
   const caseFile = report.courtCase;
@@ -84,7 +84,7 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
 
   return (
     <PrintSheet
-      title={tr('print.title')}
+      title="Soudní spis / Judicial case file"
       identifier={caseFile.courtCaseNumber}
       subtitle={caseFile.title}
     >

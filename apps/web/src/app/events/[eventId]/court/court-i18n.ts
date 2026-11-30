@@ -166,6 +166,7 @@ export const COURT_MESSAGES = {
   'hearings.schedule': { cs: 'Nařídit jednání', en: 'Schedule hearing', de: 'Verhandlung anberaumen', pl: 'Wyznacz rozprawę' },
   'hearings.start': { cs: 'Zahájit jednání', en: 'Start session', de: 'Beginnen', pl: 'Rozpocznij' },
   'hearings.conclude': { cs: 'Ukončit jednání', en: 'Conclude hearing', de: 'Abschließen', pl: 'Zakończ' },
+  'hearings.scheduledAt': { cs: 'Datum a čas jednání', en: 'Scheduled date & time', de: 'Verhandlungstermin', pl: 'Data i godzina rozprawy' },
   'hearings.empty': { cs: 'Žádná nařízená jednání.', en: 'No hearings scheduled.', de: 'Keine Verhandlungen anberaumt.', pl: 'Brak zaplanowanych rozpraw.' },
 
   // Filings
@@ -193,6 +194,7 @@ export const COURT_MESSAGES = {
   'decisions.title': { cs: 'Soudní rozhodnutí a rozsudky', en: 'Judicial decisions & verdicts', de: 'Gerichtsentscheidungen & Urteile', pl: 'Orzeczenia i wyroki' },
   'decisions.subtitle': { cs: 'Výhradní pravomoc soudce / senátu.', en: 'Exclusive authority of the judicial panel.', de: 'Ausschließliche Zuständigkeit des Gerichts.', pl: 'Wyłączna kompetencja sądu.' },
   'decisions.issue': { cs: 'Vydat rozhodnutí', en: 'Issue decision', de: 'Entscheidung erlassen', pl: 'Wydaj orzeczenie' },
+  'decisions.modalTitle': { cs: 'Soudní rozhodnutí', en: 'Judicial decision', de: 'Gerichtsentscheidung', pl: 'Orzeczenie sądowe' },
   'decisions.empty': { cs: 'Zatím nebylo vydáno žádné rozhodnutí.', en: 'No decisions rendered yet.', de: 'Noch keine Entscheidungen erlassen.', pl: 'Nie wydano jeszcze żadnych orzeczeń.' },
   'decisions.VERDICT_CONVICTION': { cs: 'Odsuzující rozsudek', en: 'Conviction', de: 'Verurteilung', pl: 'Wyrok skazujący' },
   'decisions.VERDICT_ACQUITTAL': { cs: 'Zprošťující rozsudek', en: 'Acquittal', de: 'Freispruch', pl: 'Wyrok uniewinniający' },
@@ -214,8 +216,13 @@ export const COURT_MESSAGES = {
   'disclosures.recipientType': { cs: 'Typ příjemce', en: 'Recipient type', de: 'Empfängertyp', pl: 'Typ odbiorcy' },
   'disclosures.recipientTeam': { cs: 'Tým / organizační jednotka', en: 'Team / organizational unit', de: 'Team / Organisationseinheit', pl: 'Zespół / jednostka' },
   'disclosures.recipientUser': { cs: 'Účastník cvičení', en: 'Exercise participant', de: 'Übungsteilnehmer', pl: 'Uczestnik ćwiczenia' },
+  'disclosures.unnamedParticipant': { cs: 'Účastník bez jména', en: 'Unnamed participant', de: 'Unbenannter Teilnehmer', pl: 'Uczestnik bez nazwy' },
   'disclosures.reason': { cs: 'Právní / procesní důvod zpřístupnění', en: 'Disclosure reason', de: 'Grund der Offenlegung', pl: 'Uzasadnienie udostępnienia' },
   'disclosures.granted': { cs: 'Zpřístupnění bylo zapsáno do auditu.', en: 'Controlled disclosure recorded and audited.', de: 'Offenlegung protokolliert.', pl: 'Udostępnienie zostało zapisane w audycie.' },
+  'resourceType.evidence': { cs: 'Důkaz', en: 'Evidence', de: 'Beweismittel', pl: 'Dowód' },
+  'resourceType.document': { cs: 'Dokument / zpráva', en: 'Document / report', de: 'Dokument / Bericht', pl: 'Dokument / raport' },
+  'resourceType.lab_analysis': { cs: 'Schválená laboratorní zpráva', en: 'Approved laboratory report', de: 'Freigegebener Laborbericht', pl: 'Zatwierdzony raport laboratoryjny' },
+  'resourceType.forensic_analysis': { cs: 'Schválená forenzní zpráva', en: 'Approved forensic report', de: 'Freigegebener Forensikbericht', pl: 'Zatwierdzony raport kryminalistyczny' },
 
   // Requests panel
   'requests.title': { cs: 'Žádosti o důkazy, zprávy a posudky', en: 'Evidence, reports & expert requests', de: 'Anfragen zu Beweisen & Gutachten', pl: 'Wnioski o dowody, raporty i opinie' },
