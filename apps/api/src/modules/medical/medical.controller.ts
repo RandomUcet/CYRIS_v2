@@ -61,6 +61,18 @@ export class MedicalController {
     return this.medicalService.createEncounter(eventId, dto, user);
   }
 
+  /** Narrow destination picker; no general registry permission is implied. */
+  @Get(':encounterId/transfer-destinations')
+  async listTransferDestinations(
+    @Param('eventId') eventId: string,
+    @Param('encounterId') encounterId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    await this.medicalService.assertEncounterInEvent(eventId,encounterId);
+    return this.medicalService.listTransferDestinations(eventId,encounterId,query,user);
+  }
+
   @Get(':encounterId')
   async getEncounter(
     @Param('eventId') eventId: string,

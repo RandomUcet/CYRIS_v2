@@ -524,6 +524,13 @@ try{
   assert.equal(await category.inputValue(),'MINOR','Reopening preserves current category');
   await triage.getByRole('button',{name:'Cancel',exact:true}).click();
   // Preserve actual medical workflow and canonical authorization after registry pagination.
+  assert.equal((await medical.context.request.get(apiRoot+'/registry/persons')).status(),403,'Medical operator must not gain general registry access');
+  const destinationsEndpoint=medicalEndpoint+'/transfer-destinations';
+  const destinationPreflight=await medical.context.request.get(destinationsEndpoint+'?limit=50');
+  assert.equal(destinationPreflight.status(),200);
+  const destinationPayload=await destinationPreflight.json(),destinationPage=destinationPayload.data??destinationPayload;
+  assert.equal(destinationPage.total,56,'Destination count excludes restricted and foreign rows');
+  assert.equal(destinationPage.items.length,50);
   await mp.getByRole('button',{name:'Transfer',exact:true}).click();
   const handoff=mp.getByRole('dialog',{name:'Transfer Casualty Disposition',exact:true});
   const destination=handoff.getByLabel('Destination location',{exact:true});
@@ -546,6 +553,7 @@ try{
   assert.equal((await medical.context.request.get(base+'/api/events/'+fixture.foreign+'/medical/'+patient.id)).status(),404);
   const unrelated=await login(fixture.requesterEmail);
   assert.equal((await unrelated.context.request.get(medicalEndpoint)).status(),403);
+  assert.equal((await unrelated.context.request.get(destinationsEndpoint)).status(),403);
   assert.equal((await unrelated.context.request.post(medicalEndpoint+'/triage',{data:{triageCategory:'DELAYED'}})).status(),403);
   // Print uses the same canonical record access, not an unrestricted export.
   const medicalPrint=eventRoot+'/medical/'+patient.id+'/print';

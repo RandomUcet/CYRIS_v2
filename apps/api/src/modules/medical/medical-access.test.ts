@@ -40,6 +40,7 @@ test('all medical record routes reject an event/record mismatch before calling d
       assert.equal(encounterId, 'encounter-b');
       throw new NotFoundException();
     },
+    listTransferDestinations: () => { calls.push('destinations'); },
     getEncounterDetail: () => { calls.push('read'); },
     updateEncounter: () => { calls.push('update'); },
     triageEncounter: () => { calls.push('triage'); },
@@ -52,6 +53,7 @@ test('all medical record routes reject an event/record mismatch before calling d
   };
   const controller = new MedicalController(fake as never);
   const routes = [
+    () => controller.listTransferDestinations('event-a','encounter-b',{},user),
     () => controller.getEncounter('event-a', 'encounter-b', user),
     () => controller.updateEncounter('event-a', 'encounter-b', { chiefComplaint: 'Test' }, user),
     () => controller.triageEncounter('event-a', 'encounter-b', { triageCategory: 'MINOR' }, user),
