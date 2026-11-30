@@ -17,7 +17,7 @@ jobs:
       - name: Check out exact release candidate
         uses: actions/checkout@v4
         with:
-          ref: d5d8f74658520189fe6a4432af48672369dcda05
+          ref: ec824210f0152313b77cf5925709db1f94ee5d30
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -27,7 +27,7 @@ jobs:
       - name: Build exact candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "d5d8f74658520189fe6a4432af48672369dcda05"
+          test "$(git rev-parse HEAD)" = "ec824210f0152313b77cf5925709db1f94ee5d30"
           pnpm install --frozen-lockfile
           node scripts/check-version.mjs
           pnpm build
@@ -52,6 +52,7 @@ jobs:
           trap cleanup EXIT
           export NODE_ENV=development CYRIS_LOAD_BENCHMARK_ISOLATED=true PORT=4400
           export CYRIS_VERSION="$(cat VERSION)" PUBLIC_WEB_URL=http://127.0.0.1:4400
+          export POSTGRES_PASSWORD=benchmark-only
           export DATABASE_URL=postgresql://cyris_bench:benchmark-only@127.0.0.1:5449/cyris_load_benchmark
           export REDIS_URL=redis://127.0.0.1:6389/14
           export CYRIS_MASTER_KEY="$(openssl rand -hex 32)"
@@ -66,7 +67,13 @@ jobs:
           docker run -d --name "$redis" -p 127.0.0.1:6389:6379 redis:7-alpine
           storage_image="$(docker compose -f deploy/compose.prod.yml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["minio"]["image"])')"
           search_image="$(docker compose -f deploy/compose.prod.yml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["typesense"]["image"])')"
-          [[ "$storage_image" =~ @sha256:[a-f0-9]{64}$ && "$search_image" =~ @sha256:[a-f0-9]{64}$ ]]
+          [[ "$storage_image" =~ @sha256:[a-f0-9]{64}$ && "$search_image" == typesense/typesense:27.1 ]]
+          # The deployed Typesense reference is version-tagged. Resolve it once
+          # to its actual repository digest and run only that immutable image.
+          docker pull "$search_image"
+          search_image="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$search_image" | grep -m1 '^typesense/typesense@sha256:[a-f0-9]\{64\}$')"
+          [[ "$search_image" =~ ^typesense/typesense@sha256:[a-f0-9]{64}$ ]]
+          printf 'candidate=%s\ntypesense=%s\nminio=%s\n' "$CYRIS_LOAD_REVISION" "$search_image" "$storage_image" > "$RUNNER_TEMP/cyris-load-evidence/images.txt"
           docker run -d --name "$storage" -p 127.0.0.1:19019:9000 -e MINIO_ROOT_USER=benchmark-only -e MINIO_ROOT_PASSWORD=benchmark-storage-only "$storage_image" server /data
           docker run -d --name "$search" -p 127.0.0.1:18119:8108 "$search_image" --data-dir=/tmp --api-key=benchmark-search-only
           for attempt in $(seq 1 60); do
@@ -101,5 +108,6 @@ jobs:
             ${{ runner.temp }}/cyris-load-evidence/cold.json
             ${{ runner.temp }}/cyris-load-evidence/warm.json
             ${{ runner.temp }}/cyris-load-evidence/exit-status.txt
+            ${{ runner.temp }}/cyris-load-evidence/images.txt
           if-no-files-found: warn
           retention-days: 14
