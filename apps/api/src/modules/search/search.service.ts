@@ -124,7 +124,7 @@ export class SearchService {
       per_page: limit,
       num_typos: 2,
       prefix: true,
-      include_fields: 'id,canonicalId,resourceType,title,subtitle,eventId,route,status,tags,visibility,unitIds',
+      include_fields: 'id,canonicalId,resourceType,title,subtitle,eventId,route,status,tags,visibility,unitIds,requiredPermission',
     };
 
     if (filterBy && filterBy.length > 0) {
@@ -150,6 +150,7 @@ export class SearchService {
         resourceType: string;
         eventId?: string;
         indexedVisibility?: string;
+        indexedRequiredPermission?: string;
         indexedUnitIds?: string[];
         item: SearchResultItem;
       }> = hits.map((hit: any) => {
@@ -182,6 +183,7 @@ export class SearchService {
           canonicalId: String(doc.canonicalId ?? ''),
           resourceType: String(doc.resourceType ?? ''),
           eventId: doc.eventId ? String(doc.eventId) : undefined,
+          indexedRequiredPermission: typeof doc.requiredPermission === 'string' ? doc.requiredPermission : undefined,
           indexedVisibility: typeof doc.visibility === 'string' ? doc.visibility : undefined,
           indexedUnitIds: Array.isArray(doc.unitIds) && doc.unitIds.every((id: unknown) => typeof id === 'string') ? doc.unitIds : undefined,
           item,

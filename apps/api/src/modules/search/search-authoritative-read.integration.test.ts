@@ -36,7 +36,12 @@ function makeHit(
   eventId: string,
   title: string,
   visibility = 'EVENT',
-  unitIds: string[] = []
+  unitIds: string[] = [],
+  requiredPermission = ({
+    person: Permissions.REGISTRY_READ, lab_analysis: Permissions.LAB_READ,
+    forensic_analysis: Permissions.FORENSICS_READ, event: Permissions.EVENT_READ,
+    unit: Permissions.UNIT_READ, role: Permissions.ROLE_READ,
+  } as Record<string, string>)[resourceType]
 ) {
   return {
     document: {
@@ -51,6 +56,7 @@ function makeHit(
       tags: [],
       visibility,
       unitIds,
+      requiredPermission,
     },
     highlights: [],
   };
@@ -202,7 +208,11 @@ test(
         makeHit('lab_analysis', labAnalysisId, eventId, 'Lab Linked To Restricted Evidence'),
         makeHit('forensic_analysis', forensicAnalysisId, eventId, 'Forensic Linked To Restricted Device'),
         makeHit('event', eventId, eventId, 'Search Guard Event'),
-        makeHit('unit', unitId, eventId, 'Alpha Unit'),
+        makeHit('unit', unitId, eventId, 'Alpha Unit', 'UNIT', [unitId]),
+        makeHit('unit', unitId, eventId, 'Stale event-wide unit'),
+        makeHit('unit', unitId, eventId, 'Stale foreign unit grant', 'UNIT', [otherUnitId]),
+        makeHit('person', visiblePersonId, eventId, 'Stale permission', 'EVENT', [], Permissions.EVENT_READ),
+        makeHit('role', eventRoleId, eventId, 'Stale platform role', 'PLATFORM'),
         makeHit('role', eventRoleId, eventId, 'Exercise Analyst'),
         makeHit('unit', generateId(), eventId, 'Deleted Ghost Unit'),
       ];

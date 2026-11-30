@@ -25,11 +25,36 @@ import { requestModuleImpacts } from '../disruptions/request-impacts.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Match the canonical projection's required permission; do not trust stale index metadata.
+const canonicalSearchPermissions = new Map<string, string>([
+  ['event', Permissions.EVENT_READ],
+  ['unit', Permissions.UNIT_READ],
+  ['role', Permissions.ROLE_READ],
+  ['person', Permissions.REGISTRY_READ],
+  ['organisation', Permissions.REGISTRY_READ],
+  ['location', Permissions.REGISTRY_READ],
+  ['vehicle', Permissions.REGISTRY_READ],
+  ['device', Permissions.REGISTRY_READ],
+  ['weapon', Permissions.REGISTRY_READ],
+  ['licence', Permissions.REGISTRY_READ],
+  ['incident', Permissions.INCIDENT_READ],
+  ['case', Permissions.CASE_READ],
+  ['evidence', Permissions.EVIDENCE_READ],
+  ['lab_analysis', Permissions.LAB_READ],
+  ['document', Permissions.DOCUMENT_READ],
+  ['forensic_analysis', Permissions.FORENSICS_READ],
+  ['technical_indicator', Permissions.INDICATOR_READ],
+  ['court_case', Permissions.COURT_READ],
+  ['operational_task', Permissions.TASK_READ],
+  ['medical_encounter', Permissions.MEDICAL_READ],
+]);
+
 export interface AuthoritativeHitCandidate {
   canonicalId: string;
   resourceType: string;
   eventId?: string;
   indexedVisibility?: string;
+  indexedRequiredPermission?: string;
   indexedUnitIds?: string[];
 }
 
@@ -341,18 +366,25 @@ export class SearchAuthzService {
         return false;
       }
       const canonicalType = defaultSearchProjectionRegistry.resolveCanonicalType(hit.resourceType);
+      const requiredPermission = canonicalSearchPermissions.get(canonicalType);
+      if (!requiredPermission || hit.indexedRequiredPermission !== requiredPermission) return false;
 
       if (canonicalType === 'event') {
-        return existingEvents.has(hit.canonicalId) && hit.eventId === hit.canonicalId;
+        return existingEvents.has(hit.canonicalId) && hit.eventId === hit.canonicalId
+          && hit.indexedVisibility === 'EVENT';
       }
       if (canonicalType === 'unit') {
         const unitEventId = unitEventById.get(hit.canonicalId);
-        return Boolean(unitEventId) && unitEventId === hit.eventId;
+        return Boolean(unitEventId) && unitEventId === hit.eventId
+          && hit.indexedVisibility === 'UNIT'
+          && Array.isArray(hit.indexedUnitIds)
+          && hit.indexedUnitIds.length === 1 && hit.indexedUnitIds[0] === hit.canonicalId;
       }
       if (canonicalType === 'role') {
         if (!roleEventById.has(hit.canonicalId)) return false;
         const roleEventId = roleEventById.get(hit.canonicalId);
-        return (roleEventId ?? undefined) === hit.eventId;
+        return (roleEventId ?? undefined) === hit.eventId
+          && hit.indexedVisibility === (roleEventId ? 'EVENT' : 'PLATFORM');
       }
 
       const resource = resourceById.get(hit.canonicalId);
