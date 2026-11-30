@@ -191,11 +191,11 @@ export class SearchService {
       // Verify returned hits against authoritative PostgreSQL state so transiently stale
       // or resurrected Typesense docs (RESTRICTED/SCENARIO/deleted/private-input) are never disclosed.
       const authorizedEntries = await this.searchAuthzService.filterAuthorizedHits(rawEntries);
-      const droppedCount = rawEntries.length - authorizedEntries.length;
       const results = authorizedEntries.map((entry) => entry.item);
-      const rawFound = Number(searchResult.found || 0);
-      const total =
-        droppedCount > 0 ? Math.max(results.length, rawFound - droppedCount) : rawFound;
+      // The index-wide found count includes unverified hits on other pages.
+      // Never expose it, even when every hit on this page is authorized.
+      // Until an authoritative global count exists, total is page-local.
+      const total = results.length;
 
       return {
         query: query.q || '',

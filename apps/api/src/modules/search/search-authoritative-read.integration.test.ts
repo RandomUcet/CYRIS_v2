@@ -242,7 +242,7 @@ test(
       assert.equal(
         response.total,
         5,
-        'Total hit count must be decremented for every dropped stale/resurrected hit'
+        'Total must count only verified hits on this page'
       );
 
       assert.equal(response.results.find(r=>r.canonicalId===movedPersonId)?.title,'Current unit person');
@@ -271,3 +271,53 @@ test(
     }
   }
 );
+
+// This regression does not require PostgreSQL or Typesense: the DB decision is
+// stubbed so CI always checks the response boundary, even without an isolated DB.
+test('search never exposes index-wide counts from unverified pages', async () => {
+  const eventId = generateId();
+  const visibleId = generateId();
+  const hiddenId = generateId();
+  const config = {
+    values: {
+      TYPESENSE_HOST: '127.0.0.1',
+      TYPESENSE_PORT: 8108,
+      TYPESENSE_API_KEY: 'unused-mock-key',
+    },
+  } as unknown as ConfigService;
+  const authz = {
+    buildTypesenseFilter: async () => 'visibility:=EVENT',
+    filterAuthorizedHits: async <T extends { canonicalId: string }>(hits: readonly T[]) =>
+      hits.filter(hit => hit.canonicalId === visibleId),
+  } as unknown as SearchAuthzService;
+  const service = new SearchService(config, authz);
+  const user = { id: generateId(), status: 'ACTIVE' } as AuthenticatedUser;
+  const visibleHit = makeHit('person', visibleId, eventId, 'Visible');
+  const staleHit = makeHit('person', hiddenId, eventId, 'Hidden');
+  const cases = [
+    { page: 1, hits: [visibleHit], expected: 1 },
+    { page: 2, hits: [staleHit], expected: 0 },
+    { page: 3, hits: [], expected: 0 },
+    { page: 4, hits: [visibleHit, staleHit], expected: 1 },
+  ];
+  for (const scenario of cases) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (service as any).client = {
+      collections: () => ({
+        documents: () => ({
+          search: async () => ({
+            get found(): number {
+              throw new Error('Unverified index-wide count must not be read');
+            },
+            hits: scenario.hits,
+          }),
+        }),
+      }),
+    };
+    const response = await service.search({ q: 'test', page: scenario.page, limit: 2 }, user);
+    assert.equal(response.page, scenario.page);
+    assert.equal(response.total, scenario.expected);
+    assert.equal(response.results.length, scenario.expected);
+    assert.ok(response.results.every(item => item.canonicalId === visibleId));
+  }
+});

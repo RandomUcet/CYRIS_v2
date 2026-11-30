@@ -76,6 +76,7 @@ export type SearchQueryFilters = z.infer<typeof SearchQueryFiltersSchema>;
 
 export const SearchResponseSchema = z.object({
   query: z.string(),
+  // Verified results on this page only; never an unverified index-wide count.
   total: z.number(),
   page: z.number(),
   limit: z.number(),
