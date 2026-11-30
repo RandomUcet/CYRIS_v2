@@ -21,10 +21,15 @@ test('case graph link modal uses canonical bounded registry search instead of un
   assert.ok(!page.includes('apiClient.getOrganisations(eventId)'));
 });
 
-test('medical handoff destination loader paginates without silent truncation while preserving getLocations(eventId)', () => {
+test('medical handoff keeps every authorized destination reachable through server search and paging', () => {
   const page = readFileSync(new URL('../app/events/[eventId]/medical/[encounterId]/page.tsx', import.meta.url), 'utf8');
-  assert.ok(page.includes('apiClient.getLocations(eventId)'));
-  assert.ok(page.includes('loc.data.items'));
-  assert.ok(page.includes('loc.data.hasMore'));
-  assert.ok(page.includes('nextPage.data.items'));
+  assert.ok(page.includes('apiClient.getLocations(eventId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
+  assert.ok(page.includes('page.hasMore?page.nextOffset:null'));
+  assert.ok(page.includes('changeDestinationPage(transferNextOffset)'));
+  assert.ok(page.includes('changeDestinationPage(0,transferLocationSearch.trim())'));
+  assert.ok(page.includes('controller.abort()'));
+  assert.ok(page.includes('transferLocations.some(loc=>loc.id===transferForm.locationId)'));
+  assert.ok(page.includes('targetLocationId: transferForm.locationId'));
+  assert.ok(page.includes('receivingUnitId: transferForm.receivingUnitId || undefined'));
+  assert.ok(!page.includes('pages < 25'));
 });
