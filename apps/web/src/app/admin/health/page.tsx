@@ -29,17 +29,20 @@ function isFresh(snapshot:Snapshot|null):boolean{
 
 export default function SystemHealthPage(){
   const {isPlatformAdmin,loading:sessionLoading,viewAs}=useAuth();
-  const {locale,formatDate,formatTime}=usePreferences();
+  const {locale,t,formatDate,formatTime}=usePreferences();
   const cs=locale==='cs',tr=(cz:string,en:string)=>cs?cz:en;
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
+  const [revision,setRevision]=useState(0);
+  const [,setClock]=useState(0);
+  useEffect(()=>{const timer=window.setInterval(()=>setClock(n=>n+1),10000);return()=>window.clearInterval(timer);},[]);
   const request=useRef(0);
   useEffect(()=>{
     if(sessionLoading||!isPlatformAdmin||viewAs)return;
     let live=true,waiting=false;
     async function refresh(){
-      if(waiting)return;
+      if(waiting||document.hidden)return;
       waiting=true;setBusy(true);
       const ticket=++request.current;
       try{
@@ -55,22 +58,24 @@ export default function SystemHealthPage(){
     const interval=window.setInterval(refresh,30000);
     const onFocus=()=>{void refresh();};
     window.addEventListener('focus',onFocus);
-    return ()=>{live=false;window.clearInterval(interval);window.removeEventListener('focus',onFocus);};
-  },[isPlatformAdmin,sessionLoading,viewAs,locale]);
+    document.addEventListener('visibilitychange',onFocus);
+    return ()=>{live=false;window.clearInterval(interval);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
+  },[isPlatformAdmin,sessionLoading,viewAs,locale,revision]);
   const blocked=!sessionLoading&&(!isPlatformAdmin||Boolean(viewAs));
-  const stale=snapshot&&!isFresh(snapshot);
+  const stale=Boolean(snapshot&&(!isFresh(snapshot)||snapshot.problem));
   const ready=snapshot?.readiness;
   const dep=ready?.dependencies;
   const states=keys.map(key=>({key,status:dep?.[key]?.status,latency:dep?.[key]?.latencyMs}));
   const healthy=Boolean(snapshot&&!stale&&!snapshot.problem&&snapshot.health?.status==='ok'&&ready?.status==='ok');
   const partial=Boolean(snapshot&&!stale&&!snapshot.problem&&snapshot.health?.status==='ok'&&ready?.status==='down');
 
-  return <AppShell title={tr('Zdraví systému','System health')} breadcrumbs={[{label:'Administration',href:'/admin'},{label:'System health'}]}>
+  return <AppShell title={t('workspace.admin.health')} breadcrumbs={[{label:t('nav.administration'),href:'/admin'},{label:t('workspace.admin.health')}]}>
     <div className={styles.page}>
       <header className={styles.intro}><Server size={25}/>
         <div><h2>{tr('Provozní diagnostika CYRIS','CYRIS operational diagnostics')}</h2>
           <p>{tr('Skutečné kontroly API, databáze a podpůrných služeb. Tyto údaje nevyjadřují stupeň DEFCON ani simulované odstávky v jednotlivých cvičeních.','Real API, database and service checks. These results are separate from exercise DEFCON and simulated service disruptions.')}</p>
         </div>
+        {!blocked&&!sessionLoading&&<button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15} aria-hidden="true"/>{t('action.refresh')}</button>}
       </header>
       {blocked?<div className={styles.notice} role="alert"><Shield size={18}/>{tr('Tato obrazovka je dostupná pouze správci platformy.','This view is restricted to platform administrators.')}</div>:
         sessionLoading||loading?<LoadingState message={tr('Načítám diagnostiku…','Loading diagnostics…')}/>:
@@ -84,7 +89,7 @@ export default function SystemHealthPage(){
           </section>
           {snapshot?.problem&&<ErrorState message={snapshot.problem}/>}
           <div className={styles.stats}>
-            <article><span>API</span><strong>{snapshot?.health?.status==='ok'?'UP':tr('Neznámé','Unknown')}</strong>
+            <article><span>API</span><strong>{!stale&&snapshot?.health?.status==='ok'?tr('Dostupné','Online'):tr('Neověřeno','Unverified')}</strong>
               <small>{tr('Verze','Version')} {snapshot?.health?.version??'—'}</small></article>
             <article><span>{tr('Uptime API','API uptime')}</span><strong>{snapshot?.health?duration(snapshot.health.uptime):'—'}</strong>
               <small>{tr('Od startu procesu','Since process start')}</small></article>
@@ -103,7 +108,7 @@ export default function SystemHealthPage(){
                 <td>{key==='mail'?tr('Volitelná','Optional'):tr('Kritická','Critical')}</td>
               </tr>)}</tbody>
             </table></div>
-            <p>{tr('Pokud některá služba neodpovídá, zkontrolujte serverové logy a stav nasazených kontejnerů. Z této obrazovky se neprovádějí žádné změny.','If a service is down, inspect the server logs and containers. This screen does not perform any changes.')}</p>
+            <p>{tr('Pokud některá služba neodpovídá, zkontrolujte serverové logy a stav kontejnerů. Tato tabulka je pouze informativní; servisní akce jsou oddělené níže.','If a service is down, inspect server logs and containers. This table is read-only; maintenance actions are separate below.')}</p>
           </section>
           <MaintenanceConsole cs={cs}/>
           <StorageReportPanel cs={cs}/>

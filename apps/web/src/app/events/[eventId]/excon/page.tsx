@@ -146,26 +146,13 @@ function DashboardPage({eventId}:{eventId:string}) {
           </button>
         </div>
       </header>
-      <nav className={styles.agendaNav} aria-label={t('workspace.excon.areas')}>
-        {(['operations','preparation'] as const).map(group=>{
-          const links=actionLinks.filter(item=>item.group===group&&(!item.permission||hasPermission(item.permission,eventId)));
-          return links.length>0&&<div key={group} className={styles.agendaGroup}>
-            <h2>{t('workspace.excon.'+group)}</h2>
-            <div>{links.map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={16} aria-hidden="true"/><span>{t(item.key)}</span><ArrowRight size={14} aria-hidden="true"/></Link>)}</div>
-          </div>;
-        })}
-      </nav>
-
       {snapshot&&<div className="excon-freshness" data-state={freshness} role="status"><span>{freshness==='fresh'?tr('Aktuální snímek','Current snapshot'):freshness==='paused'?tr('Automatická aktualizace pozastavena','Automatic refresh paused'):tr('Zobrazený stav nemusí být aktuální','Snapshot may be stale')}</span><span>{tr('Aktivní účty označují členství, nikoli právě připojené uživatele.','Active accounts indicate membership, not currently connected users.')}</span></div>}
       {!autoRefresh&&<p role="status" className="text-sm text-amber-300">{tr('Automatická aktualizace je vypnutá. Zobrazené údaje mohou být zastaralé.','Automatic refresh is paused. Displayed data may be stale.')}</p>}
       {error&&<p role="alert" className="rounded border border-amber-800 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
         {error} {snapshot?tr('Zobrazuji poslední dostupný stav.','Showing the last available snapshot.'):''}
       </p>}
 
-      {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
-        {tr('Načítám stav scénáře, zpráv a zapojení týmů…','Loading scenario, messaging and team engagement…')}
-      </div>:snapshot?<>
-
+      {snapshot && <>
         {snapshot.holds.active>0&&<section role="status" className="rounded-xl border border-amber-700 bg-amber-950/30 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-200"><ShieldAlert size={17}/>
             {tr('Aktivní provozní blokace cvičení','Active exercise-wide operational holds')} · {snapshot.holds.active}</div>
@@ -185,6 +172,21 @@ function DashboardPage({eventId}:{eventId:string}) {
             })}
           </div>:<p className="mt-3 text-sm text-slate-400">{tr('V těchto sledovaných oblastech nejsou žádné otevřené položky.','No outstanding items in these monitored categories.')}</p>}
         </section>
+
+      </>}
+      <nav className={styles.agendaNav} aria-label={t('workspace.excon.areas')}>
+        {(['operations','preparation'] as const).map(group=>{
+          const links=actionLinks.filter(item=>item.group===group&&(!item.permission||hasPermission(item.permission,eventId)));
+          return links.length>0&&<div key={group} className={styles.agendaGroup}>
+            <h2>{t('workspace.excon.'+group)}</h2>
+            <div>{links.map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={16} aria-hidden="true"/><span>{t(item.key)}</span><ArrowRight size={14} aria-hidden="true"/></Link>)}</div>
+          </div>;
+        })}
+      </nav>
+
+      {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
+        {tr('Načítám stav scénáře, zpráv a zapojení týmů…','Loading scenario, messaging and team engagement…')}
+      </div>:snapshot?<>
 
         <section className="excon-status-strip" aria-label={tr('Stav cvičení','Exercise status')}>
           {[
