@@ -12,7 +12,7 @@ import {safeNotificationHref,notificationDetail,selectNotificationItems} from '@
 import type {NotificationView} from '@/lib/notification-navigation';
 
 export function NotificationCenter(){
-  const {t,formatTime,locale}=usePreferences();
+  const {t,formatTime}=usePreferences();
   const {selectedEvent}=useEvent();
   const {viewAs,user}=useAuth();
   // Never display cached receipts after a user, exercise or preview switch.
@@ -21,6 +21,7 @@ export function NotificationCenter(){
   scopeRef.current=scopeKey;
   const hostRef=useRef<HTMLDivElement>(null);
   const triggerRef=useRef<HTMLButtonElement>(null);
+  const searchRef=useRef<HTMLInputElement>(null);
   const requestRef=useRef(0);
   const activeRef=useRef(false);
   const flightRef=useRef<{scope:string;promise:Promise<void>}|null>(null);
@@ -88,6 +89,7 @@ export function NotificationCenter(){
 
   useEffect(()=>{
     if(!open)return;
+    searchRef.current?.focus();
     function onPointerDown(event:PointerEvent){
       if(hostRef.current && !hostRef.current.contains(event.target as Node))setOpen(false);
     }
@@ -129,19 +131,19 @@ export function NotificationCenter(){
       case 'task.assigned':return t('notification.taskAssigned',{taskNumber:ref});
       case 'briefing.new':return t('notification.briefingNew');
       case 'briefing.requiresAcknowledgement':return t('notification.briefingAck');
-      case 'evidence.custody.receipt':return locale==='cs'?'Důkaz čeká na převzetí':'Evidence receipt required';
-      case 'evidence.custody.resolved':return p.status==='ACCEPTED'?(locale==='cs'?'Převzetí důkazu potvrzeno':'Evidence receipt confirmed'):(locale==='cs'?'Předání důkazu zrušeno':'Evidence dispatch cancelled');
+      case 'evidence.custody.receipt':return t('notification.receiptRequired');
+      case 'evidence.custody.resolved':return p.status==='ACCEPTED'?t('notification.receiptConfirmed'):p.status==='CANCELLED'?t('notification.dispatchCancelled'):t('notification.unknownStatus');
       case 'evidence.transfer':return t('notification.evidenceTransfer');
       case 'lab.ready':return t('notification.labReady');
       case 'forensics.assigned':return String(p.analysisNumber??'FOR')+' · '+t('notification.forensicAssigned');
       case 'forensics.request.status':{
         const status=p.status;
-        const label=status==='ACCEPTED'?t('notification.forensicStatus.ACCEPTED'):status==='IN_PROGRESS'?t('notification.forensicStatus.IN_PROGRESS'):status==='COMPLETED'?t('notification.forensicStatus.COMPLETED'):status==='APPROVED'?t('notification.forensicStatus.APPROVED'):status==='REJECTED'?t('notification.forensicStatus.REJECTED'):status==='CANCELLED'?t('notification.forensicStatus.CANCELLED'):t('notification.forensicStatus.REQUESTED');
+        const label=status==='ACCEPTED'?t('notification.forensicStatus.ACCEPTED'):status==='IN_PROGRESS'?t('notification.forensicStatus.IN_PROGRESS'):status==='COMPLETED'?t('notification.forensicStatus.COMPLETED'):status==='APPROVED'?t('notification.forensicStatus.APPROVED'):status==='REJECTED'?t('notification.forensicStatus.REJECTED'):status==='CANCELLED'?t('notification.forensicStatus.CANCELLED'):status==='REQUESTED'?t('notification.forensicStatus.REQUESTED'):t('notification.unknownStatus');
         return String(p.analysisNumber??'FOR')+' · '+label;
       }
       case 'lab.request.status':{
         const status=p.status;
-        const label=status==='ACCEPTED'?t('notification.labStatus.ACCEPTED'):status==='IN_PROGRESS'?t('notification.labStatus.IN_PROGRESS'):status==='COMPLETED'?t('notification.labStatus.COMPLETED'):status==='APPROVED'?t('notification.labStatus.APPROVED'):status==='REJECTED'?t('notification.labStatus.REJECTED'):status==='CANCELLED'?t('notification.labStatus.CANCELLED'):t('notification.labStatus.REQUESTED');
+        const label=status==='ACCEPTED'?t('notification.labStatus.ACCEPTED'):status==='IN_PROGRESS'?t('notification.labStatus.IN_PROGRESS'):status==='COMPLETED'?t('notification.labStatus.COMPLETED'):status==='APPROVED'?t('notification.labStatus.APPROVED'):status==='REJECTED'?t('notification.labStatus.REJECTED'):status==='CANCELLED'?t('notification.labStatus.CANCELLED'):status==='REQUESTED'?t('notification.labStatus.REQUESTED'):t('notification.unknownStatus');
         return String(p.analysisNumber??'—')+' · '+label;
       }
       case 'lab.assigned':return String(p.analysisNumber??'LAB')+' · '+t('notification.labAssigned');
@@ -151,7 +153,7 @@ export function NotificationCenter(){
       case 'court.request.responded':return t('notification.courtRequestResponded');
       case 'command.defcon':return 'DEFCON '+String(p.level??'?');
       case 'exercise.broadcast':return typeof p.title==='string'?p.title:t('notification.title');
-      default:return item.type.replace(/_/g,' ');
+      default:return t('notification.unknown');
     }
   }
 
@@ -168,6 +170,7 @@ export function NotificationCenter(){
       <div className={styles.itemTop}>
         <div className={styles.itemMeta}>
           <span className={styles.severity} data-severity={item.severity} aria-hidden="true"/>
+          <span>{t('notification.severity.'+item.severity)}</span>
           <time dateTime={item.createdAt}>{formatTime(item.createdAt)}</time>
           {kindKey&&<span className={styles.itemKind}>{t(kindKey)}</span>}
         </div>
@@ -201,7 +204,7 @@ export function NotificationCenter(){
       aria-expanded={open} aria-haspopup="dialog" aria-controls={open?panelId:undefined}
       onClick={()=>setOpen(v=>!v)}>
       <Bell size={16} aria-hidden="true"/>
-      {visibleData.unreadCount>0&&<span className={styles.counter} aria-label={String(visibleData.unreadCount)}>
+      {visibleData.unreadCount>0&&!loadError&&<span className={styles.counter} aria-label={String(visibleData.unreadCount)}>
         {visibleData.unreadCount>99?'99+':visibleData.unreadCount}
       </span>}
     </button>
@@ -210,12 +213,12 @@ export function NotificationCenter(){
         <h2 id={titleId}>{t('notification.title')}</h2>
         <div className={styles.headerActions}>
           {visibleData.unreadCount>0&&!isReadOnly&&view==='ALL'&&!query.trim()&&<button type="button" className={styles.markAll}
-            disabled={busy||loading} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
+            disabled={busy||loading||loadError} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
             <CheckCheck size={15} aria-hidden="true"/>
             <span>{t('action.markAllRead')}</span>
           </button>}
-          <button type="button" className={styles.iconButton} aria-label={t('state.retry')}
-            title={t('state.retry')} disabled={loading||busy} onClick={()=>void reload()}>
+          <button type="button" className={styles.iconButton} aria-label={t('action.refresh')}
+            title={t('action.refresh')} disabled={loading||busy} onClick={()=>void reload()}>
             <RefreshCw size={15}/>
           </button>
           <button type="button" className={styles.iconButton} aria-label={t('notification.closeCenter')}
@@ -235,6 +238,7 @@ export function NotificationCenter(){
         </button>
       </div>}
       <div className={styles.filters}>
+        <p className={styles.scope}>{selectedEvent?t('notification.scopeExercise',{name:selectedEvent.name}):t('notification.scopeAll')}</p>
         <div className={styles.filterButtons} role="group" aria-label={t('notification.filters')}>
           {([
             ['ALL','notification.filterAll'],['UNREAD','notification.filterUnread'],
@@ -245,15 +249,16 @@ export function NotificationCenter(){
             {t(label)}{key==='UNREAD'&&visibleData.unreadCount>0?' ('+visibleData.unreadCount+')':''}
           </button>)}
         </div>
-        <input type="search" className={styles.search} value={query}
+        <input ref={searchRef} type="search" className={styles.search} value={query}
           onChange={event=>setQuery(event.target.value)}
           aria-label={t('notification.search')} placeholder={t('notification.search')}/>
+        <p className={styles.scope}>{t('notification.recent')}</p>
       </div>
       <div className={styles.body} aria-busy={loading}>
         {loading&&!hasItems
           ?<p className={styles.empty}>{t('state.loading')}</p>
           :!hasItems
-            ?<p className={styles.empty}>{t('notification.empty')}</p>
+            ?<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
             :noMatches
               ?<p className={styles.empty}>{t('notification.noMatches')}</p>
             :<>
