@@ -98,6 +98,62 @@ try{
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }
+  // Actual document upload, server-side search, native nested modal, and revision.
+  // All writes target the disposable CI fixture only.
+  {
+    await page.setViewportSize({width:1440,height:1000});
+    await page.goto(base+'/events/'+fixture.event+'/documents');
+    const title='Browser document revision acceptance';
+    const endpoint=base+'/api/events/'+fixture.event+'/documents';
+    const upload=page.getByRole('button',{name:'Upload file',exact:true});
+    await upload.click();
+    const modal=page.getByRole('dialog',{name:'Upload document',exact:true});
+    await modal.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.closest('dialog[open]')!==null);
+    await modal.getByLabel('Document title *',{exact:true}).fill(title);
+    await modal.getByLabel('Select file *',{exact:true}).setInputFiles({name:'browser-report.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic CI report version 1')});
+    await page.screenshot({path:join(output,'document-upload-desktop.png'),fullPage:true});
+    const [created]=await Promise.all([page.waitForResponse(r=>r.url()===endpoint+'/upload'&&r.request().method()==='POST'),modal.getByRole('button',{name:'Upload file',exact:true}).click()]);
+    assert.ok(created.ok(),'Document upload HTTP '+created.status());
+    const payload=await created.json(),doc=payload.data??payload;
+    assert.ok(doc.id);
+    await modal.waitFor({state:'hidden'});
+    await page.getByRole('searchbox',{name:'Search title, filename or document number',exact:true}).fill(title);
+    const [searched]=await Promise.all([page.waitForResponse(r=>{const url=new URL(r.url());return url.pathname===new URL(endpoint).pathname&&url.searchParams.get('q')===title&&r.request().method()==='GET';}),page.getByRole('button',{name:'Apply',exact:true}).click()]);
+    assert.ok(searched.ok());
+    const response=await searched.json(),results=response.data??response;
+    assert.ok(results.items.some(d=>d.id===doc.id));
+    const row=page.getByRole('row').filter({hasText:title});
+    await row.waitFor();
+    await row.focus();
+    await row.press('Enter');
+    const detail=page.getByRole('dialog',{name:title,exact:true});
+    await detail.waitFor();
+    const newVersion=detail.getByRole('button',{name:'New version',exact:true});
+    await newVersion.click();
+    const revision=page.getByRole('dialog',{name:'New version',exact:true});
+    await revision.waitFor();
+    await revision.getByLabel('Revision note',{exact:true}).fill('Cancelled draft');
+    assert.equal(await revision.evaluate(el=>el.matches(':modal')),true);
+    await page.keyboard.press('Escape');
+    await revision.waitFor({state:'hidden'});
+    await detail.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='New version');
+    await newVersion.click();
+    await revision.waitFor();
+    assert.equal(await revision.getByLabel('Revision note',{exact:true}).inputValue(),'');
+    await revision.getByLabel('Revision note',{exact:true}).fill('CI second revision');
+    await revision.getByLabel('Select updated file *',{exact:true}).setInputFiles({name:'browser-report-v2.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic CI report version 2')});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(output,'document-version-mobile.png'),fullPage:true});
+    const [saved]=await Promise.all([page.waitForResponse(r=>r.url()===endpoint+'/'+doc.id+'/versions'&&r.request().method()==='POST'),revision.getByRole('button',{name:'Save version',exact:true}).click()]);
+    assert.ok(saved.ok(),'Document version HTTP '+saved.status());
+    await revision.waitFor({state:'hidden'});
+    await detail.getByText('Version 2 · browser-report-v2.txt',{exact:true}).waitFor();
+    await page.screenshot({path:join(output,'document-detail-mobile.png'),fullPage:true});
+    await page.keyboard.press('Escape');
+    await detail.waitFor({state:'hidden'});
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
