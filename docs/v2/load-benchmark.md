@@ -149,3 +149,91 @@ Each row shows the **median (mean)** across the 3 independent repeats, plus tota
 - Measurements were collected on a single macOS workstation (`load averages 3.13–7.27`) running the load generator, API server, and Docker Desktop VM (`6` vCPUs / `7.75 GiB` RAM) on the same host.
 - Absolute latency and throughput numbers are **not** production capacity claims or exercise-readiness certification and must not be extrapolated to dedicated multi-node production infrastructure.
 - This workload covers only 3 read-only GET routes with pre-seeded sessions; it does not test writes, browser rendering, search indexing, object storage, or AI inference.
+
+---
+
+## Isolated A/B Comparison (2026-11-30, Issue #99 Phase 2): CYRIS 2.5.4 Baseline (`661c7836`) vs. Combined 2.5.5 Candidate
+
+### Candidate Composition & Identical Test Environment
+
+- **Combined Candidate**: `661c7836` + AG-PERF-01 (`35e810b`, request-scoped authorization reuse & My Work query optimization) + AG-PERF-02 (`633c0bf`, bounded zero-leak pagination across all registry list endpoints) + AG-PERF-03 (`92142b1`, bounded HTTP admission `maxConcurrent=32 / maxQueued=48 / maxQueueWaitMs=1500`, disconnect read cancellation, `statement_timeout=15000 ms`, fail-closed HTTP `503` session handling). Zero merge conflicts across all workstreams; zero schema migrations added.
+- **Identical Hardware, Services & Settings**: Same Apple M1 Pro host (`macOS 27.3`, Node `v22.23.5`), Docker Desktop `28.4.0` (`6` vCPUs / `7.75 GiB` VM), fresh disposable `pgvector/pgvector:pg16` (PostgreSQL `16.15`, `127.0.0.1:5449/cyris_load_benchmark`) + `redis:7-alpine` (Redis `7.4.11`, `127.0.0.1:6389/14`), migrations `0000`–`0044`, identical 200-user / 1,000-task / 1,500-person dataset + `ANALYZE`, identical harness settings (`5 s` warmup + `20 s` measurement, `500 ms` think time, `10 s` timeout, Cold `1x`, Warm `3x`, inter-repeat PG `pg_stat_activity` drain).
+- **Host Load Average (Candidate)**: Cold `2.16 / 2.61 / 3.21` -> `4.97 / 3.36 / 3.41`; Warm `4.65 / 3.32 / 3.40` -> `13.02 / 6.04 / 4.42` (transient host load spike to `10.33` during 200u warm repeat #3).
+- **Candidate Preflight (`registry-persons`)**: Shape `paginated`, `50` items (`total: 1,208`, `hasMore: true`), `25,651` bytes (`25.0 KiB`) per response vs. Baseline `array`, `1,208` items, `617,955` bytes (`603.5 KiB`) (**`-95.8%` / `24.0x` smaller**).
+
+### Headline Warm Pass A/B Comparison (3-repeat Medians)
+
+| Stage | Metric | Baseline `661c7836` | Combined Candidate | Delta |
+| --- | --- | ---: | ---: | --- |
+| **20 users** | OK req/s (med / mean) | 34.37 / 34.21 | **36.33** / 36.41 | `+5.7%` (think-time bound) |
+| **20 users** | Error rate | 0.00% | **0.00%** | `0` errors |
+| **20 users** | Overall p50 / p95 / p99 (ms) | 58.12 / 177.25 / 245.83 | **33.40 / 71.69 / 86.25** | p95 **`-59.6%`** (`2.5x`) |
+| **50 users** | OK req/s (med / mean) | 52.09 / 50.70 | **91.64** / 91.29 | **`+75.9%`** (`1.76x`) |
+| **50 users** | Error rate | 0.00% | **0.00%** | `0 / 5,626` (meets `<1%`) |
+| **50 users** | Overall p50 / p95 / p99 (ms) | 518.78 / 913.38 / 1,003.08 | **31.79 / 71.97 / 90.07** | p95 **`-92.1%`** (`12.7x`) |
+| **100 users** | OK req/s (med / mean) | 68.94 / 68.67 | **185.16** / 185.29 | **`+168.6%`** (`2.69x`) |
+| **100 users** | Error rate | 0.00% | **0.00%** | `0 / 11,419` errors |
+| **100 users** | Overall p50 / p95 / p99 (ms) | 1,083.66 / 1,946.26 / 2,085.73 | **25.16 / 54.18 / 86.19** | p95 **`-97.2%`** (`35.9x`) |
+| **200 users** | OK req/s (med / mean) | 69.97 / 71.68 | **275.16** / 274.94 | **`+293.3%`** (`3.93x`) |
+| **200 users** | Error rate (HTTP statuses) | 0.00% (`200`: 4,633) | **0.84%** (`200`: 17,056, `503`: 144) | Honest `503` shedding (`0` timeouts, `0` `500`s) |
+| **200 users** | Overall p50 / p95 / p99 (ms) | 2,363.87 / 4,512.01 / 4,903.91 | **209.10 / 287.79 / 314.96** | p95 **`-93.6%`** (`15.7x`) |
+
+### Combined Candidate Cold Pass (`1` repeat/stage)
+
+| Users | Reqs | OK (`200`) | `503` Shed | Err % | OK req/s | Overall p50 / p95 / p99 (ms) | `my-work` p95 | `registry-persons` p95 | `event-detail` p95 | Drain (s) | PG `xact_commit` | API Peak CPU / RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 20 | 740 | 740 | 0 | 0.00% | 36.40 | 39.06 / 82.27 / 91.78 | 76.18 ms | 90.11 ms | 45.86 ms | 3.05 | 11,085 | 35.3% / 294.2 MiB |
+| 50 | 1,866 | 1,866 | 0 | 0.00% | 90.97 | 31.36 / 78.91 / 106.38 | 75.54 ms | 87.95 ms | 43.16 ms | 3.04 | 27,945 | 68.5% / 365.7 MiB |
+| 100 | 3,819 | 3,819 | 0 | 0.00% | 186.00 | 23.37 / 47.82 / 67.29 | 44.22 ms | 55.91 ms | 24.70 ms | 3.04 | 56,827 | 100.8% / 370.2 MiB |
+| 200 | 5,975 | 5,954 | 21 | 0.35% | 288.73 | 176.82 / 253.47 / 279.77 | 243.21 ms | 267.23 ms | 183.99 ms | 3.05 | 88,466 | 111.2% / 404.4 MiB |
+
+### Combined Candidate Warm Pass (`3` repeats/stage)
+
+| Users | Pooled Reqs (3x) | Err % (`503` count) | OK req/s Med (Mean) | OK req/s Range | p50 Med (ms) | p95 Med (Mean) ms | p99 Med (ms) | Max Drain (s) | Per-Repeat PG `xact_commit` | API Peak CPU / RSS |
+| ---: | ---: | ---: | --- | --- | ---: | --- | ---: | ---: | --- | --- |
+| 20 | 2,229 | 0.00% (`0`) | **36.33** (36.41) | 36.21–36.70 | 33.40 | **71.69** (73.13) | 86.25 | 3.04 | 11,159 / 11,305 / 11,330 | 34.5% / 206.3 MiB |
+| 50 | 5,626 | 0.00% (`0`) | **91.64** (91.29) | 90.34–91.88 | 31.79 | **71.97** (78.78) | 90.07 | 4.05 | 27,968 / 28,259 / 28,817 | 58.3% / 209.6 MiB |
+| 100 | 11,419 | 0.00% (`0`) | **185.16** (185.29) | 184.82–185.90 | 25.16 | **54.18** (55.95) | 86.19 | 3.05 | 56,682 / 57,155 / 57,175 | 103.8% / 210.4 MiB |
+| 200 | 17,200 | 0.84% (`144` = 22/38/84) | **275.16** (274.94) | 273.32–276.35 | 209.10 | **287.79** (285.50) | 314.96 | 3.05 | 85,478 / 85,580 / 85,207 | 150.0% / 218.8 MiB |
+
+#### Combined Candidate Warm Pass Per-Route Breakdown (3-repeat Medians vs. Baseline p95)
+
+| Users | Route | Pooled Reqs (3x) | Err % (`503`) | OK req/s Med | p50 Med (ms) | p95 Med (ms) | Baseline p95 (ms) | p95 Delta | Mean Bytes (vs. Baseline) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 20 | `my-work` | 744 | 0.00% | 12.14 | 38.08 | 68.14 | 161.18 | `-57.7%` | 2,103 (2,103) |
+| 20 | `registry-persons` | 745 | 0.00% | 12.17 | 53.12 | 81.12 | 226.86 | `-64.2%` | 25,652 (614,651) |
+| 20 | `event-detail` | 740 | 0.00% | 12.08 | 18.49 | 39.99 | 49.01 | `-18.4%` | 316 (316) |
+| 50 | `my-work` | 1,874 | 0.00% | 30.56 | 35.02 | **69.66** | 970.44 | **`-92.8%`** | 2,104 (2,104) |
+| 50 | `registry-persons` | 1,884 | 0.00% | 30.63 | 46.94 | **83.78** | 877.56 | **`-90.5%`** | 25,652 (614,650) |
+| 50 | `event-detail` | 1,868 | 0.00% | 30.38 | 18.22 | **37.52** | 187.64 | **`-80.0%`** | 316 (316) |
+| 100 | `my-work` | 3,807 | 0.00% | 61.70 | 25.26 | **51.26** | 2,065.15 | **`-97.5%`** | 2,104 (2,104) |
+| 100 | `registry-persons` | 3,810 | 0.00% | 61.80 | 35.71 | **62.28** | 1,786.48 | **`-96.5%`** | 25,652 (614,653) |
+| 100 | `event-detail` | 3,802 | 0.00% | 61.65 | 12.04 | **30.13** | 620.36 | **`-95.1%`** | 316 (316) |
+| 200 | `my-work` | 5,738 | 0.85% (`49`) | 91.82 | 219.00 | **277.90** | 4,897.08 | **`-94.3%`** | 2,104 (2,104) |
+| 200 | `registry-persons` | 5,736 | 0.89% (`51`) | 91.72 | 241.30 | **304.16** | 4,179.10 | **`-92.7%`** | 25,652 (614,611) |
+| 200 | `event-detail` | 5,726 | 0.77% (`44`) | 91.62 | 151.44 | **215.40** | 1,516.34 | **`-85.8%`** | 316 (316) |
+
+### SQL Efficiency, Memory & Overload Telemetry A/B (Warm Pass, 3x)
+
+| Metric | Baseline `661c7836` Warm | Combined Candidate Warm | Delta |
+| --- | ---: | ---: | --- |
+| Total Measured HTTP Requests (3x) | 14,136 | **36,474** | **`+158.0%`** (`2.58x` work done) |
+| Total `xact_commit` (incl. warmups) | 710,224 | **546,117** | `-23.1%` total for `2.58x` requests |
+| **`xact_commit` per measured HTTP req** | **50.24** | **14.97** | **`-70.2%`** (`3.36x` fewer SQL tx/req) |
+| `role_assignments` seq scans / measured req | **20.95** (`296,214`) | **4.16** (`151,616`) | **`-80.1%`** (`5.0x` fewer authz scans/req) |
+| `event_memberships` seq scans / measured req | **10.48** (`148,103`) | **2.08** (`75,790`) | **`-80.2%`** |
+| `operational_tasks` `seq_scan` / `idx_scan` | `0` / 51,420 | `0` / 121,382 | `0` seq scans preserved |
+| `resources` `seq_scan` / `idx_scan` | 24,168 / 89,529 | 45,480 / 273,054 | `1.25` vs `1.71` seq scans/req (`-27%` per req) |
+| `persons` `seq_scan` / `idx_scan` | 6,042 / 12,084 | 30,317 / 90,966 | `0.83` vs `0.43` seq scans/req (candidate ID scan for exact ACL-filtered `total`) |
+| API Process RSS (Boot -> Warm Peak / End) | `178.6` -> **`1,644.4` / `1,638.6 MiB`** | `168.3` -> **`404.7` / `218.1 MiB`** | **`-86.7%`** end RSS (`7.5x` less memory!) |
+| `cyris-bench-pg` Memory (post-stage) | `95.7 MiB` | `90.4 MiB` | `-5.5%` |
+| `cyris-bench-redis` Memory (post-stage) | `9.6 MiB` | `9.6 MiB` | unchanged |
+| `/health/ready` Overload Counters (cumulative Cold+Warm) | N/A | `completed=61,117`, `peakInFlight=32`, `peakQueued=48`, `shedOverloadTotal=317`, `db.timedOut=0`, `redis.sessionUnavailable=0` | Bounded admission verified live |
+
+### Honest Assessment Against Issue #99 Initial Engineering Targets
+
+- **50 concurrent users (Initial engineering target: `<1%` errors, `p95 <= 2,000 ms` on tested reads)**: **ACHIEVED with large headroom** — `0.00%` errors across all `5,626` warm requests (`1,866` cold), warm median p95 **`71.97 ms`** (`my-work` `69.66 ms`, `registry-persons` `83.78 ms`, `event-detail` `37.52 ms`), `91.64 ok req/s` (`+75.9%` vs. baseline).
+- **100 concurrent users (Measured result)**: `0.00%` errors across all `11,419` warm requests (`3,819` cold), warm median p95 **`54.18 ms`** (`my-work` `51.26 ms`, `registry-persons` `62.28 ms`), **`185.16 ok req/s`** (`2.69x` baseline, `35.9x` lower p95).
+- **200 concurrent users (Measured result)**: **`275.16 ok req/s`** (`3.93x` baseline), warm median p95 **`287.79 ms`** (`15.7x` lower than baseline's `4,512 ms`), API RSS flat at **`218.8 MiB`** (vs. `1,644.4 MiB`), `3.03–3.05 s` clean drains, and **`0.84%` warm pooled error rate** (`0.38% / 0.66% / 1.46%` per repeat; `0.35%` cold) consisting **exclusively** of honest HTTP `503` (`Retry-After: 2`) overload shedding from the bounded `32` concurrent + `48` queued admission cap (`0` client timeouts, `0` HTTP `500`s, `0` DB statement timeouts, `0` Redis failures). Repeat #3 coincided with a host load spike (`10.33`), driving `84` of the `144` `503`s.
+- **No exercise-readiness certification claimed**: These isolated read-only loopback measurements demonstrate substantial, reproducible engineering progress across all three bottlenecks, **not** production exercise-readiness certification. Full multi-user exercise readiness still requires agreed production SLAs, write/mixed-workload testing, web/worker/search/storage testing, and dedicated deployment-target sizing.
+- **Residual optimization opportunity for future releases**: Because `paginateAuthorizedRegistryCandidates` scans all candidate IDs in an exercise to compute an exact ACL-filtered `total` (avoiding unauthorized count leakage), `persons` sequential scans scale with request volume (`30,317` seq scans across `36,474` warm requests); on much larger registries (10k+ persons per exercise), a covering index on `(event_id, resource_type, visibility)` or keyset pagination without exact `total` could further reduce PostgreSQL tuple reads.
