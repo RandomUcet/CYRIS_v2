@@ -162,9 +162,9 @@ try{
   await requester.page.waitForURL(/\/events\/.+\/my-work/);
   const eventRoot=base+'/events/'+fixture.event,apiRoot=base+'/api/events/'+fixture.event;
   await requester.page.goto(eventRoot + '/forensics');
-  const requestButton = requester.page.getByRole('button', { name: 'Request Forensic Analysis', exact: true }).first();
+  const requestButton = requester.page.getByRole('button', { name: /^(Request forensic analysis|Zadat forenzní rozbor)$/i, exact: true }).first();
   await requestButton.click();
-  const requestForm = requester.page.getByRole('dialog', { name: 'Request Forensic Analysis' });
+  const requestForm = requester.page.getByRole('dialog', { name: /^(Request forensic analysis|Zadat forenzní rozbor)$/i });
   const picker = requestForm.getByRole('combobox', { name: 'Evidence item (optional)', exact: true });
   await picker.fill('EV-BROWSER-USB');
   const choice = requestForm.getByRole('option', { name: /Browser USB sample/ });
