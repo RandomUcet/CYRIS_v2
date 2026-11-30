@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
-import { FilterBar } from '@/components/common/FilterBar';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import styles from './documents.module.css';
+import { DocumentType, DocumentStatus } from '@cyris/contracts';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -21,7 +23,7 @@ export default function DocumentsPage(){
 }
 function DocumentsWorkspace({eventId}:{eventId:string}){
   const {hasPermission,viewAs}=useAuth();
-  const { formatTime, locale } = usePreferences();
+  const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -30,6 +32,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
 
   // Filters
   const [search, setSearch] = useState('');
+  const [submitted,setSubmitted]=useState('');
+  const [page,setPage]=useState(1);
+  const [total,setTotal]=useState(0);
+  const pageSize=20;
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
@@ -66,14 +72,18 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     const request=++listRequest.current;
     setLoading(true);
     setError(null);
+    setDocuments([]);setTotal(0);
     try {
       const res = await apiClient.listDocuments(eventId, {
         documentType: typeFilter || undefined,
         status: statusFilter || undefined,
+        q:submitted || undefined,page,limit:pageSize,
       });
       if(!alive.current||request!==listRequest.current)return;
       if (res.ok && res.data) {
-        setDocuments(res.data.items);
+        const last=Math.max(1,Math.ceil(res.data.total/pageSize));
+        if(page>last){setPage(last);return;}
+        setDocuments(res.data.items);setTotal(res.data.total);
       } else {
         setError(res.error || 'Failed to load documents');
       }
@@ -88,7 +98,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     if (eventId) {
       fetchDocuments();
     }
-  }, [eventId, typeFilter, statusFilter]);
+  }, [eventId, typeFilter, statusFilter, submitted, page]);
 
   const openDocumentDetail = async (docId: string) => {
     if(uploadLock.current)return;
@@ -183,17 +193,6 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     }
   };
 
-  const filteredDocs = useMemo(() => {
-    return documents.filter((d) => {
-      const matchSearch =
-        search === '' ||
-        d.title.toLowerCase().includes(search.toLowerCase()) ||
-        d.originalFilename.toLowerCase().includes(search.toLowerCase()) ||
-        (d.documentNumber && d.documentNumber.toLowerCase().includes(search.toLowerCase()));
-      return matchSearch;
-    });
-  }, [documents, search]);
-
   const formatBytes = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -203,13 +202,13 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const columns: Column<DocumentItem>[] = [
     {
       key: 'documentNumber',
-      header: tr("Identifier"),
+      header: t('docs.identifier'),
       width: '120px',
       render: (d) => <RecordIdentifier id={d.documentNumber || d.id.slice(0, 8)} prefix="DOC" />,
     },
     {
       key: 'title',
-      header: 'Document / File',
+      header: t('docs.file'),
       render: (d) => (
         <div>
           <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{d.title}</span>
@@ -219,7 +218,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     },
     {
       key: 'documentType',
-      header: tr("Category"),
+      header: t('docs.category'),
       width: '140px',
       render: (d) => (
         <span
@@ -233,13 +232,13 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
             fontFamily: 'monospace',
           }}
         >
-          {d.documentType}
+          {t('docs.type.'+d.documentType)===('docs.type.'+d.documentType)?d.documentType:t('docs.type.'+d.documentType)}
         </span>
       ),
     },
     {
       key: 'byteSize',
-      header: tr("Size"),
+      header: t('docs.size'),
       width: '100px',
       render: (d) => <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{formatBytes(d.byteSize)}</span>,
     },
@@ -262,7 +261,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     },
     {
       key: 'textExtractionStatus',
-      header: tr("Text Status"),
+      header: t('docs.textStatus'),
       width: '120px',
       render: (d) => (
         <span
@@ -286,7 +285,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
                 : 'var(--text-secondary)',
           }}
         >
-          {d.textExtractionStatus}
+          {t('docs.text.'+d.textExtractionStatus)===('docs.text.'+d.textExtractionStatus)?d.textExtractionStatus:t('docs.text.'+d.textExtractionStatus)}
         </span>
       ),
     },
@@ -312,7 +311,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
             textDecoration: 'none',
           }}
         >
-          <Download size={13} /> Get
+          <Download size={13} aria-hidden="true" /> {t('docs.download')}
         </a>
       ),
     },
@@ -321,86 +320,47 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Event', href: `/events/${eventId}/overview` },
-        { label: 'Documents & Files', href: `/events/${eventId}/documents` },
+        { label: t('roles.exercise'), href: `/events/${eventId}/overview` },
+        { label: t('docs.title'), href: `/events/${eventId}/documents` },
       ]}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-        <div>
-          <h1 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <FileText size={20} style={{ color: 'var(--accent-primary)' }} /> Documents & Files
-          </h1>
-          <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
-            {tr("Central object storage for forensic artifacts, legal filings, briefings, and case reports")}
-          </p>
+      <div className={workStyles.page}>
+      <header className={workStyles.header}>
+        <div className={workStyles.heading}><h1>{t('docs.title')}</h1><p>{t('docs.subtitle')}</p></div>
+        <div className={workStyles.actions}>
+          <button type="button" className="btn btn-secondary" disabled={loading} onClick={fetchDocuments}><RefreshCw size={15} aria-hidden="true"/>{t('action.refresh')}</button>
+          {canUpload&&<button type="button" className="btn btn-primary" onClick={()=>setShowUploadModal(true)}><Upload size={15} aria-hidden="true"/>{t('docs.upload')}</button>}
         </div>
-
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            onClick={fetchDocuments}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-default)',
-              borderRadius: '6px',
-              color: 'var(--text-secondary)',
-              fontSize: '12px',
-              cursor: 'pointer',
-            }}
-          >
-            <RefreshCw size={13} /> {tr("Refresh")}
-          </button>
-          {canUpload && (
-            <button
-              onClick={() => setShowUploadModal(true)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 14px',
-                background: 'var(--accent-primary)',
-                border: 'none',
-                borderRadius: '6px',
-                color: '#ffffff',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <Upload size={14} /> {tr("Upload File")}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <FilterBar
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Filter documents by title, file, DOC-ID..."
-      />
-
+      </header>
+      <form className={styles.filters} onSubmit={e=>{e.preventDefault();setPage(1);setSubmitted(search.trim());}}>
+        <label className={styles.search}>{t('docs.search')}<input type="search" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <label>{t('docs.category')}<select value={typeFilter} onChange={e=>{setPage(1);setTypeFilter(e.target.value);}}><option value="">{t('docs.allTypes')}</option>{Object.values(DocumentType).map(type=><option key={type} value={type}>{t('docs.type.'+type)}</option>)}</select></label>
+        <label>{t('field.status')}<select value={statusFilter} onChange={e=>{setPage(1);setStatusFilter(e.target.value);}}><option value="">{t('events.allStatuses')}</option>{Object.values(DocumentStatus).map(status=><option key={status} value={status}>{status==='FINAL'?t('docs.final'):t('status.'+status.toLowerCase())}</option>)}</select></label>
+        <button type="submit" className="btn btn-secondary">{t('docs.apply')}</button>
+        <button type="button" className="btn btn-ghost" onClick={()=>{setSearch('');setSubmitted('');setTypeFilter('');setStatusFilter('');setPage(1);}}>{t('docs.clear')}</button>
+      </form>
       {loading ? (
-        <LoadingState message={tr("Loading documents catalog...")} />
+        <LoadingState message={t("docs.loading")} />
       ) : error ? (
         <ErrorState message={error} onRetry={fetchDocuments} />
-      ) : filteredDocs.length === 0 ? (
+      ) : documents.length === 0 ? (
         <EmptyState
-          title={tr("No documents found")}
-          description={search ? 'No documents match your query filters.' : 'No documents have been uploaded to this exercise yet.'}
+          title={t("docs.none")}
+          description={t('docs.noneHelp')}
         />
       ) : (
         <DataTable
           columns={columns}
-          data={filteredDocs}
+          data={documents}
+          pageSize={pageSize}
           keyExtractor={(d) => d.id}
           onRowClick={(d) => openDocumentDetail(d.id)}
         />
       )}
 
-      {detailLoading&&<p role="status">{locale==='cs'?'Načítám detail dokumentu…':'Loading document…'}</p>}
+      {!loading&&!error&&<nav className={styles.pagination} aria-label={t('docs.count',{count:total})}><span role="status">{t('docs.count',{count:total})}</span><button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPage(n=>Math.max(1,n-1))}>{t('docs.previous')}</button><span>{t('docs.page',{page,total:Math.max(1,Math.ceil(total/pageSize))})}</span><button type="button" className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(n=>n+1)}>{t('docs.next')}</button></nav>}
+      {detailLoading&&<p role="status">{t('docs.detailLoading')}</p>}
+      </div>
       {/* DOCUMENT DETAIL DRAWER */}
       {selectedDoc && (
         <div
