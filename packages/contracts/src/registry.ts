@@ -366,3 +366,100 @@ export function licenceExerciseDate(instant:Date,timeZone:string):string|null{
 }
 export const LicenceEffectiveStatusSchema=z.enum(['VALID','NOT_YET_VALID','EXPIRED','SUSPENDED','REVOKED','ARCHIVED']);
 export type LicenceEffectiveStatus=z.infer<typeof LicenceEffectiveStatusSchema>;
+
+export const LicenceResponseSchema = z.object({
+  id: z.string().uuid(),
+  eventId: z.string().uuid(),
+  identifier: z.string(),
+  title: z.string(),
+  category: z.string(),
+  licenceNumber: z.string().nullable().optional(),
+  validFrom: z.string(),
+  validUntil: z.string().nullable().optional(),
+  status: z.string(),
+  description: z.string().nullable().optional(),
+  provenance: z.string().optional(),
+  generationBatchId: z.string().nullable().optional(),
+  generationSeed: z.string().nullable().optional(),
+  visibility: z.string(),
+  asOfDate: z.string().nullable(),
+  effectiveStatus: LicenceEffectiveStatusSchema.nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type LicenceResponse = z.infer<typeof LicenceResponseSchema>;
+
+// --- Bounded Registry List Pagination ---
+export const DEFAULT_REGISTRY_PAGE_LIMIT = 50;
+export const MAX_REGISTRY_PAGE_LIMIT = 200;
+export const MAX_REGISTRY_PAGE_OFFSET = 100000;
+
+const strictIntQuery = (min: number, max: number, defaultValue: number) =>
+  z.preprocess((value) => {
+    if (value === undefined) return defaultValue;
+    if (typeof value === 'number') return Number.isInteger(value) ? value : Number.NaN;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0 && /^-?\d+$/.test(trimmed)) {
+        return Number(trimmed);
+      }
+    }
+    return Number.NaN;
+  }, z.number().int().min(min).max(max));
+
+export const RegistryListQuerySchema = z.object({
+  limit: strictIntQuery(1, MAX_REGISTRY_PAGE_LIMIT, DEFAULT_REGISTRY_PAGE_LIMIT),
+  offset: strictIntQuery(0, MAX_REGISTRY_PAGE_OFFSET, 0),
+  q: z.preprocess(
+    (value) => {
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      return trimmed.length === 0 ? undefined : trimmed;
+    },
+    z.string().min(1).max(120).optional()
+  ),
+  provenance: z.preprocess(
+    (value) => {
+      if (value === undefined || value === null || value === '') return undefined;
+      return value;
+    },
+    RegistryProvenanceSchema.optional()
+  ),
+});
+
+export type RegistryListQuery = z.infer<typeof RegistryListQuerySchema>;
+export interface RegistryListQueryInput {
+  limit?: number;
+  offset?: number;
+  q?: string;
+  provenance?: RegistryProvenance;
+}
+
+export interface RegistryPage<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+}
+
+export function createRegistryPageSchema<T extends z.ZodTypeAny>(itemSchema: T) {
+  return z.object({
+    items: z.array(itemSchema),
+    total: z.number().int().nonnegative(),
+    limit: z.number().int().min(1).max(MAX_REGISTRY_PAGE_LIMIT),
+    offset: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+    nextOffset: z.number().int().nonnegative().nullable(),
+  });
+}
+
+export const PersonListResponseSchema = createRegistryPageSchema(PersonResponseSchema);
+export const OrganisationListResponseSchema = createRegistryPageSchema(OrganisationResponseSchema);
+export const LocationListResponseSchema = createRegistryPageSchema(LocationResponseSchema);
+export const VehicleListResponseSchema = createRegistryPageSchema(VehicleResponseSchema);
+export const DeviceListResponseSchema = createRegistryPageSchema(DeviceResponseSchema);
+export const WeaponListResponseSchema = createRegistryPageSchema(WeaponResponseSchema);
+export const LicenceListResponseSchema = createRegistryPageSchema(LicenceResponseSchema);

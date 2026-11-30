@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { eq, desc, asc, and, or, ilike, sql } from 'drizzle-orm';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { eq, desc, asc, and, or, ilike, inArray, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
+import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -9,6 +10,11 @@ import { SearchIndexerService } from '../search/search-indexer.service.js';
 import { IdentifierAllocatorService } from '../resources/identifier-allocator.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
+import {
+  escapeRegistryLikePattern,
+  paginateAuthorizedRegistryCandidates,
+  parseRegistryListQuery,
+} from './registry-pagination.js';
 import {
   persons,
   organisations,
@@ -44,10 +50,14 @@ import type {
   WeaponResponse,
   RegistryPickerQuery,
   RegistryPickerResult,
+  RegistryListQueryInput,
+  RegistryPage,
 } from '@cyris/contracts';
 
 @Injectable()
 export class RegistryService {
+  private fallbackAuthorization?: AuthorizationService;
+
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly resourceService: ResourceService,
@@ -55,12 +65,29 @@ export class RegistryService {
     private readonly auditService: AuditService,
     private readonly activityService: ActivityService,
     private readonly searchIndexerService: SearchIndexerService,
-    private readonly identifierAllocator: IdentifierAllocatorService
-    , private readonly storageService: StorageService
+    private readonly identifierAllocator: IdentifierAllocatorService,
+    private readonly storageService: StorageService,
+    @Optional() private readonly authorizationService?: AuthorizationService
   ) {}
 
   private get db() {
     return this.databaseService.client;
+  }
+
+  private get authz(): AuthorizationService {
+    if (this.authorizationService) return this.authorizationService;
+    this.fallbackAuthorization ??= new AuthorizationService(this.databaseService);
+    return this.fallbackAuthorization;
+  }
+
+  private orderByPageIds<T extends { id: string }>(pageIds: string[], rows: T[]): T[] {
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const ordered: T[] = [];
+    for (const id of pageIds) {
+      const item = byId.get(id);
+      if (item) ordered.push(item);
+    }
+    return ordered;
   }
 
 
@@ -225,27 +252,61 @@ export class RegistryService {
   // Persons
   // ============================================================================
 
-  async listPersons(eventId: string, user: AuthenticatedUser): Promise<PersonResponse[]> {
-    const rows = await this.db
-      .select({
-        person: persons,
-        resource: resources,
-      })
-      .from(persons)
-      .innerJoin(resources, eq(persons.id, resources.id))
-      .where(eq(resources.eventId, eventId))
-      .orderBy(desc(persons.createdAt));
+  async listPersons(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<PersonResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(persons.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${persons.id}::text ILIKE ${pattern}`,
+          ilike(persons.identifier, pattern),
+          ilike(persons.displayName, pattern),
+          ilike(persons.givenName, pattern),
+          ilike(persons.middleName, pattern),
+          ilike(persons.familyName, pattern),
+          ilike(persons.nationality, pattern),
+          sql`${persons.aliases}::text ILIKE ${pattern}`,
+          sql`${persons.emails}::text ILIKE ${pattern}`
+        )!
+      );
+    }
 
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
+    return paginateAuthorizedRegistryCandidates({
       eventId,
-      rows.map((r) => r.person.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: PersonResponse[] = [];
-    for (const r of rows) {
-      if (accessibleIds.has(r.person.id)) {
-        accessible.push({
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: persons.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(persons)
+          .innerJoin(resources, eq(persons.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(persons.createdAt), desc(persons.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({
+            person: persons,
+            resource: resources,
+          })
+          .from(persons)
+          .innerJoin(resources, eq(persons.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(persons.id, pageIds)));
+
+        const mapped: PersonResponse[] = rows.map((r) => ({
           id: r.person.id,
           identifier: r.person.identifier,
           eventId: r.resource.eventId,
@@ -267,10 +328,10 @@ export class RegistryService {
           owningUnitId: r.resource.owningUnitId,
           createdAt: r.person.createdAt.toISOString(),
           updatedAt: r.person.updatedAt.toISOString(),
-        });
-      }
-    }
-    return accessible;
+        }));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createPerson(
@@ -467,24 +528,57 @@ export class RegistryService {
   // Organisations
   // ============================================================================
 
-  async listOrganisations(eventId: string, user: AuthenticatedUser): Promise<OrganisationResponse[]> {
-    const rows = await this.db
-      .select({ org: organisations, resource: resources })
-      .from(organisations)
-      .innerJoin(resources, eq(organisations.id, resources.id))
-      .where(eq(resources.eventId, eventId))
-      .orderBy(desc(organisations.createdAt));
+  async listOrganisations(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<OrganisationResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(organisations.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${organisations.id}::text ILIKE ${pattern}`,
+          ilike(organisations.identifier, pattern),
+          ilike(organisations.name, pattern),
+          ilike(organisations.shortName, pattern),
+          ilike(organisations.legalName, pattern),
+          ilike(organisations.registrationNumber, pattern),
+          ilike(organisations.email, pattern),
+          sql`${organisations.aliases}::text ILIKE ${pattern}`
+        )!
+      );
+    }
 
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
+    return paginateAuthorizedRegistryCandidates({
       eventId,
-      rows.map((r) => r.org.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: OrganisationResponse[] = [];
-    for (const r of rows) {
-      if (accessibleIds.has(r.org.id)) {
-        accessible.push({
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: organisations.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(organisations)
+          .innerJoin(resources, eq(organisations.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(organisations.createdAt), desc(organisations.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({ org: organisations, resource: resources })
+          .from(organisations)
+          .innerJoin(resources, eq(organisations.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(organisations.id, pageIds)));
+
+        const mapped: OrganisationResponse[] = rows.map((r) => ({
           id: r.org.id,
           identifier: r.org.identifier,
           eventId: r.resource.eventId,
@@ -505,10 +599,10 @@ export class RegistryService {
           owningUnitId: r.resource.owningUnitId,
           createdAt: r.org.createdAt.toISOString(),
           updatedAt: r.org.updatedAt.toISOString(),
-        });
-      }
-    }
-    return accessible;
+        }));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createOrganisation(
@@ -682,24 +776,58 @@ export class RegistryService {
   // Locations
   // ============================================================================
 
-  async listLocations(eventId: string, user: AuthenticatedUser): Promise<LocationResponse[]> {
-    const rows = await this.db
-      .select({ loc: locations, resource: resources })
-      .from(locations)
-      .innerJoin(resources, eq(locations.id, resources.id))
-      .where(eq(resources.eventId, eventId))
-      .orderBy(desc(locations.createdAt));
+  async listLocations(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<LocationResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(locations.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${locations.id}::text ILIKE ${pattern}`,
+          ilike(locations.identifier, pattern),
+          ilike(locations.name, pattern),
+          ilike(locations.addressText, pattern),
+          ilike(locations.city, pattern),
+          ilike(locations.region, pattern),
+          ilike(locations.country, pattern),
+          ilike(locations.postalCode, pattern),
+          ilike(locations.locationType, pattern)
+        )!
+      );
+    }
 
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
+    return paginateAuthorizedRegistryCandidates({
       eventId,
-      rows.map((r) => r.loc.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: LocationResponse[] = [];
-    for (const r of rows) {
-      if (accessibleIds.has(r.loc.id)) {
-        accessible.push({
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: locations.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(locations)
+          .innerJoin(resources, eq(locations.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(locations.createdAt), desc(locations.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({ loc: locations, resource: resources })
+          .from(locations)
+          .innerJoin(resources, eq(locations.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(locations.id, pageIds)));
+
+        const mapped: LocationResponse[] = rows.map((r) => ({
           id: r.loc.id,
           identifier: r.loc.identifier,
           eventId: r.resource.eventId,
@@ -720,10 +848,10 @@ export class RegistryService {
           owningUnitId: r.resource.owningUnitId,
           createdAt: r.loc.createdAt.toISOString(),
           updatedAt: r.loc.updatedAt.toISOString(),
-        });
-      }
-    }
-    return accessible;
+        }));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createLocation(
@@ -892,24 +1020,58 @@ export class RegistryService {
   // Vehicles
   // ============================================================================
 
-  async listVehicles(eventId: string, user: AuthenticatedUser): Promise<VehicleResponse[]> {
-    const rows = await this.db
-      .select({ veh: vehicles, resource: resources })
-      .from(vehicles)
-      .innerJoin(resources, eq(vehicles.id, resources.id))
-      .where(eq(resources.eventId, eventId))
-      .orderBy(desc(vehicles.createdAt));
+  async listVehicles(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<VehicleResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(vehicles.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${vehicles.id}::text ILIKE ${pattern}`,
+          ilike(vehicles.identifier, pattern),
+          ilike(vehicles.label, pattern),
+          ilike(vehicles.registrationPlate, pattern),
+          ilike(vehicles.vin, pattern),
+          ilike(vehicles.make, pattern),
+          ilike(vehicles.model, pattern),
+          ilike(vehicles.variant, pattern),
+          ilike(vehicles.colour, pattern)
+        )!
+      );
+    }
 
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
+    return paginateAuthorizedRegistryCandidates({
       eventId,
-      rows.map((r) => r.veh.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: VehicleResponse[] = [];
-    for (const r of rows) {
-      if (accessibleIds.has(r.veh.id)) {
-        accessible.push({
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: vehicles.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(vehicles)
+          .innerJoin(resources, eq(vehicles.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(vehicles.createdAt), desc(vehicles.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({ veh: vehicles, resource: resources })
+          .from(vehicles)
+          .innerJoin(resources, eq(vehicles.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(vehicles.id, pageIds)));
+
+        const mapped: VehicleResponse[] = rows.map((r) => ({
           id: r.veh.id,
           identifier: r.veh.identifier,
           eventId: r.resource.eventId,
@@ -930,10 +1092,10 @@ export class RegistryService {
           owningUnitId: r.resource.owningUnitId,
           createdAt: r.veh.createdAt.toISOString(),
           updatedAt: r.veh.updatedAt.toISOString(),
-        });
-      }
-    }
-    return accessible;
+        }));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createVehicle(
@@ -1106,24 +1268,60 @@ export class RegistryService {
   // Devices
   // ============================================================================
 
-  async listDevices(eventId: string, user: AuthenticatedUser): Promise<DeviceResponse[]> {
-    const rows = await this.db
-      .select({ dev: devices, resource: resources })
-      .from(devices)
-      .innerJoin(resources, eq(devices.id, resources.id))
-      .where(eq(resources.eventId, eventId))
-      .orderBy(desc(devices.createdAt));
+  async listDevices(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<DeviceResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(devices.provenance, query.provenance));
+    }
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${devices.id}::text ILIKE ${pattern}`,
+          ilike(devices.identifier, pattern),
+          ilike(devices.label, pattern),
+          ilike(devices.deviceType, pattern),
+          ilike(devices.manufacturer, pattern),
+          ilike(devices.model, pattern),
+          ilike(devices.serialNumber, pattern),
+          ilike(devices.assetTag, pattern),
+          ilike(devices.hostname, pattern),
+          ilike(devices.ipAddress, pattern),
+          ilike(devices.macAddress, pattern)
+        )!
+      );
+    }
 
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
+    return paginateAuthorizedRegistryCandidates({
       eventId,
-      rows.map((r) => r.dev.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: DeviceResponse[] = [];
-    for (const r of rows) {
-      if (accessibleIds.has(r.dev.id)) {
-        accessible.push({
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: devices.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(devices)
+          .innerJoin(resources, eq(devices.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(devices.createdAt), desc(devices.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({ dev: devices, resource: resources })
+          .from(devices)
+          .innerJoin(resources, eq(devices.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(devices.id, pageIds)));
+
+        const mapped: DeviceResponse[] = rows.map((r) => ({
           id: r.dev.id,
           identifier: r.dev.identifier,
           eventId: r.resource.eventId,
@@ -1146,10 +1344,10 @@ export class RegistryService {
           owningUnitId: r.resource.owningUnitId,
           createdAt: r.dev.createdAt.toISOString(),
           updatedAt: r.dev.updatedAt.toISOString(),
-        });
-      }
-    }
-    return accessible;
+        }));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createDevice(
@@ -1324,23 +1522,59 @@ export class RegistryService {
     };
   }
 
-  async listWeapons(eventId: string, user: AuthenticatedUser): Promise<WeaponResponse[]> {
-    const rows = await this.db.select({ weapon: weapons, resource: resources })
-      .from(weapons).innerJoin(resources, eq(weapons.id, resources.id))
-      .where(eq(resources.eventId, eventId)).orderBy(desc(weapons.createdAt));
-    const accessibleIds = await this.resourceAccessService.filterAccessibleResourceIds(
-      user,
-      eventId,
-      rows.map((row) => row.weapon.id),
-      Permissions.REGISTRY_READ
-    );
-    const accessible: WeaponResponse[] = [];
-    for (const row of rows) {
-      if (accessibleIds.has(row.weapon.id)) {
-        accessible.push(this.toWeaponResponse(row.weapon, row.resource));
-      }
+  async listWeapons(
+    eventId: string,
+    user: AuthenticatedUser,
+    rawQuery?: RegistryListQueryInput
+  ): Promise<RegistryPage<WeaponResponse>> {
+    const query = parseRegistryListQuery(rawQuery);
+    const filters = [eq(resources.eventId, eventId)];
+    if (query.provenance) {
+      filters.push(eq(weapons.provenance, query.provenance));
     }
-    return accessible;
+    if (query.q) {
+      const pattern = escapeRegistryLikePattern(query.q);
+      filters.push(
+        or(
+          sql`${weapons.id}::text ILIKE ${pattern}`,
+          ilike(weapons.identifier, pattern),
+          ilike(weapons.category, pattern),
+          ilike(weapons.manufacturer, pattern),
+          ilike(weapons.model, pattern),
+          ilike(weapons.serialNumber, pattern),
+          ilike(weapons.calibre, pattern)
+        )!
+      );
+    }
+
+    return paginateAuthorizedRegistryCandidates({
+      eventId,
+      user,
+      query,
+      authorization: this.authz,
+      resourceAccessService: this.resourceAccessService,
+      fetchOrderedCandidates: () =>
+        this.db
+          .select({
+            id: weapons.id,
+            visibility: resources.visibility,
+            ownerUserId: resources.ownerUserId,
+          })
+          .from(weapons)
+          .innerJoin(resources, eq(weapons.id, resources.id))
+          .where(and(...filters))
+          .orderBy(desc(weapons.createdAt), desc(weapons.id)),
+      fetchPageItems: async (pageIds) => {
+        const rows = await this.db
+          .select({ weapon: weapons, resource: resources })
+          .from(weapons)
+          .innerJoin(resources, eq(weapons.id, resources.id))
+          .where(and(eq(resources.eventId, eventId), inArray(weapons.id, pageIds)));
+
+        const mapped = rows.map((row) => this.toWeaponResponse(row.weapon, row.resource));
+        return this.orderByPageIds(pageIds, mapped);
+      },
+    });
   }
 
   async createWeapon(eventId: string, data: CreateWeaponRequest, user: AuthenticatedUser): Promise<WeaponResponse> {

@@ -68,6 +68,12 @@ export default function CaseDetailPage() {
   const [targetResourceId, setTargetResourceId] = useState('');
   const [relType, setRelType] = useState('RELATED_TO');
   const [addingRel, setAddingRel] = useState(false);
+  const [relSourceKind, setRelSourceKind] = useState<'registry' | 'operational'>('registry');
+  const [registrySearchQuery, setRegistrySearchQuery] = useState('');
+  const [registrySearchResults, setRegistrySearchResults] = useState<Array<{ id: string; label: string; type: string; identifier: string | null }>>([]);
+  const [registrySearchLoading, setRegistrySearchLoading] = useState(false);
+  const [registrySearchError, setRegistrySearchError] = useState<string | null>(null);
+  const [selectedRegistryLabel, setSelectedRegistryLabel] = useState('');
   const [relationshipCandidates, setRelationshipCandidates] = useState<Array<{ id: string; label: string; type: string }>>([]);
 
   // CYRIS Intelligence Modals
@@ -146,14 +152,9 @@ export default function CaseDetailPage() {
     if (!showRelModal || !eventId) return;
     Promise.all([
       apiClient.getIncidents(eventId),
-      apiClient.getPersons(eventId),
-      apiClient.getOrganisations(eventId),
-      apiClient.getLocations(eventId),
-      apiClient.getVehicles(eventId),
-      apiClient.getDevices(eventId),
       apiClient.getEvidence(eventId),
     ]).then((results) => {
-      const [incidents, persons, organisations, locations, vehicles, devices, evidence] = results;
+      const [incidents, evidence] = results;
       const candidates: Array<{ id: string; label: string; type: string }> = [];
       const add = (result: any, type: string, identifier: string, title: string) => {
         if (!result.ok || !Array.isArray(result.data)) return;
@@ -164,15 +165,58 @@ export default function CaseDetailPage() {
         }));
       };
       add(incidents, 'Incident', 'incidentNumber', 'title');
-      add(persons, 'Person', 'personNumber', 'displayName');
-      add(organisations, 'Organisation', 'organisationNumber', 'name');
-      add(locations, 'Location', 'locationNumber', 'name');
-      add(vehicles, 'Vehicle', 'vehicleNumber', 'label');
-      add(devices, 'Device', 'deviceNumber', 'label');
       add(evidence, 'Evidence', 'evidenceNumber', 'title');
       setRelationshipCandidates(candidates);
     }).catch(() => setRelationshipCandidates([]));
   }, [showRelModal, eventId]);
+
+  useEffect(() => {
+    if (!showRelModal || relSourceKind !== 'registry' || !eventId) return;
+    const trimmed = registrySearchQuery.trim();
+    setRegistrySearchError(null);
+    if (trimmed.length < 2) {
+      setRegistrySearchResults([]);
+      setRegistrySearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setRegistrySearchLoading(true);
+    const timer = window.setTimeout(() => {
+      void apiClient
+        .searchRegistryRecords(eventId, trimmed, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok && res.data) {
+            setRegistrySearchResults(
+              res.data
+                .filter((item) => item.eventId === eventId)
+                .map((item) => ({
+                  id: item.id,
+                  label: item.label,
+                  type: item.entityType,
+                  identifier: item.identifier,
+                }))
+            );
+          } else {
+            setRegistrySearchResults([]);
+            setRegistrySearchError(res.error || 'Registry search failed');
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setRegistrySearchResults([]);
+            setRegistrySearchError('Registry search failed');
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setRegistrySearchLoading(false);
+        });
+    }, 220);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [showRelModal, relSourceKind, eventId, registrySearchQuery]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,6 +252,9 @@ export default function CaseDetailPage() {
       if (res.ok) {
         setShowRelModal(false);
         setTargetResourceId('');
+        setRegistrySearchQuery('');
+        setRegistrySearchResults([]);
+        setSelectedRegistryLabel('');
         fetchCaseDetails();
       } else {
         setError(res.error || 'Failed to create relationship');
@@ -946,25 +993,160 @@ export default function CaseDetailPage() {
               </div>
 
               <form onSubmit={handleAddRelationship} style={{ padding: '18px' }}>
-                <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Related resource *
-                  </label>
-                  <select
-                    required
-                    value={targetResourceId}
-                    onChange={(e) => setTargetResourceId(e.target.value)}
-                    className="select-field"
-                    style={{ width: '100%' }}
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                  <button
+                    type="button"
+                    className={`btn ${relSourceKind === 'registry' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => {
+                      setRelSourceKind('registry');
+                      setTargetResourceId('');
+                      setSelectedRegistryLabel('');
+                    }}
+                    style={{ fontSize: '12px' }}
                   >
-                    <option value="">Select a resource</option>
-                    {relationshipCandidates.map((candidate) => (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.type} — {candidate.label}
-                      </option>
-                    ))}
-                  </select>
+                    Registry Record
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${relSourceKind === 'operational' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => {
+                      setRelSourceKind('operational');
+                      setTargetResourceId('');
+                      setSelectedRegistryLabel('');
+                    }}
+                    style={{ fontSize: '12px' }}
+                  >
+                    Incident / Evidence
+                  </button>
                 </div>
+
+                {relSourceKind === 'registry' ? (
+                  <div style={{ marginBottom: '14px' }}>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                      Search registry record *
+                    </label>
+                    {targetResourceId && selectedRegistryLabel ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          padding: '8px 10px',
+                          border: '1px solid var(--color-border-subtle)',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--color-bg-panel)',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <span>{selectedRegistryLabel}</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            setTargetResourceId('');
+                            setSelectedRegistryLabel('');
+                          }}
+                        >
+                          Change
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="text"
+                          value={registrySearchQuery}
+                          onChange={(e) => setRegistrySearchQuery(e.target.value)}
+                          placeholder="Type at least 2 characters (name, plate, identifier)..."
+                          className="input-field"
+                          style={{ width: '100%' }}
+                        />
+                        {registrySearchLoading && (
+                          <div style={{ fontSize: '11px', color: 'var(--color-text-dim)', marginTop: '4px' }}>
+                            Searching registry...
+                          </div>
+                        )}
+                        {registrySearchError && (
+                          <div role="alert" style={{ fontSize: '11px', color: 'var(--color-danger)', marginTop: '4px' }}>
+                            {registrySearchError}
+                          </div>
+                        )}
+                        {!registrySearchLoading && !registrySearchError && registrySearchQuery.trim().length >= 2 && registrySearchResults.length === 0 && (
+                          <div style={{ fontSize: '11px', color: 'var(--color-text-dim)', marginTop: '4px' }}>
+                            No matching registry records.
+                          </div>
+                        )}
+                        {registrySearchResults.length > 0 && (
+                          <div
+                            role="listbox"
+                            aria-label="Registry search results"
+                            style={{
+                              marginTop: '6px',
+                              maxHeight: '180px',
+                              overflowY: 'auto',
+                              border: '1px solid var(--color-border-subtle)',
+                              borderRadius: 'var(--radius-sm)',
+                              background: 'var(--color-bg-panel)',
+                            }}
+                          >
+                            {registrySearchResults.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="option"
+                                aria-selected={false}
+                                onClick={() => {
+                                  setTargetResourceId(item.id);
+                                  setSelectedRegistryLabel(
+                                    `${item.type}${item.identifier ? ` · ${item.identifier}` : ''} — ${item.label}`
+                                  );
+                                  setRegistrySearchResults([]);
+                                }}
+                                style={{
+                                  display: 'block',
+                                  width: '100%',
+                                  textAlign: 'left',
+                                  padding: '8px 10px',
+                                  background: 'transparent',
+                                  border: 0,
+                                  borderBottom: '1px solid var(--color-border-subtle)',
+                                  color: 'var(--color-text-main)',
+                                  cursor: 'pointer',
+                                  fontSize: '12px',
+                                }}
+                              >
+                                <strong>{item.label}</strong>
+                                <span style={{ display: 'block', fontSize: '11px', color: 'var(--color-text-dim)' }}>
+                                  {item.type}{item.identifier ? ` · ${item.identifier}` : ''}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: '14px' }}>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
+                      Related resource *
+                    </label>
+                    <select
+                      required
+                      value={targetResourceId}
+                      onChange={(e) => setTargetResourceId(e.target.value)}
+                      className="select-field"
+                      style={{ width: '100%' }}
+                    >
+                      <option value="">Select a resource</option>
+                      {relationshipCandidates.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.type} — {candidate.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div style={{ marginBottom: '18px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>

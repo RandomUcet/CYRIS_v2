@@ -154,10 +154,21 @@ export default function MedicalDetailPage() {
     let active = true;
     setTransferOptionsLoading(true);
     setTransferOptionsError('');
-    void Promise.all([apiClient.getLocations(eventId), apiClient.getUnits(eventId)]).then(([loc, units]) => {
+    void Promise.all([apiClient.getLocations(eventId), apiClient.getUnits(eventId)]).then(async ([loc, units]) => {
       if (!active) return;
       if (!loc.ok || !loc.data) throw new Error(loc.error || 'Nelze načíst cílové lokality');
-      setTransferLocations(loc.data);
+      const allLocations = [...loc.data.items];
+      let nextOffset = loc.data.hasMore ? loc.data.nextOffset : null;
+      let pages = 0;
+      while (nextOffset !== null && pages < 25) {
+        pages++;
+        const nextPage = await apiClient.getLocations(eventId, { limit: 200, offset: nextOffset });
+        if (!active) return;
+        if (!nextPage.ok || !nextPage.data) throw new Error(nextPage.error || 'Nelze načíst cílové lokality');
+        allLocations.push(...nextPage.data.items);
+        nextOffset = nextPage.data.hasMore ? nextPage.data.nextOffset : null;
+      }
+      setTransferLocations(allLocations);
       // Team selection is optional and may be unavailable to some roles.
       setTransferUnits(units.ok && Array.isArray(units.data) ? units.data.filter((unit: {archivedAt?: string | null; capabilities?: string[]}) => !unit.archivedAt && unit.capabilities?.includes('medical_operations')) : []);
     }).catch((err) => {
