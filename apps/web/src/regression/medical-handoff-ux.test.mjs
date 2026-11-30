@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 test('medical handoff dialog includes a real required destination and only medical team choices',()=>{
   const p=readFileSync(new URL('../app/events/[eventId]/medical/[encounterId]/page.tsx',import.meta.url),'utf8');
-  assert.ok(p.includes('apiClient.getLocations(eventId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
+  assert.ok(p.includes('apiClient.getMedicalTransferDestinations(eventId,encounterId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
   assert.ok(p.includes('apiClient.getUnits(eventId)'));
   assert.ok(p.includes("unit.capabilities?.includes('medical_operations')"));
   assert.ok(p.includes('id="transfer-destination-location" required'));

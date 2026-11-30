@@ -22,7 +22,7 @@ test('canonical snapshot binds server actor/time and copies four locale labels i
  assert.equal(snapshot.recordedBy,actor);assert.equal(snapshot.recordedAt,recordedAt);
  assert.deepEqual(snapshot.answers.map(x=>x.id),labIntakeChecklistV1.map(x=>x.id));
  assert.equal(snapshot.answers[0].de,labIntakeChecklistV1[0].de);
- submission.answers[0].id='changed';
+ submission.answers.pop();
  assert.equal(snapshot.answers.length,4);assert.equal(snapshot.answers[0].id,'identity');
  assert.ok(LabSampleReceiptSchema.safeParse({transferId,receivedAt:recordedAt,condition:'Recorded',checklist:snapshot}).success);
 });

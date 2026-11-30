@@ -664,6 +664,13 @@ export class CyrisApiClient {
   getRegistryPrimaryMediaUrl(eventId: string, resourceId: string) {
     return `${this.baseUrl}/events/${eventId}/registry/${resourceId}/primary-media`;
   }
+  async getMedicalTransferDestinations(eventId:string,encounterId:string,query:RegistryListQueryInput,signal?:AbortSignal) {
+    const params=new URLSearchParams();
+    if(query.limit!==undefined)params.set('limit',String(query.limit));
+    if(query.offset!==undefined)params.set('offset',String(query.offset));
+    if(query.q)params.set('q',query.q);
+    return this.fetchJson<RegistryPage<{id:string;name:string}>>(`/events/${eventId}/medical/${encounterId}/transfer-destinations?${params}`,signal);
+  }
   async getLocations(eventId: string, query?: RegistryListQueryInput, signal?: AbortSignal) {
     return this.fetchJson<RegistryPage<LocationResponse>>(this.registryListUrl(eventId, 'locations', query), signal);
   }

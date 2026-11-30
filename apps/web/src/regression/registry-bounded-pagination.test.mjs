@@ -23,7 +23,7 @@ test('case graph link modal uses canonical bounded registry search instead of un
 
 test('medical handoff keeps every authorized destination reachable through server search and paging', () => {
   const page = readFileSync(new URL('../app/events/[eventId]/medical/[encounterId]/page.tsx', import.meta.url), 'utf8');
-  assert.ok(page.includes('apiClient.getLocations(eventId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
+  assert.ok(page.includes('apiClient.getMedicalTransferDestinations(eventId,encounterId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal)'));
   assert.ok(page.includes('page.hasMore?page.nextOffset:null'));
   assert.ok(page.includes('changeDestinationPage(transferNextOffset)'));
   assert.ok(page.includes('changeDestinationPage(0,transferLocationSearch.trim())'));

@@ -163,7 +163,7 @@ export default function MedicalDetailPage() {
     let active=true;
     const controller=new AbortController();
     setTransferOptionsLoading(true);setTransferOptionsError('');setTransferLocations([]);setTransferNextOffset(null);setTransferLocationTotal(0);
-    void apiClient.getLocations(eventId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal).then(loc=>{
+    void apiClient.getMedicalTransferDestinations(eventId,encounterId,{limit:transferPageSize,offset:transferOffset,q:transferLocationQuery||undefined},controller.signal).then(loc=>{
       if(!active)return;
       if(!loc.ok||!loc.data)throw Error(loc.error||t('medical.destinationLoadError'));
       const page=loc.data;
@@ -174,7 +174,7 @@ export default function MedicalDetailPage() {
       if(active)setTransferOptionsError(err instanceof Error?err.message:t('medical.destinationLoadError'));
     }).finally(()=>{if(active)setTransferOptionsLoading(false);});
     return()=>{active=false;controller.abort();};
-  },[showTransferModal,eventId,transferOffset,transferLocationQuery,transferReload,t]);
+  },[showTransferModal,eventId,encounterId,transferOffset,transferLocationQuery,transferReload,t]);
 
   useEffect(()=>{
     if(!showTransferModal||!eventId)return;

@@ -93,8 +93,15 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
       {roleId:roleA,membershipId:membershipA,unitId:medA},
       {roleId:roleB,membershipId:membershipB,unitId:medB},
     ]);
-    await db.insert(resources).values({id:locationId,eventId:eventA,resourceType:'location'});
-    await db.insert(locations).values({id:locationId,name:'Field clinic'});
+    const hiddenLocation=generateId(),foreignLocation=generateId();
+    await db.insert(resources).values([
+      {id:locationId,eventId:eventA,resourceType:'location',visibility:'EVENT'},
+      {id:hiddenLocation,eventId:eventA,resourceType:'location',visibility:'RESTRICTED'},
+      {id:foreignLocation,eventId:eventB,resourceType:'location',visibility:'EVENT'},
+    ]);
+    await db.insert(locations).values([
+      {id:locationId,name:'Field clinic'},{id:hiddenLocation,name:'Field clinic private'},{id:foreignLocation,name:'Field clinic foreign'},
+    ]);
 
     await t.test('medical team unit-scope grants a visible medical workspace, never event-wide medical authority', async () => {
       assert.equal(await authz.authorize({user:recipient,permission:Permissions.MEDICAL_READ,context:{eventId:eventA}}),false);
@@ -153,6 +160,12 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
 
     await t.test('failed handoff rolls back both domain and access-control ownership', async (handoff) => {
       const created=await medical.createEncounter(eventA,{triageCategory:'MINOR',visibility:'UNIT'},actor);
+      assert.equal(await authz.authorize({user:actor,permission:Permissions.REGISTRY_READ,context:{eventId:eventA}}),false);
+      const destinations=await medical.listTransferDestinations(eventA,created.id,{q:'Field clinic'},actor);
+      assert.deepEqual(destinations.items,[{id:locationId,name:'Field clinic'}]);
+      assert.equal(destinations.total,1);
+      await assert.rejects(medical.listTransferDestinations(eventA,created.id,{},recipient),ForbiddenException);
+      await assert.rejects(medical.transferEncounter(created.id,{targetLocationId:hiddenLocation,disposition:'Restricted'},actor),ForbiddenException);
       const original=await lookup(created.id);
       const originalEmit=indexer.emitSearchUpsert.bind(indexer);
       indexer.emitSearchUpsert=async()=>{throw new Error('Simulated search outbox failure');};
