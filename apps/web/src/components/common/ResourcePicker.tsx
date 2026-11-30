@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePreferences } from '@/contexts/PreferencesContext';
 import type { SearchResultItem,RegistryPickerTypes,RegistryPickerResult } from '@cyris/contracts';
 
 const canonicalTypes:Record<string,RegistryPickerTypes>={person:'persons',organisation:'organisations','person,organisation':'persons,organisations',device:'devices',location:'locations',vehicle:'vehicles',weapon:'weapons',licence:'licences'};
@@ -30,11 +31,20 @@ function PickerWorkspace({
   value,
   onChange,
   label,
-  placeholder = 'Search by identifier or name…',
+  placeholder,
   types,
   required,
   disabled,
 }: ResourcePickerProps) {
+  const { t } = usePreferences();
+  const fieldId = useId();
+  const listId = fieldId + '-options';
+  const inputRef = useRef<HTMLInputElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const restoreFocus = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const registryTypes=types?canonicalTypes[types]:undefined;
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResultItem[]>([]);
@@ -88,124 +98,131 @@ function PickerWorkspace({
           const response=await apiClient.searchRegistryRecords(eventId, query.trim(), controller.signal,registryTypes);
           if(controller.signal.aborted)return;
           setResults(response.ok&&response.data?response.data.filter(item=>item.eventId===eventId&&registryTypes.split(',').includes(item.entityType)).map(canonicalItem):[]);
-          if(!response.ok)setSearchError(response.error||'Search is unavailable');
+          if(!response.ok)setSearchError(response.error||t('picker.searchError'));
         }else{
           const response=await apiClient.search(query.trim(),{eventId,types,limit:8,signal:controller.signal});
           if(controller.signal.aborted)return;
           setResults(response.ok?(response.data?.results??[]).filter(item=>(!eventId||item.eventId===eventId)&&(!types||types.split(',').includes(item.type))):[]);
-          if(!response.ok)setSearchError(response.error||'Search is unavailable');
+          if(!response.ok)setSearchError(response.error||t('picker.searchError'));
         }
         setResultQuery(query.trim());
-      }catch{if(!controller.signal.aborted)setSearchError('Search is unavailable');}
+      }catch{if(!controller.signal.aborted)setSearchError(t('picker.searchError'));}
       finally{if(!controller.signal.aborted)setLoading(false);}
     },220);
     return()=>{controller.abort();window.clearTimeout(timer);};
-  },[eventId,query,types,value,disabled]);
+  },[eventId,query,types,value,disabled,t]);
 
   const visibleResults=resultQuery===query.trim()?results:[];
   const visibleSelection=selected?.canonicalId===value?selected:null;
 
+  const expanded = open && !disabled && !value && visibleResults.length > 0;
+  const activeOption = expanded && activeIndex >= 0 && activeIndex < visibleResults.length ? activeIndex : -1;
+  const selectionId = fieldId + '-selection';
+
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(required && !value ? t('picker.mustSelect') : '');
+    if (restoreFocus.current) {
+      (value ? clearRef.current : inputRef.current)?.focus();
+      restoreFocus.current = false;
+    }
+  }, [required, value, t]);
+
+  useEffect(() => {
+    if (activeOption < 0) return;
+    const option = listRef.current?.children[activeOption];
+    option?.scrollIntoView({ block: 'nearest' });
+  }, [activeOption]);
+
+  const close = () => {
+    setOpen(false);
+    setActiveIndex(-1);
+  };
   const choose = (item: SearchResultItem) => {
-    if(disabled||!visibleResults.some(row=>row.canonicalId===item.canonicalId))return;
+    if (!expanded || !visibleResults.some(row => row.canonicalId === item.canonicalId)) return;
+    close();
+    restoreFocus.current = true;
     setSelected(item);
     setQuery('');
     setResults([]);
     onChange(item.canonicalId);
   };
 
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === 'Escape' && open && query.trim().length >= 2) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && visibleResults.length) {
+      event.preventDefault();
+      setOpen(true);
+      if (event.key === 'ArrowDown') {
+        setActiveIndex(index => Math.min(index + 1, visibleResults.length - 1));
+      } else {
+        setActiveIndex(index => index < 0 ? visibleResults.length - 1 : Math.max(index - 1, 0));
+      }
+    } else if (event.key === 'Enter' && query.trim()) {
+      // A typed query is not a selection and must not submit the parent form.
+      event.preventDefault();
+      if (activeOption >= 0) choose(visibleResults[activeOption]!);
+      else setOpen(true);
+    }
+  }
+
+  const labelText = <>{label}{required && <span aria-hidden="true"> *</span>}</>;
   return (
-    <div style={{ position: 'relative' }}>
-      <label className="field-label">
-        {label}{required ? ' *' : ''}
-      </label>
+    <div className="resource-picker">
       {value ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            minHeight: 34,
-            padding: '6px 8px',
-            border: '1px solid var(--border-default)',
-            background: 'var(--bg-surface)',
-            borderRadius: 4,
-          }}
-        >
-          <span style={{ minWidth: 0, fontSize: 12 }}>
-            <strong>{visibleSelection?.title??(resolving?'Loading selected record…':'Selected record')}</strong>
-            {visibleSelection?.subtitle ? ` · ${visibleSelection.subtitle}` : ''}
-            {resolveError&&!visibleSelection&&<span role="alert" style={{display:'block',color:'var(--status-danger)'}}>Unable to resolve record. Clear and select again.</span>}
-          </span>
-          {!disabled && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSelected(null); onChange(''); }} aria-label={`Clear ${label}`}>
-              <X size={13} />
-            </button>
-          )}
+        <div role="group" aria-labelledby={fieldId}>
+          <span id={fieldId} className="field-label">{labelText}</span>
+          <div className="resource-picker__selection">
+            <span id={selectionId}>
+              <strong>{visibleSelection?.title ?? t(resolving ? 'picker.resolving' : 'picker.selected')}</strong>
+              {visibleSelection?.subtitle && ' · ' + visibleSelection.subtitle}
+            </span>
+            {!disabled && (
+              <button ref={clearRef} type="button" className="btn btn-ghost btn-sm"
+                aria-label={t('picker.clear') + ' ' + label} aria-describedby={selectionId}
+                onClick={() => { restoreFocus.current = true; setSelected(null); onChange(''); }}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {resolveError && !visibleSelection && <p role="alert" className="resource-picker__error">{t('picker.resolveError')}</p>}
         </div>
       ) : (
         <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Search size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+          <label htmlFor={fieldId} className="field-label">{labelText}</label>
+          <div className="resource-picker__search">
+            <Search size={14} aria-hidden="true" />
             <input
-              className="field-input"
-              aria-label={label}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={placeholder}
-              required={required}
-              ref={node=>{if(node)node.setCustomValidity(required&&!value?'Select a record from the search results.':'');}}
-              disabled={disabled}
-              autoComplete="off"
+              id={fieldId} ref={inputRef} className="field-input" role="combobox"
+              aria-autocomplete="list" aria-expanded={expanded}
+              aria-controls={expanded ? listId : undefined}
+              aria-activedescendant={activeOption >= 0 ? listId + '-' + activeOption : undefined}
+              value={query} required={required} disabled={disabled} autoComplete="off"
+              placeholder={placeholder ?? t('picker.searchHint')}
+              onChange={event => { setQuery(event.target.value); setActiveIndex(-1); setOpen(true); }}
+              onFocus={() => setOpen(true)} onBlur={close} onKeyDown={handleKeyDown}
             />
           </div>
-          {searchError && <div role="alert" style={{ fontSize: 12, color: 'var(--status-danger)', marginTop: 6 }}>{searchError}</div>}
-          {!loading&&!searchError&&query.trim().length>=2&&resultQuery===query.trim()&&!visibleResults.length&&<p role="status" style={{fontSize:12,color:'var(--text-muted)'}}>No matching records</p>}
-          {loading && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Searching…</div>}
-          {visibleResults.length > 0 && (
-            <div
-              role="listbox"
-              aria-label={label + " search results"}
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: '100%',
-                zIndex: 40,
-                marginTop: 4,
-                maxHeight: 220,
-                overflowY: 'auto',
-                background: 'var(--bg-panel)',
-                border: '1px solid var(--border-strong)',
-                borderRadius: 4,
-                boxShadow: '0 8px 20px rgba(0,0,0,.18)',
-              }}
-            >
-              {visibleResults.map((item) => (
-                <button
-                  key={item.canonicalId}
-                  type="button"
-                  role="option" aria-selected={false}
-                  onClick={() => choose(item)}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    padding: '8px 10px',
-                    textAlign: 'left',
-                    border: 0,
-                    borderBottom: '1px solid var(--border-subtle)',
-                    background: 'transparent',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <strong style={{ fontSize: 12 }}>{item.title}</strong>
-                  <span style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)' }}>
-                    {item.subtitle || item.type}
-                  </span>
-                </button>
-              ))}
+          {open && searchError && <p role="alert" className="resource-picker__error">{searchError}</p>}
+          {open && !searchError && (
+            <div role="status" className="resource-picker__status">
+              {loading ? t('picker.searching') : query.trim().length >= 2 && resultQuery === query.trim() && !visibleResults.length
+                ? t('picker.noResults') : ''}
             </div>
+          )}
+          {expanded && (
+            <ul id={listId} ref={listRef} className="resource-picker__options" role="listbox" aria-label={label}>
+              {visibleResults.map((item, index) => (
+                <li key={item.canonicalId} id={listId + '-' + index} role="option" aria-selected={index === activeOption}
+                  onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>
+                  <strong>{item.title}</strong>
+                  <span>{item.subtitle || item.type}</span>
+                </li>
+              ))}
+            </ul>
           )}
         </>
       )}
