@@ -186,8 +186,8 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   };
 
   async function confirmReceipt(item:LabAnalysisDetail['evidenceItems'][number]){
-    const condition=receiptNotes[item.id]?.trim();
     const dispatchId=item.pendingReceiptTransferId;
+    const condition=dispatchId?receiptNotes[dispatchId]?.trim():undefined;
     if(!condition||!dispatchId||updating||viewAs||receiptLock.current)return;
     const checklist=intakeSubmission(dispatchId);
     if(!checklist.success)return;
@@ -196,7 +196,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     try{
       const result=await apiClient.confirmLabSampleReceipt(eventId,analysisId,{evidenceId:item.id,transferId:dispatchId,condition,checklist:checklist.data});
       if(!result.ok)throw Error(result.error||'Receipt failed');
-      setReceiptNotes(old=>({...old,[item.id]:''}));
+      setReceiptNotes(old=>{const next={...old};delete next[dispatchId];return next;});
       setReceiptChecks(old=>{const next={...old};delete next[dispatchId];return next;});
       await fetchAnalysisDetails(true);
     }catch(error){setReceiptError(error instanceof Error?error.message:String(error));}
@@ -710,7 +710,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     item.status==='IN_TRANSIT'&&<p>{cs?'Fyzické převzetí zatím nepotvrzeno.':'Physical receipt not confirmed.'}</p>}
                   {!viewAs&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
                     <label htmlFor={'sample-condition-'+item.id}>{cs?'Skutečný stav přijatého vzorku':'Observed condition of received sample'}</label>
-                    <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} value={receiptNotes[item.id]??''} onChange={event=>setReceiptNotes(old=>({...old,[item.id]:event.target.value}))}/>
+                    <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} disabled={updating} value={receiptNotes[item.pendingReceiptTransferId]??''} onChange={event=>{const dispatchId=item.pendingReceiptTransferId;if(dispatchId)setReceiptNotes(old=>({...old,[dispatchId]:event.target.value}));}}/>
                     <fieldset disabled={updating} style={{display:'grid',gap:12,minWidth:0,padding:12,border:'1px solid var(--border-default)'}}>
                       <legend>{t('lab.intake.title')}</legend>
                       <p style={{fontSize:13,margin:0}}>{t('lab.intake.help')}</p>
@@ -728,7 +728,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                         </div>;
                       })}
                     </fieldset>
-                    <button className="btn btn-primary" type="button" disabled={updating||!receiptNotes[item.id]?.trim()||!intakeSubmission(item.pendingReceiptTransferId).success} onClick={()=>void confirmReceipt(item)}>{cs?'Potvrdit fyzické převzetí':'Confirm physical receipt'}</button>
+                    <button className="btn btn-primary" type="button" disabled={updating||!receiptNotes[item.pendingReceiptTransferId]?.trim()||!intakeSubmission(item.pendingReceiptTransferId).success} onClick={()=>void confirmReceipt(item)}>{cs?'Potvrdit fyzické převzetí':'Confirm physical receipt'}</button>
                   </div>}
                 </section>):<EmptyState title={cs?'Žádné dostupné vzorky':'No accessible evidence'}/>}
 
