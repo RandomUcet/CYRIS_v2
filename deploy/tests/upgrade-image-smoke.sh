@@ -9,6 +9,7 @@ case "$baseline" in
   2.5.1) checksum=f4ed8dc43c40a3d72e020b24348a68ba545246a0aaa7b44edc1cc290722abbd4; count=42 ;;
   2.5.2) checksum=ed5b40126d3008a97e1de3a17f7d0dc90e3d027b20b6907e278ecc6f28c04eb9; count=43 ;;
   2.5.3) checksum=20b2e5cb5a145fb69c7c622ce722964a0f26072f50a522e9220aa25023fbc000; count=43 ;;
+  2.5.4) checksum=ce7a6e66a0a95f9f0c66d17ccbbf469e8829ac0d97a1088036ec84c0a087f78f; count=45 ;;
   *) exit 2 ;;
 esac
 candidate="$(cat VERSION)"
