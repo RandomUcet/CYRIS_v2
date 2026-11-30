@@ -135,9 +135,7 @@
 /* Work areas keep draft form state mounted when switching; hidden must override grid. */
 .intel-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .intel-header h1{margin:0;font-size:1.55rem;letter-spacing:-.025em}
-.intel-workspace-nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border-default);padding-bottom:4px}
-.intel-workspace-nav button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);font:inherit;padding:9px 12px;cursor:pointer}
-.intel-workspace-nav button[aria-pressed=true]{color:var(--text-primary);border-bottom-color:var(--accent-primary);font-weight:650}
+/* Intelligence sections use shared module-section-nav in globals.css. */
 .intel-workspace-panel{display:grid;gap:12px;min-width:0}
 .intel-workspace-panel[hidden]{display:none!important}
 .intel-workspace-panel .intel-form textarea{min-height:86px;resize:vertical}
@@ -145,3 +143,15 @@
 .intel-workspace-panel .intel-form button[type=submit]{justify-self:start}
 .intel-review-item textarea{min-height:56px}
 .intel-workspace-panel .intel-card h2{font-size:1.05rem}
+
+/* Large-format operational display: identity and freshness before metrics. */
+.excon-optimized .wall-freshness{border-inline-start:3px solid var(--status-warning);padding:8px 12px;background:var(--bg-panel);font-weight:600}
+.excon-optimized .wall-freshness[data-fresh=true]{border-inline-start-color:var(--status-success)}
+.excon-optimized .wall-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.excon-optimized .wall-summary>div{padding:clamp(12px,2vw,24px)}
+.excon-optimized .wall-title>div{min-width:0;overflow-wrap:anywhere}
+.excon-optimized .wall-details{gap:clamp(16px,3vw,36px)}
+.excon-optimized .wall-table td{padding-inline-start:12px;white-space:nowrap}
+.excon-optimized .intel-present-top .intel-actions :is(a,button){min-height:44px;display:inline-flex;align-items:center}
+@media(max-width:1000px){.excon-optimized .wall-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.excon-optimized .wall-summary{grid-template-columns:minmax(0,1fr)}.excon-optimized .wall-summary>div{border-inline-end:0;border-bottom:1px solid var(--border-default)}}

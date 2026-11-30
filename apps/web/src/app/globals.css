@@ -2363,3 +2363,12 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
   background: var(--bg-active); outline: 2px solid var(--border-focus); outline-offset: -2px;
 }
 .resource-picker__options span { display: block; color: var(--text-muted); font-size: 12px; }
+
+
+/* Consistent local section navigation; independent of the application sidebar. */
+.module-section-nav{display:flex;flex-wrap:wrap;align-items:stretch;gap:0 6px;padding:0;border:0;border-bottom:1px solid var(--border-default);border-radius:0;background:transparent;min-width:0}
+.module-section-nav button{min-height:44px;max-width:100%;padding:10px 14px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;box-shadow:none;color:var(--text-secondary);font:inherit;font-size:13px;font-weight:550;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-align:start}
+.module-section-nav button[aria-pressed=true]{border-bottom-color:var(--accent-primary);color:var(--text-primary);font-weight:650;background:transparent;box-shadow:none}
+.module-section-nav button:hover{background:var(--bg-surface-hover);color:var(--text-primary)}
+.module-section-nav button:focus-visible{outline:2px solid var(--border-focus);outline-offset:-3px}
+@media(max-width:620px){.module-section-nav{gap:0}.module-section-nav button{flex:1 1 140px}}

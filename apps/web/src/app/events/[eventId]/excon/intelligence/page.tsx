@@ -14,12 +14,13 @@ import type {ExerciseBlueprint,ExerciseAdviceInput,ExerciseIntelligenceOverview}
 
 export default function IntelligencePage(){
  const {eventId}=useParams<{eventId:string}>(),{currentUser,viewAs,hasPermission,loading}=useAuth();
- if(loading)return <AppShell title="Intelligence Center"><p role="status">…</p></AppShell>;
- if(viewAs||!hasPermission('scenario.manage',eventId))return <AppShell title="Intelligence Center"><p role="alert">EXCON only / Pouze organizátoři</p></AppShell>;
+ const {t}=usePreferences();
+ if(loading)return <AppShell title={t("workspace.excon.intelligence")}><p role="status">{t("workspace.intel.loading")}</p></AppShell>;
+ if(viewAs||!hasPermission('scenario.manage',eventId))return <AppShell title={t("workspace.excon.intelligence")}><p role="alert">{t("workspace.intel.denied")}</p></AppShell>;
  return <Workspace key={JSON.stringify([eventId,currentUser?.user.id])} eventId={eventId}/>;
 }
 function Workspace({eventId}:{eventId:string}){
- const {locale}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
+ const {locale,t}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
  const [panel,setPanel]=useState<'PLAN'|'REVIEW'|'OBSERVE'|'HEALTH'>('PLAN');
  const [overview,setOverview]=useState<ExerciseIntelligenceOverview|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);
  const [mode,setMode]=useState<'ARCHITECT'|'INTERVENTION'>('ARCHITECT'),[brief,setBrief]=useState(''),[busy,setBusy]=useState(false),[adviceError,setAdviceError]=useState('');
@@ -43,14 +44,14 @@ function Workspace({eventId}:{eventId:string}){
  catch{if(alive.current)setAdviceError(tr('Úlohu se nepodařilo uložit','Job submission failed'));}
  finally{lock.current=false;if(alive.current)setBusy(false);}}
  const base='/events/'+eventId;
- return <AppShell breadcrumbs={[{label:'EXCON',href:base+'/excon'},{label:'Intelligence Center'}]}>
+ return <AppShell breadcrumbs={[{label:'EXCON',href:base+'/excon'},{label:t('workspace.excon.intelligence')}]}>
  <main className="excon-optimized mx-auto max-w-[1440px] p-4 md:p-8"><div className="intel-shell">
- <header className="intel-header"><div><h1>{tr('Intelligence Center','Intelligence Center')}</h1><p className="intel-muted">{overview?.event.name??'EXCON'} · {tr('Soukromý pracovní prostor','Private workspace')}</p></div><div className="intel-actions"><Link className="btn btn-secondary" href={base+'/excon/intelligence/presentation'}>{tr('Prezentační režim','Presentation mode')}</Link><Link href={base+'/excon'}>{tr('Zpět na EXCON','Back to EXCON')}</Link><button type="button" onClick={()=>setRevision(n=>n+1)}>{tr('Obnovit přehled','Refresh overview')}</button></div></header>
- <nav className="intel-workspace-nav" aria-label={tr('Pracovní části','Work areas')}>{([{id:'PLAN',label:tr('Příprava a AI úlohy','Plan & generate')},{id:'REVIEW',label:tr('Kontrola návrhů','Review drafts')},{id:'OBSERVE',label:tr('Průběh cvičení','Exercise observer')},{id:'HEALTH',label:tr('Diagnostika AI','AI diagnostics')}] as const).map(item=><button key={item.id} type="button" aria-pressed={panel===item.id} onClick={()=>setPanel(item.id)}>{item.label}</button>)}</nav>
+ <header className="intel-header"><div><h1>{t('workspace.excon.intelligence')}</h1><p className="intel-muted">{overview?.event.name??'EXCON'} · {t('workspace.intel.private')}</p></div><div className="intel-actions"><Link className="btn btn-secondary" href={base+'/excon/intelligence/presentation'}>{t('workspace.intel.presentation')}</Link><Link href={base+'/excon'}>{t('workspace.intel.back')}</Link><button type="button" onClick={()=>setRevision(n=>n+1)}>{t('workspace.intel.refresh')}</button></div></header>
+ <div className="intel-workspace-nav module-section-nav" role="group" aria-label={t('workspace.intel.areas')}>{([{id:'PLAN',label:t('workspace.intel.plan')},{id:'REVIEW',label:t('workspace.intel.review')},{id:'OBSERVE',label:t('workspace.intel.observe')},{id:'HEALTH',label:t('workspace.intel.health')}] as const).map(item=><button key={item.id} type="button" aria-pressed={panel===item.id} onClick={()=>setPanel(item.id)}>{item.label}</button>)}</div>
  {error&&<p role="alert">{error}</p>}
- {!overview&&!error&&<p role="status">{tr('Načítám přehled…','Loading overview…')}</p>}
+ {!overview&&!error&&<p role="status">{t('workspace.intel.loading')}</p>}
  {overview&&<div className="intel-workspace-panel" hidden={panel!=='OBSERVE'}>
- <section className="intel-card"><h2>{overview.event.name}</h2><p className="intel-muted">{overview.event.status} · {overview.event.timezone} · {overview.activePhase?.title??tr('Bez aktivní fáze','No active phase')}</p><div className="intel-grid"><div><small>DEFCON</small><div className="intel-kpi">{overview.defcon.level??'—'}</div></div><div><small>{tr('Aktivní členství','Active memberships')}</small><div className="intel-kpi">{overview.participation.activeUsers}</div></div><div><small>{tr('Týmy','Teams')}</small><div className="intel-kpi">{overview.participation.activeTeams}</div></div><div><small>{tr('Dokončené fáze','Completed phases')}</small><div className="intel-kpi">{overview.phases.completed} / {overview.phases.total}</div></div></div><p className="intel-muted">{tr('Členství není údaj o počtu právě připojených uživatelů.','Membership is not concurrent online presence.')}</p></section>
+ <section className="intel-card"><h2>{overview.event.name}</h2><p className="intel-muted">{t('status.'+overview.event.status.toLowerCase())} · {overview.event.timezone} · {overview.activePhase?.title??tr('Bez aktivní fáze','No active phase')}</p><div className="intel-grid"><div><small>DEFCON</small><div className="intel-kpi">{overview.defcon.level??'—'}</div></div><div><small>{tr('Aktivní členství','Active memberships')}</small><div className="intel-kpi">{overview.participation.activeUsers}</div></div><div><small>{tr('Týmy','Teams')}</small><div className="intel-kpi">{overview.participation.activeTeams}</div></div><div><small>{tr('Dokončené fáze','Completed phases')}</small><div className="intel-kpi">{overview.phases.completed} / {overview.phases.total}</div></div></div><p className="intel-muted">{tr('Členství není údaj o počtu právě připojených uživatelů.','Membership is not concurrent online presence.')}</p></section>
  </div>}
  {overview&&<div className="intel-workspace-panel" hidden={panel!=='HEALTH'}>
  <section className="intel-grid">

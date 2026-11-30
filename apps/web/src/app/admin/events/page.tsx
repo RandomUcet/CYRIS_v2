@@ -425,7 +425,7 @@ export default function AdminEventsPage() {
                   border: '1px solid var(--accent-primary)',
                 }}
               >
-                {cs?'Vybrané cvičení':'Selected exercise'}
+                {t('events.selected')}
               </span>
             )}
           </div>
@@ -484,67 +484,67 @@ export default function AdminEventsPage() {
           <button
             onClick={() => handleEnterEvent(item)}
             className="btn btn-secondary"
-            title="Enter exercise operational context"
+            title={t('events.enterHint')}
             style={{ fontSize: '11px', padding: '3px 8px' }}
           >
             <ArrowRight size={12} color="var(--accent-active)" />
             {t('action.enter')}
           </button>
           {(isPlatformAdmin || hasPermission('scenario.manage', item.id)) && <button type="button" className="btn btn-secondary"
-            title={cs?'Souhrn scénáře, zpráv a účasti':'Scenario, broadcasts and participation overview'}
+            title={t('events.exconHint')}
             onClick={() => router.push('/events/' + item.id + '/excon')}
             style={{fontSize:'11px',padding:'3px 7px'}}>
             <BarChart3 size={12}/> EXCON
           </button>}
           {(isPlatformAdmin || hasPermission('scenario.manage', item.id)) && item.status !== 'CLOSED' && item.status !== 'ARCHIVED' && <button className="btn btn-secondary"
-            title={cs?'Poslat zprávu účastníkům cvičení':'Send an exercise broadcast'}
+            title={t('events.broadcastHint')}
             onClick={() => router.push('/events/' + item.id + '/broadcast')}
             style={{fontSize:'11px',padding:'3px 7px'}}>
             <Radio size={12}/> {cs?'Zprávy':'Broadcast'}
           </button>}
           </div><div className={styles.actionGroup}>
           {isPlatformAdmin && <button className="btn btn-secondary"
-            title={cs?'Statistiky a závěrečný report':'Statistics and after-action report'}
+            title={t('events.reportHint')}
             onClick={() => router.push('/admin/events/' + item.id + '/report')}
             style={{fontSize:'11px',padding:'3px 7px'}}>
-            <BarChart3 size={12}/> {cs?'Report':'Report'}
+            <BarChart3 size={12}/> {t('events.report')}
           </button>}
-          {isPlatformAdmin&&<button type="button" className="btn btn-secondary" title={cs?'Inventář a bezpečné čištění dat':'Data inventory and safe retention'} onClick={()=>router.push('/admin/events/'+item.id+'/data')} style={{fontSize:'11px',padding:'3px 7px'}}><Database size={12}/> {cs?'Data':'Data'}</button>}
+          {isPlatformAdmin&&<button type="button" className="btn btn-secondary" title={t('events.dataHint')} onClick={()=>router.push('/admin/events/'+item.id+'/data')} style={{fontSize:'11px',padding:'3px 7px'}}><Database size={12}/> {t('events.data')}</button>}
           {canManage && (
             <>
               <button
                 onClick={() => openEditModal(item)}
                 className="btn btn-secondary"
-                title={cs?'Upravit cvičení':'Edit exercise'} aria-label={cs?'Upravit cvičení':'Edit exercise'}
+                title={t('events.edit')} aria-label={t('events.edit')}
                 style={{ fontSize: '11px', padding: '3px 7px' }}
               >
-                <Edit2 size={12} />
+                <Edit2 size={12} aria-hidden="true" /> {t('action.edit')}
               </button>
               <button
                 onClick={() => openUnitsInspector(item)}
                 className="btn btn-secondary"
-                title={cs ? 'Nastavit týmy cvičení' : 'Configure exercise teams'}
+                title={t('events.teamsHint')}
                 style={{ fontSize: '11px', padding: '3px 7px' }}
               >
                 <Building2 size={12} />
-                {cs ? 'Týmy' : 'Teams'}
+                {t('events.teams')}
               </button>
               <button
                 onClick={() => openDuplicateModal(item)}
                 className="btn btn-secondary"
-                title={cs?'Duplikovat cvičení':'Duplicate exercise'} aria-label={cs?'Duplikovat cvičení':'Duplicate exercise'}
+                title={t('events.duplicate')} aria-label={t('events.duplicate')}
                 style={{ fontSize: '11px', padding: '3px 7px' }}
               >
-                <Copy size={12} />
+                <Copy size={12} aria-hidden="true" /> {t('action.duplicate')}
               </button>
               {item.status !== 'ARCHIVED' && (
                 <button
                   onClick={() => handleArchive(item)}
                   className="btn btn-ghost"
-                  title={cs?'Archivovat cvičení':'Archive exercise'} aria-label={cs?'Archivovat cvičení':'Archive exercise'}
+                  title={t('events.archive')} aria-label={t('events.archive')}
                   style={{ fontSize: '11px', padding: '3px 6px', color: 'var(--text-muted)' }}
                 >
-                  <Archive size={12} />
+                  <Archive size={12} aria-hidden="true" /> {t('action.archive')}
                 </button>
               )}
             </>
@@ -558,7 +558,7 @@ export default function AdminEventsPage() {
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Administration', href: '/admin' },
+        { label: t('nav.administration'), href: '/admin' },
         { label: t('page.events.title') },
       ]}
     >
@@ -572,7 +572,7 @@ export default function AdminEventsPage() {
             <button
               onClick={fetchEvents}
               className="btn btn-secondary"
-              title="Refresh event list"
+              title={t('action.refresh')}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
@@ -585,28 +585,28 @@ export default function AdminEventsPage() {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                {cs?'Vytvořit cvičení':'Create exercise'}
+                {t('events.create')}
               </button>
             )}
           </div>
         </header>
 
-        {!loading&&!error&&events.length>0&&<section className={styles.filters} aria-label={cs?'Filtry cvičení':'Exercise filters'}>
-          <label><span>{cs?'Hledat cvičení':'Search exercises'}</span><input className="field-input" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={cs?'Název, kód nebo popis…':'Name, code or description…'}/></label>
-          <label><span>{cs?'Stav':'Status'}</span><select className="field-input" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="ALL">{cs?'Všechny stavy':'All statuses'}</option>{LIFECYCLE_OPTIONS.map((opt,i)=><option key={opt.value} value={opt.value}>{cs?['Koncept','Příprava','Aktivní','Ukončené','Archivované'][i]:opt.label}</option>)}</select></label>
-          <button className="btn btn-secondary" type="button" onClick={()=>{setSearch('');setStatusFilter('ALL')}}>{cs?'Vymazat filtry':'Clear filters'}</button>
-          <span role="status" className={styles.resultCount}>{filteredEvents.length} / {events.length} {cs?'cvičení':'exercises'}</span>
+        {!loading&&!error&&events.length>0&&<section className={styles.filters} aria-label={t('events.filters')}>
+          <label><span>{t('events.search')}</span><input className="field-input" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={t('events.searchHint')}/></label>
+          <label><span>{t('field.status')}</span><select className="field-input" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="ALL">{t('events.allStatuses')}</option>{LIFECYCLE_OPTIONS.map((opt,i)=><option key={opt.value} value={opt.value}>{t('status.'+opt.value.toLowerCase())}</option>)}</select></label>
+          <button className="btn btn-secondary" type="button" onClick={()=>{setSearch('');setStatusFilter('ALL')}}>{t('events.clear')}</button>
+          <span role="status" className={styles.resultCount}>{t('events.count',{shown:filteredEvents.length,total:events.length})}</span>
         </section>}
         {/* Content */}
         {loading ? (
-          <LoadingState message="Loading exercise editions..." />
+          <LoadingState message={t('events.loading')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchEvents} />
         ) : events.length === 0 ? (
           <EmptyState
-            title="No exercise editions registered"
-            description="CYRIS is operating on a clean system baseline. Create the first exercise edition to begin operations."
-            actionLabel={canManage ? `${t('action.create')} ${t('nav.events')}` : undefined}
+            title={t('events.none')}
+            description={t('events.noneHelp')}
+            actionLabel={canManage ? t('events.create') : undefined}
             onAction={canManage ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
@@ -616,7 +616,7 @@ export default function AdminEventsPage() {
               data={filteredEvents}
               keyExtractor={(item) => item.id}
               pageSize={20} pageResetKey={JSON.stringify([search,statusFilter])}
-              emptyTitle={cs?'Žádné odpovídající cvičení':'No matching exercises'}
+              emptyTitle={t('events.noMatch')}
             />
           </div>
         )}
@@ -624,7 +624,7 @@ export default function AdminEventsPage() {
         {/* Modal: Create Event */}
         {showCreateModal && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Create exercise" style={{ maxWidth: '540px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={t('events.create')} style={{ maxWidth: '540px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -638,10 +638,11 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Calendar size={16} color="var(--accent-primary)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Register New Exercise Edition
+                    {t('events.create')}
                   </span>
                 </div>
                 <button
+                  type="button" disabled={createSubmitting} aria-label={t('action.close')}
                   onClick={() => setShowCreateModal(false)}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
@@ -668,7 +669,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Edition Name *
+                    {t('events.name')}
                   </label>
                   <input
                     type="text"
@@ -688,7 +689,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Slug Identifier *
+                      {t('events.code')}
                     </label>
                     <input
                       type="text"
@@ -702,16 +703,16 @@ export default function AdminEventsPage() {
 
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Initial Lifecycle Status
+                      {t('events.initialStatus')}
                     </label>
                     <select
                       value={createForm.status}
                       onChange={(e) => setCreateForm({ ...createForm, status: e.target.value })}
                       style={{ width: '100%' }}
                     >
-                      <option value="DRAFT">Draft</option>
-                      <option value="PREPARATION">Preparation</option>
-                      <option value="ACTIVE">Active</option>
+                      <option value="DRAFT">{t('status.draft')}</option>
+                      <option value="PREPARATION">{t('status.preparation')}</option>
+                      <option value="ACTIVE">{t('status.active')}</option>
                     </select>
                   </div>
                 </div>
@@ -719,7 +720,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Default Locale
+                      {t('events.language')}
                     </label>
                     <select
                       value={createForm.defaultLocale}
@@ -736,7 +737,7 @@ export default function AdminEventsPage() {
 
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Default Timezone
+                      {t('events.timezone')}
                     </label>
                     <select
                       value={createForm.defaultTimezone}
@@ -755,7 +756,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Exercise Starts At
+                      {t('events.start')}
                     </label>
                     <input
                       type="datetime-local"
@@ -766,7 +767,7 @@ export default function AdminEventsPage() {
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Exercise Ends At
+                      {t('events.end')}
                     </label>
                     <input
                       type="datetime-local"
@@ -779,11 +780,11 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '16px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Description
+                    {t('field.description')}
                   </label>
                   <textarea
                     rows={2}
-                    placeholder="Edition scope, participating agencies, exercise objectives..."
+                    placeholder={t('events.descriptionHint')}
                     value={createForm.description}
                     onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
                     style={{ width: '100%', resize: 'vertical' }}
@@ -797,10 +798,10 @@ export default function AdminEventsPage() {
                     className="btn btn-secondary"
                     disabled={createSubmitting}
                   >
-                    Cancel
+                    {t('action.cancel')}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={createSubmitting}>
-                    {createSubmitting ? 'Creating...' : 'Create Edition'}
+                    {createSubmitting ? t('events.creating') : t('events.create')}
                   </button>
                 </div>
               </form>
@@ -811,7 +812,7 @@ export default function AdminEventsPage() {
         {/* Modal: Edit Event & Lifecycle Transition */}
         {editingEvent && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Edit exercise and lifecycle" style={{ maxWidth: '540px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={t('events.editLifecycle')} style={{ maxWidth: '540px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -829,6 +830,7 @@ export default function AdminEventsPage() {
                   </span>
                 </div>
                 <button
+                  type="button" disabled={editSubmitting} aria-label={t('action.close')}
                   onClick={() => setEditingEvent(null)}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
@@ -855,7 +857,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Edition Name *
+                    {t('events.name')}
                   </label>
                   <input
                     type="text"
@@ -868,7 +870,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Lifecycle Status Transition
+                    {t('events.lifecycle')}
                   </label>
                   <select
                     value={editForm.status}
@@ -877,7 +879,7 @@ export default function AdminEventsPage() {
                   >
                     {LIFECYCLE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label} — {opt.description}
+                        {t('status.'+opt.value.toLowerCase())} — {t('events.lifecycle.'+opt.value)}
                       </option>
                     ))}
                   </select>
@@ -886,7 +888,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Default Locale
+                      {t('events.language')}
                     </label>
                     <select
                       value={editForm.defaultLocale}
@@ -903,7 +905,7 @@ export default function AdminEventsPage() {
 
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Default Timezone
+                      {t('events.timezone')}
                     </label>
                     <select
                       value={editForm.defaultTimezone}
@@ -922,7 +924,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Starts At
+                      {t('events.start')}
                     </label>
                     <input
                       type="datetime-local"
@@ -933,7 +935,7 @@ export default function AdminEventsPage() {
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Ends At
+                      {t('events.end')}
                     </label>
                     <input
                       type="datetime-local"
@@ -946,7 +948,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '16px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Description
+                    {t('field.description')}
                   </label>
                   <textarea
                     rows={2}
@@ -963,10 +965,10 @@ export default function AdminEventsPage() {
                     className="btn btn-secondary"
                     disabled={editSubmitting}
                   >
-                    Cancel
+                    {t('action.cancel')}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={editSubmitting}>
-                    {editSubmitting ? 'Saving...' : 'Save Changes'}
+                    {editSubmitting ? t('ai.settings.saving') : t('action.save')}
                   </button>
                 </div>
               </form>
@@ -977,7 +979,7 @@ export default function AdminEventsPage() {
         {/* Modal: Duplicate Event as Starting Point */}
         {duplicatingEvent && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Duplicate exercise" style={{ maxWidth: '520px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={t('events.duplicate')} style={{ maxWidth: '520px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -991,10 +993,11 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Copy size={16} color="var(--accent-primary)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Duplicate Edition as New Template
+                    {t('events.duplicateTemplate')}
                   </span>
                 </div>
                 <button
+                  type="button" disabled={dupSubmitting} aria-label={t('action.close')}
                   onClick={() => setDuplicatingEvent(null)}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
@@ -1035,7 +1038,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    New Edition Name *
+                    {t('events.name')}
                   </label>
                   <input
                     type="text"
@@ -1049,7 +1052,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    New Slug Identifier *
+                    {t('events.code')}
                   </label>
                   <input
                     type="text"
@@ -1063,7 +1066,7 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Starts At
+                      {t('events.start')}
                     </label>
                     <input
                       type="datetime-local"
@@ -1074,7 +1077,7 @@ export default function AdminEventsPage() {
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Ends At
+                      {t('events.end')}
                     </label>
                     <input
                       type="datetime-local"
@@ -1087,7 +1090,7 @@ export default function AdminEventsPage() {
 
                 <div style={{ marginBottom: '16px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Description
+                    {t('field.description')}
                   </label>
                   <textarea
                     rows={2}
@@ -1104,10 +1107,10 @@ export default function AdminEventsPage() {
                     className="btn btn-secondary"
                     disabled={dupSubmitting}
                   >
-                    Cancel
+                    {t('action.cancel')}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={dupSubmitting}>
-                    {dupSubmitting ? 'Duplicating...' : 'Duplicate Edition'}
+                    {dupSubmitting ? t('events.duplicating') : t('events.duplicate')}
                   </button>
                 </div>
               </form>
@@ -1118,7 +1121,7 @@ export default function AdminEventsPage() {
         {/* Modal: Event Units & Capabilities Inspector */}
         {inspectingEvent && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Inspect exercise units and capabilities" style={{ maxWidth: '680px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={t('events.inspect')} style={{ maxWidth: '680px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -1132,11 +1135,11 @@ export default function AdminEventsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Building2 size={16} color="var(--accent-primary)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    {cs ? 'Týmy' : 'Teams'} · {inspectingEvent.name}
+                    {t('events.teams')} · {inspectingEvent.name}
                   </span>
                 </div>
                 <button
-                  onClick={() => {capsRequest.current++;setInspectingEvent(null);}} disabled={savingCaps} aria-label={cs?'Zavřít':'Close'}
+                  onClick={() => {capsRequest.current++;setInspectingEvent(null);}} disabled={savingCaps} aria-label={t('action.close')}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
                   <X size={16} />
@@ -1278,7 +1281,7 @@ export default function AdminEventsPage() {
                 }}
               >
                 <button onClick={() => {capsRequest.current++;setInspectingEvent(null);}} disabled={savingCaps} className="btn btn-secondary">
-                  {cs?'Zavřít':'Close'}
+                  {t('action.close')}
                 </button>
               </div>
             </div>

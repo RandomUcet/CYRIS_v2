@@ -94,3 +94,16 @@
   .switchTrack { border-color: ButtonText; }
   .switchTrack::before { background: ButtonText; }
 }
+
+/* Flat administration workspace, explicit provider list, no hidden primary actions. */
+.page{max-width:none;margin:0;padding:clamp(14px,2.4vw,28px);gap:16px}
+.pageHeader{border-bottom:1px solid var(--border-default);padding-bottom:14px}
+.pageHeader h1{font-size:22px;font-weight:650;margin:0 0 5px}
+.pageHeader p{font-size:13px;color:var(--text-secondary);max-width:85ch;margin:0;line-height:1.6}
+.card{border-radius:3px;padding:16px}
+.others{border:0;background:transparent;border-radius:0}
+.groupHeader{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:10px 0;border-bottom:1px solid var(--border-default)}
+.groupHeader h2{font-size:16px;margin:0;font-weight:650}
+.othersBody{padding:12px 0 0}
+.page button{min-height:36px}
+@media(max-width:700px){.page button{min-height:44px}.switchRow,.checkRow{align-items:flex-start}.card{padding:12px}.groupHeader{align-items:flex-start}.title{min-width:0}.title h2{overflow-wrap:anywhere}}

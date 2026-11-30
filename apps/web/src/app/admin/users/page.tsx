@@ -21,7 +21,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 export default function AdminUsersPage() {
   const { currentUser, isPlatformAdmin, hasPermission,viewAs,refreshSession } = useAuth();
   const { currentEvent, events, selectEvent, loadingEvents } = useEvent();
-  const { formatDate, locale } = usePreferences();
+  const { formatDate, locale, t } = usePreferences();
   const cs = locale === 'cs';
   const tr = (cz: string, en: string) => cs ? cz : en;
   const [tab,setTab] = useState<'participants'|'ldap'|'admins'>('participants');
@@ -246,22 +246,21 @@ export default function AdminUsersPage() {
   ];
 
   if(viewAs)return <AppShell title={tr('Uživatelé a přístupy','Users & access')}><EmptyState icon={<Shield size={28}/>} title={tr('Náhled účastníka','Participant preview')} description={tr('Správa uživatelů není v režimu náhledu dostupná. Ukončete náhled pro návrat do administrace.','User management is unavailable in participant preview. Exit preview to return to administration.')}/></AppShell>;
-  return <AppShell title={cs ? 'Uživatelé a přístupy' : 'Users & access'} breadcrumbs={[{ label: 'Administration' }, { label: 'Users & Access' }]}>
+  return <AppShell title={cs ? 'Uživatelé a přístupy' : 'Users & access'} breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.users') }]}>
     <div className="roster-page">
       <header className="access-workspace-header">
-        <div><h2>{cs ? 'Správa přístupu' : 'Access management'}</h2>
-          <p>{cs ? 'Oddělená správa účastníků cvičení, LDAP identit a správců platformy.'
-            : 'Separate exercise memberships, LDAP identities and platform administrators.'}</p>
+        <div><h2>{t('workspace.access.heading')}</h2>
+          <p>{t('workspace.access.description')}</p>
         </div>
       </header>
-      <nav className="access-workspace-tabs" aria-label={cs ? 'Sekce správy uživatelů' : 'User management sections'}>
-        <button type="button" aria-current={tab==='participants'?'page':undefined} data-active={tab==='participants'}
-          onClick={()=>switchTab('participants')}>{cs?'Účastníci cvičení':'Exercise participants'}</button>
-        {isPlatformAdmin&&<button type="button" aria-current={tab==='ldap'?'page':undefined} data-active={tab==='ldap'}
-          onClick={()=>switchTab('ldap')}>{cs?'LDAP účty':'LDAP accounts'}</button>}
-        {isPlatformAdmin&&<button type="button" aria-current={tab==='admins'?'page':undefined} data-active={tab==='admins'}
-          onClick={()=>switchTab('admins')}>{cs?'Správci a náhled':'Administrators & preview'}</button>}
-      </nav>
+      <div className="access-workspace-tabs module-section-nav" role="group" aria-label={t('workspace.access.sections')}>
+        <button type="button" aria-pressed={tab==='participants'} data-active={tab==='participants'}
+          onClick={()=>switchTab('participants')}>{t('workspace.access.participants')}</button>
+        {isPlatformAdmin&&<button type="button" aria-pressed={tab==='ldap'} data-active={tab==='ldap'}
+          onClick={()=>switchTab('ldap')}>{t('workspace.access.directory')}</button>}
+        {isPlatformAdmin&&<button type="button" aria-pressed={tab==='admins'} data-active={tab==='admins'}
+          onClick={()=>switchTab('admins')}>{t('workspace.access.admins')}</button>}
+      </div>
       <div className="roster-toolbar">
         <label className="roster-event-label">{cs ? 'Cvičení' : 'Exercise'}
           <select aria-label={cs ? 'Vybrat cvičení' : 'Select exercise'} value={currentEvent?.id ?? ''} onChange={(event) => selectEvent(event.target.value)} disabled={loadingEvents || mutationBusy}>

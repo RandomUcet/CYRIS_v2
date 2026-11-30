@@ -16,9 +16,12 @@ import styles from './roles.module.css';
 
 export default function AdminRolesPage(){
   const {currentEvent,events,selectEvent,loadingEvents}=useEvent();
-  const {locale}=usePreferences();
+  const {locale,t}=usePreferences();
   const {isPlatformAdmin,viewAs}=useAuth();
-  const cs=locale==='cs',tr=(cz:string,en:string)=>cs?cz:en;
+  const cs=locale==='cs';
+  const [section,setSection]=useState<'catalog'|'review'>('catalog');
+  const canReview=isPlatformAdmin&&!viewAs;
+  const activeSection=canReview?section:'catalog';
   const [roles,setRoles]=useState<RoleResponse[]>([]);
   const [loadedEvent,setLoadedEvent]=useState('');
   const [loading,setLoading]=useState(false);
@@ -35,73 +38,79 @@ export default function AdminRolesPage(){
     void apiClient.getRoles(eventId).then(result=>{
       if(!alive)return;
       if(!result.ok||!Array.isArray(result.data)){
-        setError(result.error||'Unable to retrieve roles');return;
+        setError(result.error||t('roles.loadError'));return;
       }
       setRoles(result.data as RoleResponse[]);
       setLoadedEvent(eventId);
     }).catch(err=>{if(alive)setError(err instanceof Error?err.message:String(err))})
       .finally(()=>{if(alive)setLoading(false)});
     return ()=>{alive=false};
-  },[currentEvent?.id,revision]);
+  },[currentEvent?.id,revision,t]);
 
   const records=loadedEvent===currentEvent?.id?roles:[];
   const matching=useMemo(()=>{
     const text=query.trim().toLocaleLowerCase();
     if(!text)return records;
-    return records.filter(r=>[r.name,r.slug,r.description??'',...rolePermissionKeys(r.permissions),...roleScopes(r.permissions)]
+    return records.filter(r=>[r.name,r.slug,r.description??'',...rolePermissionKeys(r.permissions),...roleScopes(r.permissions),...roleScopes(r.permissions).map(scope=>t('roles.scope.'+scope))]
       .some(part=>part.toLocaleLowerCase().includes(text)));
-  },[records,query]);
+  },[records,query,t]);
 
   return <AppShell
-    breadcrumbs={[{label:tr('Administrace','Administration'),href:'/admin'},{label:tr('Role a oprávnění','Roles and permissions')}]}>
+    breadcrumbs={[{label:t('nav.administration'),href:'/admin'},{label:t('roles.title')}]}>
     <div className={layout.workspace}>
       <header className={layout.header}>
         <div className={layout.heading}>
           <div>
-            <h1>{tr('Role a oprávnění','Roles and permissions')}</h1>
-            <p>{tr('Zobrazuje skutečně přidělená oprávnění a jejich rozsahy ve vybraném cvičení. Žádné oprávnění se nepředpokládá.','Shows actual permission grants and scopes in the selected exercise. No grant is inferred.')}</p>
+            <h1>{t('roles.title')}</h1>
+            <p>{t('roles.description')}</p>
           </div>
         </div>
         <div className={layout.actions}>
-          <label htmlFor="admin-role-exercise">{tr('Cvičení','Exercise')}
-            <select id="admin-role-exercise" aria-label={tr('Cvičení','Exercise')} value={currentEvent?.id??''} onChange={e=>selectEvent(e.target.value)} disabled={loadingEvents||!events.length}>
-              <option value="" disabled>{tr('Vyberte cvičení','Select an exercise')}</option>
+          <label htmlFor="admin-role-exercise">{t('roles.scope.EVENT')}
+            <select id="admin-role-exercise" aria-label={t('roles.scope.EVENT')} value={currentEvent?.id??''} onChange={e=>selectEvent(e.target.value)} disabled={loadingEvents||!events.length}>
+              <option value="" disabled>{t('roles.select')}</option>
               {events.map(event=><option value={event.id} key={event.id}>{event.name}</option>)}
             </select>
           </label>
           <button type="button" className="btn btn-secondary" disabled={!currentEvent?.id||loading}
-            onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/>{tr('Obnovit','Refresh')}</button>
+            onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/>{t('action.refresh')}</button>
         </div>
       </header>
-      {currentEvent?.id&&isPlatformAdmin&&!viewAs&&<TeamRoleReview key={currentEvent.id} eventId={currentEvent.id} cs={cs} onApplied={()=>setRevision(v=>v+1)}/>}
+      {canReview&&<div className="module-section-nav" role="group" aria-label={t('roles.sections')}>
+        <button type="button" aria-pressed={activeSection==='catalog'} onClick={()=>setSection('catalog')}>{t('roles.catalog')}</button>
+        <button type="button" aria-pressed={activeSection==='review'} onClick={()=>setSection('review')}>{t('roles.review')}</button>
+      </div>}
+      {currentEvent?.id&&canReview&&<div hidden={activeSection!=='review'}><TeamRoleReview key={currentEvent.id} eventId={currentEvent.id} cs={cs} onApplied={()=>setRevision(v=>v+1)}/></div>}
+      {activeSection==='review'&&!currentEvent&&<EmptyState title={t('roles.select')} description={t('roles.selectHelp')}/>}
+      <div hidden={activeSection!=='catalog'} className={styles.catalog}>
       {currentEvent?.id&&<div className={styles.summary}>
-        <div><span>{tr('Role','Roles')}</span><strong>{records.length}</strong></div>
-        <div><span>{tr('Celkem přidělených oprávnění v katalogu','Catalog permission entries')}</span>
+        <div><span>{t('roles.count')}</span><strong>{records.length}</strong></div>
+        <div><span>{t('roles.entries')}</span>
           <strong>{records.reduce((sum,r)=>sum+(r.permissions?.length??0),0)}</strong></div>
         <label><Search size={15} aria-hidden="true"/>
           <input value={query} maxLength={120} onChange={e=>setQuery(e.target.value)}
-            placeholder={tr('Hledat roli, rozsah nebo oprávnění…','Search role, scope or permission…')}
-            aria-label={tr('Hledat role','Search roles')}/>
+            placeholder={t('roles.searchHint')}
+            aria-label={t('roles.search')}/>
         </label>
       </div>}
-      {loadingEvents||loading?<LoadingState message={tr('Načítám katalog rolí…','Loading role catalog…')}/>:
+      {loadingEvents||loading?<LoadingState message={t('roles.loading')}/>:
         !currentEvent?<EmptyState icon={<Shield size={25}/>}
-          title={tr('Vyberte cvičení','Select an exercise')}
-          description={tr('Každé cvičení má vlastní role. Vyberte ho nahoře.','Each exercise has its own roles. Choose one above.')}/>:
+          title={t('roles.select')}
+          description={t('roles.selectHelp')}/>:
         error?<ErrorState message={error} onRetry={()=>setRevision(v=>v+1)}/>:
         records.length===0?<EmptyState icon={<ShieldOff size={25}/>}
-          title={tr('Žádné role','No roles registered')}
-          description={tr('Pro toto cvičení dosud nebyly vytvořeny žádné role.','No roles have been created for this exercise.')}/>:
+          title={t('roles.noRoles')}
+          description={t('roles.noRolesHelp')}/>:
         matching.length===0?<EmptyState icon={<Search size={25}/>}
-          title={tr('Žádná shoda','No matching roles')}
-          description={tr('Změňte vyhledávaný výraz.','Try another search term.')}/>:
-        <section className={styles.tableWrap} aria-label={tr('Katalog rolí','Role catalog')}>
+          title={t('roles.noMatch')}
+          description={t('roles.noMatchHelp')}/>:
+        <section className={styles.tableWrap} tabIndex={0} aria-label={t('roles.catalog')}>
           <table>
             <thead><tr>
-              <th>{tr('Název a popis','Name and description')}</th>
-              <th>{tr('Kód role','Role code')}</th>
-              <th>{tr('Rozsah oprávnění','Permission scope')}</th>
-              <th>{tr('Přidělená oprávnění','Granted permissions')}</th>
+              <th>{t('roles.name')}</th>
+              <th>{t('roles.code')}</th>
+              <th>{t('roles.scope')}</th>
+              <th>{t('roles.grants')}</th>
             </tr></thead>
             <tbody>{matching.map(role=>{
               const scopes=roleScopes(role.permissions);
@@ -110,23 +119,24 @@ export default function AdminRolesPage(){
                 <td><strong>{role.name}</strong>{role.description&&<p>{role.description}</p>}</td>
                 <td><code className={layout.technicalCode}>{role.slug}</code></td>
                 <td><div className={styles.scopes}>
-                  {scopes.length?scopes.map(scope=><span className={styles.scope} key={scope}>{scope}</span>):
-                    <span className={styles.emptyScope}>{tr('Bez přidělených oprávnění','No granted permissions')}</span>}
+                  {scopes.length?scopes.map(scope=><span className={styles.scope} key={scope}>{t('roles.scope.'+scope)}</span>):
+                    <span className={styles.emptyScope}>{t('roles.none')}</span>}
                 </div></td>
                 <td>{permissions.length===0?
-                  <span className={styles.emptyScope}>{tr('Žádná oprávnění','No permissions')}</span>:
+                  <span className={styles.emptyScope}>{t('roles.noPermissions')}</span>:
                   <details className={styles.details}>
-                    <summary>{permissions.length} {tr('oprávnění','permissions')}</summary>
+                    <summary>{t('roles.permissions',{count:permissions.length})}</summary>
                     <ul>{role.permissions.map((grant,index)=><li key={grant.permissionKey+':'+grant.scope+':'+index}>
-                      <code>{grant.permissionKey}</code><span>{grant.scope}</span>
+                      <code>{grant.permissionKey}</code><span>{t('roles.scope.'+grant.scope)}</span>
                     </li>)}</ul>
                   </details>}
                 </td>
               </tr>;
             })}</tbody>
           </table>
-          <footer>{tr('Zobrazené role','Displayed roles')}: {matching.length} / {records.length}</footer>
+          <footer>{t('roles.displayed')}: {matching.length} / {records.length}</footer>
         </section>}
+      </div>
     </div>
   </AppShell>;
 }
