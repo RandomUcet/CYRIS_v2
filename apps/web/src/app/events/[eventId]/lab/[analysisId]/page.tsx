@@ -76,7 +76,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     return LabIntakeChecklistSubmissionSchema.safeParse({version:'lab-intake-v1',answers:Object.values(receiptChecks[dispatchId]??{})});
   }
   function updateIntakeAnswer(dispatchId:string,id:string,patch:Partial<Pick<LabIntakeAnswer,'state'|'note'>>){
-    setReceiptChecks(old=>({...old,[dispatchId]:{...old[dispatchId],[id]:{id,state:'NOT_DONE',...old[dispatchId]?.[id],...patch}}}));
+    setReceiptChecks(old=>({...old,[dispatchId]:{...old[dispatchId],[id]:{...old[dispatchId]?.[id],state:patch.state??old[dispatchId]?.[id]?.state??'NOT_DONE',note:patch.note??old[dispatchId]?.[id]?.note,id}}}));
   }
   const [receiptError,setReceiptError]=useState('');
   const [labUnits, setLabUnits] = useState<Array<{ id: string; name: string }>>([]);
