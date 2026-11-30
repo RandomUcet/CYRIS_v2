@@ -135,9 +135,7 @@
 /* Work areas keep draft form state mounted when switching; hidden must override grid. */
 .intel-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .intel-header h1{margin:0;font-size:1.55rem;letter-spacing:-.025em}
-.intel-workspace-nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border-default);padding-bottom:4px}
-.intel-workspace-nav button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);font:inherit;padding:9px 12px;cursor:pointer}
-.intel-workspace-nav button[aria-pressed=true]{color:var(--text-primary);border-bottom-color:var(--accent-primary);font-weight:650}
+/* Intelligence sections use shared module-section-nav in globals.css. */
 .intel-workspace-panel{display:grid;gap:12px;min-width:0}
 .intel-workspace-panel[hidden]{display:none!important}
 .intel-workspace-panel .intel-form textarea{min-height:86px;resize:vertical}

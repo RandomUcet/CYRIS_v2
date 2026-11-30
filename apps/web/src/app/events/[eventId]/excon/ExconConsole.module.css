@@ -18,3 +18,13 @@
 .console :global(.excon-toolbar) a{min-height:36px}
 .console :global(.excon-metrics)>div{background:transparent}
 @media(max-width:700px){.controls{width:100%}.controls button{min-height:44px}.title{font-size:20px}.console :global(.excon-clock-grid)>div+div{border-inline-start:0;border-top:1px solid var(--border-subtle)}}
+
+.agendaNav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;border-bottom:1px solid var(--border-default);padding-bottom:16px}
+.agendaGroup{min-width:0}
+.agendaGroup h2{margin:0 0 6px;font-size:12px;font-weight:650;color:var(--text-secondary)}
+.agendaGroup a{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 4px;color:var(--text-primary);text-decoration:none;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.agendaGroup a>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.agendaGroup a svg{flex-shrink:0;color:var(--text-secondary)}
+.agendaGroup a:hover{color:var(--accent-primary);background:var(--bg-surface-hover)}
+.agendaGroup a:focus-visible{outline:2px solid var(--border-focus);outline-offset:-2px}
+@media(max-width:760px){.agendaNav{grid-template-columns:minmax(0,1fr);gap:12px}}

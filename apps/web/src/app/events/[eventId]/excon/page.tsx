@@ -19,13 +19,13 @@ import { apiClient } from '@/lib/api-client';
 type Dashboard = ExconDashboardResponse;
 
 const actionLinks = [
-  {suffix:'/excon/intelligence',cs:'Intelligence Center · Spark',en:'Intelligence Center · Spark',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/scenario/control',cs:'Režie scénáře',en:'Scenario run sheet',icon:ClipboardList,permission:'scenario.read'},
-  {suffix:'/broadcast',cs:'Zprávy účastníkům',en:'Exercise broadcasts',icon:BellRing,permission:'scenario.manage'},
-  {suffix:'/command',cs:'Krizové řízení',en:'Command & DEFCON',icon:Gauge,permission:'command.read'},
-  {suffix:'/scenario-data',cs:'Spark a scénářová data',en:'Spark & scenario data',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/support',cs:'Podpora týmů',en:'Team support',icon:Users,permission:null},
-  {suffix:'/evaluation/after-action',cs:'Vyhodnocení akce',en:'After-action review',icon:FileBarChart2,permission:'evaluation.read'},
+  {suffix:'/scenario/control',key:'workspace.excon.runSheet',group:'operations',icon:ClipboardList,permission:'scenario.read'},
+  {suffix:'/broadcast',key:'workspace.excon.broadcast',group:'operations',icon:BellRing,permission:'scenario.manage'},
+  {suffix:'/command',key:'workspace.excon.command',group:'operations',icon:Gauge,permission:'command.read'},
+  {suffix:'/support',key:'workspace.excon.support',group:'operations',icon:Users,permission:null},
+  {suffix:'/excon/intelligence',key:'workspace.excon.intelligence',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
+  {suffix:'/scenario-data',key:'workspace.excon.data',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
+  {suffix:'/evaluation/after-action',key:'workspace.excon.review',group:'preparation',icon:FileBarChart2,permission:'evaluation.read'},
 ] as const;
 
 function percentage(n:number,total:number) {
@@ -46,7 +46,7 @@ function Progress({value,total,label}:{value:number;total:number;label:string}) 
 
 function DashboardPage({eventId}:{eventId:string}) {
   const {hasPermission,viewAs,loading:authLoading} = useAuth();
-  const {locale} = usePreferences();
+  const {locale,t,formatTime} = usePreferences();
   const cs=locale==='cs';
   const tr=(cz:string,en:string)=>cs?cz:en;
   const allowed=!viewAs && hasPermission('scenario.manage',eventId);
@@ -61,7 +61,7 @@ function DashboardPage({eventId}:{eventId:string}) {
   const generation=useRef(0);
   const inFlight=useRef<number|null>(null);
   const format=(value:string|null|undefined)=>value
-    ? new Date(value).toLocaleString(cs?'cs-CZ':'en-GB',{dateStyle:'short',timeStyle:'short'})
+    ? formatTime(value)
     : '—';
 
   const refresh=useCallback(async ()=>{
@@ -126,11 +126,11 @@ function DashboardPage({eventId}:{eventId:string}) {
       <header className={styles.header}>
         <div>
           <h1 className={styles.title}>
-            {tr('Řídicí centrum cvičení','Exercise control center')}
+            {t('workspace.excon.title')}
           </h1>
           <p className={styles.subtitle}>
             {snapshot?snapshot.event.name:tr('Načítání cvičení…','Loading exercise…')}
-            {snapshot?' · '+snapshot.event.status:''}
+            {snapshot?' · '+t('status.'+snapshot.event.status.toLowerCase()):''}
           </p>
         </div>
         <div className={styles.controls}>
@@ -146,7 +146,15 @@ function DashboardPage({eventId}:{eventId:string}) {
           </button>
         </div>
       </header>
-      {!snapshot && <nav className="excon-toolbar" aria-label={tr('Pracovní agendy EXCON','EXCON workspaces')}>{actionLinks.filter(item=>!item.permission||hasPermission(item.permission,eventId)).map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={15}/>{cs?item.cs:item.en}</Link>)}</nav>}
+      <nav className={styles.agendaNav} aria-label={t('workspace.excon.areas')}>
+        {(['operations','preparation'] as const).map(group=>{
+          const links=actionLinks.filter(item=>item.group===group&&(!item.permission||hasPermission(item.permission,eventId)));
+          return links.length>0&&<div key={group} className={styles.agendaGroup}>
+            <h2>{t('workspace.excon.'+group)}</h2>
+            <div>{links.map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={16} aria-hidden="true"/><span>{t(item.key)}</span><ArrowRight size={14} aria-hidden="true"/></Link>)}</div>
+          </div>;
+        })}
+      </nav>
 
       {snapshot&&<div className="excon-freshness" data-state={freshness} role="status"><span>{freshness==='fresh'?tr('Aktuální snímek','Current snapshot'):freshness==='paused'?tr('Automatická aktualizace pozastavena','Automatic refresh paused'):tr('Zobrazený stav nemusí být aktuální','Snapshot may be stale')}</span><span>{tr('Aktivní účty označují členství, nikoli právě připojené uživatele.','Active accounts indicate membership, not currently connected users.')}</span></div>}
       {!autoRefresh&&<p role="status" className="text-sm text-amber-300">{tr('Automatická aktualizace je vypnutá. Zobrazené údaje mohou být zastaralé.','Automatic refresh is paused. Displayed data may be stale.')}</p>}
@@ -191,7 +199,7 @@ function DashboardPage({eventId}:{eventId:string}) {
           </article>)}
         </section>
 
-      <nav className="excon-toolbar" aria-label={tr('Pracovní agendy EXCON','EXCON workspaces')}>{actionLinks.filter(item=>!item.permission||hasPermission(item.permission,eventId)).map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={15}/>{cs?item.cs:item.en}</Link>)}</nav>
+      
 
         <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
 
