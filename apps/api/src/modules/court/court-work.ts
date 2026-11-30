@@ -1,5 +1,13 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { courtRequests, courtCases, resources, eventMemberships, membershipUnitAssignments, organizationalUnits, MembershipStatus } from '@cyris/db';
+import {
+  courtRequests,
+  courtCases,
+  resources,
+  eventMemberships,
+  membershipUnitAssignments,
+  organizationalUnits,
+  MembershipStatus,
+} from '@cyris/db';
 import { Permissions } from '@cyris/shared';
 import type { MyWorkItem, MyWorkView } from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
@@ -10,35 +18,99 @@ import type { ResourceAccessService } from '../resources/resource-access.service
 /** Same event-level legal-request grant as the canonical court requests API.
  * A queue is a navigation aid, never an alternative authority to read the matter. */
 export async function listCourtWork(
-  db:DatabaseService['client'],auth:AuthorizationService,access:ResourceAccessService,
-  eventId:string,user:AuthenticatedUser,view:MyWorkView
-):Promise<MyWorkItem[]>{
-  if(view!=='personal'&&view!=='requested')return [];
-  if(!await auth.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}}))return [];
-  let targetFilter;
-  if(view==='personal'){
-    if(!await auth.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}}))return [];
-    const membership=await db.select({unitId:membershipUnitAssignments.unitId}).from(eventMemberships)
-      .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
-      .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
-      .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
-        eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
-    if(!membership.length)return [];
-    targetFilter=and(inArray(courtRequests.requestedFromUnitId,membership.map(m=>m.unitId)),inArray(courtRequests.status,['OPEN','IN_PROGRESS']));
-  }else{
-    targetFilter=eq(courtRequests.requestedByUserId,user.id);
+  db: DatabaseService['client'],
+  auth: AuthorizationService,
+  access: ResourceAccessService,
+  eventId: string,
+  user: AuthenticatedUser,
+  view: MyWorkView
+): Promise<MyWorkItem[]> {
+  if (view !== 'personal' && view !== 'requested') return [];
+  if (!(await auth.authorize({ user, permission: Permissions.COURT_REQUEST_READ, context: { eventId } }))) {
+    return [];
   }
-  const rows=await db.select({row:courtRequests,number:courtCases.courtCaseNumber}).from(courtRequests)
-    .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId))
-    .innerJoin(resources,eq(resources.id,courtCases.id))
-    .where(and(eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),
-      eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),targetFilter));
-  const result:MyWorkItem[]=[];
-  for(const {row,number} of rows){
-    if(!await access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ))continue;
-    result.push({id:row.id,eventId,kind:'COURT_REQUEST',identifier:number,title:row.subject,
-      status:row.status,assignedToUserId:null,assignedUnitId:row.requestedFromUnitId,
-      updatedAt:row.updatedAt.toISOString(),href:`/events/${eventId}/court/${row.courtCaseId}?tab=requests`});
+
+  let targetFilter;
+  if (view === 'personal') {
+    if (!(await auth.authorize({ user, permission: Permissions.COURT_REQUEST_RESPOND, context: { eventId } }))) {
+      return [];
+    }
+    const membership = await db
+      .select({ unitId: membershipUnitAssignments.unitId })
+      .from(eventMemberships)
+      .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+      .innerJoin(organizationalUnits, eq(organizationalUnits.id, membershipUnitAssignments.unitId))
+      .where(
+        and(
+          eq(eventMemberships.eventId, eventId),
+          eq(eventMemberships.userId, user.id),
+          eq(eventMemberships.status, MembershipStatus.ACTIVE),
+          eq(organizationalUnits.eventId, eventId),
+          isNull(organizationalUnits.archivedAt)
+        )
+      );
+    if (!membership.length) return [];
+    targetFilter = and(
+      inArray(
+        courtRequests.requestedFromUnitId,
+        membership.map((m) => m.unitId)
+      ),
+      inArray(courtRequests.status, ['OPEN', 'IN_PROGRESS'])
+    );
+  } else {
+    targetFilter = eq(courtRequests.requestedByUserId, user.id);
+  }
+
+  const rows = await db
+    .select({ row: courtRequests, number: courtCases.courtCaseNumber })
+    .from(courtRequests)
+    .innerJoin(courtCases, eq(courtCases.id, courtRequests.courtCaseId))
+    .innerJoin(resources, eq(resources.id, courtCases.id))
+    .where(
+      and(
+        eq(courtRequests.eventId, eventId),
+        eq(courtCases.eventId, eventId),
+        eq(resources.eventId, eventId),
+        eq(resources.resourceType, 'court_case'),
+        targetFilter
+      )
+    );
+
+  if (!rows.length) return [];
+
+  const uniqueCaseIds = Array.from(new Set(rows.map(({ row }) => row.courtCaseId)));
+  let accessibleCaseIds: Set<string>;
+  if (typeof access.filterAccessibleResourceIds === 'function') {
+    accessibleCaseIds = await access.filterAccessibleResourceIds(
+      user,
+      eventId,
+      uniqueCaseIds,
+      Permissions.COURT_READ
+    );
+  } else {
+    accessibleCaseIds = new Set<string>();
+    for (const caseId of uniqueCaseIds) {
+      if (await access.canAccessResource(user, caseId, Permissions.COURT_READ)) {
+        accessibleCaseIds.add(caseId);
+      }
+    }
+  }
+
+  const result: MyWorkItem[] = [];
+  for (const { row, number } of rows) {
+    if (!accessibleCaseIds.has(row.courtCaseId)) continue;
+    result.push({
+      id: row.id,
+      eventId,
+      kind: 'COURT_REQUEST',
+      identifier: number,
+      title: row.subject,
+      status: row.status,
+      assignedToUserId: null,
+      assignedUnitId: row.requestedFromUnitId,
+      updatedAt: row.updatedAt.toISOString(),
+      href: `/events/${eventId}/court/${row.courtCaseId}?tab=requests`,
+    });
   }
   return result;
 }
