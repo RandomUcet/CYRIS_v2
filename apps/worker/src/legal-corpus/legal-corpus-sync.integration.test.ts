@@ -231,5 +231,38 @@ describe(
         slowWorkerB.stop(),
       ]);
     });
+    it('automatically discovers a fresh catalog after bootstrap and expands without a local file',async()=>{
+      await resetLegalCorpusTables();
+      const allReal=await loadRealProvisions();
+      const core=['2/1993'];
+      const catalogActs=['2/1993','273/2008','40/2009'];
+      let catalogCalls=0,sourceDown=false;
+      const provider:LegalCorpusSourceProvider={
+        channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',allowedHosts:OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
+        async checkAvailability(){return {channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',available:true,checkedAt:new Date().toISOString(),latencyMs:1,endpoint:'https://opendata.eselpoint.gov.cz/sparql',message:'Fixture'};},
+        async fetchNormalizedBatch(req){return {channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',fetchedAt:new Date().toISOString(),endpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'a'.repeat(64),rawByteLength:100,provisions:allReal.filter(p=>p.act===req.acts[0]),warnings:[]};},
+      };
+      const worker=new LegalCorpusSyncWorkerService({db,provider,coreActs:core,typesenseClient:null,pacingDelayMs:0,catalogLoader:async()=>{
+        catalogCalls++;
+        if(sourceDown)throw Error('Fixture catalog unavailable');
+        return {acts:catalogActs,rawRecords:catalogActs.length,sha256:'b'.repeat(64)};
+      }});
+      try{
+        assert.equal((await worker.tick())?.status,'PROMOTED');
+        assert.equal(catalogCalls,0);
+        assert.equal((await worker.tick())?.status,'PROMOTED','fresh core must not block expansion');
+        assert.equal(catalogCalls,1);
+        assert.deepEqual(await repo.getCoveredActs('CZ_STATUTE'),[...catalogActs].sort());
+        const expanded=(await repo.getActiveSnapshot('CZ_STATUTE'))!.id;
+        sourceDown=true;
+        await worker.tick();
+        assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,expanded);
+        assert.deepEqual(await repo.getCoveredActs('CZ_STATUTE'),[...catalogActs].sort());
+        await worker.pause('Fixture pause');
+        const before=catalogCalls;
+        assert.equal((await worker.tick())?.status,'PAUSED');
+        assert.equal(catalogCalls,before);
+      }finally{await worker.stop();}
+    });
   },
 );

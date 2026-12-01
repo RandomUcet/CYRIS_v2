@@ -20,6 +20,7 @@ import {
   type TypesenseSyncSummary,
 } from '@cyris/db';
 import { DrainableWork } from '../drainable-work.js';
+import {fetchOfficialActCatalog,planAutomaticExpansion,AUTOMATIC_ACT_LIMIT,type OfficialCatalog} from './automatic-catalog.js';
 
 export const LEGAL_CORPUS_SYNC_OPTIONS = Symbol('LEGAL_CORPUS_SYNC_OPTIONS');
 
@@ -35,6 +36,7 @@ export interface LegalCorpusSyncWorkerOptions {
   /** Maximum additional acts to expand per FULL_CORPUS incremental wave. */
   readonly maxExpansionActsPerWave?: number;
   readonly typesenseCollectionName?: string;
+  readonly catalogLoader?: (signal:AbortSignal)=>Promise<OfficialCatalog>;
 }
 
 export interface LegalCorpusSyncRunResult {
@@ -92,6 +94,7 @@ export class LegalCorpusSyncWorkerService {
   private readonly customDb?: CyrisDatabase;
   private readonly customProvider?: LegalCorpusSourceProvider;
   private readonly customTypesense?: TypesenseLegalCorpusClient | null;
+  private readonly catalogLoader:(signal:AbortSignal)=>Promise<OfficialCatalog>;
   private stopping = false;
   private abortController: AbortController | null = null;
 
@@ -111,6 +114,7 @@ export class LegalCorpusSyncWorkerService {
     this.pacingDelayMs = options?.pacingDelayMs ?? 150;
     this.maxExpansionActsPerWave = options?.maxExpansionActsPerWave ?? 25;
     this.typesenseCollectionName = options?.typesenseCollectionName;
+    this.catalogLoader=options?.catalogLoader??(signal=>fetchOfficialActCatalog({signal}));
   }
 
   private getRepository(): PostgresLegalCorpusRepository {
@@ -181,48 +185,61 @@ export class LegalCorpusSyncWorkerService {
         };
       }
 
-      // If corpus is active and fresh, repair Typesense if out of sync OR degraded/unavailable
-      if (
-        diag.activeSnapshot &&
-        !diag.activeSnapshot.stale &&
-        diag.coverage.missingCoreStatutes.length === 0
-      ) {
-        if (
-          !diag.searchIndex.inSyncWithActive ||
-          diag.searchIndex.status !== 'READY'
-        ) {
-          const lease = await repo.acquireSyncLease(
-            'CZ_STATUTE',
-            this.workerId,
-            this.leaseMs,
-          );
-          if (lease.acquired) {
-            try {
-              const indexer = new LegalCorpusTypesenseIndexer(
-                repo,
-                this.getTypesenseClient(),
-                { collectionName: this.typesenseCollectionName },
-              );
-              await indexer.syncActiveSnapshot('CZ_STATUTE');
-            } finally {
-              await repo.releaseSyncLease('CZ_STATUTE', this.workerId);
-            }
-          }
-        }
+      const covered=await repo.getCoveredActs('CZ_STATUTE');
+      const coreReady=this.coreActs.every(act=>covered.includes(act));
+      const existing=[...new Set([...this.coreActs,...covered])].sort();
+      // Never replace an expanded snapshot with the core-only subset.
+      if(existing.length>AUTOMATIC_ACT_LIMIT){
+        await repo.recordAutomaticCatalogProgress({state:'CAPACITY_LIMIT',supportedActs:null,rawRecords:null,sha256:null});
         return null;
       }
-
-      if (
-        options?.expansionCatalogPath &&
-        diag.coverage.missingCoreStatutes.length === 0
-      ) {
-        return this.executeCatalogExpansionWave(options.expansionCatalogPath);
+      if(!coreReady){
+        return this.executeSync({mode:diag.activeSnapshot?'INCREMENTAL':'CORE_BOOTSTRAP',acts:existing});
       }
-
-      return this.executeSync({
-        mode: diag.activeSnapshot ? 'INCREMENTAL' : 'CORE_BOOTSTRAP',
-        acts: this.coreActs,
-      });
+      // An interrupted expansion must resume its exact persisted request, even if the catalog changes.
+      const pending=await repo.getPendingExpansionActs('CZ_STATUTE');
+      if(pending&&pending.length<=AUTOMATIC_ACT_LIMIT&&existing.every(act=>pending.includes(act))){
+        return this.executeSync({mode:'FULL_CORPUS',acts:pending});
+      }
+      if(diag.activeSnapshot&&(!diag.searchIndex.inSyncWithActive||diag.searchIndex.status!=='READY')){
+        const lease=await repo.acquireSyncLease('CZ_STATUTE',this.workerId,this.leaseMs);
+        if(lease.acquired){
+          try{
+            const indexer=new LegalCorpusTypesenseIndexer(repo,this.getTypesenseClient(),{collectionName:this.typesenseCollectionName});
+            await indexer.syncActiveSnapshot('CZ_STATUTE');
+          }finally{await repo.releaseSyncLease('CZ_STATUTE',this.workerId);}
+        }
+      }
+      // Automatic discovery does not require the administrator to supply a local file.
+      // Keep local-file ingestion for explicitly configured offline mirrors.
+      if(options?.expansionCatalogPath)return this.executeCatalogExpansionWave(options.expansionCatalogPath);
+      if(existing.length<AUTOMATIC_ACT_LIMIT){
+        const controller=new AbortController();
+        this.abortController=controller;
+        let catalog:OfficialCatalog|null=null;
+        try{
+          catalog=await this.catalogLoader(controller.signal);
+        }catch{
+          if(!controller.signal.aborted)await repo.recordAutomaticCatalogProgress({state:'SOURCE_UNAVAILABLE',supportedActs:null,rawRecords:null,sha256:null});
+        }finally{if(this.abortController===controller)this.abortController=null;}
+        if(this.stopping||controller.signal.aborted)return null;
+        if(catalog){
+          const plan=planAutomaticExpansion(this.coreActs,covered,catalog.acts);
+          const progress={supportedActs:catalog.acts.length,rawRecords:catalog.rawRecords,sha256:catalog.sha256};
+          if(plan.newActs.length){
+            const result=await this.executeSync({mode:'FULL_CORPUS',acts:plan.acts});
+            await repo.recordAutomaticCatalogProgress({...progress,state:result.status==='PROMOTED'||result.status==='UNCHANGED'?'PARTIAL':'IMPORT_PENDING'});
+            return result;
+          }
+          await repo.recordAutomaticCatalogProgress({...progress,state:plan.capacityLimited?'CAPACITY_LIMIT':'CATALOG_COVERED'});
+        }
+      }else{
+        await repo.recordAutomaticCatalogProgress({state:'CAPACITY_LIMIT',supportedActs:null,rawRecords:null,sha256:null});
+      }
+      // Successful unchanged sync also refreshes freshness, even if snapshot activation is old.
+      const lastSuccess=diag.lastSuccessAt?Date.parse(diag.lastSuccessAt):0;
+      const stale=!lastSuccess||Date.now()-lastSuccess>=(options?.maxAgeHours??24)*3600000;
+      return stale?this.executeSync({mode:'INCREMENTAL',acts:existing}):null;
     }, null);
   }
 
@@ -266,46 +283,23 @@ export class LegalCorpusSyncWorkerService {
     },
   ): Promise<LegalCorpusSyncRunResult> {
     const repo = this.getRepository();
-    const existingCovered = await repo.getCoveredActs('CZ_STATUTE');
-    const alreadyCovered = new Set([...this.coreActs, ...existingCovered]);
-    const maxNew = Math.max(
-      1,
-      Math.min(50, options?.maxNewActs ?? this.maxExpansionActsPerWave),
-    );
-    const discovered: string[] = [];
-
-    const controller = new AbortController();
-    this.abortController = controller;
-    try {
-      await streamEsbirkaOpenDataActCatalog(
-        catalogFilePath,
-        (batch) => {
-          for (const entry of batch) {
-            if (discovered.length >= maxNew) break;
-            if (!alreadyCovered.has(entry.act) && !discovered.includes(entry.act)) {
-              discovered.push(entry.act);
-            }
-          }
-        },
-        {
-          batchSize: 200,
-          skipItems: options?.skipItems ?? 0,
-          maxItems: maxNew * 5,
-          signal: controller.signal,
-        },
-      );
-    } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
-      }
-    }
-
-    // Preserve ALL already-covered acts + newly discovered wave (never drop prior expanded acts!)
-    const actsToSync = [...new Set([...alreadyCovered, ...discovered])];
-    return this.executeSync({
-      mode: 'FULL_CORPUS',
-      acts: actsToSync,
-    });
+    const existingCovered=await repo.getCoveredActs('CZ_STATUTE');
+    const discovered=new Set<string>();
+    const controller=new AbortController();
+    this.abortController=controller;
+    try{
+      const summary=await streamEsbirkaOpenDataActCatalog(catalogFilePath,batch=>{
+        for(const entry of batch){
+          if(entry.versionCount||entry.latestVersionIri)discovered.add(entry.act);
+          if(discovered.size>100_000)throw Error('Catalog act limit exceeded');
+        }
+      },{batchSize:200,skipItems:options?.skipItems??0,maxInputBytes:24*1024*1024,maxDecompressedBytes:256*1024*1024,signal:controller.signal});
+      if(!summary.completed||!discovered.size)throw Error('Incomplete or empty offline catalog');
+    }finally{if(this.abortController===controller)this.abortController=null;}
+    const plan=planAutomaticExpansion(this.coreActs,existingCovered,[...discovered]);
+    const acts=[...new Set([...this.coreActs,...existingCovered,...plan.newActs.slice(0,Math.max(1,Math.min(5,options?.maxNewActs??this.maxExpansionActsPerWave)))])];
+    if(acts.length>AUTOMATIC_ACT_LIMIT)throw Error('Automatic corpus capacity limit reached');
+    return this.executeSync({mode:'FULL_CORPUS',acts});
   }
 
   /**
@@ -496,6 +490,7 @@ export class LegalCorpusSyncWorkerService {
             versionDates: input?.versionDates,
           });
           sampleHeap();
+          if(!batch.provisions.length||batch.provisions.some(p=>p.act!==act||p.collection!==collection))throw Error('Missing or mismatched official act content');
 
           await repo.saveStagedActBatch({
             jobId: job.id,

@@ -299,7 +299,7 @@ export class PostgresLegalCorpusRepository {
         ...(outcome?.sourceStatuses !== undefined
           ? { sourceStatusesJson: [...outcome.sourceStatuses] }
           : {}),
-        ...(outcome?.metrics !== undefined ? { metricsJson: outcome.metrics } : {}),
+        ...(outcome?.metrics !== undefined ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(outcome.metrics)}::jsonb` } : {}),
         updatedAt: now,
       })
       .where(
@@ -613,6 +613,10 @@ export class PostgresLegalCorpusRepository {
     readonly sourceEndpoint: string;
     readonly metrics?: Record<string, unknown>;
   }): Promise<PersistentPromotionResult> {
+    // The existing validator materializes all staged rows; enforce a conservative
+    // serialized payload cap before allocating that memory.
+    const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
+    if(Number(size?.bytes??0)>64*1024*1024)throw Error('Staged corpus exceeds bounded promotion memory budget');
     const batches = await this.db
       .select()
       .from(legalCorpusStagedBatches)
@@ -648,6 +652,7 @@ export class PostgresLegalCorpusRepository {
       provisions,
       warnings,
       metrics: input.metrics,
+      preserveExistingActs:true,
     });
 
     await this.markJobStatus(
@@ -678,6 +683,7 @@ export class PostgresLegalCorpusRepository {
     readonly warnings?: readonly string[];
     readonly metrics?: Record<string, unknown>;
     readonly insertBatchSize?: number;
+    readonly preserveExistingActs?:boolean;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -780,6 +786,14 @@ export class PostgresLegalCorpusRepository {
         )
         .limit(1);
 
+      // Worker refreshes must not shrink coverage, including when another replica
+      // promoted a larger snapshot between planning and acquiring the lease.
+      if(active&&input.preserveExistingActs){
+        const priorActs=await tx.selectDistinct({act:legalCorpusProvisions.act}).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,active.id));
+        const incoming=new Set(input.provisions.map(p=>p.act));
+        if(priorActs.some(row=>!incoming.has(row.act)))throw Error('Refusing to shrink active legal corpus coverage');
+      }
+
       // Repeatable idempotent import: identical normalized corpus -> no-op
       if (active && active.normalizedSha256 === validation.normalizedSha256) {
         await tx
@@ -787,7 +801,7 @@ export class PostgresLegalCorpusRepository {
           .set({
             lastSuccessAt: now,
             lastError: null,
-            ...(input.metrics ? { metricsJson: input.metrics } : {}),
+            ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
             updatedAt: now,
           })
           .where(eq(legalCorpusSyncState.collection, input.collection));
@@ -876,7 +890,7 @@ export class PostgresLegalCorpusRepository {
         .set({
           lastSuccessAt: now,
           lastError: null,
-          ...(input.metrics ? { metricsJson: input.metrics } : {}),
+          ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
           updatedAt: now,
         })
         .where(eq(legalCorpusSyncState.collection, input.collection));
@@ -984,6 +998,23 @@ export class PostgresLegalCorpusRepository {
         provisionCount: parent.provisionCount,
       };
     });
+  }
+
+  /** Resume the most recent unfinished expansion without rediscovering a different wave. */
+  async getPendingExpansionActs(collection:LegalCollectionKind):Promise<string[]|null>{
+    const [job]=await this.db.select({acts:legalCorpusSyncJobs.requestedActsJson}).from(legalCorpusSyncJobs)
+      .where(and(eq(legalCorpusSyncJobs.collection,collection),eq(legalCorpusSyncJobs.mode,'FULL_CORPUS'),
+        inArray(legalCorpusSyncJobs.status,['RUNNING','FAILED','PAUSED'])))
+      .orderBy(desc(legalCorpusSyncJobs.updatedAt)).limit(1);
+    return job?.acts??null;
+  }
+
+  async recordAutomaticCatalogProgress(progress:{state:'PARTIAL'|'IMPORT_PENDING'|'CAPACITY_LIMIT'|'CATALOG_COVERED'|'SOURCE_UNAVAILABLE';supportedActs:number|null;rawRecords:number|null;sha256:string|null}):Promise<void>{
+    await this.ensureSyncState('CZ_STATUTE');
+    const payload={...progress,checkedAt:new Date().toISOString()};
+    await this.db.update(legalCorpusSyncState).set({
+      metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({automaticCatalog:payload})}::jsonb`,
+    }).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
   }
 
   async getActiveSnapshot(collection: LegalCollectionKind) {
