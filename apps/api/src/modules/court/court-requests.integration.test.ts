@@ -170,7 +170,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
       const closedReply={expectedRevision:1,status:'IN_PROGRESS' as const,response:'Closed matter'};
       await assert.rejects(service.replyAssigned(eventA,created.id,closedReply,responder),ConflictException);
       await assert.rejects(service.reply(eventA,caseA,created.id,closedReply,responder),ConflictException);
-    }finally{await db.update(courtCases).set({status:'OPEN'}).where(eq(courtCases.id,caseA));}
+    }finally{await db.update(courtCases).set({status:'PREPARATION'}).where(eq(courtCases.id,caseA));}
 
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Unauthorised reply',
