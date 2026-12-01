@@ -832,7 +832,10 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
             {/* Compact History Section */}
             <section id="generation-history" className={styles.panel} aria-label={copy.historyHeading}>
               <div className={styles.panelHead}>
-                <h2>{copy.historyHeading} ({history.length})</h2>
+                <div className={styles.statusIdentity}>
+                  <h2>{copy.historyHeading}</h2>
+                  <span className={styles.badge}>{history.length}</span>
+                </div>
                 <button
                   type="button"
                   className={styles.secondaryBtn}
