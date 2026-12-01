@@ -437,10 +437,7 @@ export class LegalCorpusSyncWorkerService {
         if (completed.has(act)) continue;
 
         if (this.stopping || controller.signal.aborted) {
-          await repo.markJobStatus(job.id, 'PAUSED', {
-            lastError: 'Worker graceful shutdown requested',
-            cursor: { lastActIndex: idx, act },
-          });
+          await repo.pauseOwnedSyncJob({collection,leaseOwner:this.workerId,jobId:job.id,reason:'Worker graceful shutdown requested',cursor:{lastActIndex:idx,act}});
           return {
             status: 'PAUSED',
             jobId: job.id,
@@ -457,10 +454,7 @@ export class LegalCorpusSyncWorkerService {
         }
 
         if (await repo.isSyncPaused(collection)) {
-          await repo.markJobStatus(job.id, 'PAUSED', {
-            lastError: 'Paused by operator',
-            cursor: { lastActIndex: idx, act },
-          });
+          await repo.pauseOwnedSyncJob({collection,leaseOwner:this.workerId,jobId:job.id,reason:'Paused by operator',cursor:{lastActIndex:idx,act}});
           return {
             status: 'PAUSED',
             jobId: job.id,
@@ -526,6 +520,7 @@ export class LegalCorpusSyncWorkerService {
           if(err instanceof LegalCorpusPromotionFenceError||this.stopping||controller.signal.aborted||!await repo.renewSyncLease(collection,this.workerId,this.leaseMs)||await repo.isSyncPaused(collection)){
             const status=err instanceof LegalCorpusPromotionFenceError?err.reason:(this.stopping||controller.signal.aborted||await repo.isSyncPaused(collection)?'PAUSED':'LEASE_LOST');
             lastError=status==='PAUSED'?'Sync paused before staging commit':'Sync lease lost before staging commit';
+            if(status==='PAUSED')await repo.pauseOwnedSyncJob({collection,leaseOwner:this.workerId,jobId:job.id,reason:lastError,cursor:{lastActIndex:idx,act}});
             return {status,jobId:job.id,resumed,mode,promotion:null,typesenseSync:null,completedActs:[...completed],failedActs,durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:lastError};
           }
           const errMsg = err instanceof Error ? err.message : String(err);
@@ -603,7 +598,7 @@ export class LegalCorpusSyncWorkerService {
       });
       } catch(error) {
         if(!(error instanceof LegalCorpusPromotionFenceError))throw error;
-        if(error.reason==='PAUSED')await repo.markJobStatus(job.id,'PAUSED',{lastError:error.message});
+        if(error.reason==='PAUSED')await repo.pauseOwnedSyncJob({collection,leaseOwner:this.workerId,jobId:job.id,reason:error.message});
         lastError=error.message;
         return {status:error.reason,jobId:job.id,resumed,mode,promotion:null,typesenseSync:null,completedActs:[...completed],failedActs,durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:error.message};
       }
