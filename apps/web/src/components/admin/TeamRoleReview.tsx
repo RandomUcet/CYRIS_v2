@@ -40,7 +40,7 @@ export function TeamRoleReview({eventId,onApplied}:{eventId:string;onApplied:()=
    {loading?<p role="status">{t('roles.reviewLoading')}</p>:error?<p role="alert">{error}</p>:!rows.length?<p>{t('roles.noTeam')}</p>:
     <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:660,textAlign:'left',fontSize:13,borderCollapse:'collapse'}}>
      <thead><tr>{[t('roles.teamProfile'),t('roles.template'),t('roles.unitAssignments'),t('roles.differences')].map(t=><th key={t} style={{padding:8}}>{t}</th>)}</tr></thead>
-     <tbody>{rows.map(row=><tr key={row.unitId+':'+row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
+     <tbody>{rows.map(row=><tr key={row.unitId+':'+row.roleSlug} data-unit-id={row.unitId} data-role-slug={row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
        <td style={{padding:8}}><strong>{row.unitName}</strong><div>{row.roleName}</div></td>
        <td style={{padding:8}}>{row.rolePresent?t('roles.present'):t('roles.missing')}</td>
        <td style={{padding:8}}>{row.unitBoundCount} / {row.memberCount}

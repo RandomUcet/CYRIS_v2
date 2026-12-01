@@ -100,7 +100,11 @@ try{
   const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
   const initial=profile(await readRoleReview());
   assert.ok(initial?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
-  const target=page.getByRole('row').filter({has:page.locator('label').filter({hasText:'Browser pending team member'})});
+  const target=page.locator('tr[data-unit-id="'+fixture.bpsUnit+'"][data-role-slug="team-bps-operator"]');
+  const supplemental=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='legal-request-responder');
+  const supplementalBefore=supplemental(await readRoleReview());
+  assert.ok(supplementalBefore?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember),'supplemental profile must be independently selectable');
+  assert.equal(await target.count(),1);
   await target.locator('summary').filter({hasText:'Assign standard profile'}).click();
   const member=target.getByRole('checkbox',{name:'Browser pending team member',exact:true});
   await member.check();
@@ -112,6 +116,9 @@ try{
   assert.equal(after.unitBoundCount,initial.unitBoundCount+1);
   assert.equal(after.memberCount,initial.memberCount);
   assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  const supplementalAfter=supplemental(await readRoleReview());
+  assert.equal(supplementalAfter?.unitBoundCount,supplementalBefore.unitBoundCount,'standard profile must not assign supplemental role');
+  assert.ok(supplementalAfter?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
   await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
   }
   // Real signed-in navigation, active-state semantics and two locale variants.
