@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {EvidenceForensicRequests} from './EvidenceForensicRequests';
 import { EvidenceLabRequests } from './EvidenceLabRequests';
 import { CustodyRecipientPicker } from './CustodyRecipientPicker';
@@ -85,8 +86,19 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [targetResourceId, setTargetResourceId] = useState('');
   const [relType, setRelType] = useState('RELATED_TO');
   const [addingRel, setAddingRel] = useState(false);
+  const [relError, setRelError] = useState<string | null>(null);
 
   const canTransfer = !viewAs&&hasPermission('evidence.transfer', eventId);
+  const canLink = !viewAs&&hasPermission('registry.relationship.manage', eventId);
+
+  useDialogAccessibility(showTransferModal || showRelModal || showPrintModal, () => {
+    if (!transferring && !addingRel) {
+      setShowTransferModal(false);
+      setShowRelModal(false);
+      setShowPrintModal(false);
+      setRelError(null);
+    }
+  });
 
   const fetchEvidenceDetails = async () => {
     setLoading(true);
@@ -179,8 +191,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
   const handleAddRelationship = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetResourceId.trim()||targetResourceId===evidenceId||addingRel) return;
+    if (!canLink||!targetResourceId.trim()||targetResourceId===evidenceId||addingRel) return;
     setAddingRel(true);
+    setRelError(null);
     try {
       const res = await apiClient.createRelationship(evidenceId, {
         targetResourceId: targetResourceId.trim(),
@@ -189,12 +202,13 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
       if (res.ok) {
         setShowRelModal(false);
         setTargetResourceId('');
+        setRelError(null);
         fetchEvidenceDetails();
       } else {
-        alert(res.error || 'Failed to create relationship');
+        setRelError(res.error || (cs ? 'Vazbu se nepodařilo vytvořit.' : 'Failed to create relationship.'));
       }
     } catch (err: any) {
-      alert(err.message);
+      setRelError(err.message || (cs ? 'Chyba sítě.' : 'Network error.'));
     } finally {
       setAddingRel(false);
     }
@@ -573,6 +587,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
 
                 <RelationshipGraph
+                  eventId={eventId}
                   centerResourceId={evidenceId}
                   relationships={relationships}
                   currentResourceTitle={evidence.title}
@@ -813,6 +828,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Propojit důkaz se záznamem' : 'Connect Evidence to Resource'}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -848,6 +866,11 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               </div>
 
               <form onSubmit={handleAddRelationship} style={{ padding: '18px' }}>
+                {relError && (
+                  <div role="alert" style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                    {relError}
+                  </div>
+                )}
                 <div style={{ marginBottom: '14px' }}>
                   <ResourcePicker eventId={eventId} label="Related record" required disabled={addingRel} value={targetResourceId} onChange={setTargetResourceId} placeholder="Search by name, title or identifier…"/>
                 </div>

@@ -95,6 +95,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     confidence: 'CONFIRMED',
   });
   const [findingSubmitting, setFindingSubmitting] = useState(false);
+  const [findingError, setFindingError] = useState<string | null>(null);
 
   // Modal: Add Acquisition
   const [showAcquisitionModal, setShowAcquisitionModal] = useState(false);
@@ -120,7 +121,8 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     notes: '',
   });
   const [acqSubmitting, setAcqSubmitting] = useState(false);
-  useDialogAccessibility(showFindingModal || showAcquisitionModal, () => { if (!findingSubmitting && !acqSubmitting) { setShowFindingModal(false); setShowAcquisitionModal(false); } });
+  const [acqError, setAcqError] = useState<string | null>(null);
+  useDialogAccessibility(showFindingModal || showAcquisitionModal, () => { if (!findingSubmitting && !acqSubmitting) { setShowFindingModal(false); setShowAcquisitionModal(false); setFindingError(null); setAcqError(null); } });
 
   // Permissions
   const canAccept=!viewAs&&!!analysis?.actions?.accept;
@@ -262,10 +264,11 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const handleCreateFinding = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!findingForm.title.trim() || !findingForm.description.trim()) {
-      alert('Title and description are required');
+      setFindingError(tr('Název a popis zjištění jsou povinné.', 'Title and description are required.'));
       return;
     }
     setFindingSubmitting(true);
+    setFindingError(null);
     try {
       const res = await apiClient.createForensicFinding(eventId, analysisId, {
         findingType: findingForm.findingType,
@@ -275,6 +278,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
       });
       if (res.ok) {
         setShowFindingModal(false);
+        setFindingError(null);
         setFindingForm({
           findingType: 'ARTIFACT',
           title: '',
@@ -283,10 +287,10 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
         });
         fetchAnalysisDetails();
       } else {
-        alert(res.error || 'Failed to add finding');
+        setFindingError(res.error || tr('Zjištění se nepodařilo uložit.', 'Failed to add finding.'));
       }
     } catch (err: any) {
-      alert(err.message || 'Network error');
+      setFindingError(err.message || tr('Chyba připojení.', 'Network error.'));
     } finally {
       setFindingSubmitting(false);
     }
@@ -295,6 +299,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const handleCreateAcquisition = async (e: React.FormEvent) => {
     e.preventDefault();
     setAcqSubmitting(true);
+    setAcqError(null);
     try {
       const res = await apiClient.createForensicAcquisition(eventId, analysisId, {
         acquisitionType: acquisitionForm.acquisitionType,
@@ -310,13 +315,14 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
       });
       if (res.ok) {
         setShowAcquisitionModal(false);
+        setAcqError(null);
         setAcquisitionForm(form=>({...form,source:''}));
         fetchAnalysisDetails();
       } else {
-        alert(res.error || 'Failed to add acquisition record');
+        setAcqError(res.error || tr('Záznam akvizice se nepodařilo uložit.', 'Failed to add acquisition record.'));
       }
     } catch (err: any) {
-      alert(err.message || 'Network error');
+      setAcqError(err.message || tr('Chyba připojení.', 'Network error.'));
     } finally {
       setAcqSubmitting(false);
     }
@@ -931,6 +937,11 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
               </div>
               <form onSubmit={handleCreateFinding}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {findingError && (
+                    <div role="alert" style={{ padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                      {findingError}
+                    </div>
+                  )}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                     <div>
                       <label className="field-label">Finding Type *</label>
@@ -1031,6 +1042,11 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
               </div>
               <form onSubmit={handleCreateAcquisition}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {acqError && (
+                    <div role="alert" style={{ padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                      {acqError}
+                    </div>
+                  )}
                   <label htmlFor="acquisition-source" className="forensic-report-label">{tr('Zdroj akvizice','Acquisition source')}</label>
                   <select id="acquisition-source" className="field-input forensic-report-field" style={{minHeight:36}} value={acquisitionForm.source} onChange={e=>setAcquisitionForm(form=>({...form,source:e.target.value}))}>
                     <option value="">{tr('Bez konkrétního vstupu','No specific input')}</option>

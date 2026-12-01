@@ -78,7 +78,18 @@ export default function RegistryEntityDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [editData, setEditData] = useState<Record<string, any>>({});
   const [saving, setSaving] = useState(false);
-  useDialogAccessibility(editOpen, () => { if (!saving) setEditOpen(false); });
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'media' }
+    | { kind: 'relationship'; relationshipId: string }
+    | null
+  >(null);
+  useDialogAccessibility(editOpen || showRelModal || confirmAction !== null, () => {
+    if (!saving && !addingRel && !mediaBusy) {
+      setEditOpen(false);
+      setShowRelModal(false);
+      setConfirmAction(null);
+    }
+  });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -290,15 +301,20 @@ export default function RegistryEntityDetailPage() {
     }
   };
 
-  const handleMediaRemove = async () => {
-    if (!canEdit || mediaBusy ||
-      !window.confirm(tr('Odstranit obrázek tohoto záznamu?', 'Remove this record image?'))) return;
+  const handleMediaRemove = () => {
+    if (!canEdit || mediaBusy) return;
+    setConfirmAction({ kind: 'media' });
+  };
+
+  const executeMediaRemove = async () => {
+    if (!canEdit || mediaBusy) return;
     setMediaBusy(true);
     setMediaError(null);
     try {
       const result = await apiClient.removeRegistryPrimaryMedia(eventId, id);
       if (!result.ok) throw new Error(result.error || 'Unable to remove image');
       setMediaVersion((version) => version + 1);
+      setConfirmAction(null);
       await fetchEntityDetails();
     } catch (err: any) {
       setMediaError(err.message || 'Unable to remove image');
@@ -307,10 +323,16 @@ export default function RegistryEntityDetailPage() {
     }
   };
 
-  const handleRemoveRelationship = async (relationshipId: string) => {
-    if (!canLink || !window.confirm(tr('Opravdu odstranit tuto vazbu?', 'Remove this relationship?'))) return;
+  const handleRemoveRelationship = (relationshipId: string) => {
+    if (!canLink) return;
+    setConfirmAction({ kind: 'relationship', relationshipId });
+  };
+
+  const executeRemoveRelationship = async (relationshipId: string) => {
+    if (!canLink) return;
     setRelationshipError(null);
     const result = await apiClient.removeRelationship(eventId, relationshipId);
+    setConfirmAction(null);
     if (result.ok) await fetchEntityDetails();
     else setRelationshipError(result.error || 'Unable to remove relationship');
   };
@@ -384,22 +406,22 @@ export default function RegistryEntityDetailPage() {
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Intelligence', href: `/events/${eventId}/registry` },
-        { label: entityType, href: `/events/${eventId}/registry` },
+        { label: tr('Registry', 'Registry'), href: `/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}` },
+        { label: entityType, href: `/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}` },
         { label: getEntityTitle() },
       ]}
     >
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Record Header */}
         <RecordHeader
-          identifier={entityData.identifier || id}
+          identifier={entityData.identifier || entityData.licenceNumber || getEntityPrefix()}
           title={getEntityTitle()}
           status={<span className="badge badge-neutral">{entityType.slice(0, -1).toUpperCase()}</span>}
           priority={<span className="badge badge-neutral">{tr('ZÁZNAM REGISTRU', 'REGISTRY RECORD')}</span>}
           classification={<span className="badge badge-neutral">{tr('Viditelnost', 'Visibility')}: {entityData.visibility ?? '—'}</span>}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
-              <Link href={`/events/${eventId}/registry`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
+              <Link href={`/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
                 {tr('Zpět do registru', 'Back to registry')}
               </Link>
               {canEdit && <button
@@ -594,11 +616,13 @@ export default function RegistryEntityDetailPage() {
                               const otherId = rel.targetResourceId === id ? rel.sourceResourceId : rel.targetResourceId;
                               return (
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <RecordIdentifier id={other?.identifier || otherId.slice(0, 8)} prefix="" />
-                                  {other?.title && (
+                                  {other?.identifier && <RecordIdentifier id={other.identifier} prefix="" />}
+                                  {other?.title ? (
                                     <span style={{ fontWeight: 500, color: 'var(--color-text-primary)' }}>
                                       {other.type && relationshipRecordHref(eventId,{id:otherId,type:other.type}) ? <Link href={relationshipRecordHref(eventId,{id:otherId,type:other.type})!}>{other.title}</Link> : other.title}
                                     </span>
+                                  ) : (
+                                    <span style={{ color: 'var(--color-text-dim)' }}>{other?.type || tr('Související záznam', 'Related record')}</span>
                                   )}
                                 </div>
                               );
@@ -643,6 +667,7 @@ export default function RegistryEntityDetailPage() {
                 </div>
 
                 <RelationshipGraph
+                  eventId={eventId}
                   centerResourceId={id}
                   relationships={relationships}
                   currentResourceTitle={getEntityTitle()}
@@ -669,15 +694,17 @@ export default function RegistryEntityDetailPage() {
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Intelligence Record Controls"
+            title={tr('Přehled záznamu', 'Record Context & Controls')}
             isOpen={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
             rows={[
-              { label: 'Canonical Resource UUID', value: id, copyable: true },
-              { label: 'Entity Type', value: entityType.slice(0, -1).toUpperCase() },
-              { label: 'Connected Links', value: String(relationships.length) },
-              { label: 'Created At', value: formatTime(entityData.createdAt) },
-              { label: 'Last Modified', value: formatTime(entityData.updatedAt || entityData.createdAt) },
+              ...(entityData.identifier || entityData.licenceNumber
+                ? [{ label: tr('Identifikátor', 'Identifier'), value: entityData.identifier || entityData.licenceNumber, copyable: true }]
+                : []),
+              { label: tr('Typ záznamu', 'Entity Type'), value: entityType.slice(0, -1).toUpperCase() },
+              { label: tr('Navázané vazby', 'Connected Links'), value: String(relationships.length) },
+              { label: tr('Vytvořeno', 'Created At'), value: formatTime(entityData.createdAt) },
+              { label: tr('Poslední úprava', 'Last Modified'), value: formatTime(entityData.updatedAt || entityData.createdAt) },
             ]}
             actions={
               <button
@@ -708,6 +735,9 @@ export default function RegistryEntityDetailPage() {
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={tr('Propojit záznamy', 'Connect graph records')}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -854,6 +884,45 @@ export default function RegistryEntityDetailPage() {
                   <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? tr('Ukládám…', 'Saving…') : tr('Uložit změny', 'Save changes')}</button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {confirmAction && (
+          <div className="dialog-overlay" role="presentation">
+            <div
+              className="dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="registry-confirm-title"
+              style={{ maxWidth: 420, padding: 20, background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-strong)', borderRadius: 'var(--radius-md)' }}
+            >
+              <h3 id="registry-confirm-title" style={{ margin: '0 0 8px', fontSize: 15, color: 'var(--color-text-main)' }}>
+                {confirmAction.kind === 'media'
+                  ? tr('Odstranit obrázek záznamu?', 'Remove record image?')
+                  : tr('Odstranit vazbu?', 'Remove relationship?')}
+              </h3>
+              <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--color-text-dim)' }}>
+                {confirmAction.kind === 'media'
+                  ? tr('Opravdu chcete odstranit nahraný obrázek tohoto záznamu?', 'Are you sure you want to remove the uploaded image from this record?')
+                  : tr('Opravdu chcete zrušit vybranou vazbu mezi záznamy?', 'Are you sure you want to remove this relationship link?')}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setConfirmAction(null)} disabled={mediaBusy}>
+                  {tr('Zrušit', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={mediaBusy}
+                  onClick={() => {
+                    if (confirmAction.kind === 'media') void executeMediaRemove();
+                    else void executeRemoveRelationship(confirmAction.relationshipId);
+                  }}
+                >
+                  {tr('Potvrdit odstranění', 'Confirm removal')}
+                </button>
+              </div>
             </div>
           </div>
         )}
