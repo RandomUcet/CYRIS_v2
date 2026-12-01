@@ -25,6 +25,8 @@ export default function AdminUsersPage() {
   const { currentEvent, events, selectEvent, loadingEvents } = useEvent();
   const { formatDate, formatTime, locale, t } = usePreferences();
   const copy = getAdminUsersCopy(locale);
+  const cs = locale === 'cs';
+  const tr = (cz: string, en: string) => (cs ? cz : en);
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
@@ -40,7 +42,7 @@ export default function AdminUsersPage() {
   function switchTab(next: 'participants' | 'ldap' | 'admins') {
     setTab(next);
     const url = new URL(window.location.href);
-    url.searchParams.set('tab', next);
+    url.searchParams.set('tab',next);
     window.history.replaceState(null, '', url.pathname + url.search);
   }
   const [target, setTarget] = useState<MembershipResponse | null>(null);
@@ -95,23 +97,19 @@ export default function AdminUsersPage() {
     }
     const controller = new AbortController();
     setLoading(true);
-    void apiClient
-      .getMemberships(currentEvent.id, controller.signal)
-      .then((res) => {
-        if (cancelled || scopeRef.current !== scope) return;
-        if (res.ok && res.data) {
-          setMemberships(res.data.filter((member) => member.eventId === currentEvent.id));
-          setLastLoadedAt(new Date().toISOString());
-        } else {
-          setError(res.error || copyRef.current.loadMembersError);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled && scopeRef.current === scope) {
-          setError(err instanceof Error ? err.message : copyRef.current.membersUnavailable);
-        }
-      })
-      .finally(() => {
+    void apiClient.getMemberships(currentEvent.id, controller.signal).then((res) => {
+      if (cancelled || scopeRef.current !== scope) return;
+      if (res.ok && res.data) {
+        setMemberships(res.data.filter((member) => member.eventId === currentEvent.id));
+        setLastLoadedAt(new Date().toISOString());
+      } else {
+        setError(res.error || copyRef.current.loadMembersError);
+      }
+    }).catch(err => {
+      if (!cancelled && scopeRef.current === scope) {
+        setError(err instanceof Error ? err.message : copyRef.current.membersUnavailable);
+      }
+    }).finally(() => {
         if (!cancelled && scopeRef.current === scope) {
           setLoadedScope(scope);
           setLoadedRevision(revision);
@@ -231,9 +229,9 @@ export default function AdminUsersPage() {
     const label = grant ? copy.removeCommandRole : copy.grantCommandRole;
     async function changeRole() {
       if (mutationBusy || !commandRole || member.eventId !== eventId || scopeRef.current !== scope) return;
-      const targetName = member.user?.displayName || member.user?.email || member.userId;
+      const target = member.user?.displayName || member.user?.email || member.userId;
       const operation = grant ? copy.confirmRevokeCommand : copy.confirmGrantCommand;
-      if (!window.confirm(operation + targetName + ' · ' + (currentEvent?.name ?? member.eventId) + '?')) return;
+      if (!window.confirm(operation + target + ' · ' + (currentEvent?.name ?? member.eventId) + '?')) return;
       const token = beginOperation();
       if (!token) return;
       setChangingRole(true);
@@ -296,7 +294,8 @@ export default function AdminUsersPage() {
   async function activate(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
     const targetName = member.user?.displayName || member.user?.email || member.userId;
-    if (!window.confirm(copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId))) return;
+    const msg = copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId);
+    if (!window.confirm(tr(msg, msg))) return;
     const token = beginOperation();
     if (!token) return;
     setActivating(member.id);
@@ -317,13 +316,16 @@ export default function AdminUsersPage() {
   async function pauseMembership(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
     const name = member.user?.displayName || member.user?.email || member.userId;
-    if (!window.confirm(copy.confirmPause(name, currentEvent?.name ?? ''))) return;
+    const pauseConfirm = cs
+      ? `Pozastavit členství uživatele ${name} v operaci ${currentEvent?.name ?? ''}? Účet CYRIS zůstane aktivní.`
+      : copy.confirmPause(name, currentEvent?.name ?? '');
+    if (!window.confirm(pauseConfirm)) return;
     const token = beginOperation();
     if (!token) return;
     setActivating(member.id);
     setActionError(null);
     try {
-      const result = await apiClient.deactivateMembership(member.eventId, member.id);
+      const result = await apiClient.deactivateMembership(member.eventId,member.id);
       if (scopeRef.current !== scope) return;
       if (!result.ok) throw new Error(result.error || copy.pauseError);
       setRevision((value) => value + 1);
@@ -489,16 +491,16 @@ export default function AdminUsersPage() {
           </div>
         </header>
         <div className="access-workspace-tabs module-section-nav" role="group" aria-label={t('workspace.access.sections')}>
-          <button type="button" aria-pressed={tab === 'participants'} data-active={tab === 'participants'} onClick={() => switchTab('participants')}>
+          <button type="button" aria-pressed={tab==='participants'} data-active={tab==='participants'} onClick={()=>switchTab('participants')}>
             {t('workspace.access.participants')}
           </button>
           {isPlatformAdmin && (
-            <button type="button" aria-pressed={tab === 'ldap'} data-active={tab === 'ldap'} onClick={() => switchTab('ldap')}>
+            <button type="button" aria-pressed={tab==='ldap'} data-active={tab==='ldap'} onClick={()=>switchTab('ldap')}>
               {t('workspace.access.directory')}
             </button>
           )}
           {isPlatformAdmin && (
-            <button type="button" aria-pressed={tab === 'admins'} data-active={tab === 'admins'} onClick={() => switchTab('admins')}>
+            <button type="button" aria-pressed={tab==='admins'} data-active={tab==='admins'} onClick={()=>switchTab('admins')}>
               {t('workspace.access.admins')}
             </button>
           )}
@@ -512,8 +514,8 @@ export default function AdminUsersPage() {
               onChange={(event) => selectEvent(event.target.value)}
               disabled={loadingEvents || mutationBusy}
             >
-              <option value="" disabled={tab !== 'ldap'}>
-                {tab === 'ldap' ? copy.allLdapOption : copy.selectOpOption}
+              <option value="" disabled={tab!=='ldap'}>
+                {tab==='ldap' ? copy.allLdapOption : copy.selectOpOption}
               </option>
               {events.map((event) => (
                 <option key={event.id} value={event.id}>
@@ -522,7 +524,7 @@ export default function AdminUsersPage() {
               ))}
             </select>
           </label>
-          {tab === 'participants' && (
+          {tab==='participants' && (
             <>
               <label className="roster-search">
                 <Search size={16} aria-hidden="true" />
@@ -577,15 +579,15 @@ export default function AdminUsersPage() {
             </>
           )}
         </div>
-        {isPlatformAdmin && tab === 'ldap' && !currentEvent && (
+        {isPlatformAdmin && tab==='ldap' && !currentEvent && (
           <p role="status" className="roster-caption">
             {copy.ldapGlobalHint}
           </p>
         )}
-        {isPlatformAdmin && tab === 'ldap' && (
-          <LdapTeamAssignments key={currentEvent?.id ?? 'global'} event={currentEvent ?? undefined} onChanged={() => setRevision((value) => value + 1)} />
+        {isPlatformAdmin && tab==='ldap' && (
+          <LdapTeamAssignments key={currentEvent?.id??'global'} event={currentEvent ?? undefined} onChanged={() => setRevision((value) => value + 1)} />
         )}
-        {isPlatformAdmin && tab === 'admins' && currentUser && (
+        {isPlatformAdmin && tab==='admins' && currentUser && (
           <>
             <PlatformAdministrators actorId={currentUser.user.id} onChanged={() => setRevision((value) => value + 1)} />
             {!viewAs && eventId && (
@@ -757,7 +759,7 @@ export default function AdminUsersPage() {
           </div>
         </div>
       )}
-      {target && rosterReady && target.eventId === eventId && tab === 'participants' && (
+      {target&&rosterReady&&target.eventId===eventId&&tab==='participants' && (
         <div
           className="preview-dialog-backdrop"
           onClick={() => {
