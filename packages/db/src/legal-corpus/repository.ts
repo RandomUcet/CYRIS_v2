@@ -299,7 +299,7 @@ export class PostgresLegalCorpusRepository {
         ...(outcome?.sourceStatuses !== undefined
           ? { sourceStatusesJson: [...outcome.sourceStatuses] }
           : {}),
-        ...(outcome?.metrics !== undefined ? { metricsJson: outcome.metrics } : {}),
+        ...(outcome?.metrics !== undefined ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(outcome.metrics)}::jsonb` } : {}),
         updatedAt: now,
       })
       .where(
@@ -801,7 +801,7 @@ export class PostgresLegalCorpusRepository {
           .set({
             lastSuccessAt: now,
             lastError: null,
-            ...(input.metrics ? { metricsJson: input.metrics } : {}),
+            ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
             updatedAt: now,
           })
           .where(eq(legalCorpusSyncState.collection, input.collection));
@@ -890,7 +890,7 @@ export class PostgresLegalCorpusRepository {
         .set({
           lastSuccessAt: now,
           lastError: null,
-          ...(input.metrics ? { metricsJson: input.metrics } : {}),
+          ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
           updatedAt: now,
         })
         .where(eq(legalCorpusSyncState.collection, input.collection));
