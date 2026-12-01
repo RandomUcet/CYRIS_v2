@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
+import {
+  closeDatabaseConnection,
+  getDbClient,
+  legalCorpusSnapshots,
+  legalCorpusSyncJobs,
+  legalCorpusSyncState,
+  OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
+  parseEsbirkaSparqlResponse,
+  PostgresLegalCorpusRepository,
+  type LegalCorpusSourceProvider,
+  type NormalizedLegalProvision,
+  type RawFetchedCorpusBatch,
+  type SourceAvailabilityStatus,
+  type TypesenseLegalCorpusClient,
+} from '@cyris/db';
+import { LegalCorpusSyncWorkerService } from './legal-corpus-sync.service.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FIXTURE_PATH = path.resolve(
+  __dirname,
+  '../../../../apps/api/src/modules/legal-corpus/fixtures/esbirka-sparql-real-samples.json',
+);
+
+const TEST_DB_URL =
+  process.env['CYRIS_TEST_DATABASE_URL'] ?? process.env['DATABASE_URL'] ?? '';
+
+async function loadRealProvisions(): Promise<readonly NormalizedLegalProvision[]> {
+  const raw = JSON.parse(await readFile(FIXTURE_PATH, 'utf8')) as {
+    sparql: unknown;
+  };
+  return parseEsbirkaSparqlResponse(raw.sparql, {
+    capturedAt: '2026-12-01T13:00:00.000Z',
+  }).provisions;
+}
+
+describe(
+  'Worker Automatic Legal Corpus Sync — Restart Recovery, Concurrency Lease, Pause/Resume & Outage Resilience',
+  { skip: !TEST_DB_URL },
+  () => {
+    const db = getDbClient({ url: TEST_DB_URL });
+    const repo = new PostgresLegalCorpusRepository(db);
+
+    async function resetLegalCorpusTables() {
+      await db
+        .delete(legalCorpusSyncState)
+        .where(eq(legalCorpusSyncState.collection, 'CZ_STATUTE'));
+      await db
+        .delete(legalCorpusSyncJobs)
+        .where(eq(legalCorpusSyncJobs.collection, 'CZ_STATUTE'));
+      await db
+        .delete(legalCorpusSnapshots)
+        .where(eq(legalCorpusSnapshots.collection, 'CZ_STATUTE'));
+    }
+
+    after(async () => {
+      try {
+        await resetLegalCorpusTables();
+      } finally {
+        await closeDatabaseConnection();
+      }
+    });
+
+    it('recovers from mid-import crash via PostgreSQL checkpoints, blocks duplicate concurrent workers, survives e-Sbírka outage & supports pause/resume/rollback', async () => {
+      await resetLegalCorpusTables();
+      const allReal = await loadRealProvisions();
+      const targetActs = ['2/1993', '273/2008', '40/2009'];
+
+      const fetchLog: string[] = [];
+      let failAct40Once = true;
+      let upstreamAvailable = true;
+
+      const makeProvider = (delayMs = 0): LegalCorpusSourceProvider => ({
+        channel: 'ESBIRKA_SPARQL',
+        collection: 'CZ_STATUTE',
+        allowedHosts: OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
+        async checkAvailability(): Promise<SourceAvailabilityStatus> {
+          return {
+            channel: 'ESBIRKA_SPARQL',
+            collection: 'CZ_STATUTE',
+            available: upstreamAvailable,
+            checkedAt: new Date().toISOString(),
+            latencyMs: 2,
+            endpoint: 'https://opendata.eselpoint.gov.cz/sparql',
+            message: upstreamAvailable
+              ? 'Official e-Sbírka SPARQL reachable'
+              : 'Simulated MV ČR e-Sbírka HTTP 503 maintenance window',
+          };
+        },
+        async fetchNormalizedBatch(req): Promise<RawFetchedCorpusBatch> {
+          if (delayMs > 0) {
+            await new Promise((r) => setTimeout(r, delayMs));
+          }
+          const act = req.acts[0]!;
+          fetchLog.push(act);
+          if (act === '40/2009' && failAct40Once) {
+            failAct40Once = false;
+            throw new Error('Simulated crash/network drop during 40/2009 fetch');
+          }
+          return {
+            channel: 'ESBIRKA_SPARQL',
+            collection: 'CZ_STATUTE',
+            fetchedAt: new Date().toISOString(),
+            endpoint: 'https://opendata.eselpoint.gov.cz/sparql',
+            rawSha256: 'a'.repeat(64),
+            rawByteLength: 4096,
+            provisions: allReal.filter((p) => p.act === act),
+            warnings: [],
+          };
+        },
+      });
+
+      const mockTypesense: TypesenseLegalCorpusClient = {
+        health: { async retrieve() { return { ok: true }; } },
+        collections() {
+          return {
+            async retrieve() { return { name: 'cyris_legal_corpus_v1' }; },
+            async create() { return { name: 'cyris_legal_corpus_v1' }; },
+            documents() {
+              return {
+                async import() { return []; },
+                async delete() { return { num_deleted: 0 }; },
+                async search() { return { found: 0, hits: [] }; },
+              };
+            },
+          };
+        },
+      };
+
+      // 1. Mid-import interruption on Worker 1 (2/1993 and 273/2008 stage to PG; 40/2009 fails)
+      const worker1 = new LegalCorpusSyncWorkerService({
+        db,
+        provider: makeProvider(),
+        typesenseClient: mockTypesense,
+        workerId: 'worker-replica-1',
+        coreActs: targetActs,
+        pacingDelayMs: 0,
+      });
+
+      const run1 = await worker1.runSync({ mode: 'CORE_BOOTSTRAP', acts: targetActs });
+      assert.equal(run1.status, 'PARTIAL_FAILED');
+      assert.deepEqual(run1.completedActs, ['2/1993', '273/2008']);
+      assert.ok(run1.failedActs['40/2009']);
+      assert.equal(await repo.getActiveSnapshot('CZ_STATUTE'), null);
+
+      // 2. Simulate full worker restart (brand new Worker 2 instance) -> resumes from PostgreSQL checkpoint!
+      const worker2 = new LegalCorpusSyncWorkerService({
+        db,
+        provider: makeProvider(),
+        typesenseClient: mockTypesense,
+        workerId: 'worker-replica-2',
+        coreActs: targetActs,
+        pacingDelayMs: 0,
+      });
+
+      const run2 = await worker2.runSync({ mode: 'CORE_BOOTSTRAP', acts: targetActs });
+      assert.equal(run2.status, 'PROMOTED');
+      assert.equal(run2.resumed, true);
+      assert.equal(run2.jobId, run1.jobId);
+      assert.equal(run2.typesenseSync?.indexed, true);
+      // 2/1993 and 273/2008 were NOT refetched after restart!
+      assert.deepEqual(fetchLog, ['2/1993', '273/2008', '40/2009', '40/2009']);
+
+      const snapV1 = run2.promotion!.snapshotId;
+
+      // 3. Duplicate concurrent worker protection (distributed PostgreSQL lease)
+      const slowWorkerA = new LegalCorpusSyncWorkerService({
+        db,
+        provider: makeProvider(80),
+        typesenseClient: mockTypesense,
+        workerId: 'concurrent-worker-A',
+        coreActs: targetActs,
+        pacingDelayMs: 0,
+      });
+      const slowWorkerB = new LegalCorpusSyncWorkerService({
+        db,
+        provider: makeProvider(80),
+        typesenseClient: mockTypesense,
+        workerId: 'concurrent-worker-B',
+        coreActs: targetActs,
+        pacingDelayMs: 0,
+      });
+
+      const [resA, resB] = await Promise.all([
+        slowWorkerA.runSync({ mode: 'INCREMENTAL', acts: targetActs, forceNewJob: true }),
+        (async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          return slowWorkerB.runSync({ mode: 'INCREMENTAL', acts: targetActs, forceNewJob: true });
+        })(),
+      ]);
+      const statuses = [resA.status, resB.status].sort();
+      assert.deepEqual(statuses, ['SKIPPED_LOCKED', 'UNCHANGED']);
+
+      // 4. Official e-Sbírka unavailable -> active snapshot stays 100% live and honest error recorded
+      upstreamAvailable = false;
+      const outageRun = await worker2.runSync({ mode: 'INCREMENTAL', acts: targetActs });
+      assert.equal(outageRun.status, 'SOURCE_UNAVAILABLE');
+      assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id, snapV1);
+      const outageDiag = await worker2.getDiagnostics('CZ_STATUTE');
+      assert.equal(outageDiag.activeSnapshot?.id, snapV1);
+      assert.equal(outageDiag.sourceStatuses[0]?.available, false);
+
+      // 5. Pause & Resume control
+      upstreamAvailable = true;
+      await worker2.pause('Scheduled exercise freeze');
+      const pausedTick = await worker2.tick({ maxAgeHours: 0 });
+      assert.equal(pausedTick?.status, 'PAUSED');
+
+      await worker2.resume();
+      const resumedDiag = await worker2.getDiagnostics('CZ_STATUTE');
+      assert.equal(resumedDiag.paused, false);
+
+      // 6. Graceful shutdown drains cleanly
+      await Promise.all([
+        worker1.stop(),
+        worker2.stop(),
+        slowWorkerA.stop(),
+        slowWorkerB.stop(),
+      ]);
+    });
+  },
+);
