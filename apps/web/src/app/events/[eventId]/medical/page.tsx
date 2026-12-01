@@ -96,6 +96,7 @@ export default function MedicalPage() {
         if (!active) return;
         if (!res.ok || !Array.isArray(res.data)) {
           setMedicalTeams([]);
+          setFormData((prev) => (prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev));
           return;
         }
         const assigned = new Set(workspace?.unitIds ?? []);
@@ -104,6 +105,15 @@ export default function MedicalPage() {
             assigned.has(unit.id) && !unit.archivedAt && unit.capabilities?.includes('medical_operations'),
         );
         setMedicalTeams(eligible);
+        setFormData((prev) => {
+          if (eligible.length <= 1) {
+            return prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev;
+          }
+          if (prev.assignedUnitId && !eligible.some((u: { id: string }) => u.id === prev.assignedUnitId)) {
+            return { ...prev, assignedUnitId: undefined };
+          }
+          return prev;
+        });
       })
       .catch((err: unknown) => {
         if (active) setTeamsError(err instanceof Error ? err.message : copy.loadTeamsError);
@@ -455,9 +465,7 @@ export default function MedicalPage() {
                     {copy.teamLabel}
                   </label>
                   <select
-                    id="new-medical-team"
-                    required
-                    disabled={submitting}
+                    id="new-medical-team" required disabled={submitting}
                     value={formData.assignedUnitId || ''}
                     onChange={(e) => setFormData((prev) => ({ ...prev, assignedUnitId: e.target.value || undefined }))}
                     className="medical-dialog-control"
