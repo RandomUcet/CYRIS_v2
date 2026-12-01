@@ -83,14 +83,6 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
   const at = (date: string | null | undefined) => (date ? formatTime(date) : '—');
   const statusKey = `status.${caseFile.status}` as Parameters<typeof ct>[1];
   const caseStatusLabel = ct(locale, statusKey) || caseFile.status;
-  const sheetTitle =
-    locale === 'cs'
-      ? 'Soudní spis'
-      : locale === 'de'
-        ? 'Gerichtsakte'
-        : locale === 'pl'
-          ? 'Akta sądowe'
-          : 'Judicial Case File';
   const courtInstitution =
     locale === 'cs'
       ? 'Soudní senát / Justice'
@@ -102,7 +94,7 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
 
   return (
     <PrintSheet
-      title={sheetTitle}
+      title="Soudní spis / Judicial case file"
       identifier={caseFile.courtCaseNumber}
       subtitle={caseFile.title}
       institution={courtInstitution}

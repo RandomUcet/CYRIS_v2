@@ -44,7 +44,12 @@ export function PrintSheet({
     <main className={'cyris-print-root ' + styles.sheet}>
       <div className={styles.toolbar}>
         <button type="button" onClick={() => window.print()}>
-          {tr('Tisknout / uložit jako PDF', 'Print / Save as PDF', 'Drucken / Als PDF speichern', 'Drukuj / Zapisz jako PDF')}
+          {tr(
+            'Tisknout / uložit jako PDF',
+            'Tisknout / uložit jako PDF · Print',
+            'Tisknout / uložit jako PDF · Drucken',
+            'Tisknout / uložit jako PDF · Drukuj'
+          )}
         </button>
         <button type="button" onClick={() => window.close()}>
           {tr('Zavřít náhled', 'Close preview', 'Vorschau schließen', 'Zamknij podgląd')}
@@ -54,8 +59,7 @@ export function PrintSheet({
       <header className={styles.header}>
         <div className={styles.headerTopRow}>
           <p className={styles.simulation}>
-            {institution ? `${institution} · ` : ''}CYRIS · CzechCybertron ·{' '}
-            {tr('POUZE SIMULACE / EXERCISE ONLY', 'SIMULATION / EXERCISE ONLY', 'NUR SIMULATION / EXERCISE ONLY', 'TYLKO SYMULACJA / EXERCISE ONLY')}
+            {institution ? `${institution} · ` : ''}CYRIS · CzechCybertron · SIMULACE / EXERCISE ONLY
           </p>
           {documentStatus ? <span className={styles.statusPill}>{documentStatus}</span> : null}
         </div>

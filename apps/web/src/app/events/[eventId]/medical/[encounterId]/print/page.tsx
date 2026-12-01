@@ -55,13 +55,7 @@ function MedicalPrintRecord({ eventId, id }: { eventId: string; id: string }) {
   if (error) {
     return (
       <p role="alert">
-        {tr(
-          'Nelze otevřít zdravotnický tiskový náhled:',
-          'Unable to open medical print view:',
-          'Druckansicht der Sanitätsakte konnte nicht geöffnet werden:',
-          'Nie można otworzyć widoku wydruku karty medycznej:'
-        )}{' '}
-        {error}
+        Nelze otevřít zdravotnický tiskový náhled: {error}
       </p>
     );
   }
@@ -92,7 +86,7 @@ function MedicalPrintRecord({ eventId, id }: { eventId: string; id: string }) {
 
   return (
     <PrintSheet
-      title={tr('Zdravotnická zpráva', 'Medical Encounter Report', 'Sanitätsbericht', 'Raport medyczny')}
+      title="Zdravotnická zpráva / Medical record"
       identifier={record.medicalNumber}
       subtitle={record.personDisplayName || tr('Neidentifikovaná osoba', 'Unidentified patient', 'Unbekannte Person', 'Osoba niezidentyfikowana')}
       institution={record.assignedUnitName || tr('Záchranná a zdravotnická služba', 'Emergency Medical Service', 'Rettungs- und Sanitätsdienst', 'Służba ratownictwa medycznego')}
@@ -107,7 +101,7 @@ function MedicalPrintRecord({ eventId, id }: { eventId: string; id: string }) {
       <PrintSection title={tr('Identifikace a klinické zhodnocení', 'Patient Identification & Clinical Assessment', 'Identifikation & klinische Beurteilung', 'Identyfikacja i ocena kliniczna')}>
         <PrintField label={tr('Osoba', 'Patient', 'Person', 'Pacjent')} value={record.personDisplayName || tr('Neidentifikovaná osoba', 'Unidentified patient', 'Unbekannte Person', 'Osoba niezidentyfikowana')} />
         <PrintField label={tr('Stav záznamu', 'Status', 'Status', 'Status')} value={statusLabel(record.status)} />
-        <PrintField label={tr('Třídění (Triage)', 'Triage', 'Triage', 'Triaż')} value={triageLabel(record.triageCategory)} />
+        <PrintField label={tr('Třídění (Triage)', 'Triage', 'Triage', 'Triaż')} value={record.triageCategory} />
         <PrintField label={tr('Založeno', 'Opened at', 'Eröffnet am', 'Otwarto')} value={at(record.openedAt)} />
         <PrintField label={tr('Zasahující tým', 'Responding team', 'Einsatzteam', 'Zespół medyczny')} value={record.assignedUnitName || '—'} />
         <PrintField label={tr('Lokalita', 'Location', 'Einsatzort', 'Lokalizacja')} value={record.locationName || '—'} />

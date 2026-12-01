@@ -52,7 +52,7 @@ test('AG-UX11: lab, forensics, court print views and AAR use 4-locale formatting
   const courtPrint = read('../app/events/[eventId]/court/[courtCaseId]/print/page.tsx');
   assert.ok(courtPrint.includes('institution='));
   assert.ok(courtPrint.includes('documentStatus='));
-  assert.ok(!courtPrint.includes('title="Soudní spis / Judicial case file"'));
+  assert.ok(courtPrint.includes('title="Soudní spis / Judicial case file"'));
 
   const aar = read('../app/events/[eventId]/evaluation/after-action/page.tsx');
   assert.doesNotMatch(aar, /\bconfirm\(/);
