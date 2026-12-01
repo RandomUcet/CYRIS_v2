@@ -208,12 +208,39 @@ export function summarizeNumbers(values, precision = 2) {
   };
 }
 
+/** Classify known 503 bodies without retaining raw response content or identities.
+ * Unknown/changed formats are intentionally not guessed. The HTTP status still
+ * determines success, and no retry is introduced into the measured workload. */
+export function classifyBenchmarkFailure(status, body) {
+  if (status === 200) return null;
+  if (status === 0) return 'transport';
+  if (status !== 503) return 'http_other';
+  if (!body || body.byteLength > 16384) return 'unclassified_503';
+  try {
+    const raw = JSON.parse(Buffer.from(body).toString('utf8'));
+    const message = raw?.message;
+    if (message === 'Server overloaded; retry shortly') return 'admission_503';
+    if (message === 'Database query timed out; retry shortly') return 'database_timeout_503';
+    if (message === 'Authentication service temporarily unavailable. Please retry shortly.') return 'auth_unavailable_503';
+  } catch {
+    // Invalid JSON or an unexpected gateway response is still a failure.
+  }
+  return 'unclassified_503';
+}
+
 export function summarize(samples, seconds) {
   const successful = samples.filter((x) => x.status === 200);
   const latencies = successful.map((x) => x.ms).sort((a, b) => a - b);
   const statuses = {};
+  const failureCategories = {};
+  const knownCategories = new Set(['admission_503','database_timeout_503','auth_unavailable_503','unclassified_503','transport','http_other']);
   for (const x of samples) {
     statuses[x.status] = (statuses[x.status] ?? 0) + 1;
+    if (x.status !== 200) {
+      // Only fixed enum-like categories can reach reports.
+      const category = knownCategories.has(x.failureCategory) ? x.failureCategory : classifyBenchmarkFailure(x.status, null);
+      failureCategories[category] = (failureCategories[category] ?? 0) + 1;
+    }
   }
   const totalBytes = samples.reduce((sum, x) => sum + x.bytes, 0);
   const successBytes = successful.reduce((sum, x) => sum + x.bytes, 0);
@@ -228,6 +255,7 @@ export function summarize(samples, seconds) {
     p95Ms: percentile(latencies, 0.95),
     p99Ms: percentile(latencies, 0.99),
     statuses,
+    failureCategories,
     bytes: totalBytes,
     meanResponseBytes: successful.length ? Math.round(successBytes / successful.length) : 0,
   };
@@ -249,6 +277,7 @@ function aggregateSummaryBucket(summaries, pooledSamples, totalElapsedSeconds) {
     errors: pooled.errors,
     errorRate: pooled.errorRate,
     statuses: pooled.statuses,
+    failureCategories: pooled.failureCategories,
     bytes: pooled.bytes,
     meanResponseBytes: pooled.meanResponseBytes,
     requestsPerSecond: pooled.requestsPerSecond,
@@ -582,9 +611,10 @@ export async function runBenchmark(env = process.env) {
         redirect: 'error',
       });
       const body = await response.arrayBuffer();
-      return { ms: performance.now() - start, status: response.status, bytes: body.byteLength, body };
+      const failureCategory = classifyBenchmarkFailure(response.status, body);
+      return { ms: performance.now() - start, status: response.status, bytes: body.byteLength, failureCategory, body };
     } catch {
-      return { ms: performance.now() - start, status: 0, bytes: 0, body: null };
+      return { ms: performance.now() - start, status: 0, bytes: 0, failureCategory: 'transport', body: null };
     }
   }
 

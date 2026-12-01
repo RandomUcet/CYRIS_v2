@@ -1,0 +1,61 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import {BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
+import {and,eq} from 'drizzle-orm';
+import {getDbClient,closeDatabaseConnection,users,roles,rolePermissions,roleAssignments,legalCorpusSyncState,legalCorpusSnapshots,auditEvents} from '@cyris/db';
+import {generateId,Permissions,PermissionScopes} from '@cyris/shared';
+import {LegalCorpusAdminController} from '../modules/legal-corpus/legal-corpus-admin.controller.js';
+import {AuthorizationService,beginAuthorizationRequest} from '../modules/authorization/authorization.service.js';
+import {AuditService} from '../modules/audit/audit.service.js';
+import {requireVerifiedIsolatedDatabase,skipWithoutVerifiedDatabase} from './isolated-postgres-harness.js';
+
+skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-only status and audited control',async()=>{
+ const db=getDbClient({url:requireVerifiedIsolatedDatabase()!});
+ const rollback=new Error('rollback corpus administration fixtures');
+ try{
+  await assert.rejects(db.transaction(async tx=>{
+   const adminId=generateId(),deniedId=generateId(),roleId=generateId(),snapshotId='admin-fixture-'+generateId();
+   const admin={id:adminId,status:'ACTIVE'} as any,denied={id:deniedId,status:'ACTIVE'} as any,req={} as any;
+   const secret='fixture secret that must never appear in a status response';
+   await tx.insert(users).values([adminId,deniedId].map(id=>({id,email:id+'@example.test',displayName:'Corpus admin fixture',status:'ACTIVE'})));
+   await tx.insert(roles).values({id:roleId,name:'Corpus fixture administrator',slug:'corpus-admin-'+roleId,eventId:null});
+   await tx.insert(rolePermissions).values({roleId,permissionKey:Permissions.PLATFORM_MANAGE,scope:PermissionScopes.PLATFORM});
+   await tx.insert(roleAssignments).values({roleId,userId:adminId});
+   await tx.insert(legalCorpusSnapshots).values({id:snapshotId,collection:'CZ_STATUTE',sourceChannel:'ESBIRKA_SPARQL',sourceEndpoint:secret,rawSha256:'a'.repeat(64),normalizedSha256:'b'.repeat(64),status:'ACTIVE',actCount:10,provisionCount:50,versionCount:12,activatedAt:new Date()});
+   await tx.insert(legalCorpusSyncState).values({collection:'CZ_STATUTE',paused:false,lastError:secret,searchIndexLastError:secret,searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}).onConflictDoUpdate({target:legalCorpusSyncState.collection,set:{paused:false,lastError:secret,searchIndexLastError:secret,searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}});
+   const provider={client:tx} as any;
+   const auth=new AuthorizationService(provider);
+   const controller=new LegalCorpusAdminController(provider,auth,new AuditService(provider));
+   const state=()=>tx.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+   const before=await state();
+   await assert.rejects(controller.status(denied,req),ForbiddenException);
+   await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture'},denied,req),ForbiddenException);
+   await assert.rejects(controller.status(admin,{viewAs:{}} as any),ForbiddenException);
+   await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture'},admin,{viewAs:{}} as any),ForbiddenException);
+   await assert.rejects(controller.control({action:'ROLLBACK'},admin,req),BadRequestException);
+   await assert.rejects(controller.control({action:'RESUME',expectedPaused:true,collection:'EUR_LEX'},admin,req),BadRequestException);
+   const status=await controller.status(admin,req);
+   assert.equal(status.snapshot?.provisions,50);
+   assert.equal(status.index.inSync,true);
+   assert.equal(status.sync.hasError,true);
+   assert.ok(!JSON.stringify(status).includes(secret));
+   assert.ok(!JSON.stringify(status).includes(snapshotId));
+   assert.deepEqual(await state(),before);
+   assert.deepEqual(await controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture maintenance'},admin,req),{paused:true});
+   await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Stale command'},admin,req),ConflictException);
+   assert.equal((await controller.status(admin,req)).sync.paused,true);
+   assert.deepEqual(await controller.control({action:'RESUME',expectedPaused:true},admin,req),{paused:false});
+   const audit=await tx.select().from(auditEvents).where(and(eq(auditEvents.actorUserId,adminId),eq(auditEvents.resourceType,'legal_corpus')));
+   assert.deepEqual(audit.map(row=>row.action).sort(),['legal.corpus.sync.paused','legal.corpus.sync.resumed']);
+   const [snap]=await tx.select().from(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.id,snapshotId));
+   assert.equal(snap?.status,'ACTIVE');
+   assert.equal(snap?.normalizedSha256,'b'.repeat(64));
+   beginAuthorizationRequest(admin);
+   assert.equal(await auth.authorize({user:admin,permission:Permissions.PLATFORM_MANAGE}),true);
+   await tx.delete(roleAssignments).where(eq(roleAssignments.roleId,roleId));
+   await assert.rejects(controller.status(admin,req),ForbiddenException);
+   await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Revoked'},admin,req),ForbiddenException);
+   throw rollback;
+  }),err=>err===rollback);
+ }finally{await closeDatabaseConnection();}
+});

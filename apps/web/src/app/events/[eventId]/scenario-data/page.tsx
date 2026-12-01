@@ -1,63 +1,94 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import type { ScenarioDataRequest, ScenarioDataPreview, ScenarioDataCounts, ScenarioDataBatchResponse, ScenarioQualityReport } from '@cyris/contracts';
+import type {
+  ScenarioDataRequest,
+  ScenarioDataPreview,
+  ScenarioDataCounts,
+  ScenarioDataBatchResponse,
+  ScenarioQualityReport,
+} from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { draftProgress, formatElapsed, plannedInferenceCalls } from '@/lib/scenario-draft-progress';
+import { draftProgress, formatElapsed } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
 import { ScenarioBatchMediaManager } from './ScenarioBatchMediaManager';
 import { ScenarioDraftMediaManager } from './ScenarioDraftMediaManager';
+import { getScenarioCopy, plannedWaveSummary, resolveLocale, type KindKey } from './scenario-data-copy';
 
-const limitByKind:Record<keyof ScenarioDataCounts,number>={persons:5000,organisations:500,locations:1000,vehicles:2500,devices:5000,weapons:1000};
-const presets = {
+const limitByKind: Record<KindKey, number> = {
+  persons: 5000,
+  organisations: 500,
+  locations: 1000,
+  vehicles: 2500,
+  devices: 5000,
+  weapons: 1000,
+};
+
+const presets: Record<'SMALL' | 'STANDARD' | 'LARGE', ScenarioDataCounts> = {
   SMALL: { persons: 40, organisations: 6, locations: 12, vehicles: 20, devices: 25, weapons: 5 },
   STANDARD: { persons: 250, organisations: 35, locations: 60, vehicles: 120, devices: 180, weapons: 40 },
   LARGE: { persons: 800, organisations: 100, locations: 150, vehicles: 350, devices: 500, weapons: 100 },
 };
-const keys = Object.keys(presets.SMALL) as (keyof ScenarioDataCounts)[];
+
+const keys = Object.keys(presets.SMALL) as KindKey[];
 const total = (counts: ScenarioDataCounts) => keys.reduce((n, k) => n + counts[k], 0);
 const freshSeed = () => crypto.getRandomValues(new Int32Array(1))[0]!;
 type Batch = ScenarioDataBatchResponse;
+type OutputTab = 'preview' | 'preflight' | 'media';
+
+function badgeClassForState(state: string): string {
+  if (state === 'COMPLETED') return styles.badgeOk;
+  if (state === 'RUNNING' || state === 'QUEUED') return styles.badgeInfo;
+  if (state === 'PAUSED' || state === 'INTERRUPTED') return styles.badgeWarn;
+  if (state === 'FAILED') return styles.badgeDanger;
+  return styles.badge;
+}
+
+function badgeClassForCheck(status: string): string {
+  if (status === 'PASS') return styles.badgeOk;
+  if (status === 'WARN') return styles.badgeWarn;
+  return styles.badgeDanger;
+}
 
 export default function ScenarioDataPage() {
   const { eventId } = useParams<{ eventId: string }>();
-  const {currentUser,viewAs,loading,hasPermission}=useAuth();
-  if(loading)return <AppShell><p role="status">…</p></AppShell>;
-  if(viewAs||!hasPermission('scenario.manage',eventId))return <AppShell><p role="alert">Scenario management required / Pouze organizátoři</p></AppShell>;
+  const { currentUser, viewAs, loading, hasPermission } = useAuth();
+  const { locale } = usePreferences();
+  const copy = getScenarioCopy(locale);
+  if (loading) return <AppShell><p role="status">…</p></AppShell>;
+  if (viewAs || !hasPermission('scenario.manage', eventId)) {
+    return <AppShell><p role="alert">{copy.permissionDenied}</p></AppShell>;
+  }
   return <ScenarioDataWorkspace key={eventId+':'+currentUser?.user.id} eventId={eventId} />;
 }
 
 function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
-  const {locale}=usePreferences();
-  const cs=locale==='cs';
-  const tr=(cz:string,en:string)=>cs?cz:en;
-  const kindName=(kind:keyof ScenarioDataCounts)=>({
-    persons:tr('Osoby','Persons'),organisations:tr('Organizace','Organisations'),
-    locations:tr('Místa','Locations'),vehicles:tr('Vozidla','Vehicles'),
-    devices:tr('Zařízení','Devices'),weapons:tr('Rekvizity','Props'),
-  })[kind];
-  const statusName=(status:string)=>({
-    DRAFT:tr('Koncept','Draft'),GENERATING:tr('Generování','Generating'),
-    COMPLETED:tr('Publikováno','Published'),FAILED:tr('Chyba','Failed'),
-    CLEANED:tr('Vyčištěno','Removed'),
-  } as Record<string,string>)[status]??status;
+  const { locale, t } = usePreferences();
+  const activeLocale = resolveLocale(locale);
+  const copy = getScenarioCopy(activeLocale);
+
+  const kindName = (kind: KindKey) => copy.kinds[kind];
+  const statusName = (status: string) => copy.batchStatus[status] ?? status;
+  const jobStateName = (state: string) => copy.jobState[state] ?? state;
+  const checkStatusName = (status: string) => copy.checkStatus[status] ?? status;
 
   const [mode, setMode] = useState<'LOCAL' | 'SPARK'>('LOCAL');
   const [sparkStrategy, setSparkStrategy] = useState<'FAST' | 'DETAILED'>('FAST');
   const [brief, setBrief] = useState('');
-  const [blueprintLoading,setBlueprintLoading]=useState(false);
-  const [blueprintRevision,setBlueprintRevision]=useState<number|null>(null);
+  const [blueprintLoading, setBlueprintLoading] = useState(false);
+  const [blueprintRevision, setBlueprintRevision] = useState<number | null>(null);
   const [preset, setPreset] = useState<ScenarioDataRequest['preset']>('SMALL');
   const [counts, setCounts] = useState<ScenarioDataCounts>(presets.SMALL);
   const [seed, setSeed] = useState<number | null>(null);
   const [preview, setPreview] = useState<ScenarioDataPreview | null>(null);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [draft, setDraft] = useState<Batch | null>(null);
+  const [outputTab, setOutputTab] = useState<OutputTab>('preview');
   const [detail, setDetail] = useState<Batch | null>(null);
   const [mediaBatch, setMediaBatch] = useState<Batch | null>(null);
   const [quality, setQuality] = useState<ScenarioQualityReport | null>(null);
@@ -70,30 +101,37 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [historyQuery, setHistoryQuery] = useState('');
   const [generating, setGenerating] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+
   const operation = useRef(false);
   const historyRequest = useRef(0);
-  const pendingSubmission=useRef<{key:string;id:string}|null>(null);
-  const historyFlight=useRef(false);
+  const pendingSubmission = useRef<{ key: string; id: string } | null>(null);
+  const historyFlight = useRef(false);
   const startedAt = useRef(0);
   const alive = useRef(true);
   const scope = useRef(eventId);
-  const load = async (silent=false) => {
-    if(silent&&historyFlight.current)return;
-    historyFlight.current=true;
+
+  const load = async (silent = false) => {
+    if (silent && historyFlight.current) return;
+    historyFlight.current = true;
     const request = ++historyRequest.current;
-    if(!silent)setHistoryLoading(true);
+    if (!silent) setHistoryLoading(true);
     try {
       const r = await apiClient.getScenarioDataBatches(eventId);
       if (!alive.current || request !== historyRequest.current) return;
-      if (!r.ok || !r.data) throw Error(r.error ?? tr('Historie není dostupná','History unavailable'));
+      if (!r.ok || !r.data) throw Error(r.error ?? copy.historyUnavailable);
       setBatches(r.data.filter(batch => batch.eventId === eventId));
       setHistoryError('');
     } catch (error) {
-      if (alive.current && request === historyRequest.current) setHistoryError(error instanceof Error ? error.message : tr('Historie není dostupná','History unavailable'));
+      if (alive.current && request !== historyRequest.current) return;
+      if (alive.current) setHistoryError(error instanceof Error ? error.message : copy.historyUnavailable);
     } finally {
-      if (alive.current && request === historyRequest.current){setHistoryLoading(false);historyFlight.current=false;}
+      if (alive.current && request === historyRequest.current) {
+        setHistoryLoading(false);
+        historyFlight.current = false;
+      }
     }
   };
+
   useEffect(() => {
     alive.current = true;
     scope.current = eventId;
@@ -102,10 +140,13 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     setMediaBatch(null);
     setQuality(null);
     setDraft(null);
+    setOutputTab('preview');
     setPreview(null);
     setBatches([]);
     setBusy(false);
-    setMessage('');setBlueprintRevision(null);setBlueprintLoading(false);
+    setMessage('');
+    setBlueprintRevision(null);
+    setBlueprintLoading(false);
     void load();
     return () => {
       alive.current = false;
@@ -113,46 +154,66 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
       scope.current = '';
     };
   }, [eventId]);
-  useEffect(()=>{const timer=window.setInterval(()=>{if(!document.hidden)void load(true);},8000);return()=>window.clearInterval(timer);},[eventId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [eventId]);
+
   useEffect(() => {
     if (!generating) return;
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [generating]);
+
   function configure() {
     setQuality(null);
     setPreview(null);
     setDraft(null);
-    pendingSubmission.current=null;
+    setOutputTab('preview');
+    pendingSubmission.current = null;
     setMessage('');
   }
-  async function importBlueprint(){
-    if(blueprintLoading||operation.current)return;
-    setBlueprintLoading(true);setMessage('');
-    try{
-      const result=await apiClient.getExerciseBlueprint(eventId);
-      if(!alive.current||scope.current!==eventId)return;
-      const blueprint=result.data?.current;
-      if(!result.ok||!blueprint||blueprint.eventId!==eventId)throw Error(result.error||tr('Nejprve uložte zadání v EXCON Architect.','Save an exercise blueprint in EXCON Architect first.'));
-      if(brief.trim()&&!window.confirm(tr('Nahradit současné zadání textem z blueprintu?','Replace the current brief with the blueprint?')))return;
+
+  async function importBlueprint() {
+    if (blueprintLoading || operation.current) return;
+    setBlueprintLoading(true);
+    setMessage('');
+    try {
+      const result = await apiClient.getExerciseBlueprint(eventId);
+      if (!alive.current || scope.current !== eventId) return;
+      const blueprint = result.data?.current;
+      if (!result.ok || !blueprint || blueprint.eventId !== eventId) {
+        throw Error(result.error || copy.blueprintMissing);
+      }
+      if (brief.trim() && !window.confirm(copy.blueprintConfirm)) return;
       configure();
-      // Reserve space for the primary brief; the copied text is editable and
-      // explicitly bounded by the scenario data request contract.
-      const title=blueprint.title.slice(0,160);
-      const objective=blueprint.objectives.trim().slice(0,300);
-      const body=blueprint.brief.trim().slice(0,1200-title.length-objective.length-20);
-      setBrief([title,body,objective].filter(Boolean).join('\n\n').slice(0,1200));
+      const title = blueprint.title.slice(0, 160);
+      const objective = blueprint.objectives.trim().slice(0, 300);
+      const body = blueprint.brief.trim().slice(0, 1200 - title.length - objective.length - 20);
+      setBrief([title, body, objective].filter(Boolean).join('\n\n').slice(0, 1200));
       setBlueprintRevision(blueprint.revision);
-    }catch(err){if(alive.current&&scope.current===eventId)setMessage(err instanceof Error?err.message:tr('Blueprint není dostupný.','Blueprint unavailable.'));}
-    finally{if(alive.current&&scope.current===eventId)setBlueprintLoading(false);}
+    } catch (err) {
+      if (alive.current && scope.current === eventId) {
+        setMessage(err instanceof Error ? err.message : copy.blueprintUnavailable);
+      }
+    } finally {
+      if (alive.current && scope.current === eventId) setBlueprintLoading(false);
+    }
   }
+
   async function action(fn: () => Promise<void>) {
     if (operation.current || !alive.current) return;
     operation.current = true;
     setMessage('');
     setBusy(true);
-    try { await fn(); } catch (e) { if (scope.current === eventId) setMessage(e instanceof Error ? e.message : tr('Operace selhala','Request failed')); }
-    finally {
+    try {
+      await fn();
+    } catch (e) {
+      if (scope.current === eventId) setMessage(e instanceof Error ? e.message : copy.requestFailed);
+    } finally {
       operation.current = false;
       if (alive.current && scope.current === eventId) {
         setBusy(false);
@@ -160,7 +221,9 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
       }
     }
   }
+
   const payload: ScenarioDataRequest = { preset, seed: seed ?? 0, ...(preset === 'CUSTOM' && { counts }) };
+
   async function generateDraft(existing?: Batch) {
     setQuality(null);
     startedAt.current = Date.now();
@@ -169,24 +232,27 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     try {
       let current = existing;
       if (!current) {
-        setDraft(null); setPreview(null);
-        const input={...payload,brief,strategy: sparkStrategy};
-        const key=JSON.stringify(input);
-        if(pendingSubmission.current?.key!==key)pendingSubmission.current={key,id:crypto.randomUUID()};
-        const r = await apiClient.startScenarioDraft(eventId, {...input,requestId:pendingSubmission.current.id});
+        setDraft(null);
+        setPreview(null);
+        setOutputTab('preview');
+        const input = { ...payload, brief, strategy: sparkStrategy };
+        const key = JSON.stringify(input);
+        if (pendingSubmission.current?.key !== key) pendingSubmission.current = { key, id: crypto.randomUUID() };
+        const r = await apiClient.startScenarioDraft(eventId, { ...input, requestId:pendingSubmission.current.id });
         if (!alive.current || scope.current !== eventId) return;
-        if (!r.ok || !r.data) throw Error(r.error ?? tr('Spark není dostupný','Spark unavailable'));
+        if (!r.ok || !r.data) throw Error(r.error ?? copy.sparkUnavailable);
         current = r.data;
-        if (current.eventId !== eventId || current.status !== 'DRAFT') throw Error(tr('Koncept není dostupný','Draft unavailable'));
-        setDraft(current);pendingSubmission.current=null;
-        setMessage(tr('Úloha je uložená na serveru. Stránku můžete zavřít.','Job saved on server. You may close this page.'));
+        if (current.eventId !== eventId || current.status !== 'DRAFT') throw Error(copy.draftUnavailable);
+        setDraft(current);
+        pendingSubmission.current = null;
+        setMessage(copy.jobSavedNotice);
         return;
       }
-      const queued=await apiClient.queueScenarioDraft(eventId,current.id);
-      if(!alive.current||scope.current!==eventId)return;
-      if(!queued.ok||!queued.data)throw Error(queued.error||tr('Úlohu se nepodařilo zařadit.','Unable to queue job.'));
+      const queued = await apiClient.queueScenarioDraft(eventId,current.id);
+      if (!alive.current || scope.current !== eventId) return;
+      if (!queued.ok || !queued.data) throw Error(queued.error || copy.queueFailed);
       setDraft(queued.data);
-      setMessage(tr('Úloha je uložená na serveru. Stránku můžete zavřít.','Job saved on server. You may close this page.'));
+      setMessage(copy.jobSavedNotice);
     } finally {
       if (alive.current) {
         setElapsed(Math.floor((Date.now() - startedAt.current) / 1000));
@@ -194,190 +260,739 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
       }
     }
   }
+
+  async function openDraftById(batchId: string) {
+    await action(async () => {
+      const r = await apiClient.getScenarioDataBatch(eventId, batchId);
+      if (!r.ok || !r.data) throw Error(r.error ?? copy.draftUnavailable);
+      if (!alive.current || scope.current !== eventId || r.data.eventId !== eventId) return;
+      setQuality(null);
+      setPreview(null);
+      setMode('SPARK');
+      setSparkStrategy(r.data.strategy ?? 'DETAILED');
+      setBrief(r.data.brief ?? '');
+      setPreset(r.data.preset);
+      setCounts(r.data.configuration);
+      setSeed(r.data.seed);
+      setDraft(r.data);
+      setOutputTab('preview');
+    });
+  }
+
   async function runPreview() {
-    if (mode === 'SPARK') await generateDraft();
-    else {
+    if (mode === 'SPARK') {
+      await generateDraft();
+    } else {
       const r = await apiClient.previewScenarioData(eventId, payload);
-      if (!r.ok || !r.data) throw Error(r.error ?? tr('Náhled se nepodařilo vytvořit','Preview failed'));
-      if(alive.current && scope.current===eventId) setPreview(r.data);
+      if (!r.ok || !r.data) throw Error(r.error ?? copy.previewFailed);
+      if (alive.current && scope.current === eventId) {
+        setPreview(r.data);
+        setOutputTab('preview');
+      }
     }
   }
+
   async function inspectQuality() {
     if (!draft || operation.current || qualityBusy) return;
-    setQualityBusy(true); setQuality(null);
+    setQualityBusy(true);
+    setQuality(null);
+    setOutputTab('preflight');
     try {
       const result = await apiClient.getScenarioDraftQuality(eventId, draft.id);
-      if (!result.ok || !result.data) throw new Error(result.error || 'Quality check failed');
+      if (!result.ok || !result.data) throw new Error(result.error || copy.preflightFailed);
       if (scope.current === eventId) setQuality(result.data);
     } catch (error) {
-      if (scope.current === eventId) setMessage(error instanceof Error ? error.message : 'Quality check unavailable');
-    } finally { if (scope.current === eventId) setQualityBusy(false); }
+      if (scope.current === eventId) setMessage(error instanceof Error ? error.message : copy.preflightFailed);
+    } finally {
+      if (scope.current === eventId) setQualityBusy(false);
+    }
   }
+
   async function publish() {
-    if (!window.confirm(tr('Opravdu zveřejnit tuto sadu v registru cvičení?','Add this dataset to the event registry?'))) return;
-    const r = draft ? await apiClient.publishScenarioDraft(eventId, draft.id) : await apiClient.generateScenarioData(eventId, { ...payload, previewToken: preview?.previewToken });
-    if (!r.ok || !r.data) throw Error(r.error ?? tr('Vytvoření záznamů selhalo','Generation failed'));
-    if(scope.current!==eventId) return;
-    setMessage(tr(`${r.data.identifier} bylo přidáno do registru. Nyní lze jednotlivým záznamům přiřazovat obrázky níže.`,`${r.data.identifier} added to the registry. You can now assign images to individual records below.`));
+    if (!window.confirm(copy.publishConfirm)) return;
+    const r = draft
+      ? await apiClient.publishScenarioDraft(eventId, draft.id)
+      : await apiClient.generateScenarioData(eventId, { ...payload, previewToken: preview?.previewToken });
+    if (!r.ok || !r.data) throw Error(r.error ?? copy.generationFailed);
+    if (scope.current !== eventId) return;
+    setMessage(`${r.data.identifier} · ${copy.publishedNoticeSuffix}`);
     setMediaBatch(r.data);
     setPreview(null);
     setDraft(null);
+    setOutputTab('preview');
     setSeed(freshSeed());
   }
+
   const view = draft ?? preview;
   const progress = draft ? draftProgress(draft.prepared ?? 0, total(draft.configuration)) : null;
-  const history = batches.filter(batch => (historyFilter === 'ALL' || batch.status === historyFilter) &&
-    [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQuery.trim().toLowerCase()));
-  const activeJob=draft?.generation?.state==='QUEUED'||draft?.generation?.state==='RUNNING';
-  const activeBatches=batches.filter(b=>b.generation?.state==='QUEUED'||b.generation?.state==='RUNNING');
-  const generationErrors:Record<string,string>={CAPACITY:tr('Spark je vytížený','Spark is busy'),TIMEOUT:tr('Časový limit inference','Inference timeout'),TRUNCATED:tr('Překročen limit tokenů','Token limit exceeded'),EMPTY_OUTPUT:tr('Prázdná odpověď','Empty output'),INVALID_OUTPUT:tr('Neplatný formát výstupu','Invalid output'),UNREACHABLE:tr('Spark nedostupný','Spark unreachable'),AUTH_FAILED:tr('Chyba autentizace','Authentication failed'),SPARK_UNAVAILABLE:tr('Spark nedostupný','Spark unavailable'),LEASE_EXPIRED:tr('Zpracování přerušeno','Processing interrupted'),ACCESS_REVOKED:tr('Oprávnění odebráno','Access revoked'),CONTEXT_CHANGED:tr('Kontext se změnil','Context changed'),NO_PROGRESS:tr('Dávka nepostoupila','No progress'),PROVIDER_ERROR:tr('Chyba poskytovatele','Provider error'),GENERATION_FAILED:tr('Generování selhalo','Generation failed')};
-  const complete = draft?.status === 'DRAFT' && draft.prepared === total(draft.configuration)&&!activeJob;
-  useEffect(()=>{
-    if(!draft||!activeJob)return;
-    const id=draft.id;let cancelled=false,flight=false;
-    const poll=async()=>{if(cancelled||flight)return;flight=true;try{const r=await apiClient.getScenarioDataBatch(eventId,id);if(!cancelled&&r.ok&&r.data?.eventId===eventId){const next=r.data;setDraft(old=>old?.id===id?next:old);if(!['QUEUED','RUNNING'].includes(next.generation?.state??''))void load();}}catch{/* persisted job is not affected by polling failure */}finally{flight=false;}};
-    void poll();const timer=window.setInterval(()=>void poll(),4000);return()=>{cancelled=true;window.clearInterval(timer);};
-  },[eventId,draft?.id,activeJob]);
-  const planCounts = preset === 'CUSTOM' ? counts : presets[preset as keyof typeof presets];
-  const inferenceCalls = plannedInferenceCalls(Object.values(planCounts), sparkStrategy);
-  const countsValid=keys.every(k=>Number.isInteger(counts[k])&&counts[k]>=0&&counts[k]<=limitByKind[k])&&total(counts)<=12000&&total(counts)>0;
-  const seedValid=seed!==null&&Number.isInteger(seed)&&seed>=-2147483648&&seed<=2147483647;
-  return <AppShell breadcrumbs={[{ label: 'Operations', href: `/events/${eventId}/overview` }, { label: tr('Data scénáře','Scenario data') }]}>
-    <main className={styles.page}>
-      <nav aria-label="Exercise tools" className={styles.navigation}>
-        <Link href={`/events/${eventId}/scenario/control`}>{tr('Řízení scénáře','Scenario control')}</Link>
-        <Link href={`/events/${eventId}/registry`}>{tr('Otevřít registr','Open registry')}</Link>
-      </nav>
-      <h1>{tr('Generátor scénářových dat','Scenario data generator')}</h1>
-      <p>{tr('Připravte fiktivní osoby, místa a techniku pro cvičení. Před zveřejněním vždy zkontrolujte náhled nebo koncept.','Prepare the people, places and assets for this exercise. Review the draft before adding it to the registry.')}</p>
-      {activeBatches.length>0&&<section aria-label={tr('Aktivní úlohy','Active jobs')}><h2>{tr('Generování na serveru','Server generation')} · {activeBatches.length}</h2><p>{tr('Úlohy běží nezávisle na této stránce. Otevřete koncept v historii pro náhled nebo pozastavení.','Jobs run independently of this page. Open a draft in history to inspect or pause it.')}</p>{activeBatches.map(b=><p key={b.id}><strong>{b.identifier}</strong> · {b.generation?.state==='QUEUED'?tr('Ve frontě','Queued'):tr('Zpracovává se','Running')} · {b.prepared??0}/{total(b.configuration)}</p>)}</section>}
-      <div className={styles.columns}>
-        <section><h2>{tr('Datová sada','Dataset')}</h2>
-          <fieldset disabled={busy || qualityBusy}>
-            <div className={styles.generatorModes} role="group" aria-label={tr('Způsob generování dat','Dataset generation mode')}>
-              <button type="button" aria-pressed={mode==='LOCAL'} className={mode==='LOCAL'?styles.selectedMode:styles.generatorMode} onClick={()=>{configure();setMode('LOCAL')}}>
-                <strong>{tr('Lokální generátor','Local generator')}</strong>
-                <small>{tr('Deterministická sada, bez AI a bez externí služby','Deterministic dataset without external AI service')}</small>
-              </button>
-              <button type="button" aria-pressed={mode==='SPARK'} className={mode==='SPARK'?styles.selectedMode:styles.generatorMode} onClick={()=>{configure();setMode('SPARK')}}>
-                <strong>DGX Spark · AI</strong>
-                <small>{tr('Generujte data podle popisu cvičení s kontrolou konceptu','Generate scenario-aware data from your briefing and review the draft')}</small>
-              </button>
-            </div>
-            {mode==='SPARK' && <label>{tr('Režim Sparku','Spark generation mode')}<select value={sparkStrategy} onChange={e => { configure(); setSparkStrategy(e.target.value as 'FAST' | 'DETAILED'); }}><option value="FAST">{tr('Rychlý – 1 AI návrh + propojená lokální databáze','Fast – 1 AI blueprint + linked local dataset')}</option><option value="DETAILED">{tr('Detailní – AI připravuje každý záznam (výrazně pomalejší)','Detailed – AI writes every record (much slower)')}</option></select></label>}
-            {mode==='SPARK' && <p className={styles.sparkHint} role="status">{tr('V rychlém režimu Spark vytvoří jeden krátký scénářový návrh a CYRIS podle něj lokálně sestaví celou sadu; detailní režim generuje záznamy postupně. Koncept před zveřejněním vždy zkontrolujte. Obrázky lze nyní přiřadit přímo k jednotlivým záznamům v rozpracovaném konceptu. Při publikaci se automaticky uloží do registru.','Fast mode asks Spark for one short scenario blueprint and CYRIS builds a linked local dataset; Detailed mode generates records page by page. Always review before publishing. Attach images directly to records inside the draft. On publication they become registry images automatically.')}</p>}
-            {mode==='SPARK'&&<div><button type="button" className="btn btn-secondary" disabled={blueprintLoading||busy} onClick={()=>void importBlueprint()}>{blueprintLoading?tr('Načítám blueprint…','Loading blueprint…'):tr('Použít zadání z EXCON Architect','Use EXCON Architect blueprint')}</button>{blueprintRevision!==null&&<small>{tr('Převzatý text z revize','Copied text from revision')} {blueprintRevision} · {tr('Lze upravit; maximálně 1 200 znaků.','Editable; at most 1,200 characters.')}</small>}</div>}
-            {mode === 'SPARK' && <label>{tr('Scénářové zadání','Scenario brief')}<textarea value={brief} maxLength={1200} rows={4} placeholder={tr('Železniční depo v Pardubicích během střídání směn. Zahrňte zaměstnance, dodavatele a jejich techniku.','A rail depot in Pardubice during a shift change. Include contractors, dispatchers and their equipment.')} onChange={e => {
-              configure();
-              setBrief(e.target.value);
-            }} /></label>}
-            <label>{tr('Velikost sady','Dataset size')}<select value={preset} onChange={e => {
-              configure();
-              const p = e.target.value as typeof preset;
-              setPreset(p);
-              if (p !== 'CUSTOM') setCounts(presets[p]);
-            }}>
-              <option value="SMALL">{tr('Malá · 108 záznamů','Small · 108 records')}</option><option value="STANDARD">{tr('Standardní · 685 záznamů','Standard · 685 records')}</option><option value="LARGE">{tr('Velká · 2 000 záznamů','Large · 2,000 records')}</option><option value="CUSTOM">{tr('Vlastní počty','Custom counts')}</option>
-            </select></label>
-            {preset === 'CUSTOM' && <div className={styles.counts}>{keys.map(k => <label key={k}>{kindName(k)}<input type="number" min={0} max={limitByKind[k]} value={counts[k]} onChange={e => {
-              configure();
-              setCounts({ ...counts, [k]: Number(e.target.value) });
-            }} /></label>)}</div>}
-            <details><summary>{tr('Generační seed (pokročilé)','Generation seed (advanced)')}</summary><label>Seed<input type="number" value={seed ?? ''} onChange={e => {
-              configure();
-              setSeed(Number(e.target.value));
-            }} /></label><button onClick={() => {
-              configure();
-              setSeed(freshSeed());
-            }}>{tr('Nový seed','New seed')}</button></details>
-            {preset==='CUSTOM'&&!countsValid&&<p role="alert">{tr('Zkontrolujte počty záznamů (maximum 12 000 celkem).','Check record counts (maximum 12,000 total).')}</p>}
-            {mode==='SPARK' && (preset!=='CUSTOM' || countsValid) && <p className={styles.sparkHint}>{tr('Plánovaný počet AI požadavků bez opakování','Planned AI requests without retries')}: <strong>{inferenceCalls}</strong> · {tr('Nejde o časový odhad.','This is not an ETA.')}</p>}
-            {!seedValid&&<p role="alert">{tr('Seed musí být celé 32bitové číslo.','Seed must be a 32-bit integer.')}</p>}
-            <button className={styles.primary} disabled={!seedValid || (preset === 'CUSTOM' && !countsValid) || (mode === 'SPARK' && !brief.trim())} onClick={() => void action(runPreview)}>{mode === 'LOCAL' ? tr('Zobrazit náhled','Preview dataset') : tr('Připravit se Sparkem','Prepare with Spark')}</button>
-          </fieldset>
-        </section>
-        <section aria-live="polite"><h2>{tr('Náhled','Preview')}</h2>
-          {(draft || generating) && <div className={styles.progressPanel}>
-            <strong>{draft ? draft.identifier : tr('Zakládám koncept…','Creating draft…')}</strong>
-            <span>{progress ? progress.prepared + ' / ' + progress.expected + ' · ' + progress.percent + '%' : tr('Čekám na založení konceptu','Waiting for draft creation')}</span>
-            <progress aria-label={tr('Průběh generování','Generation progress')} max={progress?.expected || 1} value={progress?.prepared ?? 0}/>
-            <small>{(draft?.strategy ?? sparkStrategy) === 'FAST' ? tr('Rychlý režim: jeden AI návrh, poté lokální sestavení','Fast mode: one AI blueprint, then local assembly') : tr('Detailní režim: záznamy v uložených dávkách','Detailed mode: records in saved pages')}</small>
-            {generating && <small>{tr('Čas tohoto pokusu','Elapsed this attempt')}: {formatElapsed(elapsed)} · {tr('Zakládám úlohu na serveru','Submitting server job')}</small>}
-            {(generating||activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && <small>{tr('Rychlý režim aktualizuje počet až po uložení celé sady; 0 % během AI požadavku není chyba.','Fast mode updates the count after saving the complete dataset; 0% during the AI request is normal.')}</small>}
-          </div>}
-          {!view && <p>{tr('Vyberte datovou sadu a zde se zobrazí ukázkové záznamy.','Choose a dataset to see sample registry records here.')}</p>}
-          {view?.personDetails?.map(p => <article key={p.name}><strong>{p.name}</strong><small>{tr('Narození','Born')} {p.dateOfBirth}</small><p>{p.description}</p></article>)}
-          {view?.samples && keys.filter(k => k !== 'persons' && view.samples?.[k]?.length).map(k => <p key={k}><b>{kindName(k)}</b> · {view.samples?.[k]?.join(' · ')}</p>)}
-          {preview && !draft && <small>{total(preview.counts)} {tr('záznamů','records')} · {preview.estimatedRelationships} {tr('vazeb','relationships')}</small>}
-          {draft?.generation&&<p role="status">{({QUEUED:tr('Ve frontě','Queued'),RUNNING:tr('Spark generuje','Spark generating'),PAUSED:tr('Pozastaveno','Paused'),FAILED:tr('Chyba generování','Generation failed'),INTERRUPTED:tr('Přerušeno','Interrupted'),COMPLETED:tr('Připraveno','Ready')})[draft.generation.state]}{draft.generation.error&&' · '+(generationErrors[draft.generation.error]??draft.generation.error)}{draft.generation.pauseRequested&&tr(' · pozastavení vyžádáno',' · pause requested')}</p>}
-          {activeJob&&draft&&<button disabled={busy||draft.generation?.pauseRequested} onClick={()=>void action(async()=>{const r=await apiClient.pauseScenarioDraft(eventId,draft.id);if(!r.ok||!r.data)throw Error(r.error||'Pause failed');if(alive.current)setDraft(r.data);})}>{tr('Pozastavit po aktuální dávce','Pause after current page')}</button>}
-          {!busy && !activeJob && draft?.status === 'DRAFT' && !complete && <button disabled={qualityBusy} onClick={() => void action(() => generateDraft(draft))}>{tr('Pokračovat v konceptu','Resume draft')}</button>}
-          {(complete || (preview && !draft)) && <button disabled={busy || qualityBusy} className={styles.primary} onClick={() => void action(publish)}>{tr('Zveřejnit v registru','Add to registry')}</button>}
-        </section>
-      </div>
-      {draft && draft.status === 'DRAFT' && <ScenarioDraftMediaManager key={draft.id} eventId={eventId} batch={draft} />}
-      {draft && draft.status === 'DRAFT' && <section className={styles.qualityPanel}>
-        <header><div>
-          <h2>{tr('Kontrola kvality před publikací','Scenario preflight')}</h2>
-          <p>{tr('Ověří úplnost, duplicity a vazby. Skóre je orientační, nikoli záruka faktické správnosti generovaných dat.',
-            'Checks completeness, duplicates and links. The score is advisory, not a guarantee that AI-generated facts are correct.')}</p>
-        </div><button type="button" disabled={busy || qualityBusy} onClick={() => void inspectQuality()}>
-          {qualityBusy ? tr('Kontroluji…','Checking…') : tr('Provést kontrolu','Run preflight')}</button></header>
-        {quality && quality.batchId === draft.id && <div role="status">
-          <strong>{tr('Orientační skóre','Advisory score')}: {quality.score}/100</strong>
-          <span> · {quality.ready ? tr('Strukturálně připraveno','Structurally ready')
-            : tr('Před zveřejněním opravte zjištěné chyby','Resolve structural failures before publishing')}</span>
-          <p>{quality.preparedRecords}/{quality.expectedRecords} {tr('záznamů','records')}
-            · {quality.relationships} {tr('vazeb','links')}
-            · {quality.images} {tr('obrázků','images')}</p>
-          <ul>{quality.checks.map(check => <li key={check.code}>
-            <strong>{check.status}</strong> — {check.message}
-          </li>)}</ul>
-        </div>}
-      </section>}
+  const history = batches.filter(
+    batch =>
+      (historyFilter === 'ALL' || batch.status === historyFilter) &&
+      [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQuery.trim().toLowerCase()),
+  );
+  const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
+  const activeBatches = batches.filter(b => b.generation?.state === 'QUEUED' || b.generation?.state === 'RUNNING');
+  const complete = draft?.status === 'DRAFT' && draft.prepared === total(draft.configuration) && !activeJob;
 
-      <p role="status">{message || (busy ? tr('Pracuji…','Working…') : '')}</p>
-      <section><h2>{tr('Historie generování','Generation history')}</h2>
-        <div className={styles.historyFilters}>
-          <label>{tr('Hledat sadu','Find dataset')}<input type="search" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder={tr('Identifikátor, zadání, seed…','Identifier, brief, seed…')}/></label>
-          <label>{tr('Stav','Status')}<select value={historyFilter} onChange={e=>setHistoryFilter(e.target.value)}><option value="ALL">{tr('Všechny','All')}</option>{['DRAFT','GENERATING','COMPLETED','FAILED','CLEANED'].map(status=><option key={status} value={status}>{statusName(status)}</option>)}</select></label>
-          <button type="button" disabled={historyLoading} onClick={()=>void load()}>{tr('Obnovit historii','Refresh history')}</button>
+  useEffect(() => {
+    if (!draft || !activeJob) return;
+    const id = draft.id;
+    let cancelled = false;
+    let flight = false;
+    const poll = async () => {
+      if (cancelled || flight) return;
+      flight = true;
+      try {
+        const r = await apiClient.getScenarioDataBatch(eventId, id);
+        if (!cancelled && r.ok && r.data?.eventId === eventId) {
+          const next = r.data;
+          setDraft(old=>old?.id===id?next:old);
+          if (!['QUEUED', 'RUNNING'].includes(next.generation?.state ?? '')) void load();
+        }
+      } catch {
+        /* persisted job is not affected by polling failure */
+      } finally {
+        flight = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [eventId, draft?.id, activeJob]);
+
+  const planCounts = preset === 'CUSTOM' ? counts : presets[preset as keyof typeof presets];
+  const wavePlan = plannedWaveSummary(planCounts, sparkStrategy);
+  const countsValid =
+    keys.every(k => Number.isInteger(counts[k]) && counts[k] >= 0 && counts[k] <= limitByKind[k]) &&
+    total(counts) <= 12000 &&
+    total(counts) > 0;
+  const seedValid = seed !== null && Number.isInteger(seed) && seed >= -2147483648 && seed <= 2147483647;
+
+  const availableTabs: OutputTab[] = draft?.status === 'DRAFT' ? ['preview', 'preflight', 'media'] : ['preview'];
+
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: OutputTab) {
+    const idx = availableTabs.indexOf(current);
+    if (idx < 0 || availableTabs.length <= 1) return;
+    let nextIdx = idx;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % availableTabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + availableTabs.length) % availableTabs.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = availableTabs.length - 1;
+    else return;
+    event.preventDefault();
+    const nextTab = availableTabs[nextIdx]!;
+    setOutputTab(nextTab);
+    document.getElementById(`scenario-tab-${nextTab}`)?.focus();
+  }
+
+  return (
+    <AppShell
+      breadcrumbs={[
+        { label: copy.breadcrumbOperations, href: `/events/${eventId}/overview` },
+        { label: copy.breadcrumbScenarioData },
+      ]}
+    >
+      <div className={styles.page}>
+        <header className={styles.header}>
+          <div className={styles.headerTitle}>
+            <h1>{t('admin.dashboard.dataPreparation')}</h1>
+            <p>{t('data.workspace.subtitle')}</p>
+          </div>
+          <div className={styles.headerMeta}>
+            {activeBatches.map(b => (
+              <button
+                key={b.id}
+                type="button"
+                className={styles.activeJobPill}
+                title={copy.activeJobsHelp}
+                onClick={() => void openDraftById(b.id)}
+              >
+                <span className={styles.activeJobDot} aria-hidden="true" />
+                <span>
+                  {b.identifier} · {jobStateName(b.generation?.state ?? 'RUNNING')} · {b.prepared ?? 0}/{total(b.configuration)}
+                </span>
+              </button>
+            ))}
+            <span className={styles.statPill}>
+              <strong>{total(counts).toLocaleString(activeLocale)}</strong>
+              <span>{copy.recordsUnit}</span>
+            </span>
+            <Link href={`/events/${eventId}/registry`} className={styles.headerLink}>
+              {copy.openRegistry}
+            </Link>
+          </div>
+        </header>
+
+        {message && (
+          <p className={styles.noticeBar} role="status">
+            {message}
+          </p>
+        )}
+
+        <div className={styles.workbench}>
+          {/* Left column: Compact Dataset Configuration */}
+          <section className={styles.panel} aria-label={copy.datasetHeading}>
+            <div className={styles.panelHead}>
+              <h2>{copy.datasetHeading}</h2>
+              {busy && <span className={styles.badgeInfo} role="status">{copy.working}</span>}
+            </div>
+
+            <fieldset className={styles.fieldset} disabled={busy || qualityBusy}>
+              <div className={styles.generatorModes} role="group" aria-label={copy.generationModeAria}>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'LOCAL'}
+                  className={mode === 'LOCAL' ? styles.selectedMode : styles.generatorMode}
+                  onClick={() => { configure(); setMode('LOCAL'); }}
+                >
+                  <strong>{copy.localTitle}</strong>
+                  <small>{copy.localSubtitle}</small>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode==='SPARK'}
+                  className={mode === 'SPARK' ? styles.selectedMode : styles.generatorMode}
+                  onClick={() => { configure(); setMode('SPARK'); }}
+                >
+                  <strong>DGX Spark · AI</strong>
+                  <small>{copy.sparkSubtitle}</small>
+                </button>
+              </div>
+
+              <div className={mode === 'SPARK' ? styles.fieldRow : undefined}>
+                {mode === 'SPARK' && (
+                  <label className={styles.field}>
+                    {copy.sparkModeLabel}
+                    <select
+                      value={sparkStrategy}
+                      onChange={e => { configure(); setSparkStrategy(e.target.value as 'FAST' | 'DETAILED'); }}
+                    >
+                      <option value="FAST">{copy.strategyFastOption}</option>
+                      <option value="DETAILED">{copy.strategyDetailedOption}</option>
+                    </select>
+                  </label>
+                )}
+
+                <label className={styles.field}>
+                  {copy.sizeLabel}
+                  <select
+                    value={preset}
+                    onChange={e => {
+                      configure();
+                      const p = e.target.value as typeof preset;
+                      setPreset(p);
+                      if (p !== 'CUSTOM') setCounts(presets[p]);
+                    }}
+                  >
+                    <option value="SMALL">{copy.presets.SMALL} · {total(presets.SMALL).toLocaleString(activeLocale)}</option>
+                    <option value="STANDARD">{copy.presets.STANDARD} · {total(presets.STANDARD).toLocaleString(activeLocale)}</option>
+                    <option value="LARGE">{copy.presets.LARGE} · {total(presets.LARGE).toLocaleString(activeLocale)}</option>
+                    <option value="CUSTOM">{copy.customCountsOption}</option>
+                  </select>
+                </label>
+              </div>
+
+              {preset === 'CUSTOM' && (
+                <div className={styles.counts}>
+                  {keys.map(k => (
+                    <label key={k} className={styles.field}>
+                      {kindName(k)}
+                      <input
+                        type="number"
+                        min={0}
+                        max={limitByKind[k]}
+                        value={counts[k]}
+                        onChange={e => { configure(); setCounts({ ...counts, [k]: Number(e.target.value) }); }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              {mode === 'SPARK' && (
+                <div className={styles.field}>
+                  <div className={styles.briefTop}>
+                    <label htmlFor="scenario-brief-input">{copy.briefLabel}</label>
+                    <div className={styles.briefActions}>
+                      <button
+                        type="button"
+                        className={styles.ghostBtn}
+                        disabled={blueprintLoading || busy}
+                        onClick={() => void importBlueprint()}
+                      >
+                        {blueprintLoading ? copy.loadingBlueprint : copy.useBlueprint}
+                      </button>
+                      <span className={styles.charCount}>
+                        {brief.length.toLocaleString(activeLocale)} / 1 200
+                      </span>
+                    </div>
+                  </div>
+                  <textarea
+                    id="scenario-brief-input"
+                    value={brief}
+                    maxLength={1200}
+                    rows={3}
+                    placeholder={copy.briefPlaceholder}
+                    onChange={e => { configure(); setBrief(e.target.value); }}
+                  />
+                  {blueprintRevision !== null && (
+                    <span className={styles.planLine}>
+                      {copy.blueprintCopiedPrefix} {blueprintRevision} · {copy.blueprintEditableSuffix}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {mode === 'SPARK' && (
+                <p className={styles.sparkNote} role="status">
+                  {copy.sparkGuide || 'Attach images directly to records inside the draft'}
+                </p>
+              )}
+
+              {preset === 'CUSTOM' && !countsValid && <p className={styles.alertBox} role="alert">{copy.countsInvalid}</p>}
+              {!seedValid && <p className={styles.alertBox} role="alert">{copy.seedInvalid}</p>}
+
+              <div className={styles.configFooter}>
+                <details className={styles.seedDetails}>
+                  <summary>{copy.seedAdvanced}</summary>
+                  <div className={styles.seedControls}>
+                    <label className={styles.field}>
+                      {copy.seedLabel}
+                      <input
+                        type="number"
+                        value={seed ?? ''}
+                        onChange={e => { configure(); setSeed(Number(e.target.value)); }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => { configure(); setSeed(freshSeed()); }}
+                    >
+                      {copy.newSeed}
+                    </button>
+                  </div>
+                </details>
+
+                {mode === 'SPARK' && (preset !== 'CUSTOM' || countsValid) && (
+                  <p className={styles.planLine}>
+                    {copy.plannedRequestsLabel}: <strong>{wavePlan.calls}</strong>
+                    {sparkStrategy === 'DETAILED' && wavePlan.stages > 1 && ` (${wavePlan.stages} ${copy.plannedWavesUnit})`}
+                    {' · '}{copy.notAnEta}
+                  </p>
+                )}
+              </div>
+
+              <div className={styles.ctaRow}>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={!seedValid || (preset === 'CUSTOM' && !countsValid) || (mode === 'SPARK' && !brief.trim())}
+                  onClick={() => void action(runPreview)}
+                >
+                  {mode === 'LOCAL' ? copy.previewAction : copy.prepareSparkAction}
+                </button>
+              </div>
+            </fieldset>
+          </section>
+
+          {/* Right column: Active Output Workbench + Compact History */}
+          <div className={styles.rightColumn}>
+            <section className={styles.panel} aria-label={copy.workbenchAria} aria-live="polite">
+              {(draft || generating || preview) && (
+                <div className={styles.statusRail}>
+                  <div className={styles.statusTop}>
+                    <div className={styles.statusIdentity}>
+                      <strong>{draft ? draft.identifier : generating ? copy.creatingDraft : copy.tabPreview}</strong>
+                      {draft && (
+                        <span className={styles.badge}>
+                          {draft.source === 'SPARK' ? copy.sourceSpark : copy.sourceLocal}
+                          {draft.strategy ? ` · ${draft.strategy === 'FAST' ? copy.strategyFastBadge : copy.strategyDetailedBadge}` : ''}
+                        </span>
+                      )}
+                      {draft?.generation && (
+                        <span className={badgeClassForState(draft.generation.state)} role="status">
+                          {jobStateName(draft.generation.state)}
+                          {draft.generation.pauseRequested ? ` · ${copy.pauseRequestedNote}` : ''}
+                        </span>
+                      )}
+                      {preview && !draft && (
+                        <span className={styles.badgeOk}>
+                          {total(preview.counts).toLocaleString(activeLocale)} {copy.recordsUnit} · {preview.estimatedRelationships} {copy.linksUnit}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className={styles.statusActions}>
+                      {activeJob && draft && (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          disabled={busy || draft.generation?.pauseRequested}
+                          onClick={() =>
+                            void action(async () => {
+                              const r = await apiClient.pauseScenarioDraft(eventId,draft.id);
+                              if (!r.ok || !r.data) throw Error(r.error || copy.pauseFailed);
+                              if (alive.current) setDraft(r.data);
+                            })
+                          }
+                        >
+                          {copy.pauseAction}
+                        </button>
+                      )}
+                      {!busy && !activeJob && draft?.status === 'DRAFT' && !complete && (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          disabled={qualityBusy}
+                          onClick={() => void action(() => generateDraft(draft))}
+                        >
+                          {copy.resumeAction}
+                        </button>
+                      )}
+                      {(complete || (preview && !draft)) && (
+                        <button
+                          type="button"
+                          className={styles.primaryBtn}
+                          disabled={busy || qualityBusy}
+                          onClick={() => void action(publish)}
+                        >
+                          {copy.publishAction}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {(draft || generating) && (
+                    <>
+                      <div className={styles.progressRow}>
+                        <progress
+                          aria-label={copy.progressAria}
+                          max={progress?.expected || 1}
+                          value={progress?.prepared ?? 0}
+                        />
+                        <span className={styles.progressPct}>
+                          {progress
+                            ? `${progress.prepared}/${progress.expected} · ${progress.percent}%`
+                            : copy.waitingDraft}
+                        </span>
+                      </div>
+                      <div className={styles.metaRow}>
+                        <span>
+                          {(draft?.strategy ?? sparkStrategy) === 'FAST'
+                            ? copy.fastProgressNote
+                            : copy.detailedProgressNote}
+                        </span>
+                        {draft?.generation && (
+                          <>
+                            <span>{copy.attemptsLabel}: {draft.generation.attempts}</span>
+                            <span>
+                              {copy.updatedLabel}: {new Date(draft.generation.updatedAt).toLocaleTimeString(activeLocale)}
+                            </span>
+                          </>
+                        )}
+                        {generating && (
+                          <span>{copy.elapsedAttempt}: {formatElapsed(elapsed)} · {copy.submittingJob}</span>
+                        )}
+                      </div>
+                      {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
+                        <div className={styles.metaRow}><span>{copy.fastZeroNormal}</span></div>
+                      )}
+                      {draft?.generation?.error && (
+                        <p className={styles.alertBox} role="alert">
+                          {copy.generationErrors[draft.generation.error] ?? draft.generation.error}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Compact keyboard-navigable sub-tabs for Preview / Preflight / Draft images */}
+              <div className={styles.tabList} role="tablist" aria-label={copy.workbenchAria}>
+                <button
+                  id="scenario-tab-preview"
+                  type="button"
+                  role="tab"
+                  aria-selected={outputTab === 'preview'}
+                  tabIndex={outputTab === 'preview' ? 0 : -1}
+                  className={outputTab === 'preview' ? styles.tabActive : styles.tab}
+                  onClick={() => setOutputTab('preview')}
+                  onKeyDown={e => onTabKeyDown(e, 'preview')}
+                >
+                  {copy.tabPreview}
+                </button>
+                {draft?.status === 'DRAFT' && (
+                  <>
+                    <button
+                      id="scenario-tab-preflight"
+                      type="button"
+                      role="tab"
+                      aria-selected={outputTab === 'preflight'}
+                      tabIndex={outputTab === 'preflight' ? 0 : -1}
+                      className={outputTab === 'preflight' ? styles.tabActive : styles.tab}
+                      onClick={() => setOutputTab('preflight')}
+                      onKeyDown={e => onTabKeyDown(e, 'preflight')}
+                    >
+                      {copy.tabPreflight}
+                      {quality && quality.batchId === draft.id ? ` (${quality.score}/100)` : ''}
+                    </button>
+                    <button
+                      id="scenario-tab-media"
+                      type="button"
+                      role="tab"
+                      aria-selected={outputTab === 'media'}
+                      tabIndex={outputTab === 'media' ? 0 : -1}
+                      className={outputTab === 'media' ? styles.tabActive : styles.tab}
+                      onClick={() => setOutputTab('media')}
+                      onKeyDown={e => onTabKeyDown(e, 'media')}
+                    >
+                      {copy.tabDraftImages}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {outputTab === 'preview' && (
+                <div role="tabpanel" aria-labelledby="scenario-tab-preview">
+                  {!view && <p className={styles.emptyText}>{copy.emptyPreview}</p>}
+                  {view?.personDetails && view.personDetails.length > 0 && (
+                    <div className={styles.sampleGrid}>
+                      {view.personDetails.map(p => (
+                        <article key={p.name} className={styles.personCard}>
+                          <div className={styles.personCardHead}>
+                            <strong>{p.name}</strong>
+                            <small>{copy.bornLabel} {p.dateOfBirth}</small>
+                          </div>
+                          <p>{p.description}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                  {view?.samples && keys.some(k => k !== 'persons' && view.samples?.[k]?.length) && (
+                    <div className={styles.entitySamples}>
+                      {keys
+                        .filter(k => k !== 'persons' && view.samples?.[k]?.length)
+                        .map(k => (
+                          <p key={k} className={styles.entitySampleRow}>
+                            <b>{kindName(k)}</b> · {view.samples?.[k]?.join(' · ')}
+                          </p>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {outputTab === 'preflight' && draft?.status === 'DRAFT' && (
+                <div role="tabpanel" aria-labelledby="scenario-tab-preflight" className={styles.preflightBox}>
+                  <div className={styles.preflightHead}>
+                    <p>{copy.preflightDescription || 'The score is advisory'}</p>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      disabled={busy || qualityBusy}
+                      onClick={() => void inspectQuality()}
+                    >
+                      {qualityBusy ? copy.checkingPreflight : (copy.runPreflight || 'Run preflight')}
+                    </button>
+                  </div>
+                  {quality && quality.batchId === draft.id && (
+                    <div role="status" className={styles.preflightBox}>
+                      <div className={styles.metaRow}>
+                        <span className={quality.ready ? styles.badgeOk : styles.badgeWarn}>
+                          {copy.advisoryScore}: {quality.score}/100 · {quality.ready ? copy.structurallyReady : copy.resolveFailures}
+                        </span>
+                        <span>
+                          {quality.preparedRecords}/{quality.expectedRecords} {copy.recordsUnit} · {quality.relationships} {copy.linksUnit} · {quality.images} {copy.imagesUnit}
+                        </span>
+                      </div>
+                      <ul className={styles.preflightChecks}>
+                        {quality.checks.map(check => (
+                          <li key={check.code}>
+                            <span className={badgeClassForCheck(check.status)}>{checkStatusName(check.status)}</span>
+                            <span>{check.message}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {outputTab === 'media' && draft?.status === 'DRAFT' && (
+                <div role="tabpanel" aria-labelledby="scenario-tab-media">
+                  <ScenarioDraftMediaManager key={draft.id} eventId={eventId} batch={draft} />
+                </div>
+              )}
+            </section>
+
+            {/* Compact History Section */}
+            <section id="generation-history" className={styles.panel} aria-label={copy.historyHeading}>
+              <div className={styles.panelHead}>
+                <div className={styles.statusIdentity}>
+                  <h2>{copy.historyHeading}</h2>
+                  <span className={styles.badge}>{history.length}</span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={historyLoading}
+                  onClick={() => void load()}
+                >
+                  {copy.refreshHistory}
+                </button>
+              </div>
+
+              <div className={styles.historyToolbar}>
+                <input
+                  type="search"
+                  className={styles.historySearch}
+                  aria-label={copy.findDataset}
+                  value={historyQuery}
+                  onChange={e => setHistoryQuery(e.target.value)}
+                  placeholder={copy.findPlaceholder}
+                />
+                <select
+                  className={styles.historySelect}
+                  aria-label={copy.statusFilterLabel}
+                  value={historyFilter}
+                  onChange={e => setHistoryFilter(e.target.value)}
+                >
+                  <option value="ALL">{copy.allStatuses}</option>
+                  {['DRAFT', 'GENERATING', 'COMPLETED', 'FAILED', 'CLEANED'].map(status => (
+                    <option key={status} value={status}>{statusName(status)}</option>
+                  ))}
+                </select>
+              </div>
+
+              {historyError && <p className={styles.alertBox} role="alert">{historyError}</p>}
+              {historyLoading && <p className={styles.emptyText} role="status">{copy.loadingHistory}</p>}
+              {!historyLoading && !historyError && history.length === 0 && (
+                <p className={styles.emptyText}>{batches.length ? copy.noFilterMatches : copy.noDatasetsYet}</p>
+              )}
+
+              <div className={styles.batchList}>
+                {history.map(b => {
+                  const isOpened = draft?.id === b.id;
+                  const isBusyJob = ['QUEUED', 'RUNNING'].includes(b.generation?.state ?? '');
+                  return (
+                    <div
+                      key={b.id}
+                      className={isOpened ? `${styles.batchRow} ${styles.batchRowActive}` : styles.batchRow}
+                    >
+                      <div className={styles.batchMain}>
+                        <div className={styles.batchTopLine}>
+                          <span className={styles.batchCode}>{b.identifier}</span>
+                          <span className={styles.badge}>{b.source === 'SPARK' ? copy.sourceSpark : copy.sourceLocal}</span>
+                          <span className={badgeClassForState(b.status)}>{statusName(b.status)}</span>
+                          {b.status === 'DRAFT' && b.generation && (
+                            <span className={badgeClassForState(b.generation.state)}>
+                              {jobStateName(b.generation.state)}
+                              {b.generation.error ? ` · ${copy.generationErrors[b.generation.error] ?? b.generation.error}` : ''}
+                            </span>
+                          )}
+                          {b.status === 'DRAFT' && (
+                            <span className={styles.batchMetaLine}>
+                              {b.prepared ?? 0}/{total(b.configuration)}
+                            </span>
+                          )}
+                        </div>
+                        <div className={styles.batchMetaLine}>
+                          {total(b.configuration).toLocaleString(activeLocale)} {copy.recordsUnit}
+                          {' · '}{copy.seedPrefix} {b.seed}
+                          {b.brief && ` · ${b.brief.length > 90 ? b.brief.slice(0, 90) + '…' : b.brief}`}
+                        </div>
+                      </div>
+
+                      <div className={styles.batchActions}>
+                        <button
+                          type="button"
+                          className={styles.ghostBtn}
+                          aria-expanded={detail?.id === b.id}
+                          onClick={() => setDetail(detail?.id === b.id ? null : b)}
+                        >
+                          {detail?.id === b.id ? copy.hideDetailAction : copy.inspectAction}
+                        </button>
+                        {b.status === 'COMPLETED' && (
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            disabled={busy}
+                            aria-expanded={mediaBatch?.id === b.id}
+                            onClick={() => setMediaBatch(current => (current?.id === b.id ? null : b))}
+                          >
+                            {mediaBatch?.id === b.id ? copy.closeImagesAction : copy.manageImagesAction}
+                          </button>
+                        )}
+                        {b.status === 'DRAFT' && (
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            disabled={busy || qualityBusy}
+                            onClick={() => void openDraftById(b.id)}
+                          >
+                            {copy.openDraftAction}
+                          </button>
+                        )}
+                        {['DRAFT', 'COMPLETED'].includes(b.status) && (
+                          <button
+                            type="button"
+                            className={styles.dangerBtn}
+                            disabled={busy || qualityBusy || isBusyJob}
+                            onClick={() =>
+                              void action(async () => {
+                                if (!window.confirm(`${copy.removeConfirmPrefix} ${b.identifier} ${copy.removeConfirmSuffix}`)) return;
+                                const r = await apiClient.cleanupScenarioData(eventId, b.id);
+                                if (!r.ok) throw Error(r.error ?? copy.removalFailed);
+                                if (!alive.current || scope.current !== eventId) return;
+                                if (draft?.id === b.id) {
+                                  setDraft(null);
+                                  setQuality(null);
+                                  setOutputTab('preview');
+                                }
+                                if (mediaBatch?.id === b.id) setMediaBatch(null);
+                                if (detail?.id === b.id) setDetail(null);
+                              })
+                            }
+                          >
+                            {b.status === 'DRAFT' ? copy.discardAction : copy.cleanupAction}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {mediaBatch && mediaBatch.eventId === eventId && mediaBatch.status === 'COMPLETED' && (
+                <ScenarioBatchMediaManager eventId={eventId} batch={mediaBatch} />
+              )}
+
+              {detail && (
+                <aside className={styles.detailDrawer}>
+                  <h3>{detail.identifier}</h3>
+                  <p>
+                    {copy.presets[detail.preset] ?? detail.preset}
+                    {' · '}{copy.generatorLabel} v{detail.generatorVersion}
+                    {' · '}{detail.relationshipCount} {copy.linksUnit}
+                    {' · '}{new Date(detail.createdAt).toLocaleString(activeLocale)}
+                  </p>
+                  <p>{keys.map(k => `${detail.configuration[k]} ${kindName(k)}`).join(' · ')}</p>
+                  {detail.brief && (
+                    <details>
+                      <summary>{copy.fullBriefSummary}</summary>
+                      <p className={styles.briefPre}>{detail.brief}</p>
+                    </details>
+                  )}
+                </aside>
+              )}
+            </section>
+          </div>
         </div>
-        {historyError && <p role="alert">{historyError}</p>}
-        {historyLoading && <p role="status">{tr('Načítám historii…','Loading history…')}</p>}
-        {!historyLoading && !historyError && history.length === 0 && <p>{batches.length ? tr('Žádné sady neodpovídají filtru.','No datasets match the filter.') : tr('Zatím nebyla vytvořena žádná sada.','No datasets yet.')}</p>}
-        {history.map(b => <div className={styles.batch} key={b.id}>
-          <span><button type="button" onClick={() => setDetail(detail?.id === b.id ? null : b)}>{b.identifier}</button> · {b.source === 'SPARK' ? 'Spark' : 'Local'} · {statusName(b.status)}{b.status==='DRAFT' && ' · '+(b.prepared ?? 0)+' / '+total(b.configuration)}{b.generation&&' · '+b.generation.state}<small>{total(b.configuration)} {tr('záznamů','records')} · seed {b.seed}{b.brief && ` · ${b.brief}`}</small></span>
-          {b.status === 'COMPLETED' && <button type="button" disabled={busy} aria-expanded={mediaBatch?.id===b.id} onClick={() => {
-            setMediaBatch(current=>current?.id===b.id?null:b);
-          }}>{mediaBatch?.id === b.id ? tr('Zavřít obrázky','Close image manager') : tr('Spravovat obrázky','Manage record images')}</button>}
-          {b.status === 'DRAFT' && <button disabled={busy || qualityBusy} onClick={() => void action(async () => {
-            const r = await apiClient.getScenarioDataBatch(eventId, b.id);
-            if (!r.ok || !r.data) throw Error(r.error ?? tr('Koncept není dostupný','Draft unavailable'));
-            if (!alive.current || scope.current !== eventId || r.data.eventId !== eventId) return;
-            setQuality(null);
-            setPreview(null);
-            setMode('SPARK');
-            setSparkStrategy(r.data.strategy ?? 'DETAILED');
-            setBrief(r.data.brief ?? '');
-            setPreset(r.data.preset);
-            setCounts(r.data.configuration);
-            setSeed(r.data.seed);
-            setDraft(r.data);
-          })}>{tr('Otevřít koncept','Open draft')}</button>}
-          {['DRAFT', 'COMPLETED'].includes(b.status) && <button disabled={busy || qualityBusy || ['QUEUED','RUNNING'].includes(b.generation?.state??'')} onClick={() => void action(async () => {
-            if (!confirm(tr(`Opravdu odstranit ${b.identifier} z tohoto cvičení?`,`Remove ${b.identifier} from this event?`))) return;
-            const r = await apiClient.cleanupScenarioData(eventId, b.id);
-            if (!r.ok) throw Error(r.error ?? tr('Odstranění selhalo','Removal failed'));
-            if (!alive.current || scope.current !== eventId) return;
-            if (draft?.id === b.id) { setDraft(null); setQuality(null); }
-            if (mediaBatch?.id === b.id) setMediaBatch(null);
-            if (detail?.id === b.id) setDetail(null);
-          })}>{b.status === 'DRAFT' ? tr('Zahodit koncept','Discard') : tr('Odstranit sadu','Clean up')}</button>}
-        </div>)}
-        {mediaBatch && mediaBatch.eventId===eventId && mediaBatch.status==='COMPLETED' && <ScenarioBatchMediaManager eventId={eventId} batch={mediaBatch} />}
-        {detail && <aside><h3>{detail.identifier}</h3><p>{detail.preset} · {tr('generátor','generator')} v{detail.generatorVersion} · {detail.relationshipCount} {tr('vazeb','relationships')} · {new Date(detail.createdAt).toLocaleString()}</p><p>{keys.map(k => `${detail.configuration[k]} ${kindName(k)}`).join(' · ')}</p></aside>}
-      </section>
-    </main>
-  </AppShell>;
+      </div>
+    </AppShell>
+  );
 }

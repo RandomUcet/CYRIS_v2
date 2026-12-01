@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AIModule } from '../ai/ai.module.js';
+import { SearchModule } from '../search/search.module.js';
 import { LegalLibraryController } from './legal-library.controller.js';
 import { LegalLibraryService } from './legal-library.service.js';
 import { DatabaseModule } from '../database/database.module.js';
@@ -12,7 +13,7 @@ import { CourtRequestsService } from './court-requests.service.js';
 import { AuthorizationModule } from '../authorization/authorization.module.js';
 
 @Module({
-  imports: [DatabaseModule, AuditModule, ResourcesModule, AuthorizationModule, AIModule],
+  imports: [DatabaseModule, AuditModule, ResourcesModule, AuthorizationModule, AIModule, SearchModule],
   controllers: [CourtController, CourtRequestsController, CourtRequestInboxController, LegalLibraryController],
   providers: [CourtService, CourtRequestsService, LegalLibraryService],
   exports: [CourtService],
