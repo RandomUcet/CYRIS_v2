@@ -15,7 +15,15 @@ test('review publication explicitly checks scoped rights and exposes failures',(
  const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication failed.'));
 });
 
-test('inbox renders only authorized enriched delivery metadata, including history',()=>{
- const s=read('app/events/[eventId]/legal-requests/page.tsx');
- assert.ok(s.includes('record={req.linkedResource}'));assert.ok(s.includes('record={update.linkedResource}'));assert.ok(s.includes('buildCourtResourceHref(eventId,record.type,record.id)'));assert.ok(!s.includes('record={req.linkedResourceId}'));assert.ok(s.includes("ct(locale,'requests.history')"));
+test('inbox and delivered history are syntactically valid TSX and use only authorized metadata',()=>{
+ const page=read('app/events/[eventId]/legal-requests/page.tsx');
+ const history=read('components/court/RequestDeliveryHistory.tsx');
+ for(const [name,source] of [['inbox.tsx',page],['history.tsx',history]]){
+  const parsed=ts.createSourceFile(name,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  assert.deepEqual(parsed.parseDiagnostics.map(d=>ts.flattenDiagnosticMessageText(d.messageText,' ')),[]);
+ }
+ assert.ok(page.includes('<RequestDeliveryHistory eventId={eventId} request={req}/>'));
+ assert.ok(history.includes('record={request.linkedResource}'));assert.ok(history.includes('record={update.linkedResource}'));
+ assert.ok(history.includes('buildCourtResourceHref(eventId, record.type, record.id)'));assert.ok(!history.includes('record={request.linkedResourceId}'));
+ assert.ok(history.includes("ct(locale, 'requests.history')"));
 });

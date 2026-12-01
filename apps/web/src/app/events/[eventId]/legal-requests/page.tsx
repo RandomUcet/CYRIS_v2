@@ -9,20 +9,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { CourtRequestsPanel } from '@/components/court/CourtRequestsPanel';
 import { FileText, RefreshCw, Plus } from 'lucide-react';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
-import { ct } from '@/app/events/[eventId]/court/court-i18n';
-import { buildCourtResourceHref,formatHumanLabel } from '@/app/events/[eventId]/court/court-workspace-model';
 import { legalRequestLabel, legalAttachmentType } from '@/lib/legal-request-labels';
 import { legalRequestQueue,legalRequestCounts,requestOverdue } from '@/lib/legal-request-queue';
 import type { CourtRequestItem, CourtCaseListItemDto } from '@cyris/contracts';
-
-type DeliveredResource={id:string;type:string;identifier:string;title:string};
-type InboxRequest=CourtRequestItem&{linkedResource?:DeliveredResource|null;requestedFromUnitName?:string|null;requestedByDisplayName?:string|null;respondedByDisplayName?:string|null;history:Array<CourtRequestItem['history'][number]&{linkedResource?:DeliveredResource|null;actorDisplayName?:string|null}>};
-
-function DeliveredRecord({eventId,record}:{eventId:string;record:DeliveredResource|null|undefined}){
- const {locale}=usePreferences();
- if(!record||!['document','evidence','lab_analysis','forensic_analysis','medical_encounter'].includes(record.type))return null;
- return <Link className="btn btn-secondary btn-sm" style={{justifySelf:'start',maxWidth:'100%',whiteSpace:'normal'}} href={buildCourtResourceHref(eventId,record.type,record.id)}>{ct(locale,'requests.linkedRecord')}: {formatHumanLabel(record.identifier,record.title,record.type)}</Link>;
-}
+import { RequestDeliveryHistory, type InboxRequest } from '@/components/court/RequestDeliveryHistory';
 
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
@@ -124,13 +114,9 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
             <span>{display(req.status)}</span>
           </div>
           <small>{display(req.kind)} · {formatTime(req.createdAt)} · {tr('Revize','Revision')} {req.revision} · {tr('Vyjádření','Replies')}: {req.history.length}</small>
-          {(req.requestedFromUnitName||req.requestedByDisplayName)&&<small>{[req.requestedFromUnitName,req.requestedByDisplayName].filter(Boolean).join(' · ')}</small>
           {req.dueAt&&<p style={{color:requestOverdue(req,now)?'var(--status-danger)':'var(--text-secondary)'}}>{tr('Termín','Due')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+tr('Po termínu','Overdue'):''}</p>}
           <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{req.details}</p>
-          {req.response&&<p style={{padding:8,borderLeft:'3px solid var(--border-focus)'}}>
-            <strong>{ct(locale,'requests.response')}{req.respondedByDisplayName?' · '+req.respondedByDisplayName:''}:</strong> {req.response}</p>}
-          <DeliveredRecord eventId={eventId} record={req.linkedResource}/>
-          {req.history.length>0&&<details><summary>{ct(locale,'requests.history')} ({req.history.length})</summary><ol style={{display:'grid',gap:10,paddingLeft:20,overflowWrap:'anywhere'}}>{req.history.map(update=><li key={update.id}><strong>{display(update.status)}</strong> · {formatTime(update.createdAt)}{update.actorDisplayName?' · '+update.actorDisplayName:''}<p style={{whiteSpace:'pre-wrap'}}>{update.response}</p><DeliveredRecord eventId={eventId} record={update.linkedResource}/></li>)}</ol></details>}
+          <RequestDeliveryHistory eventId={eventId} request={req}/>
           {!viewAs&&req.canRespond&&<AssignedReply key={req.id+':'+req.revision} eventId={eventId} request={req} onSaved={()=>setRefresh(v=>v+1)}/>}
           {req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
             href={'/events/'+eventId+'/court/'+req.courtCaseId+'?tab=requests'}>
