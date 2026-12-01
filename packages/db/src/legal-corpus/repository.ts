@@ -11,12 +11,13 @@ import {
 import {
   CYRIS_CORE_STATUTES,
   LegalDateSchema,
+  NormalizedLegalProvisionSchema,
   type LegalCollectionKind,
   type LegalSourceChannel,
   type NormalizedLegalProvision,
   type SourceAvailabilityStatus,
 } from './types.js';
-import { validateCorpusProvisions } from './staging-store.js';
+import {canonicalProvisionRecord,validateCorpusProvisions} from './staging-store.js';
 import {
   isEffectiveOnDecisionDate,
   parseCzechLegalCitations,
@@ -949,6 +950,47 @@ export class PostgresLegalCorpusRepository {
     });
   }
 
+  /** Verify a persisted snapshot without materializing its provision rows.
+   * UUID keyset order matches the canonical lowercase UUID string order.
+   * Interval overlap is checked globally in PostgreSQL, including page boundaries.
+   * The caller holds the collection promotion lock for the entire transaction.
+   */
+  private async verifyStoredSnapshot(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],snapshot:typeof legalCorpusSnapshots.$inferSelect):Promise<void>{
+    const hash=createHash('sha256').update('[');
+    let cursor:string|undefined;
+    let count=0;
+    for(;;){
+      const rows:(typeof legalCorpusProvisions.$inferSelect)[]=await tx.select().from(legalCorpusProvisions)
+        .where(and(eq(legalCorpusProvisions.snapshotId,snapshot.id),cursor?gt(legalCorpusProvisions.id,cursor):undefined))
+        .orderBy(asc(legalCorpusProvisions.id)).limit(200);
+      if(!rows.length)break;
+      for(const row of rows){
+        const parsed=NormalizedLegalProvisionSchema.safeParse(mapProvisionRow(row));
+        if(!parsed.success)throw Error('Stored corpus provision schema invalid');
+        const p=parsed.data;
+        if(p.collection!==snapshot.collection||createHash('sha256').update(p.text).digest('hex')!==p.sha256)
+          throw Error('Stored corpus provision integrity mismatch');
+        if(cursor&&cursor.localeCompare(p.id)>=0)throw Error('Stored corpus canonical order mismatch');
+        if(count)hash.update(',');
+        hash.update(JSON.stringify(canonicalProvisionRecord(p)));
+        cursor=p.id;
+        count++;
+      }
+    }
+    const digest=hash.update(']').digest('hex');
+    if(!count||count!==snapshot.provisionCount||digest!==snapshot.normalizedSha256)
+      throw Error('Stored corpus snapshot count or digest mismatch');
+    const overlap=await tx.execute<{overlap:boolean}>(sql`
+      select exists(
+        select 1 from (
+          select effective_to,lead(effective_from) over(partition by collection,act,provision order by effective_from) as next_start
+          from legal_corpus_provisions where snapshot_id=${snapshot.id}
+        ) as intervals where next_start is not null and (effective_to is null or effective_to>next_start)
+      ) as overlap
+    `);
+    if(overlap[0]?.overlap!==false)throw Error('Stored corpus effective intervals overlap or cannot be verified');
+  }
+
   /**
    * Atomically rolls back the active snapshot for `collection` to its verified
    * `parentSnapshotId` inside a single serialized PostgreSQL transaction (FOR UPDATE).
@@ -998,17 +1040,7 @@ export class PostgresLegalCorpusRepository {
         );
       }
 
-      const parentRows = await tx
-        .select()
-        .from(legalCorpusProvisions)
-        .where(eq(legalCorpusProvisions.snapshotId, parent.id));
-      const mappedParent = parentRows.map(mapProvisionRow);
-      const check = validateCorpusProvisions(mappedParent);
-      if (!check.valid || check.normalizedSha256 !== parent.normalizedSha256) {
-        throw new Error(
-          `Rollback target snapshot ${parent.id} failed integrity verification: ${check.errors.join('; ') || 'digest mismatch'}`,
-        );
-      }
+      await this.verifyStoredSnapshot(tx,parent);
 
       await tx
         .update(legalCorpusSnapshots)
