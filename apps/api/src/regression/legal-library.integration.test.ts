@@ -5,7 +5,7 @@ import {eq} from 'drizzle-orm';
 import {getDbClient,closeDatabaseConnection,events,users,eventMemberships,roles,rolePermissions,roleAssignments,legalLibrary} from '@cyris/db';
 import {generateId,Permissions} from '@cyris/shared';
 import type {LegalSourceInput,LegalResearchInput} from '@cyris/contracts';
-import {AuthorizationService} from '../modules/authorization/authorization.service.js';
+import {AuthorizationService,beginAuthorizationRequest} from '../modules/authorization/authorization.service.js';
 import {AuditService} from '../modules/audit/audit.service.js';
 import {LegalLibraryService} from '../modules/court/legal-library.service.js';
 import {requireVerifiedIsolatedDatabase,skipWithoutVerifiedDatabase} from './isolated-postgres-harness.js';
@@ -13,8 +13,9 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
  const db=getDbClient({url:requireVerifiedIsolatedDatabase()!}),provider={client:db} as any;
  const eventId=generateId(),other=generateId(),organizer=generateId(),reader=generateId(),student=generateId(),role=generateId(),readerRole=generateId(),member=generateId(),readerMember=generateId();
  const actor={id:organizer,status:'ACTIVE'} as any,legalReader={id:reader,status:'ACTIVE'} as any,denied={id:student,status:'ACTIVE'} as any;
- let calls=0,cited='',wrong=false;
- const gateway={getStatus:async()=>({configured:true,enabled:true}),execute:async(params:any)=>{calls++;assert.equal(params.operationType,'LEGAL_RESEARCH');const sent=JSON.parse(params.messages[1].content);assert.equal(sent.sources.length,1);assert.equal(sent.sources[0].id,cited);assert.ok(!('privateBlueprint' in sent));return {text:JSON.stringify({points:[{analysis:'Fixture analysis',sourceIds:[wrong?generateId():cited]}],missingFacts:[],limitations:['Fixture only']}),runId:generateId(),model:'fixture',durationMs:100};}};
+ let calls=0,cited='',wrong=false,revokeAt:'status'|'execute'|null=null;
+ const revokeReader=()=>db.delete(roleAssignments).where(eq(roleAssignments.membershipId,readerMember));
+ const gateway={getStatus:async()=>{if(revokeAt==='status')await revokeReader();return {configured:true,enabled:true};},execute:async(params:any)=>{calls++;if(revokeAt==='execute')await revokeReader();assert.equal(params.operationType,'LEGAL_RESEARCH');const sent=JSON.parse(params.messages[1].content);assert.equal(sent.sources.length,1);assert.equal(sent.sources[0].id,cited);assert.ok(!('privateBlueprint' in sent));return {text:JSON.stringify({points:[{analysis:'Fixture analysis',sourceIds:[wrong?generateId():cited]}],missingFacts:[],limitations:['Fixture only']}),runId:generateId(),model:'fixture',durationMs:100};}};
  const service=new LegalLibraryService(provider,new AuthorizationService(provider),new AuditService(provider),gateway as any);
  const input:LegalSourceInput={act:'99999/2026',provision:'§ test',heading:'Fictional integration fixture',text:'Fictional fixture text, never real legislation.',effectiveFrom:'2026-01-01',effectiveTo:'2026-07-01',sourceUrl:'https://e-sbirka.gov.cz/',confirmedSource:true};
  try{
@@ -43,7 +44,21 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
   await assert.rejects(service.bulkImport(eventId,actor,[{...input,act:'99998/2026'},{...input,text:'Conflicting altered fixture text.'}]),ConflictException);
   assert.equal((await service.search(eventId,legalReader,'99998/2026','2026-01-01')).items.length,0);
   wrong=true;await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),BadGatewayException);
+  // AuthGuard establishes a per-request snapshot in production. Simulate it and revoke the live grant at each inference boundary.
+  wrong=false;
+  const researchInput={...question,sourceIds:[next.id]};
+  const beforeModel={...legalReader};beginAuthorizationRequest(beforeModel);
+  revokeAt='status';
+  await assert.rejects(service.research(eventId,beforeModel,researchInput),ForbiddenException);
+  assert.equal(calls,3,'revocation before inference must prevent model dispatch');
+  await db.insert(roleAssignments).values({roleId:readerRole,membershipId:readerMember});
+  const duringModel={...legalReader};beginAuthorizationRequest(duringModel);
+  revokeAt='execute';
+  await assert.rejects(service.research(eventId,duringModel,researchInput),ForbiddenException);
+  assert.equal(calls,4,'revocation during inference must prevent response disclosure');
+  revokeAt=null;
+  await db.insert(roleAssignments).values({roleId:readerRole,membershipId:readerMember});
   await db.update(legalLibrary).set({text:'Changed fixture text without corresponding digest.'}).where(eq(legalLibrary.id,next.id));
-  await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),ConflictException);assert.equal(calls,3);
+  await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),ConflictException);assert.equal(calls,4);
  }finally{await closeDatabaseConnection();}
 });
