@@ -410,6 +410,40 @@ export class PostgresLegalCorpusRepository {
   }
 
   /**
+   * Reclaim duplicate staging payloads only after successful activation and a
+   * seven-day grace period. Retain the job, source hash, counts, warnings and
+   * every immutable snapshot/provision for provenance and rollback.
+   * No failed, paused, cancelled or active job is eligible.
+   */
+  async reclaimCompletedStagingPayloads(collection:LegalCollectionKind,leaseOwner:string):Promise<number>{
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      const result=await tx.execute<{reclaimed:number}>(sql`
+        with eligible as (
+          select b.id
+          from legal_corpus_staged_batches b
+          join legal_corpus_sync_jobs j on j.id=b.job_id
+          join legal_corpus_snapshots s on s.id=j.target_snapshot_id and s.collection=j.collection
+          join legal_corpus_sync_state st on st.collection=j.collection
+          where j.collection=${collection} and j.status='COMPLETED'
+            and j.completed_at < clock_timestamp()-interval '7 days'
+            and j.id is distinct from st.active_job_id
+            and j.completed_act_count=j.total_acts and j.total_acts>0
+            and s.status in ('ACTIVE','VALIDATED','ROLLED_BACK') and s.provision_count>0
+            and b.provisions_json <> '[]'::jsonb
+          order by j.completed_at,b.id
+          limit 25 for update of b skip locked
+        ), reclaimed as (
+          update legal_corpus_staged_batches b set provisions_json='[]'::jsonb
+          from eligible e where b.id=e.id returning b.id
+        ) select count(*)::int as reclaimed from reclaimed
+      `);
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      return result[0]?.reclaimed??0;
+    });
+  }
+
+  /**
    * Starts a new resumable sync job or resumes an unfinished job with matching
    * `(collection, channel, mode, requestedActs)` after a worker restart/crash.
    */
