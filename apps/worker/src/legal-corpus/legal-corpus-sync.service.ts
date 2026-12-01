@@ -283,46 +283,23 @@ export class LegalCorpusSyncWorkerService {
     },
   ): Promise<LegalCorpusSyncRunResult> {
     const repo = this.getRepository();
-    const existingCovered = await repo.getCoveredActs('CZ_STATUTE');
-    const alreadyCovered = new Set([...this.coreActs, ...existingCovered]);
-    const maxNew = Math.max(
-      1,
-      Math.min(50, options?.maxNewActs ?? this.maxExpansionActsPerWave),
-    );
-    const discovered: string[] = [];
-
-    const controller = new AbortController();
-    this.abortController = controller;
-    try {
-      await streamEsbirkaOpenDataActCatalog(
-        catalogFilePath,
-        (batch) => {
-          for (const entry of batch) {
-            if (discovered.length >= maxNew) break;
-            if (!alreadyCovered.has(entry.act) && !discovered.includes(entry.act)) {
-              discovered.push(entry.act);
-            }
-          }
-        },
-        {
-          batchSize: 200,
-          skipItems: options?.skipItems ?? 0,
-          maxItems: maxNew * 5,
-          signal: controller.signal,
-        },
-      );
-    } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
-      }
-    }
-
-    // Preserve ALL already-covered acts + newly discovered wave (never drop prior expanded acts!)
-    const actsToSync = [...new Set([...alreadyCovered, ...discovered])];
-    return this.executeSync({
-      mode: 'FULL_CORPUS',
-      acts: actsToSync,
-    });
+    const existingCovered=await repo.getCoveredActs('CZ_STATUTE');
+    const discovered=new Set<string>();
+    const controller=new AbortController();
+    this.abortController=controller;
+    try{
+      const summary=await streamEsbirkaOpenDataActCatalog(catalogFilePath,batch=>{
+        for(const entry of batch){
+          if(entry.versionCount||entry.latestVersionIri)discovered.add(entry.act);
+          if(discovered.size>100_000)throw Error('Catalog act limit exceeded');
+        }
+      },{batchSize:200,skipItems:options?.skipItems??0,maxInputBytes:24*1024*1024,maxDecompressedBytes:256*1024*1024,signal:controller.signal});
+      if(!summary.completed||!discovered.size)throw Error('Incomplete or empty offline catalog');
+    }finally{if(this.abortController===controller)this.abortController=null;}
+    const plan=planAutomaticExpansion(this.coreActs,existingCovered,[...discovered]);
+    const acts=[...new Set([...this.coreActs,...existingCovered,...plan.newActs.slice(0,Math.max(1,Math.min(5,options?.maxNewActs??this.maxExpansionActsPerWave)))])];
+    if(acts.length>AUTOMATIC_ACT_LIMIT)throw Error('Automatic corpus capacity limit reached');
+    return this.executeSync({mode:'FULL_CORPUS',acts});
   }
 
   /**
