@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {BadRequestException,ConflictException,ForbiddenException,BadGatewayException} from '@nestjs/common';
 import {eq} from 'drizzle-orm';
-import {getDbClient,closeDatabaseConnection,events,users,eventMemberships,roles,rolePermissions,roleAssignments,legalLibrary,legalCorpusSnapshots,legalCorpusProvisions,legalCorpusSyncState} from '@cyris/db';
+import {getDbClient,closeDatabaseConnection,events,users,eventMemberships,roles,rolePermissions,roleAssignments,legalLibrary,legalCorpusSnapshots,legalCorpusProvisions,legalCorpusSyncState,PostgresLegalCorpusRepository} from '@cyris/db';
 import {generateId,Permissions} from '@cyris/shared';
 import type {LegalSourceInput,LegalResearchInput} from '@cyris/contracts';
 import {AuthorizationService,beginAuthorizationRequest} from '../modules/authorization/authorization.service.js';
@@ -113,6 +113,11 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    assert.equal(state?.searchIndexStatus,'DEGRADED');
    assert.equal(state?.searchIndexLastError,'Legal corpus index query failed');
    assert.ok(!JSON.stringify(fallback).includes(secretError));
+   await tx.update(legalCorpusSyncState).set({searchIndexStatus:'REINDEXING',searchIndexLastError:null}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+   const repo=new PostgresLegalCorpusRepository(tx as any);
+   await repo.markSearchQueryDegraded('CZ_STATUTE',snapshotId);
+   const [repair]=await tx.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+   assert.equal(repair?.searchIndexStatus,'REINDEXING','late failure must not overwrite an ongoing repair');
    throw rollback;
   }),err=>err===rollback);
  }finally{await closeDatabaseConnection();}
