@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import layout from '@/components/admin/AdminWorkspace.module.css';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { AppShell } from '@/components/layout/AppShell';
@@ -10,8 +10,9 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
-import { Network, Plus, RefreshCw, X, Sliders, ShieldCheck, Info } from 'lucide-react';
+import { Plus, RefreshCw, X, Sliders, Info, Search } from 'lucide-react';
 import { CAPABILITY_CATALOG } from '@cyris/contracts';
+import { getAdminUnitsCopy } from './admin-units-copy';
 
 interface UnitItem {
   id: string;
@@ -24,15 +25,21 @@ interface UnitItem {
   createdAt: string;
 }
 
+const CAP_NAME_MAP = new Map<string, string>(CAPABILITY_CATALOG.map((c) => [c.key, c.name]));
+
 export default function AdminUnitsPage() {
   const { hasPermission } = useAuth();
-  const { locale } = usePreferences();
-  const cs = locale === 'cs';
-  const tr = (cz: string, en: string) => cs ? cz : en;
+  const { locale, formatTime } = usePreferences();
+  const copy = getAdminUnitsCopy(locale);
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
+
   const { currentEvent, events, selectEvent, refreshWorkspace } = useEvent();
   const [units, setUnits] = useState<UnitItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
 
   // Create Unit Modal
   const [showModal, setShowModal] = useState(false);
@@ -50,12 +57,17 @@ export default function AdminUnitsPage() {
   const [selectedUnitForCaps, setSelectedUnitForCaps] = useState<UnitItem | null>(null);
   const [selectedCaps, setSelectedCaps] = useState<string[]>([]);
   const [savingCaps, setSavingCaps] = useState(false);
-  useDialogAccessibility(showModal || Boolean(selectedUnitForCaps), () => { if (!submitting && !savingCaps) { setShowModal(false); setSelectedUnitForCaps(null); } });
+  useDialogAccessibility(showModal || Boolean(selectedUnitForCaps), () => {
+    if (!submitting && !savingCaps) {
+      setShowModal(false);
+      setSelectedUnitForCaps(null);
+    }
+  });
   const [capsError, setCapsError] = useState<string | null>(null);
 
   const canManage = hasPermission('unit.manage');
 
-  const fetchUnits = async () => {
+  const fetchUnits = useCallback(async () => {
     if (!currentEvent?.id) {
       setLoading(false);
       return;
@@ -66,15 +78,16 @@ export default function AdminUnitsPage() {
       const res = await apiClient.getUnits(currentEvent.id);
       if (res.ok && res.data) {
         setUnits(res.data);
+        setLastLoadedAt(new Date().toISOString());
       } else {
-        setError(res.error || 'Failed to load organizational units');
+        setError(res.error || copyRef.current.loadError);
       }
-    } catch (err: any) {
-      setError(err.message || 'Network error');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : copyRef.current.networkError);
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentEvent?.id]);
 
   useEffect(() => {
     if (!currentEvent?.id && events.length > 0) {
@@ -82,12 +95,12 @@ export default function AdminUnitsPage() {
     } else {
       void fetchUnits();
     }
-  }, [currentEvent?.id, events]);
+  }, [currentEvent?.id, events, selectEvent, fetchUnits]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.slug.trim()) {
-      setFormError('Unit name and slug are required');
+      setFormError(copy.nameRequiredError);
       return;
     }
 
@@ -107,10 +120,10 @@ export default function AdminUnitsPage() {
         setFormData({ name: '', slug: '', description: '', parentId: '', kind: 'TEAM' });
         void fetchUnits();
       } else {
-        setFormError(res.error || 'Failed to create unit');
+        setFormError(res.error || copy.createFailed);
       }
-    } catch (err: any) {
-      setFormError(err.message);
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : copy.createFailed);
     } finally {
       setSubmitting(false);
     }
@@ -138,10 +151,10 @@ export default function AdminUnitsPage() {
         await fetchUnits();
         await refreshWorkspace();
       } else {
-        setCapsError(res.error || 'Failed to update capabilities');
+        setCapsError(res.error || copy.updateCapsFailed);
       }
-    } catch (err: any) {
-      setCapsError(err.message || 'Failed to update capabilities');
+    } catch (err: unknown) {
+      setCapsError(err instanceof Error ? err.message : copy.updateCapsFailed);
     } finally {
       setSavingCaps(false);
     }
@@ -153,84 +166,120 @@ export default function AdminUnitsPage() {
     );
   };
 
+  const filteredUnits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return units;
+    return units.filter((u) =>
+      `${u.name} ${u.slug} ${u.description ?? ''}`.toLowerCase().includes(q)
+    );
+  }, [units, query]);
+
   const columns: Column<UnitItem>[] = [
     {
-      header: tr('Jednotka / tým','Unit / team'),
-      accessor: (item) => <div><strong>{item.name}</strong>{item.description&&<p style={{fontSize:12,color:'var(--text-secondary)'}}>{item.description}</p>}<details style={{fontSize:11,color:'var(--text-muted)'}}><summary>{tr('Technický kód','Technical code')}</summary><code style={{overflowWrap:'anywhere'}}>{item.slug}</code></details></div>,
-      sortKey:'name',
+      header: copy.colUnit,
+      accessor: (item) => (
+        <div>
+          <strong>{item.name}</strong>
+          {item.description && (
+            <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '2px 0' }}>
+              {item.description}
+            </p>
+          )}
+          <details style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            <summary>{copy.technicalCode}</summary>
+            <code style={{ overflowWrap: 'anywhere' }}>{item.slug}</code>
+          </details>
+        </div>
+      ),
+      sortKey: 'name',
     },
     {
-      header: tr('Typ / nadřazená jednotka','Type / parent'),
-      accessor: (item) => <div>{item.parentUnitId?tr('Podřízený tým','Subteam'):item.kind==='TEAM'||!item.kind?tr('Tým','Team'):item.kind}{item.parentUnitId&&<small style={{display:'block',color:'var(--text-secondary)'}}>{units.find(parent=>parent.id===item.parentUnitId)?.name||'—'}</small>}</div>,
+      header: copy.colType,
+      accessor: (item) => (
+        <div>
+          {item.parentUnitId || item.kind === 'SUBTEAM'
+            ? copy.subteam
+            : copy.team}
+          {item.parentUnitId && (
+            <small style={{ display: 'block', color: 'var(--text-secondary)' }}>
+              {units.find((parent) => parent.id === item.parentUnitId)?.name || '—'}
+            </small>
+          )}
+        </div>
+      ),
     },
     {
-      header: tr('Kompetence','Capabilities'),
+      header: copy.colCapabilities,
       accessor: (item) => {
         const caps = item.capabilities ?? [];
         return (
           <div className={layout.capabilities}>
-            {caps.length === 0 ? <span>{tr('Bez kompetencí','No capabilities assigned')}</span> : <>
-              <strong>{caps.length} {tr('kompetencí','capabilities')}</strong>
-              <details><summary>{tr('Zobrazit seznam','View list')}</summary>
-                <ul>{caps.map(c=><li key={c}><code>{c}</code></li>)}</ul>
-              </details>
-            </>}
+            {caps.length === 0 ? (
+              <span>{copy.noCapabilities}</span>
+            ) : (
+              <>
+                <strong>{copy.capabilitiesCount(caps.length)}</strong>
+                <details>
+                  <summary>{copy.viewList}</summary>
+                  <ul>
+                    {caps.map((c) => (
+                      <li key={c}>{CAP_NAME_MAP.get(c) ?? c}</li>
+                    ))}
+                  </ul>
+                </details>
+              </>
+            )}
           </div>
         );
       },
     },
     {
-      header: tr('Akce','Actions'),
-      accessor: (item) => (
+      header: copy.colActions,
+      accessor: (item) =>
         canManage ? (
           <button
             type="button"
             onClick={() => openCapabilitiesModal(item)}
-            style={{
-              padding: '6px 10px',
-              fontSize: '12px',
-              minHeight: '36px',
-              whiteSpace: 'normal',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-default)',
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-            }}
+            className="btn btn-secondary"
+            style={{ fontSize: '12px', minHeight: '34px', whiteSpace: 'normal' }}
           >
-            <Sliders size={11} style={{ color: 'var(--accent-active)' }} />
-            {tr('Upravit kompetence','Edit capabilities')}
+            <Sliders size={12} style={{ color: 'var(--accent-active)' }} />
+            {copy.editCapabilities}
           </button>
-        ) : null
-      ),
-      width: '170px',
+        ) : null,
+      width: '180px',
     },
   ];
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Administration' },
-        { label: 'Units & Teams' },
+        { label: copy.breadcrumbAdmin, href: '/admin' },
+        { label: copy.breadcrumbUnits },
       ]}
     >
       <div className={layout.workspace}>
         <header className={layout.header}>
           <div className={layout.heading}>
-            <h1>{tr('Jednotky a týmy','Units & teams')}</h1>
-            <p>{tr('Správa organizačních jednotek a jejich kompetencí.','Manage organizational units and workspace capabilities.')} {currentEvent?.name ?? ''}</p>
+            <h1>{copy.title}</h1>
+            <p>
+              {copy.subtitle} {currentEvent?.name ?? ''}
+            </p>
           </div>
           <div className={layout.actions}>
+            {lastLoadedAt && (
+              <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                {copy.updated}: {formatTime(lastLoadedAt)}
+              </small>
+            )}
             {events.length > 0 && (
               <select
-                aria-label={tr('Cvičení','Exercise')}
+                aria-label={copy.selectEventAria}
                 value={currentEvent?.id || ''}
                 onChange={(e) => selectEvent(e.target.value)}
                 style={{
-                  fontSize: '11px',
-                  padding: '4px 8px',
+                  fontSize: '12px',
+                  padding: '6px 8px',
                   background: 'var(--bg-surface)',
                   border: '1px solid var(--border-default)',
                   borderRadius: 'var(--radius-xs)',
@@ -246,52 +295,93 @@ export default function AdminUnitsPage() {
               </select>
             )}
             <button
+              type="button"
               onClick={() => void fetchUnits()}
               className="btn btn-secondary"
-              title="Refresh units"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              {tr('Obnovit','Refresh')}
+              {copy.refresh}
             </button>
             {canManage && (
               <button
+                type="button"
                 onClick={() => setShowModal(true)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
               >
                 <Plus size={14} />
-                {tr('Vytvořit jednotku','Create unit')}
+                {copy.createUnit}
               </button>
             )}
           </div>
         </header>
 
-        {/* Units DataTable */}
+        {units.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '4px 10px',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-panel)',
+                minWidth: 'min(320px, 100%)',
+              }}
+            >
+              <Search size={14} aria-hidden="true" style={{ color: 'var(--text-secondary)' }} />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={copy.searchPlaceholder}
+                aria-label={copy.searchAria}
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  color: 'var(--text-primary)',
+                  width: '100%',
+                  fontSize: '12.5px',
+                  outline: 'none',
+                }}
+              />
+            </label>
+          </div>
+        )}
+
         {loading ? (
-          <LoadingState message="Loading organizational units..." />
+          <LoadingState message={copy.loading} />
         ) : error ? (
           <ErrorState message={error} onRetry={() => void fetchUnits()} />
         ) : units.length === 0 ? (
           <EmptyState
-            title={tr('Žádné jednotky ani týmy','No organizational units')}
-            description={tr('Vytvořte první odborný tým.','Create your first specialist team.')}
+            title={copy.emptyTitle}
+            description={copy.emptyDesc}
             action={
               canManage ? (
-                <button onClick={() => setShowModal(true)} className="btn btn-primary">
-                  Create Unit
+                <button type="button" onClick={() => setShowModal(true)} className="btn btn-primary">
+                  {copy.createUnit}
                 </button>
               ) : undefined
             }
           />
+        ) : filteredUnits.length === 0 ? (
+          <EmptyState
+            title={copy.noMatchTitle}
+            description={copy.noMatchDesc}
+            actionLabel={copy.clearSearch}
+            onAction={() => setQuery('')}
+          />
         ) : (
-          <DataTable columns={columns} data={units} keyExtractor={(u) => u.id} />
+          <DataTable columns={columns} data={filteredUnits} keyExtractor={(u) => u.id} />
         )}
 
         {/* Modal: Create Unit */}
         {showModal && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Create organizational unit" style={{ maxWidth: '460px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={copy.createDialogAria} style={{ maxWidth: '460px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -303,9 +393,11 @@ export default function AdminUnitsPage() {
                 }}
               >
                 <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  Add Organizational Unit
+                  {copy.createDialogTitle}
                 </span>
                 <button
+                  type="button"
+                  aria-label={copy.close}
                   onClick={() => setShowModal(false)}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
@@ -316,14 +408,15 @@ export default function AdminUnitsPage() {
               <form onSubmit={handleCreate} style={{ padding: '16px' }}>
                 {formError && (
                   <div
+                    role="alert"
                     style={{
                       padding: '8px 12px',
                       marginBottom: '12px',
                       background: 'var(--status-danger-bg)',
-                      border: '1px solid rgba(239, 68, 68, 0.3)',
+                      border: '1px solid var(--status-danger)',
                       borderRadius: 'var(--radius-xs)',
-                      fontSize: '11px',
-                      color: 'var(--status-danger)',
+                      fontSize: '12px',
+                      color: 'var(--text-primary)',
                     }}
                   >
                     {formError}
@@ -331,13 +424,13 @@ export default function AdminUnitsPage() {
                 )}
 
                 <div style={{ marginBottom: '12px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Unit Name *
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    {copy.unitNameLabel}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Digital Forensics"
+                    placeholder={copy.unitNamePlaceholder}
                     value={formData.name}
                     onChange={(e) => {
                       const name = e.target.value;
@@ -351,35 +444,53 @@ export default function AdminUnitsPage() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Unit Type
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      {copy.unitTypeLabel}
                     </label>
-                    <select value={formData.kind} onChange={(e) => setFormData({ ...formData, kind: e.target.value })} style={{ width: '100%' }}>
-                      <option value="TEAM">Team</option>
-                      <option value="SUBTEAM">Subteam</option>
+                    <select
+                      value={formData.kind}
+                      onChange={(e) => setFormData({ ...formData, kind: e.target.value })}
+                      style={{ width: '100%' }}
+                    >
+                      <option value="TEAM">{copy.team}</option>
+                      <option value="SUBTEAM">{copy.subteam}</option>
                     </select>
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                      Parent Team
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      {copy.parentTeamLabel}
                     </label>
-                    <select value={formData.parentId} onChange={(e) => setFormData({ ...formData, parentId: e.target.value, kind: e.target.value ? 'SUBTEAM' : 'TEAM' })} style={{ width: '100%' }}>
-                      <option value="">None — top-level team</option>
-                      {units.filter((unit) => !unit.parentUnitId).map((unit) => (
-                        <option key={unit.id} value={unit.id}>{unit.name}</option>
-                      ))}
+                    <select
+                      value={formData.parentId}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          parentId: e.target.value,
+                          kind: e.target.value ? 'SUBTEAM' : 'TEAM',
+                        })
+                      }
+                      style={{ width: '100%' }}
+                    >
+                      <option value="">{copy.parentNone}</option>
+                      {units
+                        .filter((unit) => !unit.parentUnitId)
+                        .map((unit) => (
+                          <option key={unit.id} value={unit.id}>
+                            {unit.name}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
 
                 <div style={{ marginBottom: '12px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Slug Identifier *
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    {copy.slugLabel}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. digital-forensics"
+                    placeholder={copy.slugPlaceholder}
                     value={formData.slug}
                     onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
                     style={{ width: '100%' }}
@@ -387,12 +498,12 @@ export default function AdminUnitsPage() {
                 </div>
 
                 <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Operational Scope & Mandate
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    {copy.scopeLabel}
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Mandate, analytical capabilities, triage scope..."
+                    placeholder={copy.scopePlaceholder}
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     style={{ width: '100%', resize: 'vertical' }}
@@ -406,10 +517,10 @@ export default function AdminUnitsPage() {
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {copy.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Registering...' : 'Register Unit'}
+                    {submitting ? copy.registering : copy.registerUnit}
                   </button>
                 </div>
               </form>
@@ -420,8 +531,7 @@ export default function AdminUnitsPage() {
         {/* Modal: Unit Capabilities Editor */}
         {selectedUnitForCaps && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Edit unit capabilities" style={{ maxWidth: '560px' }}>
-              {/* Modal Header */}
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={copy.capsDialogAria} style={{ maxWidth: '560px' }}>
               <div
                 style={{
                   display: 'flex',
@@ -434,13 +544,15 @@ export default function AdminUnitsPage() {
               >
                 <div>
                   <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    Unit Capabilities: {selectedUnitForCaps.name}
+                    {copy.capsDialogTitle}: {selectedUnitForCaps.name}
                   </div>
                   <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                     {selectedUnitForCaps.slug}
                   </div>
                 </div>
                 <button
+                  type="button"
+                  aria-label={copy.close}
                   onClick={() => setSelectedUnitForCaps(null)}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
@@ -448,11 +560,10 @@ export default function AdminUnitsPage() {
                 </button>
               </div>
 
-              {/* Explanatory Banner: Capability vs Permission */}
               <div
                 style={{
                   padding: '10px 18px',
-                  background: 'rgba(2, 132, 199, 0.08)',
+                  background: 'var(--accent-subtle)',
                   borderBottom: '1px solid var(--border-subtle)',
                   display: 'flex',
                   gap: '10px',
@@ -460,28 +571,27 @@ export default function AdminUnitsPage() {
                 }}
               >
                 <Info size={14} style={{ color: 'var(--accent-active)', marginTop: '2px', flexShrink: 0 }} />
-                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  <strong style={{ color: 'var(--text-primary)' }}>Capability controls workspace relevance.</strong>{' '}
-                  Permissions control authority. Assigning capabilities makes relevant workspaces available in navigation for members of this unit.
+                <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>{copy.capsInfoStrong}</strong>{' '}
+                  {copy.capsInfoBody}
                 </div>
               </div>
 
-              {/* Error notice */}
               {capsError && (
                 <div
+                  role="alert"
                   style={{
                     padding: '8px 18px',
                     background: 'var(--status-danger-bg)',
-                    borderBottom: '1px solid rgba(239, 68, 68, 0.3)',
-                    fontSize: '11px',
-                    color: 'var(--status-danger)',
+                    borderBottom: '1px solid var(--status-danger)',
+                    fontSize: '12px',
+                    color: 'var(--text-primary)',
                   }}
                 >
                   {capsError}
                 </div>
               )}
 
-              {/* Capability Checklist */}
               <div style={{ padding: '14px 18px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {CAPABILITY_CATALOG.map((cap) => {
                   const isChecked = selectedCaps.includes(cap.key);
@@ -497,7 +607,6 @@ export default function AdminUnitsPage() {
                         background: isChecked ? 'var(--bg-active)' : 'var(--bg-surface)',
                         border: isChecked ? '1px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
                         cursor: 'pointer',
-                        transition: 'background-color 0.1s ease',
                       }}
                     >
                       <input
@@ -511,7 +620,7 @@ export default function AdminUnitsPage() {
                           <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
                             {cap.name}
                           </span>
-                          <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                          <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                             {cap.key}
                           </span>
                         </div>
@@ -524,7 +633,6 @@ export default function AdminUnitsPage() {
                 })}
               </div>
 
-              {/* Modal Footer */}
               <div
                 style={{
                   display: 'flex',
@@ -535,8 +643,8 @@ export default function AdminUnitsPage() {
                   borderTop: '1px solid var(--border-default)',
                 }}
               >
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {selectedCaps.length} capabilities selected
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                  {copy.capsSelected(selectedCaps.length)}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
@@ -545,7 +653,7 @@ export default function AdminUnitsPage() {
                     className="btn btn-secondary"
                     disabled={savingCaps}
                   >
-                    Cancel
+                    {copy.cancel}
                   </button>
                   <button
                     type="button"
@@ -553,7 +661,7 @@ export default function AdminUnitsPage() {
                     className="btn btn-primary"
                     disabled={savingCaps}
                   >
-                    {savingCaps ? 'Saving...' : 'Save Capabilities'}
+                    {savingCaps ? copy.saving : copy.saveCaps}
                   </button>
                 </div>
               </div>
