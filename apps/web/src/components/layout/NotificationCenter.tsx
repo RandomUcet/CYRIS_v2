@@ -56,7 +56,11 @@ export function NotificationCenter(){
       const res=await apiClient.getNotifications(eventId);
       if(request!==requestRef.current || currentEventRef.current!==eventId || scopeRef.current!==scopeKey)return;
       if(!res.ok || !res.data)throw new Error(res.error || 'Notification retrieval failed');
-      setData(res.data);
+      setData({
+        unreadCount:typeof res.data.unreadCount==='number'?res.data.unreadCount:0,
+        newItems:Array.isArray(res.data.newItems)?res.data.newItems:[],
+        earlierItems:Array.isArray(res.data.earlierItems)?res.data.earlierItems:[],
+      });
       setDataScope(scopeKey);
       setLoadError(false);
     }catch{
