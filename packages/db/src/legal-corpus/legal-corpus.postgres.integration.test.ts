@@ -457,6 +457,7 @@ describe(
 
       // A newer indexing run for the same snapshot wins even if the old
       // external HTTP import returns late. No run may broadly delete documents.
+      typesenseDown=false;
       let lateDelete=false;
       let newerReady=false;
       const lateClient:TypesenseLegalCorpusClient={
