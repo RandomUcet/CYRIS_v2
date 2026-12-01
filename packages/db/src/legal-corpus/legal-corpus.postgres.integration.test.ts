@@ -14,6 +14,7 @@ import {
   legalCorpusSnapshots,
   legalCorpusProvisions,
   legalCorpusSyncJobs,
+  legalCorpusStagedBatches,
   legalCorpusSyncState,
 } from '../schema/legal-corpus.js';
 import {
@@ -526,6 +527,33 @@ describe(
         await assert.rejects(repo.validateAndPromoteJobSnapshot(args),/Active corpus changed/);
         const back=await repo.rollbackActiveSnapshot('CZ_STATUTE');
         assert.equal(back.activeSnapshotId,parent.snapshotId);
+        // Old completed payload is duplicated exactly by its retained rollback snapshot.
+        const old=sql`clock_timestamp()-interval '8 days'`;
+        const stage=async(status:'COMPLETED'|'FAILED',provisions:readonly NormalizedLegalProvision[],age:boolean)=>{
+          const {job:other}=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'FULL_CORPUS',requestedActs:[different.act],forceNew:true});
+          createdJobIds.push(other.id);
+          await repo.saveStagedActBatch({jobId:other.id,act:different.act,batchIndex:0,rawSha256:'9'.repeat(64),rawByteLength:100,provisions,markActCompleted:true});
+          await db.update(legalCorpusSyncJobs).set({status,targetSnapshotId:appended.snapshotId,completedAt:age?old:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,other.id));
+          return other.id;
+        };
+        const failed=await stage('FAILED',delta,true);
+        const recent=await stage('COMPLETED',delta,false);
+        const changed=await stage('COMPLETED',delta.map(p=>({...p,actTitle:p.actTitle+' fixture'})),true);
+        await db.update(legalCorpusSyncJobs).set({completedAt:old}).where(eq(legalCorpusSyncJobs.id,job.id));
+        await db.update(legalCorpusSyncState).set({activeJobId:job.id}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+        assert.equal(await repo.reclaimCompletedStagingPayloads('CZ_STATUTE',owner),0);
+        await db.update(legalCorpusSyncState).set({activeJobId:null}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+        await assert.rejects(repo.reclaimCompletedStagingPayloads('CZ_STATUTE','wrong-owner'),e=>e instanceof LegalCorpusPromotionFenceError&&e.reason==='LEASE_LOST');
+        assert.equal(await repo.reclaimCompletedStagingPayloads('CZ_STATUTE',owner),1);
+        assert.equal(await repo.reclaimCompletedStagingPayloads('CZ_STATUTE',owner),0);
+        const staged=await db.select().from(legalCorpusStagedBatches).where(inArray(legalCorpusStagedBatches.jobId,[job.id,failed,recent,changed]));
+        const cleared=staged.find(b=>b.jobId===job.id);
+        assert.deepEqual(cleared?.provisionsJson,[]);
+        assert.equal(cleared?.rawSha256,'9'.repeat(64));
+        assert.equal(cleared?.provisionCount,delta.length);
+        for(const other of [failed,recent,changed])assert.equal(staged.find(b=>b.jobId===other)?.provisionsJson.length,delta.length);
+        assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,parent.snapshotId);
+        assert.equal((await db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,appended.snapshotId))).length,405+delta.length);
       }finally{await repo.releaseSyncLease('CZ_STATUTE',owner);}
     });
   },

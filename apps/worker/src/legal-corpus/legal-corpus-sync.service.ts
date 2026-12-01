@@ -610,6 +610,17 @@ export class LegalCorpusSyncWorkerService {
         };
       }
 
+      // Reclaim at most 25 duplicate old staging payloads per successful sync.
+      // Maintenance cannot turn a successfully committed import into a failed one.
+      try {
+        if(await repo.renewSyncLease(collection,this.workerId,this.leaseMs)){
+          const reclaimed=await repo.reclaimCompletedStagingPayloads(collection,this.workerId);
+          if(reclaimed>0)this.logger.log(`Reclaimed ${reclaimed} completed legal staging payloads`);
+        }
+      }catch{
+        this.logger.warn('Legal staging maintenance deferred; active corpus is unchanged');
+      }
+
       // 5. Zero-downtime Typesense index sync (non-fatal on Typesense outage -> PG fallback stays active)
       const indexer = new LegalCorpusTypesenseIndexer(
         repo,

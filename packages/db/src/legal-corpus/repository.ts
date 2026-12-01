@@ -410,6 +410,62 @@ export class PostgresLegalCorpusRepository {
   }
 
   /**
+   * Reclaim duplicate staging payloads only after successful activation and a
+   * seven-day grace period. Retain the job, source hash, counts, warnings and
+   * every immutable snapshot/provision for provenance and rollback.
+   * No failed, paused, cancelled or active job is eligible.
+   */
+  async reclaimCompletedStagingPayloads(collection:LegalCollectionKind,leaseOwner:string):Promise<number>{
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      await tx.execute(sql`set local statement_timeout = '10s'`);
+      const result=await tx.execute<{reclaimed:number}>(sql`
+        with eligible as (
+          select b.id
+          from legal_corpus_staged_batches b
+          join legal_corpus_sync_jobs j on j.id=b.job_id
+          join legal_corpus_snapshots s on s.id=j.target_snapshot_id and s.collection=j.collection
+          join legal_corpus_sync_state st on st.collection=j.collection
+          where j.collection=${collection} and j.status='COMPLETED'
+            and j.completed_at < clock_timestamp()-interval '7 days'
+            and j.id is distinct from st.active_job_id
+            and j.completed_act_count=j.total_acts and j.total_acts>0
+            and s.status in ('ACTIVE','VALIDATED','ROLLED_BACK') and s.provision_count>0
+            and b.provisions_json <> '[]'::jsonb
+            and jsonb_array_length(b.provisions_json)=b.provision_count
+            -- Preserve payloads that differ even in metadata (e.g. unchanged digest replay).
+            and not exists (
+              select 1 from jsonb_array_elements(b.provisions_json) as staged(item)
+              where not exists (
+                select 1 from legal_corpus_provisions p
+                where p.snapshot_id=s.id and p.id=(staged.item->>'id')::uuid
+                  and staged.item=jsonb_build_object(
+                    'id',p.id,'collection',p.collection,'act',p.act,'actTitle',p.act_title,
+                    'provision',p.provision,'heading',p.heading,'text',p.text,
+                    'effectiveFrom',p.effective_from,'effectiveTo',p.effective_to,
+                    'sourceInclusiveEffectiveTo',p.source_inclusive_effective_to,
+                    'sourceUrl',p.source_url,'eliUri',p.eli_uri,'versionUri',p.version_uri,
+                    'versionType',p.version_type,'repealed',p.repealed,'repealDate',p.repeal_date,
+                    'amendmentRefs',p.amendment_refs_json,'crossReferenceIds',p.cross_reference_ids_json,
+                    'hierarchyPath',p.hierarchy_path,'sortOrderHex',p.sort_order_hex,'sha256',p.sha256,
+                    'sourceChannel',p.source_channel,'capturedAt',to_char(p.captured_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                    'informativeNotice',p.informative_notice,'confirmedSource',true
+                  )
+              )
+            )
+          order by j.completed_at,b.id
+          limit 25 for update of b skip locked
+        ), reclaimed as (
+          update legal_corpus_staged_batches b set provisions_json='[]'::jsonb
+          from eligible e where b.id=e.id returning b.id
+        ) select count(*)::int as reclaimed from reclaimed
+      `);
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      return result[0]?.reclaimed??0;
+    });
+  }
+
+  /**
    * Starts a new resumable sync job or resumes an unfinished job with matching
    * `(collection, channel, mode, requestedActs)` after a worker restart/crash.
    */
