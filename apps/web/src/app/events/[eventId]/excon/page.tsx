@@ -84,7 +84,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
-  const allowed = !viewAs && hasPermission('scenario.manage', eventId);
+  const allowed = !viewAs && hasPermission('scenario.manage',eventId);
   const [snapshot, setSnapshot] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
