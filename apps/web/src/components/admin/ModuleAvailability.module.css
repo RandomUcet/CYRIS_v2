@@ -40,3 +40,12 @@
 .panel{padding:12px;border-radius:3px;min-width:0}.formGrid,.times{gap:10px}.formGrid{margin:10px 0}.rule{margin-top:5px;padding:8px 0}
 @media(max-width:1150px){.availabilityGrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){.page :is(button,input,select){min-height:44px}.page input[type=checkbox]{min-height:0}}
+.panelMetaRow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.panelMetaRow .sectionLabel{margin-bottom:0}
+.verifiedTag{font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.presetRow{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.presetBtn{padding:2px 7px;min-height:24px;font-size:11px;font-weight:600;border-radius:4px;border:1px solid var(--border-default);background:var(--bg-inset);color:var(--text-primary);cursor:pointer}
+.presetBtn:hover{border-color:var(--accent-primary);background:var(--bg-surface-hover)}
+.checkboxRow{display:flex!important;align-items:center;gap:.6rem;font-weight:500;color:var(--text-primary)}
+.checkboxRow input{width:auto;min-height:0}
+.subHeading{margin-top:1rem!important}
