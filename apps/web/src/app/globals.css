@@ -2372,3 +2372,7 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
 .module-section-nav button:hover{background:var(--bg-surface-hover);color:var(--text-primary)}
 .module-section-nav button:focus-visible{outline:2px solid var(--border-focus);outline-offset:-3px}
 @media(max-width:620px){.module-section-nav{gap:0}.module-section-nav button{flex:1 1 140px}}
+
+/* 2.5.5 operator screenshot follow-up: scoped workspace widths and action alignment. */
+.workspace-content .broadcast-optimized{max-width:none;align-self:stretch}
+.legal-inbox-workspace{max-width:none;margin:0;align-self:stretch}.legal-inbox-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.legal-inbox-composer{margin:12px 0;padding:12px;border:1px solid var(--border-default);background:var(--bg-panel);border-radius:3px}.legal-inbox-composer>label{display:grid;gap:5px;max-width:40rem;margin-bottom:12px}.legal-inbox-workspace>div:has(>label){align-items:end}.legal-inbox-workspace>div:has(>label)>button{min-height:36px}

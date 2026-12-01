@@ -48,7 +48,7 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
     let current = true;
     let pending = false;
     async function loadRules() {
-      if (!current || pending) return;
+      if (!current || pending || document.hidden) return;
       pending = true;
       try {
         const response = await apiClient.listDisruptions(eventId);
@@ -61,7 +61,8 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
     void loadRules();
     const interval = window.setInterval(loadRules, 15000);
     window.addEventListener('focus', loadRules);
-    return () => { current = false; window.clearInterval(interval); window.removeEventListener('focus', loadRules); };
+    document.addEventListener('visibilitychange',loadRules);
+    return () => { current = false; window.clearInterval(interval); window.removeEventListener('focus', loadRules); document.removeEventListener('visibilitychange',loadRules); };
   }, [eventId, version]);
 
   useEffect(() => {
@@ -77,7 +78,7 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
 
   async function start(event: FormEvent) {
     event.preventDefault();
-    if (busy || reason.trim().length < 3 || (scope !== 'EVENT' && !target)) return;
+    if (busy || !rules || rulesError || reason.trim().length < 3 || (scope !== 'EVENT' && (!target||rosterError))) return;
     setError(''); setNotice('');
     const startTime = startsAt ? new Date(startsAt) : new Date();
     const endTime = expiresAt ? new Date(expiresAt) : null;
@@ -99,7 +100,7 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
 
   async function restore(event: FormEvent, row: DisruptionSnapshot) {
     event.preventDefault();
-    if (busy || restoreReason.trim().length < 3) return;
+    if (busy || !rules || rulesError || restoreReason.trim().length < 3) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await apiClient.restoreDisruption(eventId, row.id, { expectedRevision: row.revision, reason: restoreReason.trim() });
@@ -115,7 +116,7 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
   function targetName(row: DisruptionSnapshot) {
     if (row.targetType === 'EVENT') return scopeNames.EVENT;
     const name = row.targetType === 'UNIT' ? units.find(unit => unit.id === row.targetId)?.name : members.find(member => member.userId === row.targetId)?.user?.displayName;
-    return `${scopeNames[row.targetType]} · ${name ?? row.targetId}`;
+    return `${scopeNames[row.targetType]} · ${name ?? tr('Nedostupný název','Name unavailable')}`;
   }
   function renderRule(row: DisruptionSnapshot) {
     const state = ruleState(row);
@@ -128,9 +129,9 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
       {(state === 'active' || state === 'planned') && (restoringId === row.id ?
         <form className={styles.restore} onSubmit={event => void restore(event, row)}>
           <label>{tr('Důvod ukončení', 'Reason for ending')}<input autoFocus required minLength={3} maxLength={2000} value={restoreReason} onChange={event => setRestoreReason(event.target.value)} /></label>
-          <div className={styles.buttons}><button className="btn btn-primary" disabled={busy || restoreReason.trim().length < 3}>{action}</button>
+          <div className={styles.buttons}><button className="btn btn-primary" disabled={busy || rulesError || restoreReason.trim().length < 3}>{action}</button>
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRestoringId('')}>{tr('Zpět', 'Back')}</button></div>
-        </form> : <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setRestoringId(row.id); setRestoreReason(''); setError(''); setNotice(''); }}>{action}</button>)}
+        </form> : <button type="button" className="btn btn-secondary" disabled={busy||rulesError} onClick={() => { setRestoringId(row.id); setRestoreReason(''); setError(''); setNotice(''); }}>{action}</button>)}
     </article>;
   }
   const currentRules = (rules ?? []).filter(row => ['active', 'planned'].includes(ruleState(row)));
@@ -138,9 +139,9 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
   const activeRules = currentRules.filter(row => row.active && isServiceModule(row.module) && row.mode !== 'DEGRADED');
   return <>
     <form className={styles.panel} onSubmit={event => void start(event)}>
-      <div className={styles.sectionLabel} data-kind="simulation">{tr('SIMULACE CVIČENÍ','EXERCISE SIMULATION')}</div>
-      <h2>{tr('Simulovaný výpadek nebo omezení modulu', 'Simulated module outage or restriction')}</h2>
-      <p className={styles.explanation}>{tr('Mění dostupnost vybraného modulu pro určené účastníky. Nepozastavuje celé cvičení ani skutečnou síť. Pro plánovaný odpočinek použijte provozní pauzu výše.','Changes access to a selected module for its audience; does not pause the whole exercise or real network. Use the operational pause above for a real break.')}</p>
+      <div className={styles.sectionLabel} data-kind="simulation">{tr('DOSTUPNOST V APLIKACI','APPLICATION AVAILABILITY')}</div>
+      <h2>{tr('Omezení dostupnosti modulu', 'Module availability restriction')}</h2>
+      <p className={styles.explanation}>{tr('Omezuje vybraný modul pro určené uživatele. Nemění skutečnou síť ani infrastrukturu.','Restricts the selected application module for its audience. Does not alter the actual network or infrastructure.')}</p>
       <fieldset disabled={busy} className={styles.formGrid}>
         <label>{tr('Modul', 'Module')}<select value={module} onChange={e => setModule(e.target.value as ServiceModule)}>
           {Object.entries(serviceModuleLabels).map(([key, label]) => <option key={key} value={key}>{label[cs ? 'cs' : 'en']}</option>)}
@@ -163,7 +164,7 @@ export function ModuleAvailabilityPanel({ eventId }: { eventId: string }) {
         </div>
         <label className={styles.full}>{tr('Interní důvod', 'Internal reason')}<textarea rows={2} required minLength={3} maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} /></label>
       </fieldset>
-      <div className={styles.buttons}><button className="btn btn-primary" disabled={busy || reason.trim().length < 3 || (scope !== 'EVENT' && !target)}>{tr('Uložit omezení', 'Save restriction')}</button></div>
+      <div className={styles.buttons}><button className="btn btn-primary" disabled={busy || !rules || rulesError || reason.trim().length < 3 || (scope !== 'EVENT' && (!target||rosterError))}>{tr('Uložit omezení', 'Save restriction')}</button></div>
     </form>
     {error && <p className="error-text" role="alert">{error}</p>}{notice && <p className={styles.notice} role="status">{notice}</p>}
     {(rulesError || rosterError) && <p className={styles.warning} role="alert">{rulesError ? tr('Seznam omezení se nepodařilo načíst.', 'Unable to load restrictions.') : tr('Seznam týmů a účastníků se nepodařilo načíst.', 'Unable to load teams and participants.')} <button type="button" className="btn btn-secondary" onClick={refresh}>{tr('Zkusit znovu', 'Try again')}</button></p>}

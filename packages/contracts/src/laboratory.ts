@@ -71,13 +71,53 @@ export const LabAnalysisResponseSchema = z.object({
 
 export type LabAnalysisResponse = z.infer<typeof LabAnalysisResponseSchema>;
 
+/** Exercise documentation prompts, not a professional laboratory SOP.
+ * Keep historical v1 wording unchanged; instructor-managed versions follow separately. */
+export const labIntakeChecklistV1=[
+  {id:'identity',cs:'Označení vzorku odpovídá žádance',en:'Sample label matches the request',de:'Probenkennzeichnung entspricht dem Auftrag',pl:'Oznaczenie próbki odpowiada zleceniu'},
+  {id:'condition',cs:'Stav vzorku a obalu je zaznamenán',en:'Sample and packaging condition recorded',de:'Zustand der Probe und Verpackung dokumentiert',pl:'Stan próbki i opakowania zapisany'},
+  {id:'discrepancies',cs:'Nesrovnalosti nebo jejich nepřítomnost zaznamenány',en:'Discrepancies or their absence recorded',de:'Abweichungen oder deren Fehlen dokumentiert',pl:'Niezgodności lub ich brak zapisane'},
+  {id:'scope',cs:'Rozsah žádanky a odpovědnost za převzetí ověřeny',en:'Request scope and receipt responsibility verified',de:'Auftragsumfang und Übernahmeverantwortung geprüft',pl:'Zakres zlecenia i odpowiedzialność za odbiór sprawdzone'},
+] as const;
+export const LabIntakeAnswerSchema=z.object({
+  id:z.string().min(1).max(64),state:z.enum(['DONE','NOT_DONE','NOT_APPLICABLE']),note:z.string().trim().max(1000).optional(),
+}).strict();
+export type LabIntakeAnswer=z.infer<typeof LabIntakeAnswerSchema>;
+export const LabIntakeChecklistSubmissionSchema=z.object({
+  version:z.literal('lab-intake-v1'),
+  answers:z.array(LabIntakeAnswerSchema).length(labIntakeChecklistV1.length),
+}).strict().superRefine((value,ctx)=>{
+  const ids=new Set(value.answers.map(a=>a.id));
+  if(ids.size!==labIntakeChecklistV1.length||labIntakeChecklistV1.some(item=>!ids.has(item.id)))
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['answers'],message:'Checklist must contain each expected item exactly once'});
+  value.answers.forEach((answer,i)=>{
+    if(answer.state!=='DONE'&&!answer.note?.trim())ctx.addIssue({code:z.ZodIssueCode.custom,path:['answers',i,'note'],message:'Explain each exception'});
+  });
+});
+export type LabIntakeChecklistSubmission=z.infer<typeof LabIntakeChecklistSubmissionSchema>;
+export const LabIntakeChecklistSnapshotSchema=z.object({
+  version:z.literal('lab-intake-v1'),recordedAt:z.string().datetime({offset:true}),recordedBy:z.string().uuid(),
+  answers:z.array(LabIntakeAnswerSchema.extend({cs:z.string(),en:z.string(),de:z.string(),pl:z.string()})).length(labIntakeChecklistV1.length),
+}).strict();
+export type LabIntakeChecklistSnapshot=z.infer<typeof LabIntakeChecklistSnapshotSchema>;
+export function createLabIntakeChecklistSnapshot(submission:LabIntakeChecklistSubmission,actor:string,recordedAt:string):LabIntakeChecklistSnapshot {
+  const validated=LabIntakeChecklistSubmissionSchema.parse(submission);
+  const byId=new Map(validated.answers.map(answer=>[answer.id,answer]));
+  return LabIntakeChecklistSnapshotSchema.parse({
+    version:validated.version,recordedAt,recordedBy:actor,
+    answers:labIntakeChecklistV1.map(item=>({...item,...byId.get(item.id)!})),
+  });
+}
 export const ConfirmLabSampleReceiptSchema=z.object({
   evidenceId:z.string().uuid(),transferId:z.string().uuid(),
   condition:z.string().trim().min(1).max(2000),
+  // Optional for existing integrations; the new workspace requests all four answers.
+  checklist:LabIntakeChecklistSubmissionSchema.optional(),
 }).strict();
 export type ConfirmLabSampleReceipt=z.infer<typeof ConfirmLabSampleReceiptSchema>;
 export const LabSampleReceiptSchema=z.object({
   transferId:z.string().uuid(),receivedAt:z.string(),condition:z.string(),
+  checklist:LabIntakeChecklistSnapshotSchema.optional(),
 });
 export const LabAnalysisDetailSchema = LabAnalysisResponseSchema.extend({
   analystName: z.string().nullable(),

@@ -221,7 +221,7 @@ test('event administration and read-only participant preview against isolated Po
       assert.equal(await permissions.canActivate(ctx), true);
       const results = await Promise.all([controller.initialize(eventA, admin, req), controller.initialize(eventA, admin, req)]);
       assert.deepEqual(results.map(r => r.unitsCreated).sort(), [0, 8]);
-      assert.deepEqual(results.map(r => r.rolesCreated).sort((a,b)=>a-b), [0, 24]);
+      assert.deepEqual(results.map(r => r.rolesCreated).sort((a,b)=>a-b), [0, 25]);
       const initializedRoles=await db.select().from(roles).where(eq(roles.eventId,eventA));
       for(const slug of ['forensic-worker','forensic-coordinator','forensic-requester'])assert.ok(initializedRoles.some(role=>role.slug===slug));
       const coordinator=initializedRoles.find(role=>role.slug==='forensic-coordinator')!;

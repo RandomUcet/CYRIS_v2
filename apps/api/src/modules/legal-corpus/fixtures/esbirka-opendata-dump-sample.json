@@ -1,0 +1,1445 @@
+{
+  "_provenance": {
+    "source": "MV ČR e-Sbírka Daily Open Data Dumps (opendata.eselpoint.gov.cz/datove-sady-esbirka)",
+    "capturedAtUtc": "2026-12-01T12:59:00Z",
+    "files": [
+      "002PravniAkt.json.gz",
+      "006PravniAktMetadata.json.gz"
+    ],
+    "license": "CC0 / Public Domain (Act No. 106/1999 Coll.)"
+  },
+  "002PravniAkt": {
+    "položky": [
+      {
+        "typ": "právní-akt",
+        "iri": "esel-esb:eli/cz/sb/1918/8",
+        "akt-číslo-předpisu": "8",
+        "akt-rok-předpisu": 1918,
+        "akt-sbírka-kód": "sb",
+        "akt-citace": "8/1918 Sb.",
+        "akt-název-vyhlášený": "Zákon, jímž se zrušuje zabavení jmění pro činy velezrádné.",
+        "akt-iri": "esel-esb:eli/cz/sb/1918/8",
+        "akt-kód": "SB-1918-00008",
+        "znění-base-id": 1,
+        "právní-akt-znění-první": {
+          "iri": "esel-esb:eli/cz/sb/1918/8/0000-00-00"
+        },
+        "právní-akt-znění-poslední": {
+          "iri": "esel-esb:eli/cz/sb/1918/8/1919-11-28"
+        },
+        "právní-akt-znění": [
+          {
+            "iri": "esel-esb:eli/cz/sb/1918/8/0000-00-00",
+            "znění-dokument-id": 1,
+            "datum-čas-poslední-změny": "2024-05-22T09:53:53.299",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1918/8/1918-11-04",
+            "znění-dokument-id": 60047,
+            "datum-čas-poslední-změny": "2024-05-22T10:16:40.133",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1918/8/1919-11-28",
+            "znění-dokument-id": 60049,
+            "datum-čas-poslední-změny": "2024-05-22T10:16:40.430",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          }
+        ],
+        "právní-akt-znění-předchozí": []
+      },
+      {
+        "typ": "právní-akt",
+        "iri": "esel-esb:eli/cz/sb/1993/2",
+        "akt-číslo-předpisu": "2",
+        "akt-rok-předpisu": 1993,
+        "akt-sbírka-kód": "sb",
+        "akt-citace": "2/1993 Sb.",
+        "akt-název-vyhlášený": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/1993/2",
+        "akt-kód": "SB-1993-00002",
+        "znění-base-id": 30125,
+        "právní-akt-znění-první": {
+          "iri": "esel-esb:eli/cz/sb/1993/2/0000-00-00"
+        },
+        "právní-akt-znění-poslední": {
+          "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01"
+        },
+        "právní-akt-znění": [
+          {
+            "iri": "esel-esb:eli/cz/sb/1993/2/0000-00-00",
+            "znění-dokument-id": 30125,
+            "datum-čas-poslední-změny": "2024-05-22T10:02:00.906",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1993/2/1992-12-28",
+            "znění-dokument-id": 93319,
+            "datum-čas-poslední-změny": "2024-05-22T19:52:13.097",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1993/2/1999-01-01",
+            "znění-dokument-id": 93321,
+            "datum-čas-poslední-změny": "2024-05-22T19:52:13.597",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01",
+            "znění-dokument-id": 93323,
+            "datum-čas-poslední-změny": "2024-05-22T19:52:14.097",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          }
+        ],
+        "právní-akt-znění-předchozí": []
+      },
+      {
+        "typ": "právní-akt",
+        "iri": "esel-esb:eli/cz/sb/2008/273",
+        "akt-číslo-předpisu": "273",
+        "akt-rok-předpisu": 2008,
+        "akt-sbírka-kód": "sb",
+        "akt-citace": "273/2008 Sb.",
+        "akt-název-vyhlášený": "Zákon o Policii České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/2008/273",
+        "akt-kód": "SB-2008-00273",
+        "znění-base-id": 45511,
+        "právní-akt-znění-první": {
+          "iri": "esel-esb:eli/cz/sb/2008/273/0000-00-00"
+        },
+        "právní-akt-znění-poslední": {
+          "iri": "esel-esb:eli/cz/sb/2008/273/2027-07-01"
+        },
+        "právní-akt-znění": [
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/0000-00-00",
+            "znění-dokument-id": 45511,
+            "datum-čas-poslední-změny": "2024-05-22T10:07:36.107",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2008-08-11",
+            "znění-dokument-id": 130427,
+            "datum-čas-poslední-změny": "2024-05-23T04:36:58.247",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2009-01-01",
+            "znění-dokument-id": 130429,
+            "datum-čas-poslední-změny": "2024-05-23T04:36:59.309",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2009-03-01",
+            "znění-dokument-id": 130431,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:00.372",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2010-07-01",
+            "znění-dokument-id": 130433,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:01.434",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2011-06-22",
+            "znění-dokument-id": 130435,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:02.481",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2012-01-01",
+            "znění-dokument-id": 130437,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:03.528",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2012-04-01",
+            "znění-dokument-id": 130439,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:04.574",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2014-01-01",
+            "znění-dokument-id": 130441,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:05.621",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2014-05-01",
+            "znění-dokument-id": 130443,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:06.699",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2016-01-01",
+            "znění-dokument-id": 130445,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:07.762",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2016-03-01",
+            "znění-dokument-id": 130447,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:08.808",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-01-01",
+            "znění-dokument-id": 130449,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:09.871",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-05-31",
+            "znění-dokument-id": 130451,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:10.918",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-07-01",
+            "znění-dokument-id": 130453,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:11.964",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-08-01",
+            "znění-dokument-id": 130455,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:13.042",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-08-15",
+            "znění-dokument-id": 130457,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:14.089",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2017-10-04",
+            "znění-dokument-id": 130459,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:15.152",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2019-04-24",
+            "znění-dokument-id": 130461,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:16.698",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2022-01-01",
+            "znění-dokument-id": 130463,
+            "datum-čas-poslední-změny": "2024-05-23T04:37:17.776",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2022-06-28",
+            "znění-dokument-id": 1881199,
+            "datum-čas-poslední-změny": "2025-07-25T08:14:10.976",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2025-07-01",
+            "znění-dokument-id": 1881703,
+            "datum-čas-poslední-změny": "2025-08-04T15:50:45.834",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2025-08-01",
+            "znění-dokument-id": 2057105,
+            "datum-čas-poslední-změny": "2025-10-09T08:38:45.335",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2026-01-01",
+            "znění-dokument-id": 2057103,
+            "datum-čas-poslední-změny": "2025-10-09T08:38:45.251",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2026-06-12",
+            "znění-dokument-id": 2057107,
+            "datum-čas-poslední-změny": "2025-10-09T08:38:53.282",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2008/273/2027-07-01",
+            "znění-dokument-id": 2057109,
+            "datum-čas-poslední-změny": "2025-10-09T08:38:56.806",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          }
+        ],
+        "právní-akt-znění-předchozí": []
+      },
+      {
+        "typ": "právní-akt",
+        "iri": "esel-esb:eli/cz/sb/2009/40",
+        "akt-číslo-předpisu": "40",
+        "akt-rok-předpisu": 2009,
+        "akt-sbírka-kód": "sb",
+        "akt-citace": "40/2009 Sb.",
+        "akt-název-vyhlášený": "Zákon trestní zákoník",
+        "akt-iri": "esel-esb:eli/cz/sb/2009/40",
+        "akt-kód": "SB-2009-00040",
+        "znění-base-id": 46023,
+        "právní-akt-znění-první": {
+          "iri": "esel-esb:eli/cz/sb/2009/40/0000-00-00"
+        },
+        "právní-akt-znění-poslední": {
+          "iri": "esel-esb:eli/cz/sb/2009/40/2026-01-01"
+        },
+        "právní-akt-znění": [
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/0000-00-00",
+            "znění-dokument-id": 46023,
+            "datum-čas-poslední-změny": "2024-05-22T10:07:48.076",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2009-02-09",
+            "znění-dokument-id": 131563,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:36.095",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2010-01-01",
+            "znění-dokument-id": 131565,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:40.518",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2011-07-01",
+            "znění-dokument-id": 131567,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:44.925",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2011-11-14",
+            "znění-dokument-id": 131569,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:49.270",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2011-12-01",
+            "znění-dokument-id": 131571,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:53.615",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2012-01-01",
+            "znění-dokument-id": 131573,
+            "datum-čas-poslední-změny": "2024-05-23T04:48:57.991",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2012-04-01",
+            "znění-dokument-id": 131575,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:02.492",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2012-09-01",
+            "znění-dokument-id": 131577,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:06.915",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2012-12-01",
+            "znění-dokument-id": 131579,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:11.322",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2012-12-08",
+            "znění-dokument-id": 131581,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:15.714",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2013-01-01",
+            "znění-dokument-id": 131583,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:20.043",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2013-01-15",
+            "znění-dokument-id": 131585,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:24.371",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2013-08-19",
+            "znění-dokument-id": 131587,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:28.731",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2013-08-23",
+            "znění-dokument-id": 131589,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:33.060",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2014-01-01",
+            "znění-dokument-id": 131591,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:37.405",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2014-08-01",
+            "znění-dokument-id": 131593,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:41.734",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2015-06-01",
+            "znění-dokument-id": 131595,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:46.094",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2015-09-01",
+            "znění-dokument-id": 131597,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:50.423",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2016-07-01",
+            "znění-dokument-id": 131599,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:54.751",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2016-10-18",
+            "znění-dokument-id": 131601,
+            "datum-čas-poslední-změny": "2024-05-23T04:49:59.080",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2016-12-01",
+            "znění-dokument-id": 131603,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:03.378",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2017-01-01",
+            "znění-dokument-id": 131605,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:07.817",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2017-02-01",
+            "znění-dokument-id": 131607,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:12.162",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2017-03-18",
+            "znění-dokument-id": 131609,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:16.522",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2017-08-13",
+            "znění-dokument-id": 131611,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:20.897",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2017-10-01",
+            "znění-dokument-id": 131613,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:25.273",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2018-01-03",
+            "znění-dokument-id": 131615,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:29.774",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2019-02-01",
+            "znění-dokument-id": 131617,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:34.212",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2019-12-01",
+            "znění-dokument-id": 131619,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:38.604",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2020-06-01",
+            "znění-dokument-id": 131621,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:43.011",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2020-10-01",
+            "znění-dokument-id": 131623,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:47.403",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2021-01-01",
+            "znění-dokument-id": 131625,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:51.856",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2021-05-26",
+            "znění-dokument-id": 131627,
+            "datum-čas-poslední-změny": "2024-05-23T04:50:56.263",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2021-07-01",
+            "znění-dokument-id": 131629,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:00.701",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2022-01-01",
+            "znění-dokument-id": 131631,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:05.608",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2022-02-01",
+            "znění-dokument-id": 131633,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:10.249",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2022-06-28",
+            "znění-dokument-id": 131635,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:14.672",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2022-09-01",
+            "znění-dokument-id": 131637,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:19.079",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2023-01-01",
+            "znění-dokument-id": 131639,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:23.472",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2023-01-05",
+            "znění-dokument-id": 131641,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:27.925",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2023-07-01",
+            "znění-dokument-id": 131643,
+            "datum-čas-poslední-změny": "2024-05-23T04:51:32.348",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2024-04-01",
+            "znění-dokument-id": 392539,
+            "datum-čas-poslední-změny": "2024-11-29T12:28:18.755",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2025-01-01",
+            "znění-dokument-id": 1085223,
+            "datum-čas-poslední-změny": "2025-02-26T15:19:36.487",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2025-02-11",
+            "znění-dokument-id": 2057113,
+            "datum-čas-poslední-změny": "2025-10-09T08:39:00.337",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2025-10-01",
+            "znění-dokument-id": 2057111,
+            "datum-čas-poslední-změny": "2025-10-09T08:39:00.284",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/2009/40/2026-01-01",
+            "znění-dokument-id": 2057115,
+            "datum-čas-poslední-změny": "2025-10-09T08:39:15.599",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          }
+        ],
+        "právní-akt-znění-předchozí": []
+      },
+      {
+        "typ": "právní-akt",
+        "iri": "esel-esb:eli/cz/sb/1995/1",
+        "akt-číslo-předpisu": "1",
+        "akt-rok-předpisu": 1995,
+        "akt-sbírka-kód": "sb",
+        "akt-citace": "1/1995 Sb.",
+        "akt-název-vyhlášený": "Zákon, kterým se mění a doplňuje zákon České národní rady č. 300/1992 Sb., o státní podpoře vědecké činnosti a vývoje technologií",
+        "akt-iri": "esel-esb:eli/cz/sb/1995/1",
+        "akt-kód": "SB-1995-00001",
+        "znění-base-id": 31683,
+        "právní-akt-znění-první": {
+          "iri": "esel-esb:eli/cz/sb/1995/1/0000-00-00"
+        },
+        "právní-akt-znění-poslední": {
+          "iri": "esel-esb:eli/cz/sb/1995/1/1995-01-18"
+        },
+        "právní-akt-znění": [
+          {
+            "iri": "esel-esb:eli/cz/sb/1995/1/0000-00-00",
+            "znění-dokument-id": 31683,
+            "datum-čas-poslední-změny": "2024-05-22T10:02:27.701",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          },
+          {
+            "iri": "esel-esb:eli/cz/sb/1995/1/1995-01-18",
+            "znění-dokument-id": 96263,
+            "datum-čas-poslední-změny": "2024-05-22T20:24:12.699",
+            "cis-esb-stav-vyhlášení-aktu": {
+              "iri": "esel-esb:cis-esb-stav-vyhlášení-aktu/položka/PUBLIKOV"
+            },
+            "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+          }
+        ],
+        "právní-akt-znění-předchozí": []
+      }
+    ]
+  },
+  "006PravniAktMetadata": {
+    "položky": [
+      {
+        "typ": "právní-akt-metadata",
+        "iri": "esel-esb:právní-akt-metadata/1",
+        "akt-citace": "8/1918 Sb.",
+        "akt-název-vyhlášený": "Zákon, jímž se zrušuje zabavení jmění pro činy velezrádné.",
+        "akt-iri": "esel-esb:eli/cz/sb/1918/8",
+        "metadata-id": 1,
+        "metadata-cislo-predpisu": "8",
+        "metadata-rok-předpisu": 1918,
+        "metadata-citace": "8/1918 Sb.",
+        "metadata-název": "Zákon, jímž se zrušuje zabavení jmění pro činy velezrádné.",
+        "metadata-název-citace": "jímž se zrušuje zabavení jmění pro činy velezrádné",
+        "metadata-název-zkrácený": null,
+        "metadata-datum-schválení": "1918-11-02",
+        "metadata-datum-účinnosti-od": "1918-11-04",
+        "metadata-datum-účinnosti-do": null,
+        "metadata-datum-platnosti-do": null,
+        "metadata-datum-zrušení": null,
+        "metadata-pozastavení-provádění": [],
+        "metadata-eli": "/eli/cz/sb/1918/8",
+        "metadata-kód": "SB-1918-00008",
+        "metadata-oblast-úpravy": [
+          {
+            "iri": "esel-esb:cvs-koncept/255265"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255269"
+          }
+        ],
+        "cis-esb-územní-platnost": {
+          "iri": "esel-esb:cis-esb-územní-platnost/položka/CR"
+        },
+        "cis-esb-územní-platnost-položka": "CR",
+        "cis-esb-podtyp-právní-akt": {
+          "iri": "esel-esb:cis-esb-podtyp-právní-akt/položka/ZAKON"
+        },
+        "cis-esb-podtyp-právní-akt-položka": "ZAKON",
+        "cis-esb-typ-právní-akt": {
+          "iri": "esel-esb:cis-esb-typ-právní-akt/položka/PRAVPRED"
+        },
+        "cis-esb-typ-právní-akt-položka": "PRAVPRED",
+        "cis-esb-druh-aktu": {
+          "iri": "esel-esb:cis-esb-druh-aktu/položka/ZAKON"
+        },
+        "cis-esb-druh-aktu-položka": "ZAKON",
+        "cis-esb-kompatibilita-eu": null,
+        "cis-esb-kompatibilita-eu-položka": null,
+        "cis-esb-zobecněný-název": null,
+        "cis-esb-zobecněný-název-položka": null,
+        "metadata-další-název": [],
+        "cis-esb-schvalovatel": [
+          {
+            "iri": "esel-esb:cis-esb-schvalovatel/položka/375"
+          }
+        ],
+        "metadata-účinnost-textem": null,
+        "metadata-zrušení-textem": null
+      },
+      {
+        "typ": "právní-akt-metadata",
+        "iri": "esel-esb:právní-akt-metadata/15063",
+        "akt-citace": "2/1993 Sb.",
+        "akt-název-vyhlášený": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/1993/2",
+        "metadata-id": 15063,
+        "metadata-cislo-predpisu": "2",
+        "metadata-rok-předpisu": 1993,
+        "metadata-citace": "2/1993 Sb.",
+        "metadata-název": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "metadata-název-citace": "o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "metadata-název-zkrácený": null,
+        "metadata-datum-schválení": "1992-12-16",
+        "metadata-datum-účinnosti-od": "1992-12-28",
+        "metadata-datum-účinnosti-do": null,
+        "metadata-datum-platnosti-do": null,
+        "metadata-datum-zrušení": null,
+        "metadata-pozastavení-provádění": [],
+        "metadata-eli": "/eli/cz/sb/1993/2",
+        "metadata-kód": "SB-1993-00002",
+        "metadata-oblast-úpravy": [
+          {
+            "iri": "esel-esb:cvs-koncept/254733"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255229"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254787"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255331"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255273"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254729"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254847"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254735"
+          }
+        ],
+        "cis-esb-územní-platnost": {
+          "iri": "esel-esb:cis-esb-územní-platnost/položka/CR"
+        },
+        "cis-esb-územní-platnost-položka": "CR",
+        "cis-esb-podtyp-právní-akt": {
+          "iri": "esel-esb:cis-esb-podtyp-právní-akt/položka/ZAKONUST"
+        },
+        "cis-esb-podtyp-právní-akt-položka": "ZAKONUST",
+        "cis-esb-typ-právní-akt": {
+          "iri": "esel-esb:cis-esb-typ-právní-akt/položka/PRAVPRED"
+        },
+        "cis-esb-typ-právní-akt-položka": "PRAVPRED",
+        "cis-esb-druh-aktu": {
+          "iri": "esel-esb:cis-esb-druh-aktu/položka/USNESENI"
+        },
+        "cis-esb-druh-aktu-položka": "USNESENI",
+        "cis-esb-kompatibilita-eu": null,
+        "cis-esb-kompatibilita-eu-položka": null,
+        "cis-esb-zobecněný-název": null,
+        "cis-esb-zobecněný-název-položka": null,
+        "metadata-další-název": [
+          {
+            "typ": "metadata-další-název",
+            "další-název": "LISTINA "
+          },
+          {
+            "typ": "metadata-další-název",
+            "další-název": "LISTINY "
+          },
+          {
+            "typ": "metadata-další-název",
+            "další-název": "LPS "
+          },
+          {
+            "typ": "metadata-další-název",
+            "další-název": "LZPS "
+          }
+        ],
+        "cis-esb-schvalovatel": [
+          {
+            "iri": "esel-esb:cis-esb-schvalovatel/položka/413"
+          }
+        ],
+        "metadata-účinnost-textem": null,
+        "metadata-zrušení-textem": null
+      },
+      {
+        "typ": "právní-akt-metadata",
+        "iri": "esel-esb:právní-akt-metadata/22756",
+        "akt-citace": "273/2008 Sb.",
+        "akt-název-vyhlášený": "Zákon o Policii České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/2008/273",
+        "metadata-id": 22756,
+        "metadata-cislo-predpisu": "273",
+        "metadata-rok-předpisu": 2008,
+        "metadata-citace": "273/2008 Sb.",
+        "metadata-název": "Zákon o Policii České republiky",
+        "metadata-název-citace": "o Policii České republiky",
+        "metadata-název-zkrácený": null,
+        "metadata-datum-schválení": "2008-07-17",
+        "metadata-datum-účinnosti-od": "2009-01-01",
+        "metadata-datum-účinnosti-do": null,
+        "metadata-datum-platnosti-do": null,
+        "metadata-datum-zrušení": null,
+        "metadata-pozastavení-provádění": [],
+        "metadata-eli": "/eli/cz/sb/2008/273",
+        "metadata-kód": "SB-2008-00273",
+        "metadata-oblast-úpravy": [
+          {
+            "iri": "esel-esb:cvs-koncept/254735"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254781"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254855"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254885"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254963"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255001"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255027"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255033"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255279"
+          }
+        ],
+        "cis-esb-územní-platnost": {
+          "iri": "esel-esb:cis-esb-územní-platnost/položka/CR"
+        },
+        "cis-esb-územní-platnost-položka": "CR",
+        "cis-esb-podtyp-právní-akt": {
+          "iri": "esel-esb:cis-esb-podtyp-právní-akt/položka/ZAKON"
+        },
+        "cis-esb-podtyp-právní-akt-položka": "ZAKON",
+        "cis-esb-typ-právní-akt": {
+          "iri": "esel-esb:cis-esb-typ-právní-akt/položka/PRAVPRED"
+        },
+        "cis-esb-typ-právní-akt-položka": "PRAVPRED",
+        "cis-esb-druh-aktu": {
+          "iri": "esel-esb:cis-esb-druh-aktu/položka/ZAKON"
+        },
+        "cis-esb-druh-aktu-položka": "ZAKON",
+        "cis-esb-kompatibilita-eu": null,
+        "cis-esb-kompatibilita-eu-položka": null,
+        "cis-esb-zobecněný-název": null,
+        "cis-esb-zobecněný-název-položka": null,
+        "metadata-další-název": [
+          {
+            "typ": "metadata-další-název",
+            "další-název": "ZOP "
+          }
+        ],
+        "cis-esb-schvalovatel": [
+          {
+            "iri": "esel-esb:cis-esb-schvalovatel/položka/379"
+          }
+        ],
+        "metadata-účinnost-textem": null,
+        "metadata-zrušení-textem": null
+      },
+      {
+        "typ": "právní-akt-metadata",
+        "iri": "esel-esb:právní-akt-metadata/23012",
+        "akt-citace": "40/2009 Sb.",
+        "akt-název-vyhlášený": "Zákon trestní zákoník",
+        "akt-iri": "esel-esb:eli/cz/sb/2009/40",
+        "metadata-id": 23012,
+        "metadata-cislo-predpisu": "40",
+        "metadata-rok-předpisu": 2009,
+        "metadata-citace": "40/2009 Sb.",
+        "metadata-název": "Zákon trestní zákoník",
+        "metadata-název-citace": "trestní zákoník",
+        "metadata-název-zkrácený": null,
+        "metadata-datum-schválení": "2009-01-08",
+        "metadata-datum-účinnosti-od": "2010-01-01",
+        "metadata-datum-účinnosti-do": null,
+        "metadata-datum-platnosti-do": null,
+        "metadata-datum-zrušení": null,
+        "metadata-pozastavení-provádění": [],
+        "metadata-eli": "/eli/cz/sb/2009/40",
+        "metadata-kód": "SB-2009-00040",
+        "metadata-oblast-úpravy": [
+          {
+            "iri": "esel-esb:cvs-koncept/254735"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254765"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254947"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255001"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255077"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255083"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255213"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255265"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255267"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255269"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255273"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255295"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255299"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255303"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255335"
+          }
+        ],
+        "cis-esb-územní-platnost": {
+          "iri": "esel-esb:cis-esb-územní-platnost/položka/CR"
+        },
+        "cis-esb-územní-platnost-položka": "CR",
+        "cis-esb-podtyp-právní-akt": {
+          "iri": "esel-esb:cis-esb-podtyp-právní-akt/položka/ZAKON"
+        },
+        "cis-esb-podtyp-právní-akt-položka": "ZAKON",
+        "cis-esb-typ-právní-akt": {
+          "iri": "esel-esb:cis-esb-typ-právní-akt/položka/PRAVPRED"
+        },
+        "cis-esb-typ-právní-akt-položka": "PRAVPRED",
+        "cis-esb-druh-aktu": {
+          "iri": "esel-esb:cis-esb-druh-aktu/položka/ZAKON"
+        },
+        "cis-esb-druh-aktu-položka": "ZAKON",
+        "cis-esb-kompatibilita-eu": null,
+        "cis-esb-kompatibilita-eu-položka": null,
+        "cis-esb-zobecněný-název": null,
+        "cis-esb-zobecněný-název-položka": null,
+        "metadata-další-název": [
+          {
+            "typ": "metadata-další-název",
+            "další-název": "TRZ "
+          },
+          {
+            "typ": "metadata-další-název",
+            "další-název": "TZ "
+          }
+        ],
+        "cis-esb-schvalovatel": [
+          {
+            "iri": "esel-esb:cis-esb-schvalovatel/položka/379"
+          }
+        ],
+        "metadata-účinnost-textem": null,
+        "metadata-zrušení-textem": null
+      },
+      {
+        "typ": "právní-akt-metadata",
+        "iri": "esel-esb:právní-akt-metadata/15842",
+        "akt-citace": "1/1995 Sb.",
+        "akt-název-vyhlášený": "Zákon, kterým se mění a doplňuje zákon České národní rady č. 300/1992 Sb., o státní podpoře vědecké činnosti a vývoje technologií",
+        "akt-iri": "esel-esb:eli/cz/sb/1995/1",
+        "metadata-id": 15842,
+        "metadata-cislo-predpisu": "1",
+        "metadata-rok-předpisu": 1995,
+        "metadata-citace": "1/1995 Sb.",
+        "metadata-název": "Zákon, kterým se mění a doplňuje zákon České národní rady č. 300/1992 Sb., o státní podpoře vědecké činnosti a vývoje technologií",
+        "metadata-název-citace": "kterým se mění a doplňuje zákon České národní rady č. 300/1992 Sb., o státní podpoře vědecké činnosti a vývoje technologií",
+        "metadata-název-zkrácený": null,
+        "metadata-datum-schválení": "1994-12-15",
+        "metadata-datum-účinnosti-od": "1995-01-18",
+        "metadata-datum-účinnosti-do": "2002-06-30",
+        "metadata-datum-platnosti-do": null,
+        "metadata-datum-zrušení": "2002-07-01",
+        "metadata-pozastavení-provádění": [],
+        "metadata-eli": "/eli/cz/sb/1995/1",
+        "metadata-kód": "SB-1995-00001",
+        "metadata-oblast-úpravy": [
+          {
+            "iri": "esel-esb:cvs-koncept/254925"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/255147"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254921"
+          },
+          {
+            "iri": "esel-esb:cvs-koncept/254923"
+          }
+        ],
+        "cis-esb-územní-platnost": {
+          "iri": "esel-esb:cis-esb-územní-platnost/položka/CR"
+        },
+        "cis-esb-územní-platnost-položka": "CR",
+        "cis-esb-podtyp-právní-akt": {
+          "iri": "esel-esb:cis-esb-podtyp-právní-akt/položka/ZAKON"
+        },
+        "cis-esb-podtyp-právní-akt-položka": "ZAKON",
+        "cis-esb-typ-právní-akt": {
+          "iri": "esel-esb:cis-esb-typ-právní-akt/položka/PRAVPRED"
+        },
+        "cis-esb-typ-právní-akt-položka": "PRAVPRED",
+        "cis-esb-druh-aktu": {
+          "iri": "esel-esb:cis-esb-druh-aktu/položka/ZAKON"
+        },
+        "cis-esb-druh-aktu-položka": "ZAKON",
+        "cis-esb-kompatibilita-eu": null,
+        "cis-esb-kompatibilita-eu-položka": null,
+        "cis-esb-zobecněný-název": null,
+        "cis-esb-zobecněný-název-položka": null,
+        "metadata-další-název": [],
+        "cis-esb-schvalovatel": [
+          {
+            "iri": "esel-esb:cis-esb-schvalovatel/položka/379"
+          }
+        ],
+        "metadata-účinnost-textem": null,
+        "metadata-zrušení-textem": null
+      }
+    ]
+  },
+  "001PravniAktZneni": {
+    "položky": [
+      {
+        "typ": "právní-akt-znění",
+        "iri": "esel-esb:eli/cz/sb/1993/2/0000-00-00",
+        "akt-citace": "2/1993 Sb.",
+        "akt-název-vyhlášený": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/1993/2",
+        "znění-id": 30125,
+        "znění-dokument-id": 30125,
+        "znění-datum-účinnosti-od": "1992-12-28",
+        "znění-datum-účinnosti-do": null,
+        "znění-eli": "/eli/cz/sb/1993/2/0000-00-00",
+        "znění-je-zrušen": false,
+        "znění-nikdy-nebyl-účinný": false,
+        "cis-esb-typ-znění-položka": "VYHLZNE",
+        "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+      },
+      {
+        "typ": "právní-akt-znění",
+        "iri": "esel-esb:eli/cz/sb/1993/2/1999-01-01",
+        "akt-citace": "2/1993 Sb.",
+        "akt-název-vyhlášený": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/1993/2",
+        "znění-id": 93321,
+        "znění-dokument-id": 93321,
+        "znění-datum-účinnosti-od": "1999-01-01",
+        "znění-datum-účinnosti-do": "2021-09-30",
+        "znění-eli": "/eli/cz/sb/1993/2/1999-01-01",
+        "znění-je-zrušen": false,
+        "znění-nikdy-nebyl-účinný": false,
+        "cis-esb-typ-znění-položka": "KONSOL",
+        "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+      },
+      {
+        "typ": "právní-akt-znění",
+        "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01",
+        "akt-citace": "2/1993 Sb.",
+        "akt-název-vyhlášený": "Usnesení předsednictva České národní rady o vyhlášení LISTINY ZÁKLADNÍCH PRÁV A SVOBOD jako součásti ústavního pořádku České republiky",
+        "akt-iri": "esel-esb:eli/cz/sb/1993/2",
+        "znění-id": 93323,
+        "znění-dokument-id": 93323,
+        "znění-datum-účinnosti-od": "2021-10-01",
+        "znění-datum-účinnosti-do": null,
+        "znění-eli": "/eli/cz/sb/1993/2/2021-10-01",
+        "znění-je-zrušen": false,
+        "znění-nikdy-nebyl-účinný": false,
+        "cis-esb-typ-znění-položka": "KONSOL",
+        "cis-esb-stav-vyhlášení-aktu-položka": "PUBLIKOV"
+      }
+    ]
+  },
+  "003PravniAktZneniFragment": {
+    "položky": [
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6",
+        "znění-fragment-id": 9001,
+        "znění-fragment-citace": "Příloha  Čl. 6",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6",
+        "znění-fragment-url": "/sb/1993/2/1999-01-01#prilohy-cl_6",
+        "znění-fragment-hierarchie": "/2/2/1/2/",
+        "znění-fragment-hierarchie-hex": "85765AF0",
+        "znění-dokument-id": 93321,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9001",
+          "fragment-id": 9001
+        }
+      },
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1",
+        "znění-fragment-id": 9002,
+        "znění-fragment-citace": "Příloha  Čl. 6 odst. 1",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1",
+        "znění-fragment-url": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_1",
+        "znění-fragment-hierarchie": "/2/2/1/2/1/",
+        "znění-fragment-hierarchie-hex": "85765AF580",
+        "znění-dokument-id": 93321,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9002",
+          "fragment-id": 9002
+        }
+      },
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4",
+        "znění-fragment-id": 9003,
+        "znění-fragment-citace": "Příloha  Čl. 6 odst. 4",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4",
+        "znění-fragment-url": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_4",
+        "znění-fragment-hierarchie": "/2/2/1/2/4/",
+        "znění-fragment-hierarchie-hex": "85765AF840",
+        "znění-dokument-id": 93321,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9003",
+          "fragment-id": 9003
+        }
+      },
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6",
+        "znění-fragment-id": 9011,
+        "znění-fragment-citace": "Příloha  Čl. 6",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6",
+        "znění-fragment-url": "/sb/1993/2/2021-10-01#prilohy-cl_6",
+        "znění-fragment-hierarchie": "/2/2/1/2/",
+        "znění-fragment-hierarchie-hex": "85765AF0",
+        "znění-dokument-id": 93323,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9001",
+          "fragment-id": 9001
+        }
+      },
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1",
+        "znění-fragment-id": 9012,
+        "znění-fragment-citace": "Příloha  Čl. 6 odst. 1",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1",
+        "znění-fragment-url": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_1",
+        "znění-fragment-hierarchie": "/2/2/1/2/1/",
+        "znění-fragment-hierarchie-hex": "85765AF580",
+        "znění-dokument-id": 93323,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9002",
+          "fragment-id": 9002
+        }
+      },
+      {
+        "typ": "právní-akt-znění-fragment",
+        "iri": "esel-esb:eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4",
+        "znění-fragment-id": 9013,
+        "znění-fragment-citace": "Příloha  Čl. 6 odst. 4",
+        "znění-fragment-eli": "/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4",
+        "znění-fragment-url": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_4",
+        "znění-fragment-hierarchie": "/2/2/1/2/4/",
+        "znění-fragment-hierarchie-hex": "85765AF840",
+        "znění-dokument-id": 93323,
+        "právní-akt-fragment": {
+          "iri": "esel-esb:právní-akt-fragment/9013",
+          "fragment-id": 9013
+        }
+      }
+    ]
+  },
+  "004PravniAktFragment": {
+    "položky": [
+      {
+        "typ": "právní-akt-fragment",
+        "iri": "esel-esb:právní-akt-fragment/9001",
+        "fragment-id": 9001,
+        "fragment-text": "Čl. 6",
+        "cis-esb-typ-fragmentu-položka": "Clanek"
+      },
+      {
+        "typ": "právní-akt-fragment",
+        "iri": "esel-esb:právní-akt-fragment/9002",
+        "fragment-id": 9002,
+        "fragment-text": "<var>(1)</var> Každý má právo na život. Lidský život je hoden ochrany již před narozením.",
+        "cis-esb-typ-fragmentu-položka": "Odstavec_Dc"
+      },
+      {
+        "typ": "právní-akt-fragment",
+        "iri": "esel-esb:právní-akt-fragment/9003",
+        "fragment-id": 9003,
+        "fragment-text": "<var>(4)</var> Porušením práv podle tohoto článku není, jestliže byl někdo zbaven života v souvislosti s jednáním, které podle zákona není trestné.",
+        "cis-esb-typ-fragmentu-položka": "Odstavec_Dc"
+      },
+      {
+        "typ": "právní-akt-fragment",
+        "iri": "esel-esb:právní-akt-fragment/9013",
+        "fragment-id": 9013,
+        "fragment-text": "<var>(4)</var> Porušením práv podle tohoto článku není, jestliže byl někdo zbaven života v souvislosti s jednáním, které podle zákona není trestné. Právo bránit život svůj či život jiného člověka i se zbraní je zaručeno za podmínek, které stanoví zákon.",
+        "cis-esb-typ-fragmentu-položka": "Odstavec_Dc"
+      }
+    ]
+  }
+}

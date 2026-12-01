@@ -10,3 +10,15 @@
 .filters :is(input,select,button){min-height:36px}
 
 .rowActions{min-width:250px}.actionGroup button{min-height:32px;text-align:start;white-space:normal}.filters{min-width:0}.filters label{min-width:min(100%,150px)}@media(max-width:700px){.actionGroup button,.filters :is(input,select,button){min-height:44px}.rowActions{min-width:200px}}
+
+/* Secondary actions expand within the selected row, never inside a clipped floating menu. */
+.rowActions{min-width:0;gap:4px}
+.actionGroup{gap:4px}
+.secondaryActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding-top:6px;border-top:1px solid var(--border-default)}
+.secondaryActions[hidden]{display:none}
+.secondaryActions button{justify-content:flex-start;min-height:32px;white-space:normal;text-align:start}
+.archiveBody{padding:20px;display:grid;gap:12px}
+.archiveBody h2,.archiveBody p{margin:0}
+.archiveBody strong{overflow-wrap:anywhere}
+.archiveActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
+@media(max-width:700px){.rowActions{min-width:0}.secondaryActions{grid-template-columns:1fr}.secondaryActions button,.archiveActions button{min-height:44px}}

@@ -1,8 +1,9 @@
 'use client';
 
 import layout from '@/components/admin/AdminWorkspace.module.css';
+import styles from './admin-overview.module.css';
 import Link from 'next/link';
-import { Activity, Calendar, ClipboardCheck, KeyRound, Users, Building2 } from 'lucide-react';
+import { Activity, Calendar, ClipboardCheck, KeyRound, Users, Building2, ArrowRight, RefreshCw } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,52 +24,42 @@ const adminLinks = [
 
 export default function AdminOverviewPage() {
   const { t } = usePreferences();
-  const { events } = useEvent();
+  const { events,selectedEvent,loadingEvents,refreshEvents } = useEvent();
   const { isPlatformAdmin, viewAs, hasPermission } = useAuth();
 
+  const access={isPlatformAdmin,viewAs,hasPermission};
+  const canList=canAccessAdminRoute('/admin/events',access);
+  const links=adminLinks.filter(link=>canAccessAdminRoute(link.href,access));
+  const ordered=[...events].sort((a,b)=>Number(b.id===selectedEvent?.id)-Number(a.id===selectedEvent?.id));
+  const canOperate=(eventId:string)=>!viewAs&&hasPermission('scenario.manage',eventId);
   return (
     <AppShell breadcrumbs={[{ label: t('nav.administration') }, { label: t('nav.adminOverview') }]}>
       <div className={layout.workspace}>
         <header className={layout.header}>
           <div className={layout.heading}><h1>{t('nav.adminOverview')}</h1><p>{t('admin.overview.subtitle')}</p></div>
+          <div className={layout.actions}><button className="btn btn-secondary" type="button" disabled={loadingEvents} onClick={()=>void refreshEvents()}><RefreshCw size={15}/>{t('action.refresh')}</button>{canList&&<Link className="btn btn-primary" href="/admin/events">{t('admin.dashboard.manageEvents')}</Link>}</div>
         </header>
-        <section className={layout.section}>
-          <h2>{t('admin.overview.eventsTitle')}</h2>
-          <div className="admin-overview-events">
-            {events.length === 0 ? (
-              <p className="admin-overview-muted">{t('empty.events')}</p>
-            ) : (
-              events.map((event) => (
-                <Link className="admin-overview-event-row" href="/admin/events" key={event.id}>
-                  <span>
-                    <strong>{event.name}</strong>
-                    <small>{event.slug}</small>
-                  </span>
-                  <StatusBadge status={event.status} />
-                </Link>
-              ))
-            )}
-          </div>
-        </section>
-        <section className={layout.section}>
-          <h2>{t('admin.overview.administrationTitle')}</h2>
-        <div className="admin-overview-list">
-          {adminLinks.filter(link => canAccessAdminRoute(link.href, { isPlatformAdmin, viewAs, hasPermission })).map(({ href, icon: Icon, titleKey, descriptionKey }) => (
-            <Link className="admin-overview-row" href={href} key={href}>
-              <span className="admin-overview-row-icon"><Icon size={18} /></span>
-              <span>
-                <strong>{t(titleKey)}</strong>
-                <small>{t(descriptionKey)}</small>
-              </span>
-            </Link>
-          ))}
-          {canAccessAdminRoute('/admin/health', { isPlatformAdmin, viewAs, hasPermission }) && <Link className="admin-overview-row" href="/admin/health">
-            <span className="admin-overview-row-icon"><Activity size={18}/></span>
-            <span><strong>{t('workspace.admin.health')}</strong>
-              <small>{t('workspace.admin.healthDescription')}</small></span>
-          </Link>}
+        <div className={styles.workspaceGrid}>
+          <section aria-labelledby="admin-operations">
+            <div className={styles.sectionHeading}><h2 id="admin-operations">{t('admin.overview.eventsTitle')}</h2><span>{events.length}</span></div>
+            {loadingEvents?<p role="status">{t('state.loading')}</p>:ordered.length===0?<p>{t('admin.dashboard.noContext')}</p>:<ul className={styles.eventList}>
+              {ordered.map(event=><li key={event.id}>
+                <div className={styles.eventHeading}><div><strong>{event.name}</strong>{event.id===selectedEvent?.id&&<small>{t('admin.dashboard.selected')}</small>}</div><StatusBadge status={event.status}/></div>
+                <div className={styles.eventActions}>
+                  {canOperate(event.id)&&<Link className="btn btn-primary" href={`/events/${event.id}/excon`}>{t('workspace.excon.title')}<ArrowRight size={14}/></Link>}
+                  {!canOperate(event.id)&&canAccessAdminRoute(`/admin/events/${event.id}/data`,access)&&<Link className="btn btn-secondary" href={`/admin/events/${event.id}/data`}>{t('admin.dashboard.retention')}</Link>}
+                  {canList&&<Link className="btn btn-ghost" href="/admin/events">{t('admin.dashboard.manageEvents')}<ArrowRight size={14}/></Link>}
+                </div>
+              </li>)}
+            </ul>}
+          </section>
+          <section aria-labelledby="admin-tools">
+            <h2 id="admin-tools">{t('admin.overview.administrationTitle')}</h2>
+            <div className={styles.toolList}>{links.map(({href,icon:Icon,titleKey,descriptionKey})=><Link className={styles.toolRow} href={href} key={href}><Icon size={18}/><span><strong>{t(titleKey)}</strong><small>{t(descriptionKey)}</small></span><ArrowRight size={16}/></Link>)}
+              {canAccessAdminRoute('/admin/health',access)&&<Link className={styles.toolRow} href="/admin/health"><Activity size={18}/><span><strong>{t('workspace.admin.health')}</strong><small>{t('workspace.admin.healthDescription')}</small></span><ArrowRight size={16}/></Link>}
+            </div>
+          </section>
         </div>
-        </section>
       </div>
     </AppShell>
   );

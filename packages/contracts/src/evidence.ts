@@ -16,18 +16,19 @@ export const CustodyHolderTypeSchema = z.enum(['USER', 'UNIT', 'STORAGE']);
 export type CustodyHolderType = z.infer<typeof CustodyHolderTypeSchema>;
 
 /** Exercise-only starter prompts; not an approved forensic SOP. Never overwrite
- * version 1 wording in place: introduce a new version for future submissions. */
+ * version 1 wording in place: introduce a new version for future submissions.
+ * DE/PL are supplemental translations; historical CS/EN snapshots stay intact. */
 export const evidenceChecklistV1={
   version:'collection-v1' as const,
   common:[
-    {id:'identity',cs:'Identifikace důkazu a místa nálezu zaznamenána',en:'Evidence identity and recovery location recorded'},
-    {id:'condition',cs:'Původní stav a případné poškození zaznamenány',en:'Original condition and any damage recorded'},
-    {id:'handling',cs:'Použit postup určený instruktorem pro tento typ důkazu',en:'Instructor-designated procedure for this evidence type followed'},
-    {id:'package',cs:'Obal, označení a případné porušení uzávěru zaznamenány',en:'Packaging, label and any seal damage recorded'},
-    {id:'custody',cs:'Osoba, čas a odpovědnost za uložení zaznamenány',en:'Person, time and storage responsibility recorded'},
+    {id:'identity',cs:'Identifikace důkazu a místa nálezu zaznamenána',en:'Evidence identity and recovery location recorded',de:'Identität und Fundort des Beweismittels dokumentiert',pl:'Zapisano identyfikację dowodu i miejsce znalezienia'},
+    {id:'condition',cs:'Původní stav a případné poškození zaznamenány',en:'Original condition and any damage recorded',de:'Ursprünglicher Zustand und etwaige Schäden dokumentiert',pl:'Zapisano pierwotny stan i ewentualne uszkodzenia'},
+    {id:'handling',cs:'Použit postup určený instruktorem pro tento typ důkazu',en:'Instructor-designated procedure for this evidence type followed',de:'Vorgegebene Übungsanweisung für diesen Beweismitteltyp befolgt',pl:'Zastosowano instrukcję prowadzącego dla tego rodzaju dowodu'},
+    {id:'package',cs:'Obal, označení a případné porušení uzávěru zaznamenány',en:'Packaging, label and any seal damage recorded',de:'Verpackung, Kennzeichnung und etwaige Siegelschäden dokumentiert',pl:'Zapisano opakowanie, oznaczenie i ewentualne uszkodzenia zamknięcia'},
+    {id:'custody',cs:'Osoba, čas a odpovědnost za uložení zaznamenány',en:'Person, time and storage responsibility recorded',de:'Person, Zeitpunkt und Verantwortung für Aufbewahrung dokumentiert',pl:'Zapisano osobę, czas i odpowiedzialność za przechowywanie'},
   ],
-  digital:{id:'digital-context',cs:'Stav zařízení a provedené zásahy zdokumentovány',en:'Device state and actions taken documented'},
-  physical:{id:'sample-context',cs:'Okolnosti odběru a riziko znehodnocení zaznamenány',en:'Collection circumstances and contamination risk recorded'},
+  digital:{id:'digital-context',cs:'Stav zařízení a provedené zásahy zdokumentovány',en:'Device state and actions taken documented',de:'Gerätezustand und vorgenommene Maßnahmen dokumentiert',pl:'Udokumentowano stan urządzenia i wykonane czynności'},
+  physical:{id:'sample-context',cs:'Okolnosti odběru a riziko znehodnocení zaznamenány',en:'Collection circumstances and contamination risk recorded',de:'Entnahmeumstände und Kontaminationsrisiko dokumentiert',pl:'Zapisano okoliczności pobrania i ryzyko zanieczyszczenia'},
 };
 export function evidenceChecklistItems(type:string){
   const digital=/DIGITAL|USB|DEVICE|DISK/i.test(type);
@@ -40,7 +41,7 @@ export const EvidenceChecklistSubmissionSchema=z.object({
 export type EvidenceChecklistSubmission=z.infer<typeof EvidenceChecklistSubmissionSchema>;
 export const EvidenceChecklistReceiptSchema=z.object({
   version:z.string(),recordedAt:z.string(),recordedBy:z.string().uuid(),
-  evidenceType:z.string(),answers:z.array(z.object({id:z.string(),cs:z.string(),en:z.string(),state:z.enum(['DONE','NOT_DONE','NOT_APPLICABLE']),note:z.string().optional()})),
+  evidenceType:z.string(),answers:z.array(z.object({id:z.string(),cs:z.string(),en:z.string(),de:z.string().optional(),pl:z.string().optional(),state:z.enum(['DONE','NOT_DONE','NOT_APPLICABLE']),note:z.string().optional()})),
 });
 export type EvidenceChecklistReceipt=z.infer<typeof EvidenceChecklistReceiptSchema>;
 export function createEvidenceChecklistReceipt(type:string,submission:EvidenceChecklistSubmission,actor:string,recordedAt:string):EvidenceChecklistReceipt|null{

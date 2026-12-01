@@ -22,8 +22,10 @@ export default function AfterActionPage() {
   const params = useParams();
   const router = useRouter();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
-  const { formatTime } = usePreferences();
+  const { hasPermission,viewAs } = useAuth();
+  const { formatTime,locale,t } = usePreferences();
+  const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
+  const statusLabel=(value:string)=>t('status.'+value.toLowerCase());
 
   const [aar, setAar] = useState<AfterActionReviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -32,7 +34,7 @@ export default function AfterActionPage() {
   const [publishing, setPublishing] = useState(false);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
 
-  const canPublish = hasPermission('evaluation.publish');
+  const canPublish = !viewAs&&hasPermission('evaluation.publish',eventId);
 
   const fetchAar = async () => {
     setLoading(true);
@@ -58,27 +60,27 @@ export default function AfterActionPage() {
   }, [eventId]);
 
   const handlePublish = async () => {
-    if (!confirm('Publish After Action Review summary? This authorizes release of post-exercise evaluation findings.')) return;
+    if (!canPublish||publishing||!aar||!confirm(tr('Zveřejnit závěrečné vyhodnocení?','Publish the final review?','Abschlussbericht veröffentlichen?','Opublikować ocenę końcową?'))) return;
     setPublishing(true);
     try {
       const res = await apiClient.publishEvaluation(eventId, {
         notes: 'Official After Action Review concluded.',
       });
       if (res.ok) {
-        setPublishMessage('AAR successfully published.');
+        setPublishMessage(tr('Vyhodnocení zveřejněno.','Review published.','Bericht veröffentlicht.','Ocena opublikowana.'));
         fetchAar();
-      }
-    } finally {
+      }else setError(res.error||tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));
+    }catch{setError(tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));} finally {
       setPublishing(false);
     }
   };
 
   return (
     <AppShell
-      title="After Action Review (AAR)"
+      title={tr('Závěrečné vyhodnocení','After Action Review','Abschlussauswertung','Ocena końcowa')}
       breadcrumbs={[
-        { label: 'Evaluation', href: `/events/${eventId}/evaluation` },
-        { label: 'After Action', href: `/events/${eventId}/evaluation/after-action` },
+        { label: tr('Vyhodnocení','Evaluation','Auswertung','Ocena'), href: `/events/${eventId}/evaluation` },
+        { label: tr('Závěrečné vyhodnocení','After Action','Abschlussauswertung','Ocena końcowa'), href: `/events/${eventId}/evaluation/after-action` },
       ]}
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -88,7 +90,7 @@ export default function AfterActionPage() {
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
             <ArrowLeft size={13} />
-            Back to Live
+            {tr('Průběžné vyhodnocení','Live evaluation','Laufende Auswertung','Ocena bieżąca')}
           </button>
           <button
             onClick={fetchAar}
@@ -96,23 +98,23 @@ export default function AfterActionPage() {
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
-            Refresh
+            {t('action.refresh')}
           </button>
           {canPublish && (
             <button
               onClick={handlePublish}
-              disabled={publishing}
+              disabled={publishing||loading||!aar}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <Globe size={13} />
-              Publish Findings
+              {tr('Zveřejnit výsledky','Publish findings','Ergebnisse veröffentlichen','Opublikuj wyniki')}
             </button>
           )}
         </div>
       }
     >
-      <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1200px' }}>
+      <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', width: '100%', minWidth: 0 }}>
         {/* Banner */}
         <div
           style={{
@@ -144,17 +146,17 @@ export default function AfterActionPage() {
             </div>
             <div>
               <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-main)' }}>
-                Post-Exercise Evaluator Synthesis
+                {tr('Souhrn hodnocení','Evaluator synthesis','Bewertungsübersicht','Podsumowanie oceny')}
               </h2>
               <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: 'var(--color-text-secondary)' }}>
-                Aggregated observation notes, human scoring metrics, and canonical fact linkage.
+                {tr('Pozorování, bodové hodnocení a podklady.','Observations, scores and supporting records.','Beobachtungen, Bewertungen und Unterlagen.','Obserwacje, wyniki i materiały.')}
               </p>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
             <div style={{ backgroundColor: 'var(--color-bg-panel)', padding: '6px 12px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--color-border-subtle)', color: 'var(--color-text-main)' }}>
-              Status: <strong>{aar?.status || 'DRAFT'}</strong>
+              {tr('Stav','Status','Status','Stan')}: <strong>{aar?statusLabel(aar.status):'—'}</strong>
             </div>
           </div>
         </div>
@@ -167,11 +169,11 @@ export default function AfterActionPage() {
         )}
 
         {loading ? (
-          <LoadingState message="Compiling After Action Review..." />
+          <LoadingState message={tr('Načítám vyhodnocení…','Loading review…','Auswertung wird geladen…','Wczytywanie oceny…')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchAar} />
         ) : !aar ? (
-          <EmptyState title="No AAR data" description="After action review data could not be compiled." />
+          <EmptyState title={tr('Vyhodnocení není dostupné','Review unavailable','Auswertung nicht verfügbar','Ocena niedostępna')} description={tr('Zkuste obnovit data.','Try refreshing the data.','Daten erneut laden.','Spróbuj odświeżyć dane.')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             {/* Executive Synthesis Summary */}
@@ -189,11 +191,10 @@ export default function AfterActionPage() {
             >
               <h3 style={{ margin: 0, fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <FileText size={14} style={{ color: 'var(--color-accent-ops)' }} />
-                Exercise Summary
+                {tr('Souhrn operace','Operation summary','Einsatzübersicht','Podsumowanie operacji')}
               </h3>
               <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '13px', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-                {aar.observationsCount} field observations recorded across {aar.objectivesCount} exercise objectives.
-                Exercise evaluation status: {aar.status}. Generated on {formatTime(aar.generatedAt)}.
+                {tr('Pozorování','Observations','Beobachtungen','Obserwacje')}: {aar.observationsCount} · {tr('Cíle','Objectives','Ziele','Cele')}: {aar.objectivesCount} · {tr('Aktualizováno','Updated','Aktualisiert','Zaktualizowano')}: {formatTime(aar.generatedAt)}.
               </p>
             </div>
 
@@ -219,7 +220,7 @@ export default function AfterActionPage() {
                   color: 'var(--color-text-main)',
                 }}
               >
-                Objectives Assessment Summary ({aar.objectives.length})
+                {tr('Hodnocení cílů','Objective assessment','Zielbewertung','Ocena celów')} ({aar.objectives.length})
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -231,7 +232,7 @@ export default function AfterActionPage() {
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: '13px' }}>{obj.title}</span>
                       </div>
                       <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-                        Weight: {obj.weight ?? 1.0}
+                        {tr('Váha','Weight','Gewichtung','Waga')}: {obj.weight ?? 1.0}
                       </span>
                     </div>
 
@@ -240,9 +241,9 @@ export default function AfterActionPage() {
                     )}
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', paddingTop: '4px' }}>
-                      <span>Criteria defined: <strong style={{ color: 'var(--color-text-main)' }}>{obj.criteria.length}</strong></span>
+                      <span>{tr('Kritéria','Criteria','Kriterien','Kryteria')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.criteria.length}</strong></span>
                       {obj.targetUnitName && (
-                        <span>Assigned Unit: <strong style={{ color: 'var(--color-text-main)' }}>{obj.targetUnitName}</strong></span>
+                        <span>{tr('Tým','Assigned unit','Team','Zespół')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.targetUnitName}</strong></span>
                       )}
                     </div>
                   </div>
@@ -275,14 +276,14 @@ export default function AfterActionPage() {
                   justifyContent: 'space-between',
                 }}
               >
-                <span>Recent Field Observations ({aar.recentObservations.length})</span>
-                <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--color-text-dim)' }}>Total recorded: {aar.observationsCount}</span>
+                <span>{tr('Poslední pozorování','Recent observations','Letzte Beobachtungen','Ostatnie obserwacje')} ({aar.recentObservations.length})</span>
+                <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--color-text-dim)' }}>{tr('Celkem','Total','Gesamt','Łącznie')}: {aar.observationsCount}</span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {aar.recentObservations.length === 0 ? (
                   <div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                    No field observations logged yet.
+                    {tr('Zatím nejsou zaznamenána žádná pozorování.','No observations recorded yet.','Noch keine Beobachtungen erfasst.','Nie zapisano jeszcze obserwacji.')}
                   </div>
                 ) : (
                   aar.recentObservations.map((obs) => (
@@ -311,7 +312,7 @@ export default function AfterActionPage() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         {obs.score !== null && obs.score !== undefined && (
                           <span style={{ color: 'var(--color-accent-ops)', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                            Score: {obs.score}
+                            {tr('Body','Score','Punkte','Punkty')}: {obs.score}
                           </span>
                         )}
                         <span style={{ fontSize: '10px', color: 'var(--color-text-dim)', backgroundColor: 'var(--color-bg-panel)', padding: '2px 6px', borderRadius: '3px', border: '1px solid var(--color-border-subtle)', fontFamily: 'var(--font-mono)' }}>

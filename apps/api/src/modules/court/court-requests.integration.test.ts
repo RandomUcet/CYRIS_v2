@@ -23,13 +23,15 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
   const eventA=generateId(),eventB=generateId(),caseA=generateId(),otherResource=generateId();
   const requesterId=generateId(),responderId=generateId(),strangerId=generateId();
   const reportId=generateId(),documentId=generateId();
-  let requesterReportAccess=false;
-  const unitId=generateId(),wrongUnitId=generateId(),memberId=generateId(),responderRoleId=generateId();
+  let requesterReportAccess=false,responderCaseAccess=true;
+  const unitId=generateId(),wrongUnitId=generateId(),otherUnit=generateId(),memberId=generateId(),responderRoleId=generateId();
   const actor=(id:string):AuthenticatedUser=>({id,status:'ACTIVE',email:id+'@example.test',
     displayName:id} as AuthenticatedUser);
   const requester=actor(requesterId),responder=actor(responderId),stranger=actor(strangerId);
   const database={client:db} as any;
+  const realAuth=new AuthorizationService(database);
   const authz={
+    eventCapabilities:realAuth.eventCapabilities.bind(realAuth),
     assertAuthorized:async({user,permission}:any)=>{
       if(![requesterId,responderId].includes(user.id) ||
         (permission===Permissions.COURT_REQUEST_CREATE&&user.id!==requesterId) ||
@@ -40,10 +42,10 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
   };
   const access={
     assertCanAccessResource:async(user:AuthenticatedUser,id:string)=>{
-      if(id!==caseA||user.id===strangerId)throw new ForbiddenException('Restricted matter');
+      if(id!==caseA||user.id===strangerId||(user.id===responderId&&!responderCaseAccess))throw new ForbiddenException('Restricted matter');
     },
     canAccessResource:async(user:AuthenticatedUser,id:string)=>
-      (id===caseA&&user.id!==strangerId)||(id===reportId&&(user.id===responderId||(user.id===requesterId&&requesterReportAccess)))||(id===documentId&&user.id===responderId),
+      (id===caseA&&user.id!==strangerId&&(user.id!==responderId||responderCaseAccess))||(id===reportId&&(user.id===responderId||(user.id===requesterId&&requesterReportAccess)))||(id===documentId&&user.id===responderId),
   };
   const audit=new AuditService(database);
   const service=new CourtRequestsService(database,authz as any,access as any,audit);
@@ -58,6 +60,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await db.insert(organizationalUnits).values([
       {id:unitId,eventId:eventA,name:'Expert Office',slug:'expert'},
       {id:wrongUnitId,eventId:eventB,name:'Other Expert Office',slug:'other-expert'},
+      {id:otherUnit,eventId:eventA,name:'Second Office',slug:'second-office'},
     ]);
     await db.insert(resources).values([
       {id:caseA,eventId:eventA,resourceType:'court_case'},
@@ -78,12 +81,9 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await db.insert(roles).values({
       id:responderRoleId,eventId:eventA,name:'Expert responder',slug:'expert-responder',
     });
-    await db.insert(rolePermissions).values({
-      id:generateId(),roleId:responderRoleId,permissionKey:Permissions.COURT_REQUEST_RESPOND,
-      scope:PermissionScopes.EVENT,
-    });
+    await db.insert(rolePermissions).values([Permissions.COURT_REQUEST_READ,Permissions.COURT_REQUEST_RESPOND].map(permissionKey=>({id:generateId(),roleId:responderRoleId,permissionKey,scope:PermissionScopes.EVENT})));
     await db.insert(roleAssignments).values({
-      id:generateId(),roleId:responderRoleId,membershipId:memberId,
+      id:generateId(),roleId:responderRoleId,membershipId:memberId,unitId,
     });
     const input={
       kind:'FORENSIC_REPORT' as const,subject:'Independent expert assessment',
@@ -111,9 +111,9 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.equal(newAlerts.filter(row=>row.type==='COURT_REQUEST_CREATED').length,1);
     assert.equal(newAlerts[0]?.userId,responderId);
     assert.deepEqual(newAlerts[0]?.templateParams,{});
-    assert.equal(newAlerts[0]?.actionUrl,'/events/'+eventA+'/court/'+caseA+'?tab=requests');
+    assert.equal(newAlerts[0]?.actionUrl,'/events/'+eventA+'/legal-requests');
     // Exercise the production notification ACL, not the mocked court service ACL.
-    await db.insert(rolePermissions).values([Permissions.COURT_READ,Permissions.COURT_REQUEST_READ].map(permissionKey=>({id:generateId(),roleId:responderRoleId,permissionKey,scope:PermissionScopes.EVENT})));
+    await db.insert(rolePermissions).values([Permissions.COURT_READ].map(permissionKey=>({id:generateId(),roleId:responderRoleId,permissionKey,scope:PermissionScopes.EVENT})));
     const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,new AuthorizationService(database));
     const noticeId=newAlerts[0]!.id;
     assert.ok((await inbox.getNotifications(responderId,eventA)).newItems.some(x=>x.id===noticeId));
@@ -147,6 +147,30 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
       assert.equal(unchanged?.status,'OPEN');
     } finally {await db.update(organizationalUnits).set({archivedAt:null}).where(eq(organizationalUnits.id,unitId));}
     assert.equal((await service.list(eventA,caseA,responder)).length,1);
+    responderCaseAccess=false;
+    await assert.rejects(service.list(eventA,caseA,responder),ForbiddenException);
+    const assigned=(await service.listEvent(eventA,responder))[0]!;
+    assert.equal(assigned.id,created.id);assert.equal(assigned.canOpenCase,false);assert.equal(assigned.canRespond,true);
+    assert.equal((await work(responder,'personal'))[0]?.identifier,'—');
+    assert.equal((await work(responder,'personal'))[0]?.href,'/events/'+eventA+'/legal-requests');
+    await assert.rejects(service.replyAssigned(eventA,created.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Unauthorized response'},stranger),ForbiddenException);
+    await db.delete(membershipUnitAssignments).where(eq(membershipUnitAssignments.membershipId,memberId));
+    try{assert.equal((await service.listEvent(eventA,responder)).length,0);await assert.rejects(service.replyAssigned(eventA,created.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Revoked membership'},responder),NotFoundException);}finally{await db.insert(membershipUnitAssignments).values({id:generateId(),membershipId:memberId,unitId});}
+    // Membership in a second unit alone does not carry the first unit's role.
+    await db.insert(membershipUnitAssignments).values({id:generateId(),membershipId:memberId,unitId:otherUnit});
+    const other=await service.create(eventA,caseA,{...input,requestedFromUnitId:otherUnit},requester);
+    assert.ok(!(await service.listEvent(eventA,responder)).some(x=>x.id===other.id));
+    assert.ok(!(await work(responder,'personal')).some(x=>x.id===other.id));
+    await assert.rejects(service.replyAssigned(eventA,other.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Wrong unit'},responder),NotFoundException);
+    await db.delete(courtRequests).where(eq(courtRequests.id,other.id));
+    await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberId),eq(membershipUnitAssignments.unitId,otherUnit)));
+    responderCaseAccess=true;
+    await db.update(courtCases).set({status:'CLOSED'}).where(eq(courtCases.id,caseA));
+    try{
+      const closedReply={expectedRevision:1,status:'IN_PROGRESS' as const,response:'Closed matter'};
+      await assert.rejects(service.replyAssigned(eventA,created.id,closedReply,responder),ConflictException);
+      await assert.rejects(service.reply(eventA,caseA,created.id,closedReply,responder),ConflictException);
+    }finally{await db.update(courtCases).set({status:'PREPARATION'}).where(eq(courtCases.id,caseA));}
 
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Unauthorised reply',
@@ -157,11 +181,13 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Wrong evidence',
       linkedResourceId:otherResource,
-    },responder),BadRequestException);
-    const progress=await service.reply(eventA,caseA,created.id,{
+    },responder),NotFoundException);
+    responderCaseAccess=false;
+    const progress=await service.replyAssigned(eventA,created.id,{
       expectedRevision:1,status:'IN_PROGRESS',response:'Expert team is preparing the report.',
     },responder);
     assert.equal(progress.revision,2);
+    responderCaseAccess=true;
     assert.equal(progress.history.length,1);
     assert.equal(progress.history[0]?.status,'IN_PROGRESS');
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
@@ -173,10 +199,12 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await db.update(forensicAnalyses).set({status:'APPROVED',approvedAt:new Date()}).where(eq(forensicAnalyses.id,reportId));
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,deliver,responder),ForbiddenException);
     requesterReportAccess=true;
-    const returned=await service.reply(eventA,caseA,created.id,{
+    responderCaseAccess=false;
+    const returned=await service.replyAssigned(eventA,created.id,{
       expectedRevision:2,status:'FULFILLED',response:'Signed simulated expert opinion.',linkedResourceId:reportId,
     },responder);
     assert.equal(returned.revision,3);
+    responderCaseAccess=true;
     assert.equal((await work(responder,'personal')).length,0);
     assert.deepEqual((await work(requester,'requested')).map(x=>[x.id,x.status]),[[created.id,'FULFILLED']]);
     assert.deepEqual(returned.history.map(x=>x.status),['IN_PROGRESS','FULFILLED']);

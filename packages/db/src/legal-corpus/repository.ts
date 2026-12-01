@@ -1,0 +1,1621 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import type { CyrisDatabase } from '../client.js';
+import {
+  legalCorpusProvisions,
+  legalCorpusSnapshots,
+  legalCorpusStagedBatches,
+  legalCorpusSyncJobs,
+  legalCorpusSyncState,
+} from '../schema/legal-corpus.js';
+import {
+  CYRIS_CORE_STATUTES,
+  LegalDateSchema,
+  type LegalCollectionKind,
+  type LegalSourceChannel,
+  type NormalizedLegalProvision,
+  type SourceAvailabilityStatus,
+} from './types.js';
+import { validateCorpusProvisions } from './staging-store.js';
+import {
+  isEffectiveOnDecisionDate,
+  parseCzechLegalCitations,
+  tokenizeCzechLegalText,
+} from './czech-legal-rag.js';
+
+export class LegalCorpusPromotionFenceError extends Error {
+  constructor(readonly reason:'PAUSED'|'LEASE_LOST'){
+    super(reason==='PAUSED'?'Corpus synchronization paused before activation':'Corpus synchronization lease lost before activation');
+    this.name='LegalCorpusPromotionFenceError';
+  }
+}
+export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL';
+export type SyncJobStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'PAUSED'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED';
+export type SearchIndexStatus =
+  | 'READY'
+  | 'DEGRADED'
+  | 'UNAVAILABLE'
+  | 'REINDEXING';
+
+export interface SyncLeaseResult {
+  readonly acquired: boolean;
+  readonly reason: 'ACQUIRED' | 'PAUSED' | 'HELD_BY_OTHER';
+  readonly holder: string | null;
+  readonly expiresAt: Date | null;
+}
+
+export interface PersistentPromotionResult {
+  readonly status: 'PROMOTED' | 'UNCHANGED' | 'REJECTED';
+  readonly snapshotId: string;
+  readonly previousSnapshotId: string | null;
+  readonly provisionCount: number;
+  readonly actCount: number;
+  readonly versionCount: number;
+  readonly normalizedSha256: string;
+  readonly validationErrors: readonly string[];
+}
+
+export interface PersistentRollbackResult {
+  readonly rolledBackFrom: string;
+  readonly activeSnapshotId: string;
+  readonly provisionCount: number;
+}
+
+export interface CorpusAdminDiagnostics {
+  readonly collection: LegalCollectionKind;
+  readonly syncStatus: 'IDLE' | 'RUNNING' | 'PAUSED' | 'FAILED' | 'STALE';
+  readonly paused: boolean;
+  readonly pauseReason: string | null;
+  readonly lease: {
+    readonly owner: string | null;
+    readonly active: boolean;
+    readonly acquiredAt: string | null;
+    readonly expiresAt: string | null;
+  };
+  readonly lastSuccessAt: string | null;
+  readonly lastAttemptAt: string | null;
+  readonly lastError: string | null;
+  readonly activeSnapshot: {
+    readonly id: string;
+    readonly sourceChannel: string;
+    readonly rawSha256: string;
+    readonly normalizedSha256: string;
+    readonly activatedAt: string | null;
+    readonly ageHours: number;
+    readonly stale: boolean;
+  } | null;
+  readonly counts: {
+    readonly acts: number;
+    readonly provisions: number;
+    readonly versions: number;
+    readonly repealedProvisions: number;
+  };
+  readonly importProgress: {
+    readonly jobId: string;
+    readonly mode: SyncJobMode;
+    readonly status: SyncJobStatus;
+    readonly totalActs: number;
+    readonly completedActCount: number;
+    readonly percentComplete: number;
+    readonly stagedProvisionsCount: number;
+    readonly failedActs: Record<string, string>;
+    readonly startedAt: string;
+    readonly updatedAt: string;
+    readonly lastError: string | null;
+  } | null;
+  readonly coverage: {
+    readonly coveredCoreStatutes: readonly string[];
+    readonly missingCoreStatutes: readonly string[];
+    readonly coreCoveragePercent: number;
+    readonly totalCatalogActsKnown: number | null;
+    readonly fullCorpusCoveragePercent: number | null;
+  };
+  readonly sourceStatuses: readonly SourceAvailabilityStatus[];
+  readonly searchIndex: {
+    readonly status: SearchIndexStatus;
+    readonly syncedSnapshotId: string | null;
+    readonly inSyncWithActive: boolean;
+    readonly lastSyncAt: string | null;
+    readonly lastError: string | null;
+  };
+  readonly storageBytes: {
+    readonly snapshotsTable: number;
+    readonly provisionsTable: number;
+    readonly stagingTable: number;
+    readonly totalBytes: number;
+  };
+}
+
+export interface PersistentQueryResult {
+  readonly snapshotId: string | null;
+  readonly snapshotActivatedAt: string | null;
+  readonly decisionDate: string;
+  readonly collection: LegalCollectionKind;
+  readonly provisions: readonly NormalizedLegalProvision[];
+  readonly totalCandidates: number;
+  readonly failClosedReason: string | null;
+}
+
+function mapProvisionRow(
+  row: typeof legalCorpusProvisions.$inferSelect,
+): NormalizedLegalProvision {
+  return {
+    id: row.id,
+    collection: row.collection as LegalCollectionKind,
+    act: row.act,
+    actTitle: row.actTitle,
+    provision: row.provision,
+    heading: row.heading,
+    text: row.text,
+    effectiveFrom: row.effectiveFrom,
+    effectiveTo: row.effectiveTo,
+    sourceInclusiveEffectiveTo: row.sourceInclusiveEffectiveTo,
+    sourceUrl: row.sourceUrl,
+    eliUri: row.eliUri,
+    versionUri: row.versionUri,
+    versionType: row.versionType as 'KONSOL' | 'VYHLZNE' | 'OTHER',
+    repealed: row.repealed,
+    repealDate: row.repealDate,
+    amendmentRefs: row.amendmentRefsJson ?? [],
+    crossReferenceIds: row.crossReferenceIdsJson ?? [],
+    hierarchyPath: row.hierarchyPath,
+    sortOrderHex: row.sortOrderHex,
+    sha256: row.sha256,
+    sourceChannel: row.sourceChannel as LegalSourceChannel,
+    capturedAt: row.capturedAt.toISOString(),
+    informativeNotice: row.informativeNotice,
+    confirmedSource: true,
+  };
+}
+
+/**
+ * Persistent PostgreSQL repository for the central shared versioned Czech legal corpus.
+ *
+ * Architectural guarantees:
+ * - Central global corpus is completely isolated from event-private `legal_library` rows.
+ * - Distributed compare-and-swap sync lease prevents duplicate concurrent imports across workers.
+ * - Staged batches and job checkpoints persist across worker restarts and mid-import crashes.
+ * - Validation runs fail-closed BEFORE atomic `ACTIVE` snapshot promotion; failed updates
+ *   NEVER disturb the previously active verified snapshot.
+ * - Supports atomic rollback to the verified parent snapshot.
+ */
+export class PostgresLegalCorpusRepository {
+  constructor(private readonly db: CyrisDatabase) {}
+
+  /** Check ownership and pause under the same row lock as snapshot activation.
+   * clock_timestamp is deliberately used after acquiring the lock: now() is fixed
+   * at transaction start and may hide a lease that expired while waiting. */
+  private async lockPromotionFence(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],collection:LegalCollectionKind,owner?:string){
+    const [state]=await tx.select({collection:legalCorpusSyncState.collection,paused:legalCorpusSyncState.paused,owner:legalCorpusSyncState.leaseOwner})
+      .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).for('update');
+    if(owner===undefined)return; // Direct offline fixture/import API; worker always supplies its lease.
+    if(!state||state.owner!==owner)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
+    if(state.paused)throw new LegalCorpusPromotionFenceError('PAUSED');
+    const [live]=await tx.select({valid:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>clock_timestamp(),false)`})
+      .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection));
+    if(!live?.valid)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
+  }
+
+  async ensureSyncState(collection: LegalCollectionKind): Promise<void> {
+    await this.db
+      .insert(legalCorpusSyncState)
+      .values({ collection })
+      .onConflictDoNothing({ target: legalCorpusSyncState.collection });
+  }
+
+  /**
+   * Atomically acquires the distributed cluster-wide sync lease for `collection`
+   * using PostgreSQL server `now()` (immune to clock skew across replicas) and
+   * preventing concurrent re-entry by the same or different worker owners.
+   */
+  async acquireSyncLease(
+    collection: LegalCollectionKind,
+    leaseOwner: string,
+    leaseMs = 120_000,
+  ): Promise<SyncLeaseResult> {
+    await this.ensureSyncState(collection);
+    const boundedLeaseMs = Math.max(5_000, Math.floor(leaseMs));
+
+    const claimed = await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        leaseOwner,
+        leaseAcquiredAt: sql`now()`,
+        leaseExpiresAt: sql`now() + (${boundedLeaseMs}::int * interval '1 millisecond')`,
+        lastAttemptAt: sql`now()`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(legalCorpusSyncState.collection, collection),
+          eq(legalCorpusSyncState.paused, false),
+          or(
+            isNull(legalCorpusSyncState.leaseOwner),
+            lte(legalCorpusSyncState.leaseExpiresAt, sql`now()`),
+          ),
+        ),
+      )
+      .returning();
+
+    if (claimed.length > 0) {
+      return {
+        acquired: true,
+        reason: 'ACQUIRED',
+        holder: leaseOwner,
+        expiresAt: claimed[0]!.leaseExpiresAt ?? null,
+      };
+    }
+
+    const [current] = await this.db
+      .select()
+      .from(legalCorpusSyncState)
+      .where(eq(legalCorpusSyncState.collection, collection))
+      .limit(1);
+
+    if (current?.paused) {
+      return {
+        acquired: false,
+        reason: 'PAUSED',
+        holder: current.leaseOwner ?? null,
+        expiresAt: current.leaseExpiresAt ?? null,
+      };
+    }
+
+    return {
+      acquired: false,
+      reason: 'HELD_BY_OTHER',
+      holder: current?.leaseOwner ?? null,
+      expiresAt: current?.leaseExpiresAt ?? null,
+    };
+  }
+
+  async renewSyncLease(
+    collection: LegalCollectionKind,
+    leaseOwner: string,
+    leaseMs = 120_000,
+  ): Promise<boolean> {
+    const boundedLeaseMs = Math.max(5_000, Math.floor(leaseMs));
+    const updated = await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        leaseExpiresAt: sql`now() + (${boundedLeaseMs}::int * interval '1 millisecond')`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(legalCorpusSyncState.collection, collection),
+          eq(legalCorpusSyncState.leaseOwner, leaseOwner),
+          gt(legalCorpusSyncState.leaseExpiresAt, sql`now()`),
+        ),
+      )
+      .returning({ collection: legalCorpusSyncState.collection });
+    return updated.length > 0;
+  }
+
+  async releaseSyncLease(
+    collection: LegalCollectionKind,
+    leaseOwner: string,
+    outcome?: {
+      readonly lastError?: string | null;
+      readonly activeJobId?: string | null;
+      readonly sourceStatuses?: readonly SourceAvailabilityStatus[];
+      readonly metrics?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const now = new Date();
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        ...(outcome?.lastError !== undefined ? { lastError: outcome.lastError } : {}),
+        ...(outcome?.activeJobId !== undefined ? { activeJobId: outcome.activeJobId } : {}),
+        ...(outcome?.sourceStatuses !== undefined
+          ? { sourceStatusesJson: [...outcome.sourceStatuses] }
+          : {}),
+        ...(outcome?.metrics !== undefined ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(outcome.metrics)}::jsonb` } : {}),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(legalCorpusSyncState.collection, collection),
+          eq(legalCorpusSyncState.leaseOwner, leaseOwner),
+        ),
+      );
+  }
+
+  async pauseSync(
+    collection: LegalCollectionKind,
+    reason: string,
+  ): Promise<void> {
+    await this.ensureSyncState(collection);
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        paused: true,
+        pauseReason: reason.slice(0, 500),
+        updatedAt: new Date(),
+      })
+      .where(eq(legalCorpusSyncState.collection, collection));
+  }
+
+  async resumeSync(collection: LegalCollectionKind): Promise<void> {
+    await this.ensureSyncState(collection);
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        paused: false,
+        pauseReason: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(legalCorpusSyncState.collection, collection));
+  }
+
+  async isSyncPaused(collection: LegalCollectionKind): Promise<boolean> {
+    const [row] = await this.db
+      .select({ paused: legalCorpusSyncState.paused })
+      .from(legalCorpusSyncState)
+      .where(eq(legalCorpusSyncState.collection, collection))
+      .limit(1);
+    return row?.paused ?? false;
+  }
+
+  async recordSourceStatuses(
+    collection: LegalCollectionKind,
+    statuses: readonly SourceAvailabilityStatus[],
+    lastError?: string | null,
+  ): Promise<void> {
+    await this.ensureSyncState(collection);
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        sourceStatusesJson: [...statuses],
+        ...(lastError !== undefined ? { lastError } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(legalCorpusSyncState.collection, collection));
+  }
+
+  async updateSearchIndexState(
+    collection: LegalCollectionKind,
+    update: {
+      readonly status: SearchIndexStatus;
+      readonly syncedSnapshotId?: string | null;
+      readonly lastError?: string | null;
+    },
+  ): Promise<void> {
+    await this.ensureSyncState(collection);
+    const now = new Date();
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({
+        searchIndexStatus: update.status,
+        ...(update.syncedSnapshotId !== undefined
+          ? { searchIndexSyncedSnapshotId: update.syncedSnapshotId }
+          : {}),
+        ...(update.status === 'READY' ? { searchIndexLastSyncAt: now } : {}),
+        ...(update.lastError !== undefined
+          ? { searchIndexLastError: update.lastError }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(legalCorpusSyncState.collection, collection));
+  }
+
+  /**
+   * Starts a new resumable sync job or resumes an unfinished job with matching
+   * `(collection, channel, mode, requestedActs)` after a worker restart/crash.
+   */
+  async startOrResumeSyncJob(input: {
+    readonly collection: LegalCollectionKind;
+    readonly channel: LegalSourceChannel;
+    readonly mode: SyncJobMode;
+    readonly requestedActs: readonly string[];
+    readonly forceNew?: boolean;
+  }): Promise<{
+    readonly job: typeof legalCorpusSyncJobs.$inferSelect;
+    readonly resumed: boolean;
+  }> {
+    const sortedActs = [...new Set(input.requestedActs)].sort();
+
+    if (!input.forceNew) {
+      const candidates = await this.db
+        .select()
+        .from(legalCorpusSyncJobs)
+        .where(
+          and(
+            eq(legalCorpusSyncJobs.collection, input.collection),
+            eq(legalCorpusSyncJobs.channel, input.channel),
+            eq(legalCorpusSyncJobs.mode, input.mode),
+            or(
+              eq(legalCorpusSyncJobs.status, 'RUNNING'),
+              eq(legalCorpusSyncJobs.status, 'FAILED'),
+              eq(legalCorpusSyncJobs.status, 'PAUSED'),
+            ),
+          ),
+        )
+        .orderBy(desc(legalCorpusSyncJobs.updatedAt))
+        .limit(5);
+
+      const match = candidates.find(
+        (c) =>
+          JSON.stringify([...(c.requestedActsJson ?? [])].sort()) ===
+          JSON.stringify(sortedActs),
+      );
+      if (match) {
+        const [resumedRow] = await this.db
+          .update(legalCorpusSyncJobs)
+          .set({ status: 'RUNNING', updatedAt: new Date() })
+          .where(eq(legalCorpusSyncJobs.id, match.id))
+          .returning();
+        await this.db
+          .update(legalCorpusSyncState)
+          .set({ activeJobId: match.id, updatedAt: new Date() })
+          .where(eq(legalCorpusSyncState.collection, input.collection));
+        return { job: resumedRow ?? match, resumed: true };
+      }
+    }
+
+    const jobId = randomUUID();
+    const now = new Date();
+    const [created] = await this.db
+      .insert(legalCorpusSyncJobs)
+      .values({
+        id: jobId,
+        collection: input.collection,
+        channel: input.channel,
+        mode: input.mode,
+        status: 'RUNNING',
+        requestedActsJson: sortedActs,
+        completedActsJson: [],
+        failedActsJson: {},
+        cursorJson: {},
+        totalActs: sortedActs.length,
+        completedActCount: 0,
+        stagedProvisionsCount: 0,
+        startedAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await this.db
+      .update(legalCorpusSyncState)
+      .set({ activeJobId: jobId, updatedAt: now })
+      .where(eq(legalCorpusSyncState.collection, input.collection));
+
+    return { job: created!, resumed: false };
+  }
+
+  /**
+   * Persists a bounded staged batch for one act inside PostgreSQL and advances
+   * the sync job's resumable checkpoint atomically.
+   */
+  async saveStagedActBatch(input: {
+    readonly jobId: string;
+    readonly act: string;
+    readonly batchIndex: number;
+    readonly rawSha256: string;
+    readonly rawByteLength: number;
+    readonly provisions: readonly NormalizedLegalProvision[];
+    readonly warnings?: readonly string[];
+    readonly markActCompleted?: boolean;
+    readonly cursor?: Record<string, unknown>;
+  }): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .insert(legalCorpusStagedBatches)
+        .values({
+          id: randomUUID(),
+          jobId: input.jobId,
+          act: input.act,
+          batchIndex: input.batchIndex,
+          rawSha256: input.rawSha256,
+          rawByteLength: input.rawByteLength,
+          provisionCount: input.provisions.length,
+          provisionsJson: [...input.provisions],
+          warningsJson: [...(input.warnings ?? [])],
+        })
+        .onConflictDoUpdate({
+          target: [
+            legalCorpusStagedBatches.jobId,
+            legalCorpusStagedBatches.act,
+            legalCorpusStagedBatches.batchIndex,
+          ],
+          set: {
+            rawSha256: input.rawSha256,
+            rawByteLength: input.rawByteLength,
+            provisionCount: input.provisions.length,
+            provisionsJson: [...input.provisions],
+            warningsJson: [...(input.warnings ?? [])],
+          },
+        });
+
+      const [job] = await tx
+        .select()
+        .from(legalCorpusSyncJobs)
+        .where(eq(legalCorpusSyncJobs.id, input.jobId))
+        .limit(1);
+      if (!job) return;
+
+      const completedSet = new Set(job.completedActsJson ?? []);
+      const failedMap = { ...(job.failedActsJson ?? {}) };
+      if (input.markActCompleted) {
+        completedSet.add(input.act);
+        delete failedMap[input.act];
+      }
+
+      const [sumRow] = await tx
+        .select({
+          total: sql<number>`coalesce(sum(${legalCorpusStagedBatches.provisionCount}), 0)::int`,
+        })
+        .from(legalCorpusStagedBatches)
+        .where(eq(legalCorpusStagedBatches.jobId, input.jobId));
+
+      await tx
+        .update(legalCorpusSyncJobs)
+        .set({
+          completedActsJson: [...completedSet].sort(),
+          completedActCount: completedSet.size,
+          failedActsJson: failedMap,
+          stagedProvisionsCount: sumRow?.total ?? 0,
+          ...(input.cursor ? { cursorJson: input.cursor } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(legalCorpusSyncJobs.id, input.jobId));
+    });
+  }
+
+  async recordFailedAct(
+    jobId: string,
+    act: string,
+    errorMessage: string,
+  ): Promise<void> {
+    const [job] = await this.db
+      .select()
+      .from(legalCorpusSyncJobs)
+      .where(eq(legalCorpusSyncJobs.id, jobId))
+      .limit(1);
+    if (!job) return;
+    const failed = { ...(job.failedActsJson ?? {}), [act]: errorMessage.slice(0, 1000) };
+    await this.db
+      .update(legalCorpusSyncJobs)
+      .set({
+        failedActsJson: failed,
+        lastError: `${act}: ${errorMessage}`.slice(0, 2000),
+        updatedAt: new Date(),
+      })
+      .where(eq(legalCorpusSyncJobs.id, jobId));
+  }
+
+  async markJobStatus(
+    jobId: string,
+    status: SyncJobStatus,
+    details?: {
+      readonly lastError?: string | null;
+      readonly targetSnapshotId?: string | null;
+      readonly cursor?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const now = new Date();
+    await this.db
+      .update(legalCorpusSyncJobs)
+      .set({
+        status,
+        ...(details?.lastError !== undefined ? { lastError: details.lastError } : {}),
+        ...(details?.targetSnapshotId !== undefined
+          ? { targetSnapshotId: details.targetSnapshotId }
+          : {}),
+        ...(details?.cursor !== undefined ? { cursorJson: details.cursor } : {}),
+        ...(status === 'COMPLETED' || status === 'FAILED' || status === 'CANCELLED'
+          ? { completedAt: now }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(legalCorpusSyncJobs.id, jobId));
+  }
+
+  /**
+   * Loads staged batches from PostgreSQL for a completed sync job, validates fail-closed,
+   * and atomically promotes a new immutable snapshot (inserting provisions in bounded 200-row batches).
+   * If the snapshot matches the currently active `normalizedSha256`, returns `UNCHANGED`.
+   * If validation fails, records a `REJECTED` audit snapshot and leaves the active snapshot untouched.
+   */
+  async validateAndPromoteJobSnapshot(input: {
+    readonly jobId: string;
+    readonly collection: LegalCollectionKind;
+    readonly channel: LegalSourceChannel;
+    readonly sourceEndpoint: string;
+    readonly metrics?: Record<string, unknown>;
+    readonly leaseOwner?:string;
+    readonly appendToSnapshotId?:string;
+  }): Promise<PersistentPromotionResult> {
+    // The existing validator materializes all staged rows; enforce a conservative
+    // serialized payload cap before allocating that memory.
+    const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
+    const base=input.appendToSnapshotId?await this.getActiveSnapshot(input.collection):null;
+    if(input.appendToSnapshotId&&base?.id!==input.appendToSnapshotId)throw Error('Active corpus changed before delta preparation');
+    const [baseSize]=base?await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(to_jsonb(${legalCorpusProvisions})::text)),0)::text`}).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id)):[{bytes:'0'}];
+    if(Number(size?.bytes??0)+Number(baseSize?.bytes??0)>64*1024*1024)throw Error('Combined corpus exceeds bounded promotion memory budget');
+    const batches = await this.db
+      .select()
+      .from(legalCorpusStagedBatches)
+      .where(eq(legalCorpusStagedBatches.jobId, input.jobId))
+      .orderBy(
+        asc(legalCorpusStagedBatches.act),
+        asc(legalCorpusStagedBatches.batchIndex),
+      );
+
+    const provisions: NormalizedLegalProvision[] = [];
+    const rawHashes: string[] = [];
+    const warnings: string[] = [];
+
+    for (const batch of batches) {
+      rawHashes.push(batch.rawSha256);
+      warnings.push(...(batch.warningsJson ?? []));
+      if (Array.isArray(batch.provisionsJson)) {
+        for (const item of batch.provisionsJson) {
+          provisions.push(item as NormalizedLegalProvision);
+        }
+      }
+    }
+
+    if(base){
+      const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
+      const incomingActs=new Set(provisions.map(p=>p.act));
+      const requested=new Set(job?.requestedActsJson??[]);
+      const completed=new Set(job?.completedActsJson??[]);
+      if(!job||job.collection!==input.collection||job.channel!==input.channel||job.mode!=='FULL_CORPUS'||
+         !requested.size||requested.size!==incomingActs.size||[...requested].some(act=>!incomingActs.has(act)||!completed.has(act)))
+        throw Error('Delta import checkpoint is incomplete or inconsistent');
+      const prior=await this.db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id));
+      const previous=prior.map(mapProvisionRow);
+      const integrity=validateCorpusProvisions(previous);
+      if(!integrity.valid||integrity.normalizedSha256!==base.normalizedSha256)throw Error('Active corpus failed integrity verification before delta import');
+      if(previous.some(p=>incomingActs.has(p.act)))throw Error('Delta import may not replace already-covered acts');
+      if(!provisions.length)throw Error('Empty delta import');
+      for(const row of previous)provisions.push(row);
+      rawHashes.push(base.rawSha256);
+    }
+    const rawSha256 = createHash('sha256')
+      .update(rawHashes.sort().join('|') || input.jobId)
+      .digest('hex');
+
+    const result = await this.promoteProvisionsSnapshot({
+      collection: input.collection,
+      channel: input.channel,
+      sourceEndpoint: input.sourceEndpoint,
+      rawSha256,
+      provisions,
+      warnings,
+      metrics: input.metrics,
+      preserveExistingActs:true,
+      leaseOwner:input.leaseOwner,
+      expectedActiveSnapshotId:input.appendToSnapshotId,
+    });
+
+    await this.markJobStatus(
+      input.jobId,
+      result.status === 'REJECTED' ? 'FAILED' : 'COMPLETED',
+      {
+        targetSnapshotId: result.snapshotId,
+        lastError:
+          result.status === 'REJECTED'
+            ? result.validationErrors.join('; ').slice(0, 2000)
+            : null,
+      },
+    );
+
+    return result;
+  }
+
+  /**
+   * Validates normalized provisions fail-closed and atomically promotes them into
+   * PostgreSQL as the sole `ACTIVE` snapshot for `input.collection`.
+   */
+  async promoteProvisionsSnapshot(input: {
+    readonly collection: LegalCollectionKind;
+    readonly channel: LegalSourceChannel;
+    readonly sourceEndpoint: string;
+    readonly rawSha256: string;
+    readonly provisions: readonly NormalizedLegalProvision[];
+    readonly warnings?: readonly string[];
+    readonly metrics?: Record<string, unknown>;
+    readonly insertBatchSize?: number;
+    readonly preserveExistingActs?:boolean;
+    readonly leaseOwner?:string;
+    readonly expectedActiveSnapshotId?:string;
+  }): Promise<PersistentPromotionResult> {
+    await this.ensureSyncState(input.collection);
+
+    const validation = validateCorpusProvisions(input.provisions);
+    const collectionErrors = input.provisions
+      .filter((p) => p && p.collection !== input.collection)
+      .map(
+        (p) =>
+          `Provision ${p.act} ${p.provision} has collection "${p.collection}" != "${input.collection}"`,
+      );
+    const allErrors = [...validation.errors, ...collectionErrors];
+    const now = new Date();
+    const entropy = randomBytes(3).toString('hex');
+    const snapshotId = `snap_${now.toISOString().replace(/[:.]/g, '-')}_${validation.normalizedSha256.slice(0, 8)}_${entropy}`;
+
+    if (!validation.valid || collectionErrors.length > 0) {
+      let previousActiveId: string | null = null;
+      await this.db.transaction(async (tx) => {
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+
+        const [active] = await tx
+          .select({ id: legalCorpusSnapshots.id })
+          .from(legalCorpusSnapshots)
+          .where(
+            and(
+              eq(legalCorpusSnapshots.collection, input.collection),
+              eq(legalCorpusSnapshots.status, 'ACTIVE'),
+            ),
+          )
+          .limit(1);
+        previousActiveId = active?.id ?? null;
+        if(input.expectedActiveSnapshotId&&previousActiveId!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+
+        await tx.insert(legalCorpusSnapshots).values({
+          id: snapshotId,
+          collection: input.collection,
+          sourceChannel: input.channel,
+          sourceEndpoint: input.sourceEndpoint,
+          rawSha256: input.rawSha256,
+          normalizedSha256: validation.normalizedSha256,
+          provisionCount: 0,
+          actCount: 0,
+          versionCount: 0,
+          status: 'REJECTED',
+          parentSnapshotId: previousActiveId,
+          warningsJson: [...(input.warnings ?? []), ...allErrors].slice(0, 100),
+          metricsJson: input.metrics ?? {},
+          createdAt: now,
+        });
+
+        await tx
+          .update(legalCorpusSyncState)
+          .set({
+            lastError: allErrors.join('; ').slice(0, 2000),
+            updatedAt: now,
+          })
+          .where(eq(legalCorpusSyncState.collection, input.collection));
+      });
+
+      return {
+        status: 'REJECTED',
+        snapshotId,
+        previousSnapshotId: previousActiveId,
+        provisionCount: 0,
+        actCount: 0,
+        versionCount: 0,
+        normalizedSha256: validation.normalizedSha256,
+        validationErrors: allErrors,
+      };
+    }
+
+    const actCount = new Set(input.provisions.map((p) => p.act)).size;
+    const versionCount = new Set(
+      input.provisions.map((p) => `${p.act}|${p.versionUri}`),
+    ).size;
+    const insertBatchSize = Math.max(
+      25,
+      Math.min(500, input.insertBatchSize ?? 200),
+    );
+
+    // Atomic promotion inside a single PostgreSQL transaction serialized via FOR UPDATE on sync_state
+    return this.db.transaction(async (tx) => {
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+
+      const [active] = await tx
+        .select()
+        .from(legalCorpusSnapshots)
+        .where(
+          and(
+            eq(legalCorpusSnapshots.collection, input.collection),
+            eq(legalCorpusSnapshots.status, 'ACTIVE'),
+          ),
+        )
+        .limit(1);
+
+      if(input.expectedActiveSnapshotId&&active?.id!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+
+      // Worker refreshes must not shrink coverage, including when another replica
+      // promoted a larger snapshot between planning and acquiring the lease.
+      if(active&&input.preserveExistingActs){
+        const priorActs=await tx.selectDistinct({act:legalCorpusProvisions.act}).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,active.id));
+        const incoming=new Set(input.provisions.map(p=>p.act));
+        if(priorActs.some(row=>!incoming.has(row.act)))throw Error('Refusing to shrink active legal corpus coverage');
+      }
+
+      // Repeatable idempotent import: identical normalized corpus -> no-op
+      if (active && active.normalizedSha256 === validation.normalizedSha256) {
+        await tx
+          .update(legalCorpusSyncState)
+          .set({
+            lastSuccessAt: now,
+            lastError: null,
+            ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
+            updatedAt: now,
+          })
+          .where(eq(legalCorpusSyncState.collection, input.collection));
+
+        return {
+          status: 'UNCHANGED',
+          snapshotId: active.id,
+          previousSnapshotId: active.id,
+          provisionCount: active.provisionCount,
+          actCount: active.actCount,
+          versionCount: active.versionCount,
+          normalizedSha256: active.normalizedSha256,
+          validationErrors: [],
+        } satisfies PersistentPromotionResult;
+      }
+
+      await tx.insert(legalCorpusSnapshots).values({
+        id: snapshotId,
+        collection: input.collection,
+        sourceChannel: input.channel,
+        sourceEndpoint: input.sourceEndpoint,
+        rawSha256: input.rawSha256,
+        normalizedSha256: validation.normalizedSha256,
+        provisionCount: input.provisions.length,
+        actCount,
+        versionCount,
+        status: 'STAGED',
+        parentSnapshotId: active?.id ?? null,
+        warningsJson: [...(input.warnings ?? [])].slice(0, 200),
+        metricsJson: input.metrics ?? {},
+        createdAt: now,
+      });
+
+      for (let i = 0; i < input.provisions.length; i += insertBatchSize) {
+        const chunk = input.provisions.slice(i, i + insertBatchSize);
+        await tx.insert(legalCorpusProvisions).values(
+          chunk.map((p) => ({
+            snapshotId,
+            id: p.id,
+            collection: p.collection,
+            act: p.act,
+            actTitle: p.actTitle,
+            provision: p.provision,
+            heading: p.heading,
+            text: p.text,
+            effectiveFrom: p.effectiveFrom,
+            effectiveTo: p.effectiveTo,
+            sourceInclusiveEffectiveTo: p.sourceInclusiveEffectiveTo,
+            sourceUrl: p.sourceUrl,
+            eliUri: p.eliUri,
+            versionUri: p.versionUri,
+            versionType: p.versionType,
+            repealed: p.repealed,
+            repealDate: p.repealDate,
+            amendmentRefsJson: [...p.amendmentRefs],
+            crossReferenceIdsJson: [...p.crossReferenceIds],
+            hierarchyPath: p.hierarchyPath,
+            sortOrderHex: p.sortOrderHex,
+            sha256: p.sha256,
+            sourceChannel: p.sourceChannel,
+            capturedAt: new Date(p.capturedAt),
+            informativeNotice: p.informativeNotice,
+          })),
+        );
+      }
+
+      if (active) {
+        await tx
+          .update(legalCorpusSnapshots)
+          .set({ status: 'VALIDATED' })
+          .where(
+            and(
+              eq(legalCorpusSnapshots.id, active.id),
+              eq(legalCorpusSnapshots.status, 'ACTIVE'),
+            ),
+          );
+      }
+
+      await tx
+        .update(legalCorpusSnapshots)
+        .set({ status: 'ACTIVE', activatedAt: now })
+        .where(eq(legalCorpusSnapshots.id, snapshotId));
+
+      await tx
+        .update(legalCorpusSyncState)
+        .set({
+          lastSuccessAt: now,
+          lastError: null,
+          ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
+          updatedAt: now,
+        })
+        .where(eq(legalCorpusSyncState.collection, input.collection));
+
+      return {
+        status: 'PROMOTED',
+        snapshotId,
+        previousSnapshotId: active?.id ?? null,
+        provisionCount: input.provisions.length,
+        actCount,
+        versionCount,
+        normalizedSha256: validation.normalizedSha256,
+        validationErrors: [],
+      } satisfies PersistentPromotionResult;
+    });
+  }
+
+  /**
+   * Atomically rolls back the active snapshot for `collection` to its verified
+   * `parentSnapshotId` inside a single serialized PostgreSQL transaction (FOR UPDATE).
+   */
+  async rollbackActiveSnapshot(
+    collection: LegalCollectionKind,
+  ): Promise<PersistentRollbackResult> {
+    await this.ensureSyncState(collection);
+    const now = new Date();
+
+    return this.db.transaction(async (tx) => {
+      await tx
+        .select({ collection: legalCorpusSyncState.collection })
+        .from(legalCorpusSyncState)
+        .where(eq(legalCorpusSyncState.collection, collection))
+        .for('update');
+
+      const [active] = await tx
+        .select()
+        .from(legalCorpusSnapshots)
+        .where(
+          and(
+            eq(legalCorpusSnapshots.collection, collection),
+            eq(legalCorpusSnapshots.status, 'ACTIVE'),
+          ),
+        )
+        .limit(1);
+
+      if (!active) {
+        throw new Error(`No ACTIVE legal corpus snapshot exists for ${collection}`);
+      }
+      if (!active.parentSnapshotId) {
+        throw new Error(
+          `Active snapshot ${active.id} has no parent snapshot available for rollback`,
+        );
+      }
+
+      const [parent] = await tx
+        .select()
+        .from(legalCorpusSnapshots)
+        .where(eq(legalCorpusSnapshots.id, active.parentSnapshotId))
+        .limit(1);
+
+      if (!parent || parent.collection !== collection) {
+        throw new Error(
+          `Rollback target snapshot ${active.parentSnapshotId} not found for ${collection}`,
+        );
+      }
+
+      const parentRows = await tx
+        .select()
+        .from(legalCorpusProvisions)
+        .where(eq(legalCorpusProvisions.snapshotId, parent.id));
+      const mappedParent = parentRows.map(mapProvisionRow);
+      const check = validateCorpusProvisions(mappedParent);
+      if (!check.valid || check.normalizedSha256 !== parent.normalizedSha256) {
+        throw new Error(
+          `Rollback target snapshot ${parent.id} failed integrity verification: ${check.errors.join('; ') || 'digest mismatch'}`,
+        );
+      }
+
+      await tx
+        .update(legalCorpusSnapshots)
+        .set({ status: 'ROLLED_BACK', rolledBackAt: now })
+        .where(
+          and(
+            eq(legalCorpusSnapshots.id, active.id),
+            eq(legalCorpusSnapshots.status, 'ACTIVE'),
+          ),
+        );
+
+      await tx
+        .update(legalCorpusSnapshots)
+        .set({ status: 'ACTIVE', activatedAt: now })
+        .where(eq(legalCorpusSnapshots.id, parent.id));
+
+      await tx
+        .update(legalCorpusSyncState)
+        .set({
+          searchIndexStatus: 'DEGRADED',
+          updatedAt: now,
+        })
+        .where(eq(legalCorpusSyncState.collection, collection));
+
+      return {
+        rolledBackFrom: active.id,
+        activeSnapshotId: parent.id,
+        provisionCount: parent.provisionCount,
+      };
+    });
+  }
+
+  /** Resume the most recent unfinished expansion without rediscovering a different wave. */
+  async getPendingExpansionActs(collection:LegalCollectionKind):Promise<string[]|null>{
+    const [job]=await this.db.select({acts:legalCorpusSyncJobs.requestedActsJson}).from(legalCorpusSyncJobs)
+      .where(and(eq(legalCorpusSyncJobs.collection,collection),eq(legalCorpusSyncJobs.mode,'FULL_CORPUS'),
+        inArray(legalCorpusSyncJobs.status,['RUNNING','FAILED','PAUSED'])))
+      .orderBy(desc(legalCorpusSyncJobs.updatedAt)).limit(1);
+    return job?.acts??null;
+  }
+
+  async recordAutomaticCatalogProgress(progress:{state:'PARTIAL'|'IMPORT_PENDING'|'CAPACITY_LIMIT'|'CATALOG_COVERED'|'SOURCE_UNAVAILABLE';supportedActs:number|null;rawRecords:number|null;sha256:string|null}):Promise<void>{
+    await this.ensureSyncState('CZ_STATUTE');
+    const payload={...progress,checkedAt:new Date().toISOString()};
+    await this.db.update(legalCorpusSyncState).set({
+      metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({automaticCatalog:payload})}::jsonb`,
+    }).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+  }
+
+  async getActiveSnapshot(collection: LegalCollectionKind) {
+    const [active] = await this.db
+      .select()
+      .from(legalCorpusSnapshots)
+      .where(
+        and(
+          eq(legalCorpusSnapshots.collection, collection),
+          eq(legalCorpusSnapshots.status, 'ACTIVE'),
+        ),
+      )
+      .limit(1);
+    return active ?? null;
+  }
+
+  /**
+   * Authoritatively fetches specific provision IDs from an immutable snapshot by primary key
+   * while enforcing decision-date effectiveness and SHA-256 text integrity.
+   */
+  async fetchAuthoritativeProvisionsByIds(input: {
+    readonly snapshotId: string;
+    readonly ids: readonly string[];
+    readonly decisionDate: string;
+    readonly collection: LegalCollectionKind;
+    readonly includeRepealed?: boolean;
+  }): Promise<readonly NormalizedLegalProvision[]> {
+    if (input.ids.length === 0) return [];
+    const decisionDate = LegalDateSchema.parse(input.decisionDate);
+    const rows = await this.db
+      .select()
+      .from(legalCorpusProvisions)
+      .where(
+        and(
+          eq(legalCorpusProvisions.snapshotId, input.snapshotId),
+          eq(legalCorpusProvisions.collection, input.collection),
+          inArray(legalCorpusProvisions.id, [...input.ids]),
+        ),
+      );
+
+    const byId = new Map<string, NormalizedLegalProvision>();
+    for (const row of rows) {
+      const mapped = mapProvisionRow(row);
+      const digest = createHash('sha256').update(mapped.text).digest('hex');
+      if (digest !== mapped.sha256) continue;
+      if (!isEffectiveOnDecisionDate(mapped, decisionDate, input.includeRepealed ?? false)) {
+        continue;
+      }
+      byId.set(mapped.id, mapped);
+    }
+
+    // Preserve Typesense ranking order
+    const ordered: NormalizedLegalProvision[] = [];
+    for (const id of input.ids) {
+      const hit = byId.get(id);
+      if (hit) ordered.push(hit);
+    }
+    return ordered;
+  }
+
+  /** A delayed query failure must not downgrade an index already repaired for another snapshot. */
+  async markSearchQueryDegraded(collection:LegalCollectionKind, snapshotId:string):Promise<void>{
+    await this.db.update(legalCorpusSyncState).set({
+      searchIndexStatus:'DEGRADED',
+      searchIndexLastError:'Legal corpus index query failed',
+      updatedAt:new Date(),
+    }).where(and(
+      eq(legalCorpusSyncState.collection,collection),
+      eq(legalCorpusSyncState.searchIndexStatus,'READY'),
+      eq(legalCorpusSyncState.searchIndexSyncedSnapshotId,snapshotId),
+    ));
+  }
+
+  /**
+   * Lightweight read-only lookup for hot-path hybrid search routing.
+   * Performs ZERO DB writes, ZERO table-size scans, and ZERO full-snapshot counts.
+   */
+  async getSearchReadiness(collection: LegalCollectionKind): Promise<{
+    readonly activeSnapshotId: string | null;
+    readonly activeSnapshotActivatedAt: string | null;
+    readonly searchIndexStatus: SearchIndexStatus;
+    readonly inSyncWithActive: boolean;
+  }> {
+    const [active, stateRows] = await Promise.all([
+      this.getActiveSnapshot(collection),
+      this.db
+        .select({
+          searchIndexStatus: legalCorpusSyncState.searchIndexStatus,
+          syncedSnapshotId: legalCorpusSyncState.searchIndexSyncedSnapshotId,
+        })
+        .from(legalCorpusSyncState)
+        .where(eq(legalCorpusSyncState.collection, collection))
+        .limit(1),
+    ]);
+    const state = stateRows[0];
+    return {
+      activeSnapshotId: active?.id ?? null,
+      activeSnapshotActivatedAt: active?.activatedAt?.toISOString() ?? null,
+      searchIndexStatus: (state?.searchIndexStatus ?? 'UNAVAILABLE') as SearchIndexStatus,
+      inSyncWithActive: Boolean(active && state?.syncedSnapshotId === active.id),
+    };
+  }
+
+  /**
+   * Returns all distinct Czech act numbers present in the active snapshot (for incremental expansion).
+   */
+  async getCoveredActs(collection: LegalCollectionKind): Promise<readonly string[]> {
+    const active = await this.getActiveSnapshot(collection);
+    if (!active) return [];
+    const rows = await this.db
+      .selectDistinct({ act: legalCorpusProvisions.act })
+      .from(legalCorpusProvisions)
+      .where(eq(legalCorpusProvisions.snapshotId, active.id));
+    return rows.map((r) => r.act).sort();
+  }
+
+  /**
+   * Streams provisions of a snapshot in bounded keyset-paginated pages (O(N), no OFFSET drift)
+   * without loading the full legal corpus into RAM.
+   */
+  async streamSnapshotProvisions(
+    snapshotId: string,
+    pageSize: number,
+    onPage: (rows: readonly NormalizedLegalProvision[], pageIndex: number) => Promise<void>,
+  ): Promise<number> {
+    const limit = Math.max(10, Math.min(1000, pageSize));
+    let lastAct: string | null = null;
+    let lastId: string | null = null;
+    let pageIndex = 0;
+    let total = 0;
+
+    while (true) {
+      const cursorFilter =
+        lastAct !== null && lastId !== null
+          ? sql`(${legalCorpusProvisions.act}, ${legalCorpusProvisions.id}) > (${lastAct}, ${lastId}::uuid)`
+          : undefined;
+
+      const rows: (typeof legalCorpusProvisions.$inferSelect)[] = await this.db
+        .select()
+        .from(legalCorpusProvisions)
+        .where(
+          cursorFilter
+            ? and(eq(legalCorpusProvisions.snapshotId, snapshotId), cursorFilter)
+            : eq(legalCorpusProvisions.snapshotId, snapshotId),
+        )
+        .orderBy(asc(legalCorpusProvisions.act), asc(legalCorpusProvisions.id))
+        .limit(limit);
+
+      if (rows.length === 0) break;
+      await onPage(rows.map(mapProvisionRow), pageIndex);
+      total += rows.length;
+      const tail = rows[rows.length - 1]!;
+      lastAct = tail.act;
+      lastId = tail.id;
+      pageIndex += 1;
+      if (rows.length < limit) break;
+    }
+
+    return total;
+  }
+
+  /**
+   * Authoritative PostgreSQL decision-date query & full-text fallback search
+   * over the active global snapshot (used directly when Typesense is unavailable).
+   */
+  async queryEffectiveProvisions(input: {
+    readonly question: string;
+    readonly decisionDate: string;
+    readonly collection?: LegalCollectionKind;
+    readonly maxResults?: number;
+    readonly maxContextChars?: number;
+    readonly includeRepealed?: boolean;
+  }): Promise<PersistentQueryResult> {
+    const decisionDate = LegalDateSchema.parse(input.decisionDate);
+    const collection: LegalCollectionKind = input.collection ?? 'CZ_STATUTE';
+    const maxResults = Math.max(1, Math.min(10, input.maxResults ?? 5));
+    const maxContextChars = Math.max(
+      500,
+      Math.min(30_000, input.maxContextChars ?? 30_000),
+    );
+
+    const active = await this.getActiveSnapshot(collection);
+    if (!active) {
+      return {
+        snapshotId: null,
+        snapshotActivatedAt: null,
+        decisionDate,
+        collection,
+        provisions: [],
+        totalCandidates: 0,
+        failClosedReason: `No active global ${collection} corpus snapshot in PostgreSQL`,
+      };
+    }
+
+    const parsedCitations = parseCzechLegalCitations(input.question);
+    const queryTerms = [...new Set(tokenizeCzechLegalText(input.question))].slice(
+      0,
+      20,
+    );
+
+    if (parsedCitations.length === 0 && queryTerms.length === 0) {
+      return {
+        snapshotId: active.id,
+        snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
+        decisionDate,
+        collection,
+        provisions: [],
+        totalCandidates: 0,
+        failClosedReason:
+          'Query lacks a specific legal term, statute number, or provision citation',
+      };
+    }
+
+    const effectiveFilter = and(
+      eq(legalCorpusProvisions.snapshotId, active.id),
+      eq(legalCorpusProvisions.collection, collection),
+      lte(legalCorpusProvisions.effectiveFrom, decisionDate),
+      or(
+        isNull(legalCorpusProvisions.effectiveTo),
+        gt(legalCorpusProvisions.effectiveTo, decisionDate),
+      ),
+      ...(input.includeRepealed
+        ? []
+        : [
+            or(
+              eq(legalCorpusProvisions.repealed, false),
+              gt(legalCorpusProvisions.repealDate, decisionDate),
+            ),
+          ]),
+    );
+
+    // Pass 1 (FAST INDEXED PATH): use act/provision btree index + ONE combined GIN to_tsquery probe
+    const indexedConditions = [];
+    for (const cit of parsedCitations) {
+      if (cit.act && cit.provisionNumber) {
+        indexedConditions.push(
+          and(
+            eq(legalCorpusProvisions.act, cit.act),
+            sql`strpos(lower(${legalCorpusProvisions.provision}), ${cit.provisionNumber}) > 0`,
+          ),
+        );
+      } else if (cit.act) {
+        indexedConditions.push(eq(legalCorpusProvisions.act, cit.act));
+      }
+    }
+    const rawWords = (
+      input.question.toLocaleLowerCase('cs').match(/[\p{L}]{4,}/gu) ?? []
+    ).slice(0, 6);
+    const tsTerms = [
+      ...new Set([
+        ...parsedCitations.flatMap((c) => (c.provisionNumber ? [c.provisionNumber] : [])),
+        ...rawWords,
+        ...queryTerms.filter((t) => /^[a-z0-9]+$/i.test(t)),
+      ]),
+    ]
+      .map((t) => t.replace(/[^a-z0-9\p{L}]/gu, ''))
+      .filter((t) => t.length >= 2)
+      .slice(0, 8);
+
+    if (tsTerms.length > 0) {
+      const orTsQuery = tsTerms.join(' | ');
+      indexedConditions.push(
+        sql`to_tsvector('simple', ${legalCorpusProvisions.act} || ' ' || ${legalCorpusProvisions.provision} || ' ' || ${legalCorpusProvisions.heading} || ' ' || ${legalCorpusProvisions.text}) @@ to_tsquery('simple', ${orTsQuery})`,
+      );
+    }
+
+    let candidateRows =
+      indexedConditions.length > 0
+        ? await this.db
+            .select()
+            .from(legalCorpusProvisions)
+            .where(and(effectiveFilter, or(...indexedConditions)))
+            .orderBy(
+              asc(legalCorpusProvisions.act),
+              asc(legalCorpusProvisions.provision),
+              asc(legalCorpusProvisions.id),
+            )
+            .limit(120)
+        : [];
+
+    // Pass 2 (SECONDARY FALLBACK ONLY if GIN/btree returned 0 rows — e.g. inflected Czech stem)
+    if (candidateRows.length === 0 && queryTerms.length > 0) {
+      const substringConditions = queryTerms.slice(0, 6).map((term) =>
+        sql`strpos(lower(${legalCorpusProvisions.act} || ' ' || ${legalCorpusProvisions.provision} || ' ' || ${legalCorpusProvisions.heading} || ' ' || ${legalCorpusProvisions.text}), ${term}) > 0`,
+      );
+      candidateRows = await this.db
+        .select()
+        .from(legalCorpusProvisions)
+        .where(and(effectiveFilter, or(...substringConditions)))
+        .orderBy(
+          asc(legalCorpusProvisions.act),
+          asc(legalCorpusProvisions.provision),
+          asc(legalCorpusProvisions.id),
+        )
+        .limit(120);
+    }
+
+    if (candidateRows.length === 0) {
+      return {
+        snapshotId: active.id,
+        snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
+        decisionDate,
+        collection,
+        provisions: [],
+        totalCandidates: 0,
+        failClosedReason: `Zero matching effective ${collection} provisions found on ${decisionDate}`,
+      };
+    }
+
+    // Re-score deterministically with full Czech morphological & citation matcher + SHA-256 verification
+    const scored: Array<{ readonly provision: NormalizedLegalProvision; readonly score: number }> = [];
+    for (const row of candidateRows) {
+      const prov = mapProvisionRow(row);
+      const digest = createHash('sha256').update(prov.text).digest('hex');
+      if (digest !== prov.sha256) {
+        continue;
+      }
+      if (!isEffectiveOnDecisionDate(prov, decisionDate, input.includeRepealed ?? false)) {
+        continue;
+      }
+
+      let score = 0;
+      const provMatch = prov.provision.match(/(§|[čc]l\.?)\s*(\d+[a-z]{0,2})/i);
+      const provKind = provMatch?.[1] === '§' ? 'PARAGRAF' : provMatch?.[1] ? 'CLANEK' : null;
+      const provNum = provMatch?.[2]?.toLowerCase() ?? null;
+
+      for (const cit of parsedCitations) {
+        const numMatches =
+          cit.provisionNumber !== null &&
+          provNum === cit.provisionNumber &&
+          (cit.provisionKind === null || provKind === cit.provisionKind);
+
+        if (cit.act === prov.act && numMatches) {
+          score += 30;
+          if (cit.subsection && prov.text.includes(`(${cit.subsection})`)) score += 3;
+        } else if (cit.act === null && numMatches) {
+          score += 18;
+          if (cit.subsection && prov.text.includes(`(${cit.subsection})`)) score += 3;
+        } else if (cit.act === prov.act && cit.provisionNumber === null) {
+          score += 8;
+        }
+      }
+
+      const headingTokens = new Set(tokenizeCzechLegalText(`${prov.actTitle} ${prov.heading}`));
+      const bodyTokens = new Set(
+        tokenizeCzechLegalText(`${prov.act} ${prov.provision} ${prov.text}`),
+      );
+      for (const term of queryTerms) {
+        if (headingTokens.has(term)) score += 4;
+        else if (bodyTokens.has(term)) score += /^\d/.test(term) ? 5 : 2;
+      }
+
+      if (score > 0) {
+        scored.push({ provision: prov, score });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.provision.act !== b.provision.act) {
+        return a.provision.act.localeCompare(b.provision.act);
+      }
+      return a.provision.provision.localeCompare(b.provision.provision);
+    });
+
+    const selected: NormalizedLegalProvision[] = [];
+    let chars = 0;
+    for (const item of scored) {
+      if (selected.length >= maxResults) break;
+      if (chars + item.provision.text.length > maxContextChars) continue;
+      selected.push(item.provision);
+      chars += item.provision.text.length;
+    }
+
+    return {
+      snapshotId: active.id,
+      snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
+      decisionDate,
+      collection,
+      provisions: selected,
+      totalCandidates: candidateRows.length,
+      failClosedReason:
+        selected.length === 0
+          ? `Zero matching effective ${collection} provisions within context budget on ${decisionDate}`
+          : null,
+    };
+  }
+
+  /**
+   * Produces the full measurable operational & administrative diagnostics snapshot
+   * for future CYRIS admin UI, health monitoring, and release verification.
+   */
+  async getDiagnostics(
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+    options?: {
+      readonly maxAgeHours?: number;
+      readonly totalCatalogActsKnown?: number | null;
+      readonly now?: Date;
+    },
+  ): Promise<CorpusAdminDiagnostics> {
+    await this.ensureSyncState(collection);
+    const now = options?.now ?? new Date();
+    const maxAgeHours = options?.maxAgeHours ?? 72;
+
+    const [state] = await this.db
+      .select()
+      .from(legalCorpusSyncState)
+      .where(eq(legalCorpusSyncState.collection, collection))
+      .limit(1);
+
+    const active = await this.getActiveSnapshot(collection);
+
+    const [latestJob] = await this.db
+      .select()
+      .from(legalCorpusSyncJobs)
+      .where(eq(legalCorpusSyncJobs.collection, collection))
+      .orderBy(desc(legalCorpusSyncJobs.updatedAt))
+      .limit(1);
+
+    let coveredActs: string[] = [];
+    let repealedProvisions = 0;
+    if (active) {
+      const actRows = await this.db
+        .selectDistinct({ act: legalCorpusProvisions.act })
+        .from(legalCorpusProvisions)
+        .where(eq(legalCorpusProvisions.snapshotId, active.id));
+      coveredActs = actRows.map((r) => r.act).sort();
+
+      const [repRow] = await this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(legalCorpusProvisions)
+        .where(
+          and(
+            eq(legalCorpusProvisions.snapshotId, active.id),
+            eq(legalCorpusProvisions.repealed, true),
+          ),
+        );
+      repealedProvisions = repRow?.count ?? 0;
+    }
+
+    const coveredSet = new Set(coveredActs);
+    const coveredCore = CYRIS_CORE_STATUTES.filter((a) => coveredSet.has(a));
+    const missingCore = CYRIS_CORE_STATUTES.filter((a) => !coveredSet.has(a));
+    const coreCoveragePercent = Math.round(
+      (coveredCore.length / CYRIS_CORE_STATUTES.length) * 100,
+    );
+
+    const refTime = active?.activatedAt ?? active?.createdAt ?? null;
+    const ageHours = refTime
+      ? Number((Math.max(0, now.getTime() - refTime.getTime()) / 3_600_000).toFixed(2))
+      : null;
+    const stale = ageHours === null || ageHours > maxAgeHours;
+
+    const leaseActive = Boolean(
+      state?.leaseOwner &&
+        state?.leaseExpiresAt &&
+        state.leaseExpiresAt.getTime() > now.getTime(),
+    );
+
+    let syncStatus: CorpusAdminDiagnostics['syncStatus'] = 'IDLE';
+    if (state?.paused) syncStatus = 'PAUSED';
+    else if (leaseActive || latestJob?.status === 'RUNNING') syncStatus = 'RUNNING';
+    else if (state?.lastError || latestJob?.status === 'FAILED') syncStatus = 'FAILED';
+    else if (stale) syncStatus = 'STALE';
+
+    // Measure actual PostgreSQL table disk footprints
+    const sizeRows = await this.db.execute(sql`
+      SELECT
+        pg_total_relation_size('legal_corpus_snapshots')::bigint AS snapshots_bytes,
+        pg_total_relation_size('legal_corpus_provisions')::bigint AS provisions_bytes,
+        pg_total_relation_size('legal_corpus_staged_batches')::bigint AS staging_bytes
+    `);
+    const sizeRec = (sizeRows[0] ?? {}) as Record<string, unknown>;
+    const snapshotsTable = Number(sizeRec['snapshots_bytes'] ?? 0);
+    const provisionsTable = Number(sizeRec['provisions_bytes'] ?? 0);
+    const stagingTable = Number(sizeRec['staging_bytes'] ?? 0);
+
+    const catalogTotal = options?.totalCatalogActsKnown ?? null;
+    const fullCorpusCoveragePercent =
+      catalogTotal && catalogTotal > 0
+        ? Number(((coveredActs.length / catalogTotal) * 100).toFixed(2))
+        : null;
+
+    return {
+      collection,
+      syncStatus,
+      paused: state?.paused ?? false,
+      pauseReason: state?.pauseReason ?? null,
+      lease: {
+        owner: state?.leaseOwner ?? null,
+        active: leaseActive,
+        acquiredAt: state?.leaseAcquiredAt?.toISOString() ?? null,
+        expiresAt: state?.leaseExpiresAt?.toISOString() ?? null,
+      },
+      lastSuccessAt: state?.lastSuccessAt?.toISOString() ?? null,
+      lastAttemptAt: state?.lastAttemptAt?.toISOString() ?? null,
+      lastError: state?.lastError ?? null,
+      activeSnapshot: active
+        ? {
+            id: active.id,
+            sourceChannel: active.sourceChannel,
+            rawSha256: active.rawSha256,
+            normalizedSha256: active.normalizedSha256,
+            activatedAt: active.activatedAt?.toISOString() ?? null,
+            ageHours: ageHours ?? 0,
+            stale,
+          }
+        : null,
+      counts: {
+        acts: active?.actCount ?? 0,
+        provisions: active?.provisionCount ?? 0,
+        versions: active?.versionCount ?? 0,
+        repealedProvisions,
+      },
+      importProgress: latestJob
+        ? {
+            jobId: latestJob.id,
+            mode: latestJob.mode as SyncJobMode,
+            status: latestJob.status as SyncJobStatus,
+            totalActs: latestJob.totalActs,
+            completedActCount: latestJob.completedActCount,
+            percentComplete:
+              latestJob.totalActs > 0
+                ? Math.min(
+                    100,
+                    Math.round((latestJob.completedActCount / latestJob.totalActs) * 100),
+                  )
+                : latestJob.status === 'COMPLETED'
+                  ? 100
+                  : 0,
+            stagedProvisionsCount: latestJob.stagedProvisionsCount,
+            failedActs: latestJob.failedActsJson ?? {},
+            startedAt: latestJob.startedAt.toISOString(),
+            updatedAt: latestJob.updatedAt.toISOString(),
+            lastError: latestJob.lastError ?? null,
+          }
+        : null,
+      coverage: {
+        coveredCoreStatutes: coveredCore,
+        missingCoreStatutes: missingCore,
+        coreCoveragePercent,
+        totalCatalogActsKnown: catalogTotal,
+        fullCorpusCoveragePercent,
+      },
+      sourceStatuses: (state?.sourceStatusesJson ?? []) as SourceAvailabilityStatus[],
+      searchIndex: {
+        status: (state?.searchIndexStatus ?? 'UNAVAILABLE') as SearchIndexStatus,
+        syncedSnapshotId: state?.searchIndexSyncedSnapshotId ?? null,
+        inSyncWithActive: Boolean(
+          active && state?.searchIndexSyncedSnapshotId === active.id,
+        ),
+        lastSyncAt: state?.searchIndexLastSyncAt?.toISOString() ?? null,
+        lastError: state?.searchIndexLastError ?? null,
+      },
+      storageBytes: {
+        snapshotsTable,
+        provisionsTable,
+        stagingTable,
+        totalBytes: snapshotsTable + provisionsTable + stagingTable,
+      },
+    };
+  }
+}
