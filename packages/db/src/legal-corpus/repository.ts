@@ -667,6 +667,22 @@ export class PostgresLegalCorpusRepository {
     });
   }
 
+  /** Atomically record a fetch failure only for the current lease and unfinished act. */
+  async failStagedAct(input:{jobId:string;collection:LegalCollectionKind;leaseOwner:string;act:string;error:string;cursor:Record<string,unknown>}):Promise<void>{
+    await this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+      const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
+      if(!job||job.collection!==input.collection||job.status!=='RUNNING'||!job.requestedActsJson.includes(input.act)||job.completedActsJson.includes(input.act))
+        throw Error('Staging job is no longer eligible for failure update');
+      await tx.update(legalCorpusSyncJobs).set({
+        status:'FAILED',failedActsJson:{...job.failedActsJson,[input.act]:input.error.slice(0,1000)},
+        lastError:(input.act+': '+input.error).slice(0,2000),cursorJson:input.cursor,
+        completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`,
+      }).where(eq(legalCorpusSyncJobs.id,input.jobId));
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+    });
+  }
+
   async recordFailedAct(
     jobId: string,
     act: string,
