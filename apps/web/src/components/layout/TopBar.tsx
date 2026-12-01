@@ -8,6 +8,7 @@ import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { Menu, Search, ChevronDown, User, LogOut, Calendar, Shield, Send } from 'lucide-react';
 import { StatusBadge } from '../common/Badges';
+import { OperationalHoldSlot } from './EventOperationalHoldNotice';
 import { EventSwitcherModal } from './EventSwitcherModal';
 import { NotificationCenter } from './NotificationCenter';
 import { QuickBroadcastDrawer } from './QuickBroadcastDrawer';
@@ -369,6 +370,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
               )}
             </div>
           )}
+          <OperationalHoldSlot />
         </div>
       </header>
 

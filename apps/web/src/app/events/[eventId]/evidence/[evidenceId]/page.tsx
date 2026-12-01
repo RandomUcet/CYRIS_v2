@@ -56,7 +56,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const router = useRouter();
   const { hasPermission, user,viewAs } = useAuth();
   const { currentEvent } = useEvent();
-  const { formatTime, locale } = usePreferences();
+  const { formatTime, locale,t } = usePreferences();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'custody' | 'timeline' | 'relations' | 'lab' | 'forensics'>('overview');
   const [loading, setLoading] = useState(true);
@@ -366,11 +366,11 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
 
                 <section style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:16}}>
-                  <h3 style={{fontSize:15}}>{locale==='cs'?'Záznam kontroly zajištění':'Collection checklist receipt'}</h3>
-                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.version} · {evidenceData.collectionChecklist.recordedAt} · {locale==='cs'?'Neměnný záznam při založení':'Immutable registration receipt'}</p>
+                  <h3 style={{fontSize:15}}>{t('evidence.collection.receipt')}</h3>
+                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.version} · {formatTime(evidenceData.collectionChecklist.recordedAt)} · {t('evidence.collection.immutable')}</p>
                     {evidenceData.collectionChecklist.answers.map((answer:import('@cyris/contracts').EvidenceChecklistReceipt['answers'][number])=><div key={answer.id} style={{padding:'8px 0',borderTop:'1px solid var(--color-border-subtle)'}}>
-                      <strong>{locale==='cs'?answer.cs:answer.en}</strong><div style={{fontSize:13}}>{locale==='cs'?({DONE:'Splněno',NOT_DONE:'Nesplněno',NOT_APPLICABLE:'Nevztahuje se'}[answer.state]):({DONE:'Done',NOT_DONE:'Not done',NOT_APPLICABLE:'Not applicable'}[answer.state])}{answer.note?' · '+answer.note:''}</div>
-                    </div>)}</>:<p style={{fontSize:13}}>{locale==='cs'?'Při založení nebyl uložen checklist. Nejde o potvrzení správnosti odběru.':'No checklist was recorded at registration. This does not certify collection quality.'}</p>}
+                      <strong>{answer[locale]??answer.en}</strong><div style={{fontSize:13}}>{answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' · '+answer.note:''}</div>
+                    </div>)}</>:<p style={{fontSize:13}}>{t('evidence.collection.missing')}</p>}
                 </section>
                 {/* Storage & Holder Card */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>

@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
+import styles from './BroadcastWorkspace.module.css';
 import { containsUnfilledBroadcastTemplate } from '@/lib/quick-broadcast-validation';
 import { broadcastComposerControls, copyBroadcastPlan, broadcastAudienceKey, filterBroadcastRows } from '@/lib/broadcast-composer';
 import type { ExerciseBroadcastHistory, ExerciseBroadcastRequest, ExerciseBroadcastPlanResponse } from '@cyris/contracts';
@@ -244,12 +245,12 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
     eligible,audience,unitId,title,message,
   });
   return <AppShell breadcrumbs={[
-    {label:tr('Řízení cvičení','Exercise control'),href:'/events/'+eventId+'/command'},
+    {label:tr('Řízení operace','Operation control'),href:'/events/'+eventId+'/command'},
     {label:tr('Komunikační centrum','Broadcast center')}
   ]}>
-    <main className="broadcast-optimized mx-auto max-w-5xl space-y-6 p-5 md:p-8">
+    <main className={'broadcast-optimized '+styles.workspace}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="text-2xl font-bold text-slate-100">{tr('Komunikační centrum cvičení','Exercise broadcast center')}</h1>
+        <div><h1 className="text-2xl font-bold text-slate-100">{tr('Komunikační centrum','Communication center')}</h1>
           <p className="mt-2 text-sm text-slate-400">{tr(
             'Odesílejte zprávy všem účastníkům nebo vybranému týmu. Každé doručení a přečtení je dohledatelné.',
             'Send notices to all participants or one team, then track delivery and read receipts.'
@@ -259,7 +260,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
       {readOnly&&<p role="status" className="rounded border border-amber-700 bg-amber-950/40 p-3 text-sm text-amber-200">{tr('Režim náhledu účastníka je pouze pro čtení.','Participant preview is read-only.')}</p>}
       {error&&<p role="alert" className="rounded border border-red-700 bg-red-950/50 p-3 text-sm text-red-200">{error}</p>}
       {success&&<p role="status" className="rounded border border-green-700 bg-green-950/40 p-3 text-sm text-green-200">{success}</p>}
-      <section className="rounded-xl border border-slate-700 bg-slate-900 p-5">
+      <div className={styles.columns}><section className="rounded-xl border border-slate-700 bg-slate-900 p-5">
         <h2 className="mb-4 text-lg font-semibold text-slate-100">{tr('Nová zpráva','New message')}</h2>
         <form onSubmit={e=>void send(e)} className="space-y-4 broadcast-composer-form">
           <fieldset disabled={loading||sending||planBusy||readOnly} className="space-y-4">
@@ -284,7 +285,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
             <div className="grid gap-4 md:grid-cols-2">
               <label className="block text-sm font-semibold text-slate-200">{tr('Příjemci','Recipients')}
                 <select className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2 text-slate-100" value={audience} onChange={e=>{setAudience(e.target.value as 'ALL'|'UNIT');setUnitId('');changed();}}>
-                  <option value="ALL">{tr('Všichni aktivní účastníci cvičení','All active exercise participants')}</option>
+                  <option value="ALL">{tr('Všichni aktivní účastníci','All active participants')}</option>
                   <option value="UNIT">{tr('Vybraný tým','One selected team')}</option>
                 </select>
               </label>
@@ -304,7 +305,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
                 className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2 text-slate-100" placeholder={tr('Např. Změna času briefingu','E.g. Briefing time changed')}/>
             </label>
             <label className="block text-sm font-semibold text-slate-200">{tr('Zpráva','Message')}
-              <textarea required minLength={3} maxLength={900} rows={5} value={message} onChange={e=>{setMessage(e.target.value);changed();}}
+              <textarea required minLength={3} maxLength={900} rows={4} value={message} onChange={e=>{setMessage(e.target.value);changed();}}
                 className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2 text-slate-100" placeholder={tr('Konkrétní pokyn nebo informace pro účastníky…','Instructions or relevant information for participants…')}/>
             </label>
             <p className="text-xs text-slate-400">{title.length}/120 · {message.length}/900</p>
@@ -313,7 +314,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
               <button type="button" disabled={aiBusy||sending||readOnly||!message.trim()}
                 onClick={()=>void aiImprove()}
                 className="rounded border border-slate-600 px-3 py-2 text-sm text-blue-200 hover:bg-slate-800 disabled:opacity-40">
-                {aiBusy?tr('AI připravuje návrh…','AI is drafting…'):tr('✨ Zkrátit a zpřehlednit text pomocí AI','✨ Improve clarity with AI')}
+                {aiBusy?tr('AI připravuje návrh…','AI is drafting…'):tr('Upravit text pomocí AI','Improve clarity with AI')}
               </button>
               <p className="mt-1 text-xs text-slate-400">{tr(
                 'AI pouze navrhne úpravu. Původní text zůstane, dokud nový výslovně neschválíte. Nic se automaticky neposílá.',
@@ -360,7 +361,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
           </fieldset>
         </form>
       </section>
-      <section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+      <div className={styles.history}><section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
         <h2 className="mb-3 text-base font-semibold text-slate-100">{tr('Filtry zpráv','Message filters')}</h2>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-sm text-slate-300">{tr('Hledat','Search')}<input type="search" className="mt-1 w-full rounded border border-slate-600 bg-slate-950 p-2" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -382,7 +383,7 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
               <strong className="text-sm text-slate-100">{plan.title}</strong>
               <span className="text-xs text-sky-200">{({DRAFT:tr('Koncept','Draft'),SCHEDULED:tr('Naplánováno','Scheduled'),SENT:tr('Odesláno','Sent'),FAILED:tr('Neodesláno','Failed'),CANCELLED:tr('Zrušeno','Cancelled')})[plan.status]}</span>
             </div>
-            <p className="mt-1 text-xs text-slate-400">{plan.kind} · {plan.audience==='ALL'?tr('Všichni','All'):teams.find(t=>t.id===plan.unitId)?.name||tr('Tým','Team')}
+            <p className="mt-1 text-xs text-slate-400">{types.find(t=>t.key===plan.kind)?.[cs?'cs':'en']??plan.kind} · {plan.audience==='ALL'?tr('Všichni','All'):teams.find(t=>t.id===plan.unitId)?.name||tr('Tým','Team')}
               {plan.scheduledAt?' · '+new Date(plan.scheduledAt).toLocaleString(cs?'cs-CZ':'en-GB'):''}
               {plan.status==='SENT'?' · '+tr('Doručeno: ','Delivered: ')+plan.deliveredCount:''}
               {plan.failureCode?' · '+tr('Problém: ','Issue: ')+plan.failureCode:''}
@@ -413,10 +414,11 @@ function BroadcastWorkspace({eventId}:{eventId:string}) {
               <strong className="text-sm text-slate-100">{h.title}</strong>
               <time className="text-xs text-slate-400" dateTime={h.sentAt}>{new Date(h.sentAt).toLocaleString(cs?'cs-CZ':'en-GB')}</time>
             </div>
-            <p className="mt-1 text-xs text-slate-400">{h.kind} · {h.audience==='ALL'?tr('Všichni','All'):teams.find(t=>t.id===h.unitId)?.name||tr('Tým','Team')}</p>
+            <p className="mt-1 text-xs text-slate-400">{types.find(t=>t.key===h.kind)?.[cs?'cs':'en']??h.kind} · {h.audience==='ALL'?tr('Všichni','All'):teams.find(t=>t.id===h.unitId)?.name||tr('Tým','Team')}</p>
             <p className="mt-1 text-sm text-slate-200">{tr('Doručeno: ','Delivered: ')}{h.delivered} · {tr('Přečteno: ','Read: ')}{h.read}</p>
           </article>)}</div>}
       </section>
+      </div></div>
     </main>
   </AppShell>;
 }

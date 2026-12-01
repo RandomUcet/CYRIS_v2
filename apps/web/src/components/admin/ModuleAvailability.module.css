@@ -32,3 +32,11 @@
 @media (max-width: 650px) { .times, .rule { grid-template-columns: minmax(0, 1fr); } .rule > button { justify-self: start; } }
 
 .sectionLabel{display:inline-flex;font-size:11px;font-weight:750;letter-spacing:.04em;border-radius:4px;padding:4px 8px;background:var(--accent-subtle);color:var(--text-primary);margin-bottom:8px}.sectionLabel[data-kind=real]{background:var(--status-warning-bg)}.realHold{border-inline-start:4px solid var(--status-warning)}.explanation{font-size:13px;color:var(--text-secondary);line-height:1.55;margin-top:6px}.panel p{line-height:1.55}.panel .heading{margin-bottom:8px}
+
+.page{max-width:none;margin:0;padding:clamp(12px,2vw,24px);gap:12px;min-width:0}
+.pageHeader{border-bottom:1px solid var(--border-default);padding-bottom:10px}.pageHeader h1{font-size:21px;margin:0;color:var(--text-primary)}.pageHeader p{font-size:13px;color:var(--text-secondary);margin:3px 0 0}
+.availabilityGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;min-width:0}
+.availabilityGrid>*{min-width:0}.availabilityColumn{display:grid;gap:12px;min-width:0}
+.panel{padding:12px;border-radius:3px;min-width:0}.formGrid,.times{gap:10px}.formGrid{margin:10px 0}.rule{margin-top:5px;padding:8px 0}
+@media(max-width:1150px){.availabilityGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.page :is(button,input,select){min-height:44px}.page input[type=checkbox]{min-height:0}}

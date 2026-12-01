@@ -4,12 +4,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
-  AlertTriangle, ArrowRight, BellRing, Clock3, ClipboardList,
-  FileBarChart2, Gauge, RefreshCw, Radio, ShieldAlert, Sparkles, Users,
+  AlertTriangle, ArrowRight, Clock3,
+  RefreshCw, Radio, ShieldAlert, Users,
 } from 'lucide-react';
 import type { ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { exconAttention, snapshotFreshness } from '@/lib/excon-workspace';
+import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
+import { useServiceReadOnly } from '@/hooks/useServiceStatus';
+import { DefconPanel } from '@/components/command/DefconPanel';
 import { ExconScenarioTimeline } from '@/components/excon/ExconScenarioTimeline';
 import styles from './ExconConsole.module.css';
 import { useAuth } from '@/contexts/AuthContext';
@@ -18,15 +21,6 @@ import { apiClient } from '@/lib/api-client';
 
 type Dashboard = ExconDashboardResponse;
 
-const actionLinks = [
-  {suffix:'/scenario/control',key:'workspace.excon.runSheet',group:'operations',icon:ClipboardList,permission:'scenario.read'},
-  {suffix:'/broadcast',key:'workspace.excon.broadcast',group:'operations',icon:BellRing,permission:'scenario.manage'},
-  {suffix:'/command',key:'workspace.excon.command',group:'operations',icon:Gauge,permission:'command.read'},
-  {suffix:'/support',key:'workspace.excon.support',group:'operations',icon:Users,permission:null},
-  {suffix:'/excon/intelligence',key:'workspace.excon.intelligence',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/scenario-data',key:'workspace.excon.data',group:'preparation',icon:Sparkles,permission:'scenario.manage'},
-  {suffix:'/evaluation/after-action',key:'workspace.excon.review',group:'preparation',icon:FileBarChart2,permission:'evaluation.read'},
-] as const;
 
 function percentage(n:number,total:number) {
   return total>0?Math.max(0,Math.min(100,Math.round(100*n/total))):0;
@@ -45,7 +39,7 @@ function Progress({value,total,label}:{value:number;total:number;label:string}) 
 }
 
 function DashboardPage({eventId}:{eventId:string}) {
-  const {hasPermission,viewAs,loading:authLoading} = useAuth();
+  const {hasPermission,viewAs,isPlatformAdmin,loading:authLoading} = useAuth();
   const {locale,t,formatTime} = usePreferences();
   const cs=locale==='cs';
   const tr=(cz:string,en:string)=>cs?cz:en;
@@ -55,6 +49,12 @@ function DashboardPage({eventId}:{eventId:string}) {
   const [refreshing,setRefreshing]=useState(false);
   const [error,setError]=useState('');
   const [autoRefresh,setAutoRefresh]=useState(true);
+  const [showDefcon,setShowDefcon]=useState(false);
+  const clockReadOnly=useServiceReadOnly('scenario');
+  const clockMutation=useRef(false);
+  const [clockBusy,setClockBusy]=useState(false);
+  const [clockError,setClockError]=useState('');
+  const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
   const [now,setNow]=useState(()=>Date.now());
   const controllerRef=useRef<AbortController|null>(null);
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),10000);return()=>window.clearInterval(timer);},[]);
@@ -65,7 +65,7 @@ function DashboardPage({eventId}:{eventId:string}) {
     : '—';
 
   const refresh=useCallback(async ()=>{
-    if(authLoading||!allowed||inFlight.current!==null)return;
+    if(authLoading||!allowed||clockMutation.current||inFlight.current!==null)return;
     const request=++generation.current;
     inFlight.current=request;
     const controller=new AbortController();controllerRef.current=controller;
@@ -100,11 +100,17 @@ function DashboardPage({eventId}:{eventId:string}) {
     return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
   },[refresh,authLoading,allowed,autoRefresh]);
 
+  useEffect(()=>{
+    const changed=()=>{if(!document.hidden)void refresh();};
+    window.addEventListener('cyris:defcon-updated',changed);
+    return ()=>window.removeEventListener('cyris:defcon-updated',changed);
+  },[refresh]);
+
   const base='/events/'+eventId;
   if(!authLoading&&!allowed) {
     return <AppShell breadcrumbs={[{label:'EXCON'}]}>
       <div className="excon-optimized mx-auto max-w-5xl p-6">
-        <h1 className="text-xl font-bold text-slate-100">{tr('EXCON – řízení cvičení','EXCON – exercise control')}</h1>
+        <h1 className="text-xl font-bold text-slate-100">{tr('EXCON – řízení operace','EXCON – operations control')}</h1>
         <p role="alert" className="mt-4 rounded border border-amber-800 bg-amber-950/30 p-4 text-slate-200">
           {tr('K souhrnu mají přístup pouze organizátoři s oprávněním spravovat scénář. Náhled účastníka zůstává oddělený.',
           'This overview requires exercise scenario management rights. Participant preview remains restricted.')}
@@ -118,8 +124,20 @@ function DashboardPage({eventId}:{eventId:string}) {
   })):[];
   const freshness=snapshotFreshness(snapshot?.asOf,now,autoRefresh,Boolean(error));
 
+  const canChangeClock=allowed&&!clockReadOnly&&Boolean(snapshot?.scenarioClock)&&!['CLOSED','ARCHIVED'].includes(snapshot?.event.status??'')&&freshness==='fresh'&&!refreshing&&!clockBusy;
+  async function toggleClock(){
+    if(!canChangeClock||!snapshot?.scenarioClock||clockMutation.current)return;
+    const action=snapshot.scenarioClock.paused?'RESUME':'PAUSE';
+    if(!window.confirm(action==='PAUSE'?tr('Pozastavit operační čas a automatické vydávání vstupů?','Pause operational time and automatic releases?'):tr('Obnovit operační čas a automatické vydávání vstupů?','Resume operational time and automatic releases?')))return;
+    clockMutation.current=true;setClockBusy(true);setClockError('');
+    try{
+      const result=await apiClient.updateScenarioClock(eventId,{action});
+      if(!result.ok||!result.data)throw Error(result.error||tr('Změna času se nezdařila.','Clock change failed.'));
+    }catch(cause){setClockError(cause instanceof Error?cause.message:tr('Změna času se nezdařila.','Clock change failed.'));}
+    finally{clockMutation.current=false;setClockBusy(false);void refresh();}
+  }
   return <AppShell breadcrumbs={[
-    {label:tr('Cvičení','Exercise'),href:base+'/overview'},
+    {label:tr('Operace','Operation'),href:base+'/overview'},
     {label:'EXCON'}
   ]}>
     <div className={`excon-optimized excon-console ${styles.console}`}>
@@ -129,7 +147,7 @@ function DashboardPage({eventId}:{eventId:string}) {
             {t('workspace.excon.title')}
           </h1>
           <p className={styles.subtitle}>
-            {snapshot?snapshot.event.name:tr('Načítání cvičení…','Loading exercise…')}
+            {snapshot?snapshot.event.name:tr('Načítání operace…','Loading operation…')}
             {snapshot?' · '+t('status.'+snapshot.event.status.toLowerCase()):''}
           </p>
         </div>
@@ -155,7 +173,7 @@ function DashboardPage({eventId}:{eventId:string}) {
       {snapshot && <>
         {snapshot.holds.active>0&&<section role="status" className="rounded-xl border border-amber-700 bg-amber-950/30 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-200"><ShieldAlert size={17}/>
-            {tr('Aktivní provozní blokace cvičení','Active exercise-wide operational holds')} · {snapshot.holds.active}</div>
+            {tr('Aktivní provozní blokace','Active operational holds')} · {snapshot.holds.active}</div>
           <p className="mt-1 text-sm text-amber-100/90">
             {tr('Dotčené oblasti: ','Affected modules: ')}{snapshot.holds.modules.join(', ')}
             {' · '}{tr('Automatické odesílání se řídí pravidly blokací.','Automatic deliveries respect the active holds.')}
@@ -174,24 +192,25 @@ function DashboardPage({eventId}:{eventId:string}) {
         </section>
 
       </>}
-      <nav className={styles.agendaNav} aria-label={t('workspace.excon.areas')}>
-        {(['operations','preparation'] as const).map(group=>{
-          const links=actionLinks.filter(item=>item.group===group&&(!item.permission||hasPermission(item.permission,eventId)));
-          return links.length>0&&<div key={group} className={styles.agendaGroup}>
-            <h2>{t('workspace.excon.'+group)}</h2>
-            <div>{links.map(item=><Link key={item.suffix} href={base+item.suffix}><item.icon size={16} aria-hidden="true"/><span>{t(item.key)}</span><ArrowRight size={14} aria-hidden="true"/></Link>)}</div>
-          </div>;
-        })}
-      </nav>
+      <div className={styles.contextLinks}>
+        {allowed&&snapshot?.scenarioClock&&<button type="button" className="btn btn-secondary" disabled={!canChangeClock} onClick={()=>void toggleClock()}>{t(snapshot.scenarioClock.paused?'control.clockResume':'control.clockPause')}</button>}
+        {allowed&&isPlatformAdmin&&<Link href={base+'/excon/availability'}>{t('control.availability')}<ArrowRight size={14}/></Link>}
+        {canControlDefcon&&<button type="button" className="btn btn-secondary" aria-expanded={showDefcon} onClick={()=>setShowDefcon(value=>!value)}>{t('control.defcon')}</button>}
+        {hasPermission('command.read',eventId)&&<Link href={base+'/command'}>{t('workspace.excon.command')}<ArrowRight size={14}/></Link>}
+        <Link href={base+'/support'}>{t('workspace.excon.support')}<ArrowRight size={14}/></Link>
+      </div>
+
+      {clockError&&<p role="alert">{clockError}</p>}
+      {canControlDefcon&&showDefcon&&<DefconPanel key={eventId} eventId={eventId}/>}
 
       {authLoading||loading&&!snapshot?<div role="status" className="rounded-xl border border-slate-700 bg-slate-900 p-8 text-slate-300">
         {tr('Načítám stav scénáře, zpráv a zapojení týmů…','Loading scenario, messaging and team engagement…')}
       </div>:snapshot?<>
 
-        <section className="excon-status-strip" aria-label={tr('Stav cvičení','Exercise status')}>
+        <section className="excon-status-strip" aria-label={tr('Stav operace','Operation status')}>
           {[
             {label:tr('DEFCON','DEFCON'),value:snapshot.defcon.level?'DEFCON '+snapshot.defcon.level:tr('Nenastaven','Not set'),hint:snapshot.defcon.updatedAt?format(snapshot.defcon.updatedAt):tr('Zatím bez změny','No change yet'),icon:ShieldAlert},
-            {label:tr('Aktivní účty','Active members'),value:snapshot.participation.activeUsers,hint:tr('V tomto cvičení','In this exercise'),icon:Users},
+            {label:tr('Aktivní účty','Active members'),value:snapshot.participation.activeUsers,hint:tr('V této operaci','In this operation'),icon:Users},
             {label:tr('Aktivní týmy','Active teams'),value:snapshot.participation.activeTeams,hint:tr('Bez archivovaných','Non-archived'),icon:Radio},
             {label:tr('Fáze scénáře','Scenario phases'),value:snapshot.phases.completed+' / '+snapshot.phases.total,hint:snapshot.activePhase?snapshot.activePhase.code+' · '+snapshot.activePhase.title:tr('Žádná aktivní fáze','No active phase'),icon:Clock3},
           ].map(item=><article key={item.label} className="excon-status-cell">
@@ -203,7 +222,10 @@ function DashboardPage({eventId}:{eventId:string}) {
 
       
 
-        <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
+        <div className={styles.overviewGrid}>
+          <ExconScenarioTimeline snapshot={snapshot} locale={locale} freshness={freshness} href={base+'/scenario/control'}/>
+          <ExconGenerationJobs key={eventId} eventId={eventId} writable={allowed&&!['CLOSED','ARCHIVED'].includes(snapshot.event.status)}/>
+        </div>
 
 
 

@@ -2,74 +2,264 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
+import { usePreferences } from '@/contexts/PreferencesContext';
 import { PrintField, PrintSection, PrintSheet } from '@/components/print/PrintSheet';
-import type { CourtCaseDetail, CourtRequestItem } from '@cyris/contracts';
+import { ct } from '../../court-i18n';
+import { courtApi } from '../../court-api';
+import {
+  buildSanitizedCourtExport,
+  formatHumanLabel,
+  type CourtPrintableReportView,
+} from '../../court-workspace-model';
 
-const at = (date: string | null | undefined) => date ? new Date(date).toLocaleString('cs-CZ') : '—';
 export default function PrintableCourtMatter() {
-  const p = useParams(); const eventId = p.eventId as string; const id = p.courtCaseId as string;
-  return <CourtPrintRecord key={eventId+':'+id} eventId={eventId} id={id}/>;
+  const p = useParams();
+  const eventId = p.eventId as string;
+  const id = p.courtCaseId as string;
+  return <CourtPrintRecord key={eventId + ':' + id} eventId={eventId} id={id} />;
 }
-function CourtPrintRecord({eventId,id}:{eventId:string;id:string}) {
-  const [caseFile,setCaseFile] = useState<CourtCaseDetail|null>(null);
-  const [requests,setRequests] = useState<CourtRequestItem[]>([]);
-  const [error,setError] = useState('');
-  const [requestsUnavailable,setRequestsUnavailable] = useState(false);
-  useEffect(()=>{
+
+function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
+  const { locale, formatTime } = usePreferences();
+  const tr = (key: Parameters<typeof ct>[1]) => ct(locale, key);
+  const [report, setReport] = useState<CourtPrintableReportView | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
     let active = true;
-    void Promise.all([apiClient.getCourtCase(eventId,id), apiClient.listCourtRequests(eventId,id)])
-      .then(([matter, requested])=>{
-        if(!active)return;
-        if(!matter.ok || !matter.data)throw new Error(matter.error || 'Nedostatečné oprávnění ke spisu');
-        setCaseFile(matter.data);
-        if(requested.ok && requested.data) setRequests(requested.data);
-        else setRequestsUnavailable(true);
-      }).catch(e=>{if(active)setError(e instanceof Error?e.message:'Chyba načítání')});
-    return ()=>{active=false};
-  },[eventId,id]);
-  if(error)return <p role="alert">Nelze zobrazit tiskový náhled: {error}</p>;
-  if(!caseFile)return <p>Načítám soudní spis…</p>;
-  return <PrintSheet title="Soudní spis / Judicial case file" identifier={caseFile.courtCaseNumber}
-    subtitle={caseFile.title}>
-    <PrintSection title="Základní údaje">
-      <PrintField label="Stav" value={caseFile.status}/>
-      <PrintField label="Založeno" value={at(caseFile.openedAt)}/>
-      <PrintField label="Uzavřeno" value={at(caseFile.closedAt)}/>
-      <PrintField label="Shrnutí" value={caseFile.summary}/>
-      <PrintField label="Zdrojový případ" value={caseFile.originatingCaseNumber}/>
-    </PrintSection>
-    <PrintSection title={'Účastníci ('+caseFile.parties.length+')'}>
-      {caseFile.parties.map(x=><PrintField key={x.id} label={x.partyRole} value={x.partyName || 'Jméno neuvedeno'}/>)}
-    </PrintSection>
-    <PrintSection title={'Obvinění ('+caseFile.charges.length+')'}>
-      {caseFile.charges.map(x=><PrintField key={x.id} label={x.title+' · '+x.status}
-        value={[x.code,x.description].filter(Boolean).join('\n')}/>)}
-    </PrintSection>
-    <PrintSection title={'Důkazní přílohy ('+caseFile.exhibits.length+')'}>
-      {caseFile.exhibits.map(x=><PrintField key={x.id} label={x.exhibitNumber+' · '+x.status}
-        value={[x.evidenceNumber,x.evidenceDescription,x.documentTitle,x.decisionReason].filter(Boolean).join('\n')}/>)}
-    </PrintSection>
-    <PrintSection title={'Jednání ('+caseFile.hearings.length+')'}>
-      {caseFile.hearings.map(x=><PrintField key={x.id} label={x.title+' · '+x.status}
-        value={at(x.scheduledAt)+'\n'+(x.notes||'')}/>)}
-    </PrintSection>
-    <PrintSection title={'Podání ('+caseFile.filings.length+')'}>
-      {caseFile.filings.map(x=><PrintField key={x.id} label={x.filingType}
-        value={[x.documentTitle,x.documentNumber,at(x.filedAt),x.notes].filter(Boolean).join('\n')}/>)}
-    </PrintSection>
-    <PrintSection title={'Rozhodnutí ('+caseFile.decisions.length+')'}>
-      {caseFile.decisions.map(x=><PrintField key={x.id} label={x.decisionType+' · '+at(x.decidedAt)}
-        value={[x.summary,x.reasoning].filter(Boolean).join('\n')}/>)}
-    </PrintSection>
-    {requestsUnavailable&&<PrintSection title="Žádosti a odpovědi / Requests and responses">
-      <p>Žádosti nejsou dostupné. Tento náhled nemusí obsahovat všechny části spisu. / Requests unavailable; this preview may be incomplete.</p>
-    </PrintSection>}
-    {requests.length>0&&<PrintSection title={'Žádosti a odpovědi ('+requests.length+')'}>
-      {requests.map(x=><PrintField key={x.id} label={x.kind+' · '+x.status}
-        value={[x.subject,x.details,
-          ...x.history.map(update=>update.status+' · '+at(update.createdAt)+'\n'+update.response),
-          ...(!x.history.length&&x.response?[x.response]:[])
-        ].filter(Boolean).join('\n\n')}/>)}
-    </PrintSection>}
-  </PrintSheet>;
+    void courtApi
+      .getPrintableReport(eventId, id)
+      .then(async (res) => {
+        if (!active) return;
+        if (res.ok && res.data) {
+          setReport(res.data);
+          return;
+        }
+        // Fallback to direct authorized detail + requests if report endpoint unavailable
+        const [matter, requested] = await Promise.all([
+          apiClient.getCourtCase(eventId,id),
+          apiClient.listCourtRequests(eventId,id),
+        ]);
+        if (!active) return;
+        if (!matter.ok || !matter.data) {
+          throw new Error(res.error || matter.error || 'Insufficient permissions for this court case');
+        }
+        setReport({
+          simulationOnly: true,
+          generatedAt: new Date().toISOString(),
+          generatedBy: 'Authorized Participant',
+          redactionNotice: tr('print.simulationBanner'),
+          courtCase: matter.data,
+          requestsIncluded: Boolean(requested.ok && requested.data),
+          requests: (requested.ok && requested.data ? requested.data : []) as CourtPrintableReportView['requests'],
+          disclosures: [],
+          auditHistory: [],
+        });
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : 'Unable to load court case report');
+      });
+    return () => {
+      active = false;
+    };
+  }, [eventId, id]);
+
+  const handleDownloadJson = () => {
+    if (!report) return;
+    const payload = buildSanitizedCourtExport(report);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${report.courtCase.courtCaseNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}-docket.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (error) return <p role="alert">Nelze zobrazit tiskový náhled: {error}</p>;
+  if (!report) return <p>{tr('docket.loading')}</p>;
+
+  const caseFile = report.courtCase;
+  const at = (date: string | null | undefined) => (date ? formatTime(date) : '—');
+
+  return (
+    <PrintSheet
+      title="Soudní spis / Judicial case file"
+      identifier={caseFile.courtCaseNumber}
+      subtitle={caseFile.title}
+    >
+      <style>{'@media print { .court-print-toolbar { display: none !important; } }'}</style>
+      <div className="court-print-toolbar" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <small style={{ color: '#445165' }}>{tr('print.simulationBanner')}</small>
+        <button
+          type="button"
+          onClick={handleDownloadJson}
+          style={{
+            cursor: 'pointer',
+            border: '1px solid #365779',
+            borderRadius: 6,
+            background: '#f2f4f7',
+            color: '#142132',
+            padding: '6px 12px',
+            fontWeight: 600,
+          }}
+        >
+          {tr('print.downloadJson')}
+        </button>
+      </div>
+
+      <PrintSection title={tr('tab.overview')}>
+        <PrintField label={tr('docket.colStatus')} value={caseFile.status} />
+        <PrintField label={tr('docket.colOpened')} value={at(caseFile.openedAt)} />
+        <PrintField label={tr('status.CLOSED')} value={at(caseFile.closedAt)} />
+        <PrintField label={tr('overview.summaryTitle')} value={caseFile.summary || '—'} />
+        <PrintField label={tr('docket.colOrigin')} value={caseFile.originatingCaseNumber || '—'} />
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.parties')} (${caseFile.parties.length})`}>
+        {caseFile.parties.length === 0 ? (
+          <p>{tr('parties.empty')}</p>
+        ) : (
+          caseFile.parties.map((x) => (
+            <PrintField
+              key={x.id}
+              label={x.partyRole}
+              value={[formatHumanLabel(null, x.partyName, tr('parties.unnamed')), x.notes].filter(Boolean).join(' · ')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.charges')} (${caseFile.charges.length})`}>
+        {caseFile.charges.length === 0 ? (
+          <p>{tr('charges.empty')}</p>
+        ) : (
+          caseFile.charges.map((x) => (
+            <PrintField
+              key={x.id}
+              label={`${x.title} · ${x.status}`}
+              value={[x.code, x.description].filter(Boolean).join('\n')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.exhibits')} (${caseFile.exhibits.length})`}>
+        {caseFile.exhibits.length === 0 ? (
+          <p>{tr('exhibits.empty')}</p>
+        ) : (
+          caseFile.exhibits.map((x) => (
+            <PrintField
+              key={x.id}
+              label={`${x.exhibitNumber} · ${x.status}`}
+              value={[x.evidenceNumber, x.evidenceDescription, x.documentTitle, x.decisionReason]
+                .filter(Boolean)
+                .join('\n')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.hearings')} (${caseFile.hearings.length})`}>
+        {caseFile.hearings.length === 0 ? (
+          <p>{tr('hearings.empty')}</p>
+        ) : (
+          caseFile.hearings.map((x) => (
+            <PrintField
+              key={x.id}
+              label={`${x.title} · ${x.status}`}
+              value={[at(x.scheduledAt), x.locationName, x.notes].filter(Boolean).join('\n')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.filings')} (${caseFile.filings.length})`}>
+        {caseFile.filings.length === 0 ? (
+          <p>{tr('filings.empty')}</p>
+        ) : (
+          caseFile.filings.map((x) => (
+            <PrintField
+              key={x.id}
+              label={x.filingType}
+              value={[x.documentNumber, x.documentTitle, at(x.filedAt), x.notes].filter(Boolean).join('\n')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      <PrintSection title={`${tr('tab.decisions')} (${caseFile.decisions.length})`}>
+        {caseFile.decisions.length === 0 ? (
+          <p>{tr('decisions.empty')}</p>
+        ) : (
+          caseFile.decisions.map((x) => (
+            <PrintField
+              key={x.id}
+              label={`${x.decisionType} · ${at(x.decidedAt)}`}
+              value={[x.summary, x.reasoning].filter(Boolean).join('\n')}
+            />
+          ))
+        )}
+      </PrintSection>
+
+      {report.disclosures.length > 0 && (
+        <PrintSection title={`${tr('tab.disclosures')} (${report.disclosures.length})`}>
+          {report.disclosures.map((d) => (
+            <PrintField
+              key={d.id}
+              label={`${d.targetIdentifier} → ${d.principalLabel}`}
+              value={[d.targetTitle, d.reason, `${d.actorDisplayName} · ${at(d.disclosedAt)}`]
+                .filter(Boolean)
+                .join('\n')}
+            />
+          ))}
+        </PrintSection>
+      )}
+
+      {!report.requestsIncluded && (
+        <PrintSection title={tr('tab.requests')}>
+          <p>{tr('role.boundaryNote')}</p>
+        </PrintSection>
+      )}
+
+      {report.requestsIncluded && report.requests.length > 0 && (
+        <PrintSection title={`${tr('tab.requests')} (${report.requests.length})`}>
+          {report.requests.map((x) => (
+            <PrintField
+              key={x.id}
+              label={`${x.kind} · ${x.status}`}
+              value={[
+                x.subject,
+                x.details,
+                x.linkedResource ? `${tr('requests.linkedRecord')}: ${x.linkedResource.identifier} · ${x.linkedResource.title}` : null,
+                ...x.history.map(
+                  (update) =>
+                    `${update.status} · ${at(update.createdAt)}${update.actorDisplayName ? ` · ${update.actorDisplayName}` : ''}\n${update.response}${
+                      update.linkedResource
+                        ? `\n${tr('requests.linkedRecord')}: ${update.linkedResource.identifier} · ${update.linkedResource.title}`
+                        : ''
+                    }`
+                ),
+                ...(!x.history.length && x.response ? [x.response] : []),
+              ]
+                .filter(Boolean)
+                .join('\n\n')}
+            />
+          ))}
+        </PrintSection>
+      )}
+
+      {report.auditHistory.length > 0 && (
+        <PrintSection title={`${tr('audit.title')} (${report.auditHistory.length})`}>
+          {report.auditHistory.map((a) => (
+            <PrintField
+              key={a.id}
+              label={`${at(a.occurredAt)} · ${a.actorDisplayName}`}
+              value={[a.summary, a.reason].filter(Boolean).join('\n')}
+            />
+          ))}
+        </PrintSection>
+      )}
+    </PrintSheet>
+  );
 }

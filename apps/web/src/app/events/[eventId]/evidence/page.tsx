@@ -53,7 +53,7 @@ export default function EvidenceListPage() {
   const searchParams = useSearchParams();
   const eventId = params.eventId as string;
   const { hasPermission, currentUser } = useAuth();
-  const { formatDate,locale } = usePreferences();
+  const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
   const [checklist,setChecklist]=useState<Record<string,{state:EvidenceChecklistSubmission['answers'][number]['state'];note:string}>>({});
 
@@ -156,7 +156,7 @@ export default function EvidenceListPage() {
     }
 
     const items=evidenceChecklistItems(formData.evidenceType);
-    if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(cs?'Vyplň všechny body checklistu a zdůvodni výjimky.':'Complete all checklist items and explain exceptions.');return;}
+    if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(t('evidence.collection.required'));return;}
     submittingRef.current = true;
     setSubmitting(true);
     setFormError(null);
@@ -471,15 +471,15 @@ export default function EvidenceListPage() {
                   />
                 </div>
                 <fieldset style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:12,marginBottom:16}}>
-                  <legend>{cs?'Kontrola zajištění důkazu':'Evidence collection checklist'} · v1</legend>
-                  <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Výchozí cvičební pomůcka k posouzení instruktorem, nikoliv schválený odborný postup. Zaznamenej skutečný stav; výjimky zdůvodni.':'Exercise starter for instructor review, not an approved forensic procedure. Record actual conditions and explain exceptions.'}</p>
+                  <legend>{t('evidence.collection.title')} · v1</legend>
+                  <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{t('evidence.collection.help')}</p>
                   {evidenceChecklistItems(formData.evidenceType).map(item=><div key={item.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--color-border-subtle)'}}>
-                    <label htmlFor={'collection-'+item.id}>{cs?item.cs:item.en}</label>
+                    <label htmlFor={'collection-'+item.id}>{item[locale]}</label>
                     <select id={'collection-'+item.id} className="select-field" required disabled={submitting} value={checklist[item.id]?.state??''} onChange={e=>{const state=e.target.value as EvidenceChecklistSubmission['answers'][number]['state'];setChecklist(old=>({...old,[item.id]:{state,note:old[item.id]?.note??''}}));}}>
-                      <option value="" disabled>{cs?'Vyber skutečný stav':'Select actual state'}</option>
-                      <option value="DONE">{cs?'Splněno':'Done'}</option><option value="NOT_DONE">{cs?'Nesplněno':'Not done'}</option><option value="NOT_APPLICABLE">{cs?'Nevztahuje se':'Not applicable'}</option>
+                      <option value="" disabled>{t('lab.intake.select')}</option>
+                      <option value="DONE">{t('lab.intake.done')}</option><option value="NOT_DONE">{t('lab.intake.notDone')}</option><option value="NOT_APPLICABLE">{t('lab.intake.na')}</option>
                     </select>
-                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={(cs?'Důvod: ':'Reason: ')+(cs?item.cs:item.en)} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
+                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={t('lab.intake.reason')+': '+item[locale]} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
                   </div>)}
                 </fieldset>
                 </div>

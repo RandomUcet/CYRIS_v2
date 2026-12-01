@@ -1230,6 +1230,7 @@ export class CyrisApiClient {
   listLegalRequests(eventId: string,signal?:AbortSignal) {
     return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests',signal);
   }
+  replyAssignedLegalRequest(eventId:string,requestId:string,input:ReplyCourtRequest){return this.postJson<CourtRequestItem>('/events/'+encodeURIComponent(eventId)+'/legal-requests/'+encodeURIComponent(requestId)+'/reply',input);}
   listCourtRequests(eventId: string, courtCaseId: string) {
     return this.fetchJson<CourtRequestItem[]>(
       '/events/' + encodeURIComponent(eventId) + '/court/' + encodeURIComponent(courtCaseId) + '/requests',
@@ -1292,6 +1293,7 @@ export class CyrisApiClient {
 
   searchLegalLibrary(eventId:string,q:string,asOf:string,signal?:AbortSignal){return this.fetchJson<LegalSearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library?'+new URLSearchParams({q,asOf}),signal);}
   addLegalSource(eventId:string,input:LegalSourceInput){return this.postJson<LegalSource>('/events/'+encodeURIComponent(eventId)+'/legal-library',input);}
+  importLegalSources(eventId:string,sources:LegalSourceInput[]){return this.postJson<{inserted:number;unchanged:number}>('/events/'+encodeURIComponent(eventId)+'/legal-library/bulk',{sources});}
   researchLegalLibrary(eventId:string,input:LegalResearchInput){return this.postJson<LegalResearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library/research',input);}
   async getCourtCases(eventId: string) {
     const res = await this.listCourtCases(eventId);

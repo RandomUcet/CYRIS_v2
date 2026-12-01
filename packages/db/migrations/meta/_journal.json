@@ -316,6 +316,13 @@
       "when": 1792646000000,
       "tag": "0044_operational_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1792648000000,
+      "tag": "0046_global_legal_corpus",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw, Shield } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import type { CommandDefconLevel, CommandDefconSnapshot } from '@cyris/contracts';
 import { acceptDefconSnapshot } from './defcon-live';
 
@@ -17,8 +18,9 @@ export function DefconPanel({ eventId }: { eventId: string }) {
   const { locale, formatTime } = usePreferences();
   const cs = locale === 'cs';
   const tr = (czech: string, english: string) => cs ? czech : english;
-  const { hasPermission, currentUser } = useAuth();
-  const canChange = !currentUser?.viewAs && hasPermission('command.defcon.change', eventId);
+  const { hasPermission, currentUser, viewAs } = useAuth();
+  const readOnly=useServiceReadOnly('command');
+  const canChange = !viewAs && !currentUser?.viewAs && !readOnly && hasPermission('command.read',eventId) && hasPermission('command.defcon.change', eventId);
   const [snapshot, setSnapshot] = useState<CommandDefconSnapshot | null>(null);
   const [level, setLevel] = useState<CommandDefconLevel | null>(null);
   const [message, setMessage] = useState('');
@@ -89,12 +91,14 @@ export function DefconPanel({ eventId }: { eventId: string }) {
     draftDirtyRef.current = false;
     setStale(false);
     void load();
-    const interval = window.setInterval(() => void load(false), 10000);
-    const onFocus = () => void load(false);
+    const onFocus = () => { if (!document.hidden) void load(false); };
+    const interval = window.setInterval(onFocus, 10000);
+    document.addEventListener('visibilitychange',onFocus);
     window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange',onFocus);
       requestId.current += 1;
     };
   }, [eventId, load]);
@@ -102,7 +106,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
   const submit = async () => {
     const initializing = snapshot && !snapshot.initialized;
     if (!canChange) {
-      setError('Nemáte oprávnění měnit DEFCON v tomto cvičení.');
+      setError(tr('Změna DEFCON není povolena.','DEFCON changes are not permitted.'));
       return;
     }
     if (!snapshot || stale || (!initializing && snapshot.level === null) || level === null || reason.trim().length < 3 || saving) return;
@@ -145,7 +149,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
       <div className="command-defcon-header">
         <div className="command-defcon-title">
           <Shield size={17} className="command-defcon-icon" />
-          <h3 className="command-defcon-heading">{tr('Připravenost cvičení', 'Exercise readiness')} / DEFCON</h3>
+          <h3 className="command-defcon-heading">{tr('Operační připravenost', 'Operational readiness')} / DEFCON</h3>
         </div>
         <button onClick={() => void load()} disabled={loading} className="command-defcon-refresh" aria-label={tr('Obnovit DEFCON','Refresh DEFCON')}>
           <RefreshCw size={14} className={loading ? 'command-defcon-spin' : ''} />
@@ -157,7 +161,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
           <section className={styles.signal} aria-label={tr('Aktuální DEFCON', 'Current DEFCON')}>
             <div className={styles.liveNumber} style={{ color: snapshot.level ? levels[snapshot.level].color : undefined }}>{snapshot.level ?? '—'}</div>
             <div className={styles.signalText}>
-              <span>Current DEFCON</span>
+              <span>{tr('Aktuální DEFCON','Current DEFCON')}</span>
               <strong>{snapshot.level ? levels[snapshot.level][cs ? 'cs' : 'en'] : tr('Stupeň neurčen', 'Level not set')}</strong>
               {snapshot.publicMessage && <p>{snapshot.publicMessage}</p>}
             </div>
