@@ -1,12 +1,18 @@
 import type { CommandReadinessSnapshot } from '@cyris/contracts';
 
 export const levels = {
-  1: { cs: 'Katastrofa', en: 'Disaster', color: '#d62d2d' },
-  2: { cs: 'Krize', en: 'Crisis', color: '#ff7a18' },
-  3: { cs: 'Pohotovost', en: 'Alert', color: '#f3c53b' },
-  4: { cs: 'Zvýšená bdělost', en: 'Heightened vigilance', color: '#3b82f6' },
-  5: { cs: 'Klid/Mír', en: 'Standby', color: '#29c76f' },
+  1: { cs: 'Katastrofa', en: 'Disaster', de: 'Katastrophe', pl: 'Katastrofa', color: '#d62d2d' },
+  2: { cs: 'Krize', en: 'Crisis', de: 'Krise', pl: 'Kryzys', color: '#ff7a18' },
+  3: { cs: 'Pohotovost', en: 'Alert', de: 'Alarmbereitschaft', pl: 'Gotowość', color: '#f3c53b' },
+  4: { cs: 'Zvýšená bdělost', en: 'Heightened vigilance', de: 'Erhöhte Wachsamkeit', pl: 'Podwyższona czujność', color: '#3b82f6' },
+  5: { cs: 'Klid/Mír', en: 'Standby', de: 'Normalbetrieb', pl: 'Spokój', color: '#29c76f' },
 };
+
+export function levelLabel(level: keyof typeof levels, locale: string | undefined): string {
+  const entry = levels[level];
+  if (locale === 'cs' || locale === 'en' || locale === 'de' || locale === 'pl') return entry[locale];
+  return entry.en;
+}
 
 export type DisplayTeam = { id: string; name: string; slug: string };
 

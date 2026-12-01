@@ -36,7 +36,7 @@ import type {
   ReassignLabAnalysisRequest,
   CorrectLabAnalysisRequest,ConfirmLabSampleReceipt,
 } from '@cyris/contracts';
-import {ConfirmLabSampleReceiptSchema,LabSampleReceiptSchema} from '@cyris/contracts';
+import {ConfirmLabSampleReceiptSchema,LabSampleReceiptSchema,createLabIntakeChecklistSnapshot} from '@cyris/contracts';
 import { selectLowestWorkloadCandidate } from './laboratory-assignment.js';
 import { assertServiceOperation } from '../disruptions/disruption-policy.js';
 import { readModuleImpacts } from '../disruptions/read-module-impacts.js';
@@ -423,7 +423,7 @@ export class LaboratoryService {
 
   private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect){
     // Mandatory, transactionally persisted in-app lifecycle receipt. No draft content or findings.
-    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId,type:'LAB_STATUS',severity:row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO',templateKey:'lab.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${eventId}/lab/${row.id}`,sourceEventId:generateId()});
+    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId,type:'LAB_STATUS',severity:row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO',templateKey:'lab.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${eventId}/lab/${row.id}`,sourceEventId:`lab-status-${row.id}-${row.updatedAt.getTime()}`}).onConflictDoNothing();
   }
 
   async getAnalysisDetail(eventId: string, analysisId: string, user: AuthenticatedUser): Promise<LabAnalysisDetail> {
@@ -507,7 +507,7 @@ export class LaboratoryService {
    * must still be current; no ACL grant, no sender self-confirmation. */
   async confirmSampleReceipt(eventId:string,analysisId:string,input:ConfirmLabSampleReceipt,user:AuthenticatedUser){
     const parsed=ConfirmLabSampleReceiptSchema.safeParse(input);
-    if(!parsed.success)throw new BadRequestException('Observed condition is required');
+    if(!parsed.success)throw new BadRequestException('Observed condition and valid checklist answers are required when provided');
     const data=parsed.data;
     const record=await this.getAnalysis(eventId,analysisId,user);
     if(!record.assignedUnitId||record.assignedToUserId!==user.id)throw new ForbiddenException('Only the assigned laboratory recipient may confirm receipt');
@@ -565,7 +565,7 @@ export class LaboratoryService {
           templateKey:'evidence.custody.resolved',templateParams:{status:'ACCEPTED'},sourceEventId:pending.id,
           actionUrl:`/events/${eventId}/evidence/${data.evidenceId}`,
         }).onConflictDoNothing();
-        const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition};
+        const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition,...(data.checklist?{checklist:createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString())}:{})};
         await this.auditService.record({action:'evidence.custody.accepted',category:'evidence',eventId,resourceType:'evidence',
           resourceId:data.evidenceId,actorUserId:user.id,metadata:{dispatchId:pending.id,dispatchedByUserId:pending.dispatchedByUserId,
             fromHolderType:pending.fromHolderType,fromHolderId:pending.fromHolderId,toHolderType:pending.toHolderType,toHolderId:pending.toHolderId},txClient:tx});
@@ -591,7 +591,7 @@ export class LaboratoryService {
       if(old)throw new ConflictException('Dispatch already confirmed');
       if(sample.ev.status!=='IN_TRANSIT')throw new ConflictException('Sample is not in transit');
       const now=new Date();
-      const receipt={transferId:dispatch.id,receivedAt:now.toISOString(),condition:data.condition};
+      const receipt={transferId:dispatch.id,receivedAt:now.toISOString(),condition:data.condition,...(data.checklist?{checklist:createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString())}:{})};
       await tx.update(evidence).set({status:'SECURED',updatedAt:now}).where(eq(evidence.id,data.evidenceId));
       await this.auditService.record({action:'evidence.lab_received',category:'evidence',eventId,resourceType:'evidence',resourceId:data.evidenceId,
         actorUserId:user.id,metadata:{...receipt,analysisId,unitId:current.assignedUnitId},txClient:tx});

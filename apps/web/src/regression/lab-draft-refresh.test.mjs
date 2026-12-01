@@ -5,7 +5,10 @@ const source=readFileSync(new URL('../app/events/[eventId]/lab/[analysisId]/page
 test('lab metadata refresh does not overwrite the protocol editor',()=>{
   assert.match(source,/fetchAnalysisDetails = async \(preserveDraft = false\)/);
   assert.match(source,/if \(!preserveDraft\) \{\s*setMethod\(res\.data\.method \|\| ''\);\s*setFindings\(res\.data\.findings \|\| ''\);\s*setConclusion\(res\.data\.conclusion \|\| ''\);\s*\}/);
-  assert.match(source,/setReceiptNotes\(old=>\(\{\.\.\.old,\[item\.id\]:''\}\)\);\s*await fetchAnalysisDetails\(true\)/);
+  assert.match(source,/setReceiptNotes\(old=>\{const next=\{\.\.\.old\};delete next\[dispatchId\];return next;\}\);\s*setReceiptChecks\(old=>\{const next=\{\.\.\.old\};delete next\[dispatchId\];return next;\}\);\s*await fetchAnalysisDetails\(true\)/);
+  assert.match(source,/const condition=dispatchId\?receiptNotes\[dispatchId\]\?\.trim\(\):undefined/);
+  assert.match(source,/receiptChecks\[dispatchId\]/);
+  assert.doesNotMatch(source,/receiptNotes\[item\.id\]/);
   assert.equal((source.match(/setReassignReason\(''\);\s*await fetchAnalysisDetails\(true\)/g)||[]).length,2);
   assert.match(source,/Analysis draft saved\.'\);\s*await fetchAnalysisDetails\(\)/);
 });

@@ -12,8 +12,9 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 import {EvidenceStatusSchema,evidenceChecklistItems,evidenceChecklistV1,type EvidenceStatus,type EvidenceChecklistSubmission,type PendingEvidenceCustody} from '@cyris/contracts';
-import { FolderOpen, Plus, RefreshCw, X, ShieldAlert, ArrowRight } from 'lucide-react';
+import { FolderOpen, Plus, RefreshCw, X } from 'lucide-react';
 
 const evidenceTypes = {
   DIGITAL: { cs: 'Digitální', en: 'Digital' },
@@ -53,8 +54,9 @@ export default function EvidenceListPage() {
   const searchParams = useSearchParams();
   const eventId = params.eventId as string;
   const { hasPermission, currentUser } = useAuth();
-  const { formatDate,locale } = usePreferences();
+  const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
+  const evCopy = getEvidenceDomainCopy(locale);
   const [checklist,setChecklist]=useState<Record<string,{state:EvidenceChecklistSubmission['answers'][number]['state'];note:string}>>({});
 
   const [evidenceList, setEvidenceList] = useState<EvidenceItem[]>([]);
@@ -156,7 +158,7 @@ export default function EvidenceListPage() {
     }
 
     const items=evidenceChecklistItems(formData.evidenceType);
-    if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(cs?'Vyplň všechny body checklistu a zdůvodni výjimky.':'Complete all checklist items and explain exceptions.');return;}
+    if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(t('evidence.collection.required'));return;}
     submittingRef.current = true;
     setSubmitting(true);
     setFormError(null);
@@ -187,27 +189,39 @@ export default function EvidenceListPage() {
     }
   };
 
+  const custodyCounts = useMemo(() => {
+    let pending = 0;
+    let incoming = 0;
+    let outgoing = 0;
+    for (const item of evidenceList) {
+      if (item.pendingCustody) pending++;
+      if (item.pendingCustody?.canAccept) incoming++;
+      if (item.pendingCustody?.canCancel) outgoing++;
+    }
+    return { pending, incoming, outgoing };
+  }, [evidenceList]);
+
   const columns: Column<EvidenceItem>[] = [
     {
-      header: 'Identifier',
-      accessor: (item) => <RecordIdentifier id={item.evidenceNumber || item.id} prefix="" />,
+      header: evCopy.colIdentifier,
+      accessor: (item) => <RecordIdentifier id={item.evidenceNumber || '—'} prefix="" />,
       sortKey: 'evidenceNumber',
-      width: '120px',
+      width: '125px',
     },
     {
-      header: 'Title & Description',
+      header: evCopy.colTitleDesc,
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</div>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
           {item.description && (
             <div
               style={{
-                fontSize: '11px',
-                color: 'var(--color-text-dim)',
+                fontSize: '11.5px',
+                color: 'var(--text-secondary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: '380px',
+                maxWidth: '400px',
               }}
             >
               {item.description}
@@ -218,100 +232,119 @@ export default function EvidenceListPage() {
       sortKey: 'title',
     },
     {
-      header: 'Type',
-      accessor: (item) => <span className="badge badge-neutral">{item.evidenceType}</span>,
+      header: evCopy.colType,
+      accessor: (item) => <span className="badge badge-neutral">{evCopy.types[item.evidenceType] ?? item.evidenceType}</span>,
       sortKey: 'evidenceType',
-      width: '120px',
+      width: '140px',
     },
     {
-      header: 'Status',
+      header: evCopy.colStatus,
       accessor: (item) => <StatusBadge status={item.status} />,
       sortKey: 'status',
-      width: '120px',
+      width: '125px',
     },
     {
-      header: cs?'Držitel / předání':'Holder / dispatch',
+      header: evCopy.colHolder,
       accessor: (item) => (
-        <div style={{fontSize:12,color:'var(--color-text-muted)',display:'grid',gap:4}}>
-          <span>{item.currentHolderName||(cs?'Držitel není dostupný':'Holder unavailable')}</span>
-          {item.pendingCustody&&<span className="badge badge-neutral" style={{whiteSpace:'normal',width:'fit-content'}}>{item.pendingCustody.canAccept?(cs?'Převzít důkaz':'Receipt required'):item.pendingCustody.canCancel?(cs?'Odesláno – čeká na převzetí':'Sent – awaiting receipt'):(cs?'Čeká na převzetí':'Awaiting receipt')}{item.pendingCustody.recipientName?' · '+item.pendingCustody.recipientName:''}</span>}
+        <div style={{fontSize:12,color:'var(--text-secondary)',display:'grid',gap:4}}>
+          <span>{item.currentHolderName||evCopy.holderUnavailable}</span>
+          {item.pendingCustody&&<span className="badge badge-neutral" style={{whiteSpace:'normal',width:'fit-content'}}>{item.pendingCustody.canAccept?evCopy.receiptRequired:item.pendingCustody.canCancel?evCopy.sentAwaiting:evCopy.awaitingReceipt}{item.pendingCustody.recipientName?' · '+item.pendingCustody.recipientName:''}</span>}
         </div>
       ),
-      width: '220px',
+      width: '230px',
     },
     {
-      header: 'Registered',
+      header: evCopy.colRegistered,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
           {formatDate(item.createdAt)}
         </span>
       ),
       sortKey: 'createdAt',
-      width: '100px',
+      width: '105px',
     },
   ];
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Operations Support' },
-        { label: 'Evidence' },
+        { label: evCopy.breadcrumbSection },
+        { label: evCopy.breadcrumbPage },
       ]}
     >
       <div className={workStyles.page}>
         {/* Header */}
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>{cs ? 'Registr důkazů' : 'Evidence register'}</h1><p>{cs ? 'Fyzické a digitální důkazy, předávání a laboratorní žádanky.' : 'Physical and digital evidence, custody and laboratory requests.'}</p></div>
+          <div className={workStyles.heading}><h1>{evCopy.title}</h1><p>{evCopy.subtitle}</p></div>
           <div className={workStyles.actions}>
             <button
+              type="button"
               onClick={fetchEvidence}
               className="btn btn-secondary"
-              title="Refresh evidence registry"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
-              Refresh
+              {evCopy.refresh}
             </button>
             {canCreate && (
               <button
+                type="button"
                 onClick={() => setShowCreateModal(true)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                Register Evidence
+                {evCopy.registerBtn}
               </button>
             )}
           </div>
         </header>
 
+        {/* Custody Queue Quick-Tabs */}
+        {evidenceList.length > 0 && (
+          <div className={workStyles.views} role="group" aria-label={evCopy.custodyLabel}>
+            <button type="button" className={workStyles.view} aria-pressed={custodyFilter === ''} onClick={() => setCustodyFilter('')}>
+              {evCopy.custodyAll} ({evidenceList.length})
+            </button>
+            <button type="button" className={workStyles.view} aria-pressed={custodyFilter === 'INCOMING'} onClick={() => setCustodyFilter(custodyFilter === 'INCOMING' ? '' : 'INCOMING')}>
+              {evCopy.custodyIncoming} ({custodyCounts.incoming})
+            </button>
+            <button type="button" className={workStyles.view} aria-pressed={custodyFilter === 'PENDING'} onClick={() => setCustodyFilter(custodyFilter === 'PENDING' ? '' : 'PENDING')}>
+              {evCopy.custodyPending} ({custodyCounts.pending})
+            </button>
+            <button type="button" className={workStyles.view} aria-pressed={custodyFilter === 'OUTGOING'} onClick={() => setCustodyFilter(custodyFilter === 'OUTGOING' ? '' : 'OUTGOING')}>
+              {evCopy.custodyOutgoing} ({custodyCounts.outgoing})
+            </button>
+          </div>
+        )}
+
         {/* Filter Bar */}
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder={cs?'Hledat číslo, název nebo držitele…':'Search evidence identifier, title or holder...'}
+          searchPlaceholder={evCopy.searchPlaceholder}
           filters={[
-            {label:cs?'Předání':'Custody',value:custodyFilter,options:[
-              {label:cs?'Všechna předání':'All custody states',value:''},
-              {label:cs?'Čeká na převzetí':'Awaiting receipt',value:'PENDING'},
-              {label:cs?'K mému převzetí':'My incoming receipts',value:'INCOMING'},
-              {label:cs?'Moje odeslané':'My outgoing dispatches',value:'OUTGOING'},
+            {label:evCopy.custodyLabel,value:custodyFilter,options:[
+              {label:evCopy.custodyAll,value:''},
+              {label:evCopy.custodyPending,value:'PENDING'},
+              {label:evCopy.custodyIncoming,value:'INCOMING'},
+              {label:evCopy.custodyOutgoing,value:'OUTGOING'},
             ],onChange:setCustodyFilter},
             {
-              label: 'Type',
+              label: evCopy.typeLabel,
               value: typeFilter,
               options: [
-                { label: cs ? 'Všechny typy' : 'All Types', value: '' },
-                ...Object.entries(evidenceTypes).map(([value, labels]) => ({ value, label: cs ? labels.cs : labels.en })),
+                { label: evCopy.allTypes, value: '' },
+                ...Object.entries(evidenceTypes).map(([value, labels]) => ({ value, label: evCopy.types[value] ?? (cs ? labels.cs : labels.en) })),
               ],
               onChange: setTypeFilter,
             },
             {
-              label: 'Status',
+              label: evCopy.statusLabel,
               value: statusFilter,
               options: [
-                { label: cs ? 'Všechny stavy' : 'All Statuses', value: '' },
-                ...EvidenceStatusSchema.options.map(value => ({ value, label: cs ? evidenceStatusLabels[value].cs : evidenceStatusLabels[value].en })),
+                { label: evCopy.allStatuses, value: '' },
+                ...EvidenceStatusSchema.options.map(value => ({ value, label: evCopy.statuses[value] ?? (cs ? evidenceStatusLabels[value].cs : evidenceStatusLabels[value].en) })),
               ],
               onChange: setStatusFilter,
             },
@@ -327,24 +360,24 @@ export default function EvidenceListPage() {
 
         {/* Table / Views */}
         {loading ? (
-          <LoadingState message="Accessing evidence vault registry..." />
+          <LoadingState message={evCopy.loading} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchEvidence} />
         ) : evidenceList.length === 0 ? (
           <EmptyState
-            title="Evidence vault is empty"
-            description="No evidence has been formally secured or registered for this event."
-            actionLabel={canCreate ? 'Register Evidence Item' : undefined}
+            title={evCopy.emptyTitle}
+            description={evCopy.emptyDesc}
+            actionLabel={canCreate ? evCopy.emptyAction : undefined}
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
             <DataTable
               columns={columns}
               data={filteredEvidence}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
-              emptyMessage="No evidence items match your active filters."
+              emptyMessage={evCopy.emptyFiltered}
             />
           </div>
         )}
@@ -359,7 +392,7 @@ export default function EvidenceListPage() {
             }}
           >
             <div
-              className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Register Evidence" style={{ maxWidth: '520px' }}
+              className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={evCopy.modalAria} style={{ maxWidth: '520px' }}
             >
               <div
                 style={{
@@ -367,20 +400,20 @@ export default function EvidenceListPage() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FolderOpen size={16} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Register Evidence in Custody
+                  <FolderOpen size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {evCopy.modalTitle}
                   </span>
                 </div>
                 <button
-                  type="button" disabled={submitting} aria-label={cs ? 'Zavřít' : 'Close'}
+                  type="button" disabled={submitting} aria-label={evCopy.closeLabel}
                   onClick={() => setShowCreateModal(false)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
                   <X size={16} />
                 </button>
@@ -393,10 +426,10 @@ export default function EvidenceListPage() {
                       padding: '8px 12px',
                       marginBottom: '14px',
                       background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid var(--color-danger)',
+                      border: '1px solid var(--status-danger)',
                       borderRadius: 'var(--radius-sm)',
                       fontSize: '12px',
-                      color: 'var(--color-danger)',
+                      color: 'var(--status-danger)',
                     }}
                   >
                     {formError}
@@ -405,13 +438,13 @@ export default function EvidenceListPage() {
 
                 <div className="dialog-body">
                 <div style={{ marginBottom: '14px' }}>
-                  <label htmlFor="evidence-title" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Název důkazu *' : 'Evidence Title *'}
+                  <label htmlFor="evidence-title" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {evCopy.fieldTitle}
                   </label>
                   <input
                     id="evidence-title" type="text" disabled={submitting}
                     required
-                    placeholder="e.g. SanDisk 64GB USB Drive (Found at Server Room)"
+                    placeholder={evCopy.fieldTitlePlaceholder}
                     value={formData.title}
                     onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                     className="input-field"
@@ -471,15 +504,15 @@ export default function EvidenceListPage() {
                   />
                 </div>
                 <fieldset style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:12,marginBottom:16}}>
-                  <legend>{cs?'Kontrola zajištění důkazu':'Evidence collection checklist'} · v1</legend>
-                  <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Výchozí cvičební pomůcka k posouzení instruktorem, nikoliv schválený odborný postup. Zaznamenej skutečný stav; výjimky zdůvodni.':'Exercise starter for instructor review, not an approved forensic procedure. Record actual conditions and explain exceptions.'}</p>
+                  <legend>{t('evidence.collection.title')} · v1</legend>
+                  <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{t('evidence.collection.help')}</p>
                   {evidenceChecklistItems(formData.evidenceType).map(item=><div key={item.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--color-border-subtle)'}}>
-                    <label htmlFor={'collection-'+item.id}>{cs?item.cs:item.en}</label>
+                    <label htmlFor={'collection-'+item.id}>{item[locale]}</label>
                     <select id={'collection-'+item.id} className="select-field" required disabled={submitting} value={checklist[item.id]?.state??''} onChange={e=>{const state=e.target.value as EvidenceChecklistSubmission['answers'][number]['state'];setChecklist(old=>({...old,[item.id]:{state,note:old[item.id]?.note??''}}));}}>
-                      <option value="" disabled>{cs?'Vyber skutečný stav':'Select actual state'}</option>
-                      <option value="DONE">{cs?'Splněno':'Done'}</option><option value="NOT_DONE">{cs?'Nesplněno':'Not done'}</option><option value="NOT_APPLICABLE">{cs?'Nevztahuje se':'Not applicable'}</option>
+                      <option value="" disabled>{t('lab.intake.select')}</option>
+                      <option value="DONE">{t('lab.intake.done')}</option><option value="NOT_DONE">{t('lab.intake.notDone')}</option><option value="NOT_APPLICABLE">{t('lab.intake.na')}</option>
                     </select>
-                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={(cs?'Důvod: ':'Reason: ')+(cs?item.cs:item.en)} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
+                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={t('lab.intake.reason')+': '+item[locale]} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
                   </div>)}
                 </fieldset>
                 </div>

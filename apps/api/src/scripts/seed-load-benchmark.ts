@@ -4,8 +4,10 @@ import { writeFile, access } from 'node:fs/promises';
 import { Redis } from 'ioredis';
 import { getDbClient, closeDatabaseConnection, sql } from '@cyris/db';
 
-const COUNT = 200;
-const TASKS = 1000;
+const ACTORS_PER_PROFILE = 200;
+const PROFILES = ['read', 'write', 'worker', 'polling'] as const;
+const COUNT = ACTORS_PER_PROFILE * PROFILES.length;
+const TASKS = COUNT * 2;
 const PERSONS = 1500;
 
 async function main() {
@@ -57,21 +59,53 @@ async function main() {
     if ((await redis.dbsize()) !== 0) {
       throw Error('Dedicated Redis database must be empty');
     }
-    if (
-      (await db.execute(sql`SELECT id FROM users LIMIT 1`)).length ||
-      (await db.execute(sql`SELECT id FROM events LIMIT 1`)).length
-    ) {
-      throw Error('Dedicated benchmark database must be empty after migration');
+    const integrationRows = await db.execute(sql`
+      SELECT id
+      FROM integrations
+      WHERE name = 'CYRIS DGX Spark'
+        AND category = 'AI_PROVIDER'
+        AND provider_type = 'OPENAI_COMPATIBLE'
+        AND system_profile = 'DGX_SPARK'
+        AND enabled = false
+        AND status = 'NOT_CONFIGURED'
+        AND config->>'endpoint' = 'http://10.15.69.2:8000/v1'
+    `);
+    const integrationCount = await db.execute(sql`SELECT count(*) AS count FROM integrations`);
+    if (integrationRows.length !== 1 || Number(integrationCount[0]?.count) !== 1) {
+      throw Error('Dedicated benchmark database contains unexpected integration data');
+    }
+    const tables = await db.execute(sql`
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+        AND table_name <> 'integrations'
+      ORDER BY table_name
+    `);
+    const populatedTables: string[] = [];
+    for (const row of tables) {
+      const table = row.table_name;
+      if (typeof table !== 'string') {
+        throw Error('Could not inspect dedicated benchmark database tables');
+      }
+      const rows = await db.execute(
+        sql`SELECT 1 FROM public.${sql.identifier(table)} LIMIT 1`
+      );
+      if (rows.length) populatedTables.push(table);
+    }
+    if (populatedTables.length) {
+      throw Error('Dedicated benchmark database must contain no non-migration data');
     }
 
     const eventId = randomUUID();
     const foreignEventId = randomUUID();
-    const roleId = randomUUID();
+    const roleIds = Object.fromEntries(PROFILES.map((profile) => [profile, randomUUID()]));
     const actors = Array.from({ length: COUNT }, (_, i) => ({
       id: randomUUID(),
       membership: randomUUID(),
-      email: `load-${i}@benchmark.invalid`,
+      profile: PROFILES[i % PROFILES.length]!,
+      email: `load-${PROFILES[i % PROFILES.length]}-${Math.floor(i / PROFILES.length)}@benchmark.invalid`,
       token: randomBytes(32).toString('hex'),
+      taskIds: [] as string[],
     }));
     const eventName = 'CYRIS isolated load benchmark';
 
@@ -82,15 +116,22 @@ async function main() {
           (${eventId}, 'load-benchmark', ${eventName}, 'ACTIVE', 'en'),
           (${foreignEventId}, 'load-benchmark-foreign', 'Synthetic foreign exercise', 'ACTIVE', 'en')
       `);
-      await tx.execute(sql`
-        INSERT INTO roles(id, event_id, name, slug)
-        VALUES (${roleId}, ${eventId}, 'Synthetic read-only participant', 'load-reader')
-      `);
-      for (const permission of ['event.read', 'task.read', 'registry.read']) {
+      for (const profile of PROFILES) {
+        const roleId = roleIds[profile]!;
         await tx.execute(sql`
-          INSERT INTO role_permissions(id, role_id, permission_key, scope)
-          VALUES (gen_random_uuid(), ${roleId}, ${permission}, 'EVENT')
+          INSERT INTO roles(id, event_id, name, slug)
+          VALUES (${roleId}, ${eventId}, ${'Synthetic ' + profile + ' benchmark'}, ${'load-' + profile})
         `);
+        const permissions =
+          profile === 'read' || profile === 'polling'
+            ? ['event.read', 'task.read', 'registry.read']
+            : ['event.read', 'task.read', 'task.update'];
+        for (const permission of permissions) {
+          await tx.execute(sql`
+            INSERT INTO role_permissions(id, role_id, permission_key, scope)
+            VALUES (gen_random_uuid(), ${roleId}, ${permission}, 'EVENT')
+          `);
+        }
       }
       for (const actor of actors) {
         await tx.execute(sql`
@@ -103,12 +144,13 @@ async function main() {
         `);
         await tx.execute(sql`
           INSERT INTO role_assignments(id, role_id, membership_id)
-          VALUES (gen_random_uuid(), ${roleId}, ${actor.membership})
+          VALUES (gen_random_uuid(), ${roleIds[actor.profile]}, ${actor.membership})
         `);
       }
       for (let i = 0; i < TASKS; i++) {
         const id = randomUUID();
         const actor = actors[i % COUNT]!;
+        actor.taskIds.push(id);
         await tx.execute(sql`
           INSERT INTO resources(id, event_id, resource_type, visibility, owner_user_id)
           VALUES (${id}, ${eventId}, 'operational_task', 'EVENT', ${actor.id})
@@ -163,17 +205,19 @@ async function main() {
     await writeFile(
       output,
       JSON.stringify({
-        kind: 'cyris-isolated-load-v1',
+        kind: 'cyris-isolated-load-v2',
         eventId,
         eventName,
         foreignEventId,
         expiresAt: expiry.toISOString(),
         counts: { users: COUNT, tasks: TASKS, persons: PERSONS },
-        actors: actors.map(({ id, token }) => ({ id, token })),
+        actors: actors.map(({ id, token, profile, taskIds }) => ({ id, token, profile, taskIds })),
       }),
       { mode: 0o600, flag: 'wx' }
     );
-    console.log('Created isolated benchmark fixture: 200 users, 1000 tasks, 1500 people.');
+    console.log(
+      `Created isolated benchmark fixture: ${COUNT} users (200 per role profile), ${TASKS} tasks, ${PERSONS} people.`
+    );
   } finally {
     redis.disconnect();
     await closeDatabaseConnection();

@@ -5,7 +5,7 @@ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 test('EXCON and broadcast literal classes have scoped CSS coverage',()=>{
  const css=read('../app/excon-workspace.css')+read('../app/workspace-legacy.css');
  for(const path of ['../app/events/[eventId]/excon/page.tsx','../app/events/[eventId]/broadcast/page.tsx']){
-   const source=read(path);assert.match(source,/className="(?:excon|broadcast)-optimized /);
+   const source=read(path);assert.match(source,/className=(?:"|\{\s*['"])(?:excon|broadcast)-optimized /);
    for(const token of new Set([...source.matchAll(/className="([^"]+)"/g)].flatMap(m=>m[1].split(/\s+/)))){
      if(['excon-optimized','broadcast-optimized'].includes(token))continue;
      assert.ok(css.includes('.'+token.replace(/[^a-zA-Z0-9_-]/g,'\\$&')),path+': missing '+token);
@@ -32,9 +32,10 @@ test('legal inbox is top-aligned and EXCON white text is scoped to readable colo
 test('EXCON attention precedes quick actions and scope changes cancel old requests',()=>{
  const source=read('../app/events/[eventId]/excon/page.tsx');
  assert.ok(source.includes('Vyžaduje pozornost'));
- assert.ok(source.indexOf('Vyžaduje pozornost')<source.indexOf('className={styles.agendaNav}'));
- assert.equal((source.match(/className=\{styles.agendaNav\}/g)||[]).length,1);
- assert.ok(source.indexOf('className={styles.agendaNav}')<source.indexOf('{authLoading||loading&&!snapshot?'),'agenda remains available while dashboard is loading');
+ assert.ok(source.indexOf('Vyžaduje pozornost')<source.indexOf('className={styles.contextLinks}'));
+ assert.equal((source.match(/className=\{styles.contextLinks\}/g)||[]).length,1);
+ assert.ok(source.indexOf('className={styles.contextLinks}')<source.indexOf('{authLoading||loading&&!snapshot?'));
+ assert.match(read('../components/layout/AppShell.tsx'),/<OperationControlNav \/>/);
  assert.match(source,/controllerRef\.current\?\.abort\(\)/);
  assert.match(source,/result\.data\?\.event\.id===eventId/);
 });

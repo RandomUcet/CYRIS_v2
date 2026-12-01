@@ -1,5 +1,6 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import medStyles from './MedicalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
@@ -13,31 +14,24 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
-import {
-  Heart,
-  Plus,
-  RefreshCw,
-  Search,
-  Tag,
-  Truck,
-  UserCheck,
-  AlertCircle,
-  X,
-  Activity,
-  ArrowRight,
-  Printer,
-} from 'lucide-react';
-import type {
-  MedicalEncounterItem,
-  MedicalTriageCategory,
-  MedicalEncounterStatus,
-} from '@cyris/contracts';
+import { getMedicalDomainCopy } from '@/lib/domain-workspaces-copy';
+import { Heart, Plus, RefreshCw, Search, X, ArrowRight, Printer } from 'lucide-react';
+import type { MedicalEncounterItem, MedicalTriageCategory } from '@cyris/contracts';
 import { TriageBadge } from '@/components/medical/TriageBadge';
 import { filterMedicalRunSheet } from '@/lib/medical-run-sheet';
+
+const TRIAGE_DOTS: Record<string, string> = {
+  IMMEDIATE: '#dc2626',
+  DELAYED: '#d97706',
+  MINOR: '#16a34a',
+  EXPECTANT: '#475569',
+  UNKNOWN: '#94a3b8',
+};
 
 export default function MedicalPage() {
   const { formatTime, t, locale } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
+  const copy = getMedicalDomainCopy(locale);
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -53,12 +47,11 @@ export default function MedicalPage() {
 
   // Filters
   const [activeTab, setActiveTab] = useState<'active' | 'triage' | 'transfers' | 'all'>(
-    initialView === 'triage' ? 'triage' : initialView === 'transfers' ? 'transfers' : 'active'
+    initialView === 'triage' ? 'triage' : initialView === 'transfers' ? 'transfers' : 'active',
   );
   const [search, setSearch] = useState('');
   const [triageFilter, setTriageFilter] = useState('');
 
-  // Dynamically synchronize activeTab when searchParams change on client-side routing
   useEffect(() => {
     const view = searchParams.get('view');
     if (view === 'triage') setActiveTab('triage');
@@ -70,7 +63,9 @@ export default function MedicalPage() {
   // Create Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!submitting) setShowCreateModal(false);
+  });
   const [createError, setCreateError] = useState<string | null>(null);
   const [formData, setFormData] = useState<{
     chiefComplaint: string;
@@ -87,7 +82,7 @@ export default function MedicalPage() {
     triageCategory: 'UNKNOWN',
   });
 
-  const [medicalTeams, setMedicalTeams] = useState<Array<{id:string;name:string}>>([]);
+  const [medicalTeams, setMedicalTeams] = useState<Array<{ id: string; name: string }>>([]);
   const [teamsLoading, setTeamsLoading] = useState(false);
   const [teamsError, setTeamsError] = useState('');
   useEffect(() => {
@@ -95,21 +90,40 @@ export default function MedicalPage() {
     let active = true;
     setTeamsLoading(true);
     setTeamsError('');
-    void apiClient.getUnits(eventId).then(res => {
-      if (!active) return;
-      if (!res.ok || !Array.isArray(res.data)) {
-        // Event admins without a team may still create private owner-only notes.
-        setMedicalTeams([]);
-        return;
-      }
-      const assigned = new Set(workspace?.unitIds ?? []);
-      const eligible = res.data.filter((unit: {id:string;archivedAt?:string|null;capabilities?:string[]}) =>
-        assigned.has(unit.id) && !unit.archivedAt && unit.capabilities?.includes('medical_operations'));
-      setMedicalTeams(eligible);
-    }).catch((err: unknown) => {
-      if (active) setTeamsError(err instanceof Error ? err.message : 'Nelze načíst týmy');
-    }).finally(() => { if (active) setTeamsLoading(false); });
-    return () => { active = false; };
+    void apiClient
+      .getUnits(eventId)
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok || !Array.isArray(res.data)) {
+          setMedicalTeams([]);
+          setFormData((prev) => (prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev));
+          return;
+        }
+        const assigned = new Set(workspace?.unitIds ?? []);
+        const eligible = res.data.filter(
+          (unit: { id: string; archivedAt?: string | null; capabilities?: string[] }) =>
+            assigned.has(unit.id) && !unit.archivedAt && unit.capabilities?.includes('medical_operations'),
+        );
+        setMedicalTeams(eligible);
+        setFormData((prev) => {
+          if (eligible.length <= 1) {
+            return prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev;
+          }
+          if (prev.assignedUnitId && !eligible.some((u: { id: string }) => u.id === prev.assignedUnitId)) {
+            return { ...prev, assignedUnitId: undefined };
+          }
+          return prev;
+        });
+      })
+      .catch((err: unknown) => {
+        if (active) setTeamsError(err instanceof Error ? err.message : copy.loadTeamsError);
+      })
+      .finally(() => {
+        if (active) setTeamsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [showCreateModal, eventId, workspace?.unitIds]);
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('medical.create', eventId));
@@ -137,10 +151,24 @@ export default function MedicalPage() {
     }
   }, [eventId]);
 
-  // The screen and the authenticated printable run sheet use identical filters.
-  const filteredEncounters = useMemo(() => filterMedicalRunSheet(encounters, {
-    view: activeTab, search, triage: triageFilter,
-  }), [encounters, search, triageFilter, activeTab]);
+  const filteredEncounters = useMemo(
+    () =>
+      filterMedicalRunSheet(encounters, {
+        view: activeTab,
+        search,
+        triage: triageFilter,
+      }),
+    [encounters, search, triageFilter, activeTab],
+  );
+
+  const triageCounts = useMemo(() => {
+    const counts: Record<string, number> = { IMMEDIATE: 0, DELAYED: 0, MINOR: 0, EXPECTANT: 0, UNKNOWN: 0 };
+    for (const enc of encounters) {
+      const cat = enc.triageCategory || 'UNKNOWN';
+      counts[cat] = (counts[cat] ?? 0) + 1;
+    }
+    return counts;
+  }, [encounters]);
 
   const printQuery = new URLSearchParams({ view: activeTab });
   if (search.trim()) printQuery.set('search', search.trim());
@@ -150,7 +178,7 @@ export default function MedicalPage() {
   const handleCreateEncounter = async (e: React.FormEvent) => {
     e.preventDefault();
     if (medicalTeams.length > 1 && !formData.assignedUnitId) {
-      setCreateError(locale === 'cs' ? 'Vyberte zdravotnický tým pro tento záznam.' : 'Select the medical team for this record.');
+      setCreateError(copy.selectTeamError);
       return;
     }
     setSubmitting(true);
@@ -192,23 +220,31 @@ export default function MedicalPage() {
       title={t('page.medical.title')}
       breadcrumbs={[{ label: t('nav.medical'), href: `/events/${eventId}/medical` }]}
       actions={
-        <div className="flex items-center gap-2 flex-wrap">
-          <a href={printHref} target="_blank" rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition">
-            <Printer size={13} />
-            {locale === 'cs' ? 'Tisk přehledu / PDF' : 'Print run sheet / PDF'}
-          </a>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
-            onClick={fetchEncounters}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition"
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => window.open(printHref, '_blank', 'noopener,noreferrer')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            <Printer size={14} />
+            {copy.printRunSheet}
+          </button>
+          <button
+            type="button"
+            onClick={fetchEncounters}
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
             {t('action.refresh')}
           </button>
           {canCreate && (
             <button
+              type="button"
               onClick={() => setShowCreateModal(true)}
               className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Plus size={14} />
               {t('medical.receive')}
@@ -217,53 +253,61 @@ export default function MedicalPage() {
         </div>
       }
     >
-      <div className={`medical-workspace space-y-4 ${workStyles.medical}`}>
+      <div className={`medical-workspace ${workStyles.page} ${workStyles.medical}`} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {/* Navigation Tabs & Filters */}
         <div className={workStyles.medicalToolbar}>
-          <div className={workStyles.views} role="group" aria-label={locale==='cs'?'Zdravotnická agenda':'Medical view'}>
+          <div className={workStyles.views} role="group" aria-label={copy.agendaAria}>
             <button
+              type="button"
               onClick={() => router.push(`/events/${eventId}/medical`)}
-              className={workStyles.view} aria-pressed={activeTab==='active'}
+              className={workStyles.view}
+              aria-pressed={activeTab === 'active'}
             >
               {t('medical.active')}
             </button>
             <button
+              type="button"
               onClick={() => router.push(`/events/${eventId}/medical?view=triage`)}
-              className={workStyles.view} aria-pressed={activeTab==='triage'}
+              className={workStyles.view}
+              aria-pressed={activeTab === 'triage'}
             >
               {t('medical.triageQueue')}
             </button>
             <button
+              type="button"
               onClick={() => router.push(`/events/${eventId}/medical?view=transfers`)}
-              className={workStyles.view} aria-pressed={activeTab==='transfers'}
+              className={workStyles.view}
+              aria-pressed={activeTab === 'transfers'}
             >
               {t('medical.transfers')}
             </button>
             <button
+              type="button"
               onClick={() => router.push(`/events/${eventId}/medical?view=all`)}
-              className={workStyles.view} aria-pressed={activeTab==='all'}
+              className={workStyles.view}
+              aria-pressed={activeTab === 'all'}
             >
               {t('medical.allRecords')} ({encounters.length})
             </button>
           </div>
 
           <div className={workStyles.medicalFilters}>
-            <div className="relative">
-              <Search size={13} className="absolute left-2.5 top-2.5 text-slate-500" />
+            <div className={medStyles.searchWrap}>
+              <Search size={13} className={medStyles.searchIcon} aria-hidden="true" />
               <input
-                type="text"
-                aria-label={locale === 'cs' ? 'Vyhledat zdravotnický záznam' : 'Search medical encounters'}
+                type="search"
+                aria-label={copy.searchAria}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('medical.searchPlaceholder')}
-                className="pl-8 pr-3 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-rose-500 w-52"
+                className={medStyles.searchInput}
               />
             </div>
             <select
-              aria-label={locale === 'cs' ? 'Filtrovat podle triáže' : 'Filter by triage'}
+              aria-label={copy.triageFilterAria}
               value={triageFilter}
               onChange={(e) => setTriageFilter(e.target.value)}
-              className="px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-rose-500"
+              className={medStyles.filterSelect}
             >
               <option value="">{t('medical.allTriage')}</option>
               <option value="IMMEDIATE">{t('triage.immediate')}</option>
@@ -275,74 +319,96 @@ export default function MedicalPage() {
           </div>
         </div>
 
-        {/* Casualty Run-Sheet Table (No card grid!) */}
+        {/* Clickable Triage Quick-Summary Bar */}
+        {encounters.length > 0 && (
+          <div className={medStyles.triageStrip} role="group" aria-label={copy.triageFilterAria}>
+            {(
+              [
+                ['IMMEDIATE', copy.triageImmediate],
+                ['DELAYED', copy.triageDelayed],
+                ['MINOR', copy.triageMinor],
+                ['EXPECTANT', copy.triageExpectant],
+                ['UNKNOWN', copy.triageUnknown],
+              ] as const
+            )
+              .filter(([code]) => (triageCounts[code] ?? 0) > 0 || triageFilter === code)
+              .map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={medStyles.triageChip}
+                  aria-pressed={triageFilter === code}
+                  onClick={() => setTriageFilter(triageFilter === code ? '' : code)}
+                >
+                  <span className={medStyles.dot} style={{ background: TRIAGE_DOTS[code] }} aria-hidden="true" />
+                  <span>{label}</span>
+                  <strong>{triageCounts[code] ?? 0}</strong>
+                </button>
+              ))}
+          </div>
+        )}
+
+        {/* Casualty Run-Sheet Table */}
         {loading ? (
           <LoadingState message={t('medical.loading')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchEncounters} />
         ) : filteredEncounters.length === 0 ? (
-          <EmptyState
-            title={t('empty.medical')}
-            description={t('empty.medical.desc')}
-          />
+          <EmptyState title={t('empty.medical')} description={t('empty.medical.desc')} />
         ) : (
-          <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-x-auto shadow" role="region" aria-label={locale === 'cs' ? 'Zdravotnické záznamy' : 'Medical encounters'} tabIndex={0}>
-            <table className="w-full min-w-[940px] text-left text-xs border-collapse">
+          <div className={medStyles.tableContainer} role="region" aria-label={copy.tableRegionAria} tabIndex={0}>
+            <table className={medStyles.table}>
               <thead>
-                <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase font-mono tracking-wider text-[11px]">
-                  <th className="py-2.5 px-3 w-28">{tr("Identifier")}</th>
-                  <th className="py-2.5 px-3 w-40">{tr("Casualty / Person")}</th>
-                  <th className="py-2.5 px-3">{tr("Chief Complaint & Presentation")}</th>
-                  <th className="py-2.5 px-3 w-36">Triage</th>
-                  <th className="py-2.5 px-3 w-32">{tr("Status")}</th>
-                  <th className="py-2.5 px-3 w-36">{tr("Disposition")}</th>
-                  <th className="py-2.5 px-3 w-28">{tr("Opened")}</th>
-                  <th className="py-2.5 px-3 w-16"></th>
+                <tr>
+                  <th style={{ width: '120px' }}>{copy.colIdentifier}</th>
+                  <th style={{ width: '180px' }}>{copy.colCasualty}</th>
+                  <th>{copy.colComplaint}</th>
+                  <th style={{ width: '140px' }}>{copy.colTriage}</th>
+                  <th style={{ width: '125px' }}>{copy.colStatus}</th>
+                  <th style={{ width: '140px' }}>{copy.colDisposition}</th>
+                  <th style={{ width: '110px' }}>{copy.colOpened}</th>
+                  <th style={{ width: '40px' }} />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-sans">
+              <tbody>
                 {filteredEncounters.map((enc) => {
                   const isDeceased = enc.status === 'DECEASED';
                   return (
                     <tr
                       key={enc.id}
                       onClick={() => router.push(`/events/${eventId}/medical/${enc.id}`)}
-                      className={`cursor-pointer transition-colors ${
-                        isDeceased ? 'bg-purple-950/20 hover:bg-purple-950/30' : 'hover:bg-slate-800/40'
-                      }`}
+                      className={`${medStyles.row} ${isDeceased ? medStyles.rowDeceased : ''}`}
                     >
-                      <td className="py-2.5 px-3 font-mono font-medium text-slate-300">
-                        <Link href={`/events/${eventId}/medical/${enc.id}`}
+                      <td>
+                        <Link
+                          href={`/events/${eventId}/medical/${enc.id}`}
                           onClick={(event) => event.stopPropagation()}
-                          className="inline-flex min-h-6 items-center rounded underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400"
-                          aria-label={`${locale === 'cs' ? 'Otevřít zdravotnický záznam' : 'Open medical encounter'} ${enc.medicalNumber}`}>
+                          className={medStyles.idLink}
+                          aria-label={`${copy.openRecordAria} ${enc.medicalNumber}`}
+                        >
                           <RecordIdentifier code={enc.medicalNumber} />
                         </Link>
                       </td>
-                      <td className="py-2.5 px-3 font-medium text-slate-200">
-                        {enc.personDisplayName || <span className="text-slate-400 italic">{tr("Unknown casualty")}</span>}
+                      <td style={{ fontWeight: 600 }}>
+                        {enc.personDisplayName || <span className={medStyles.muted}>{copy.unknownCasualty}</span>}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-300">
-                        <div className="line-clamp-1">{enc.chiefComplaint || 'No initial complaint recorded'}</div>
+                      <td>
+                        <div>{enc.chiefComplaint || copy.noComplaint}</div>
                         {enc.mechanismOfInjury && (
-                          <div className="text-[11px] text-slate-500 line-clamp-1 font-mono">
-                            Mechanism: {enc.mechanismOfInjury}
+                          <div className={medStyles.subLine}>
+                            {copy.mechanismPrefix} {enc.mechanismOfInjury}
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td>
                         <TriageBadge category={enc.triageCategory} />
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td>
                         <StatusBadge status={enc.status} />
                       </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
-                        {enc.disposition || 'Scene'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
-                        {formatTime(enc.openedAt)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-500">
+                      <td className={medStyles.monoMeta}>{enc.disposition || copy.sceneFallback}</td>
+                      <td className={medStyles.monoMeta}>{formatTime(enc.openedAt)}</td>
+                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
                         <ArrowRight size={14} />
                       </td>
                     </tr>
@@ -371,7 +437,7 @@ export default function MedicalPage() {
             aria-labelledby="medical-encounter-dialog-title"
           >
             <div className="dialog-header medical-dialog-header">
-              <h3 id="medical-encounter-dialog-title" className="font-semibold text-sm flex items-center gap-2">
+              <h3 id="medical-encounter-dialog-title" style={{ margin: 0, fontSize: '14px', fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                 <Heart size={16} />
                 {t('medical.receive')}
               </h3>
@@ -380,7 +446,7 @@ export default function MedicalPage() {
                 onClick={() => setShowCreateModal(false)}
                 disabled={submitting}
                 className="medical-dialog-dismiss"
-                aria-label={locale === 'cs' ? 'Zavřít formulář' : 'Close form'}
+                aria-label={copy.closeFormAria}
               >
                 <X size={16} />
               </button>
@@ -393,73 +459,92 @@ export default function MedicalPage() {
             )}
 
             <div className="dialog-body medical-dialog-body">
-              {medicalTeams.length > 1 && <div>
-                <label htmlFor="new-medical-team" className="block font-medium text-slate-300 mb-1">
-                  {locale === 'cs' ? 'Zdravotnický tým' : 'Medical team'}
-                </label>
-                <select id="new-medical-team" required disabled={submitting} value={formData.assignedUnitId || ''}
-                  onChange={(e) => setFormData(prev => ({...prev, assignedUnitId: e.target.value || undefined}))}
-                  className="medical-dialog-control">
-                  <option value="">{locale === 'cs' ? 'Vyberte tým' : 'Select team'}</option>
-                  {medicalTeams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
-                </select>
-              </div>}
-              {teamsError && <p role="alert" className="medical-dialog-error">{teamsError}</p>}
-              {teamsLoading && <p role="status">{locale === 'cs' ? 'Načítám týmy…' : 'Loading teams…'}</p>}
+              {medicalTeams.length > 1 && (
+                <div>
+                  <label htmlFor="new-medical-team" className={medStyles.modalFieldLabel}>
+                    {copy.teamLabel}
+                  </label>
+                  <select
+                    id="new-medical-team" required disabled={submitting}
+                    value={formData.assignedUnitId || ''}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, assignedUnitId: e.target.value || undefined }))}
+                    className="medical-dialog-control"
+                  >
+                    <option value="">{copy.selectTeam}</option>
+                    {medicalTeams.map((team) => (
+                      <option key={team.id} value={team.id}>
+                        {team.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {teamsError && (
+                <p role="alert" className="medical-dialog-error">
+                  {teamsError}
+                </p>
+              )}
+              {teamsLoading && <p role="status">{copy.loadingTeams}</p>}
               <div>
-                <label htmlFor="medical-new-complaint" className="block font-medium text-slate-300 mb-1">{tr("Chief Complaint")}</label>
+                <label htmlFor="medical-new-complaint" className={medStyles.modalFieldLabel}>
+                  {tr('Chief Complaint')}
+                </label>
                 <input
                   id="medical-new-complaint"
                   type="text"
                   disabled={submitting}
                   value={formData.chiefComplaint}
                   onChange={(e) => setFormData({ ...formData, chiefComplaint: e.target.value })}
-                  placeholder={tr("e.g. Acute respiratory distress, chemical vapor exposure")}
+                  placeholder={tr('e.g. Acute respiratory distress, chemical vapor exposure')}
                   className="medical-dialog-control"
                 />
               </div>
 
               <div>
-                <label htmlFor="medical-new-mechanism" className="block font-medium text-slate-300 mb-1">{tr("Mechanism of Injury")}</label>
+                <label htmlFor="medical-new-mechanism" className={medStyles.modalFieldLabel}>
+                  {tr('Mechanism of Injury')}
+                </label>
                 <input
                   id="medical-new-mechanism"
                   type="text"
                   disabled={submitting}
                   value={formData.mechanismOfInjury}
                   onChange={(e) => setFormData({ ...formData, mechanismOfInjury: e.target.value })}
-                  placeholder={tr("e.g. Inhalation near ventilation shaft, chemical leak")}
+                  placeholder={tr('e.g. Inhalation near ventilation shaft, chemical leak')}
                   className="medical-dialog-control"
                 />
               </div>
 
               <div>
-                <label htmlFor="medical-new-triage" className="block font-medium text-slate-300 mb-1">{tr("Initial Triage Category")}</label>
+                <label htmlFor="medical-new-triage" className={medStyles.modalFieldLabel}>
+                  {tr('Initial Triage Category')}
+                </label>
                 <select
                   id="medical-new-triage"
                   disabled={submitting}
                   value={formData.triageCategory}
-                  onChange={(e) =>
-                    setFormData({ ...formData, triageCategory: e.target.value as MedicalTriageCategory })
-                  }
+                  onChange={(e) => setFormData({ ...formData, triageCategory: e.target.value as MedicalTriageCategory })}
                   className="medical-dialog-control"
                 >
-                  <option value="IMMEDIATE">{tr("IMMEDIATE (Red - Life-threatening)")}</option>
-                  <option value="DELAYED">{tr("DELAYED (Yellow - Serious but stable)")}</option>
-                  <option value="MINOR">{tr("MINOR (Green - Walking wounded)")}</option>
-                  <option value="EXPECTANT">{tr("EXPECTANT (Black - Severe/Non-viable)")}</option>
-                  <option value="UNKNOWN">{tr("UNKNOWN (Pending initial assessment)")}</option>
+                  <option value="IMMEDIATE">{tr('IMMEDIATE (Red - Life-threatening)')}</option>
+                  <option value="DELAYED">{tr('DELAYED (Yellow - Serious but stable)')}</option>
+                  <option value="MINOR">{tr('MINOR (Green - Walking wounded)')}</option>
+                  <option value="EXPECTANT">{tr('EXPECTANT (Black - Severe/Non-viable)')}</option>
+                  <option value="UNKNOWN">{tr('UNKNOWN (Pending initial assessment)')}</option>
                 </select>
               </div>
 
               <div>
-                <label htmlFor="medical-new-assessment" className="block font-medium text-slate-300 mb-1">{tr("Assessment Summary")}</label>
+                <label htmlFor="medical-new-assessment" className={medStyles.modalFieldLabel}>
+                  {tr('Assessment Summary')}
+                </label>
                 <textarea
                   id="medical-new-assessment"
                   disabled={submitting}
                   value={formData.assessmentSummary}
                   onChange={(e) => setFormData({ ...formData, assessmentSummary: e.target.value })}
                   rows={3}
-                  placeholder={tr("Initial airway, breathing, circulation, skin condition, responsiveness...")}
+                  placeholder={tr('Initial airway, breathing, circulation, skin condition, responsiveness...')}
                   className="medical-dialog-control"
                 />
               </div>
@@ -472,14 +557,10 @@ export default function MedicalPage() {
                 onClick={() => setShowCreateModal(false)}
                 className="btn btn-secondary"
               >
-                {tr("Cancel")}
+                {tr('Cancel')}
               </button>
-              <button
-                type="submit"
-                disabled={submitting || teamsLoading}
-              className="btn btn-primary"
-              >
-              {submitting ? t('action.save') : t('medical.receive')}
+              <button type="submit" disabled={submitting || teamsLoading} className="btn btn-primary">
+                {submitting ? t('action.save') : t('medical.receive')}
               </button>
             </div>
           </form>

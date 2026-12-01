@@ -10,12 +10,22 @@ export const canonicalTeamRoleSlugs:Readonly<Record<string,readonly string[]>>={
   'zachranna-a-zdravotni-sluzba':['team-medical-operator'],
   'soudni-senat':['team-court-support','soudce'],
 };
+export const legalRequestResponderRoleSlug='legal-request-responder';
+const legalRequestTeams=new Set(['bezpecnostne-pravni-sluzby','laborator-levanduloveho-oleje','kyberneticky-forenzni-tym','juniorska-zpravodajska-sluzba','chemicky-forenzni-tym','zachranna-a-zdravotni-sluzba']);
+export function reviewedTeamRoleSlugs(unitSlug:string):readonly string[]{
+ const existing=Object.hasOwn(canonicalTeamRoleSlugs,unitSlug)?canonicalTeamRoleSlugs[unitSlug]!: [];
+ return legalRequestTeams.has(unitSlug)?[...existing,legalRequestResponderRoleSlug]:existing;
+}
+export function canAssignReviewedTeamRole(unitSlug:string,roleSlug:string):boolean{
+ return (Object.hasOwn(canonicalTeamRoleSlugs,unitSlug)&&canonicalTeamRoleSlugs[unitSlug]?.[0]===roleSlug)||(roleSlug===legalRequestResponderRoleSlug&&legalRequestTeams.has(unitSlug));
+}
 export interface TeamRoleReviewItem {
   unitId:string;unitSlug:string;unitName:string;
   roleSlug:string;roleName:string;rolePresent:boolean;
   memberCount:number;unitBoundCount:number;
   missing:string[];additional:string[];
   primary:boolean;
+  assignable?:boolean;
   eligibleMembers:Array<{membershipId:string;displayName:string}>;
 }
 
