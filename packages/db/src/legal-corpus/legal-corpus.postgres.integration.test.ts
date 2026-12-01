@@ -628,6 +628,29 @@ describe(
       assert.ok(result.totalCandidates<=120);
       const prefixResult=await repo.queryEffectiveProvisions({question:'§ 2050 zákona č. 40/2009 Sb. krádež',decisionDate:'2025-01-15',maxResults:1});
       assert.equal(prefixResult.provisions[0]?.id,prefix.id);
+      // A healthy but incomplete index returns only a misleading nearby provision.
+      await repo.updateSearchIndexState('CZ_STATUTE',{status:'READY',syncedSnapshotId:created.snapshotId});
+      let searches=0;
+      const incompleteIndex:TypesenseLegalCorpusClient={
+        health:{async retrieve(){return {ok:true};}},
+        collections(){return {
+          documents(){return {
+            async import(){return [];},
+            async delete(){return {};},
+            async search(){searches++;return {found:1,hits:[{document:{provision_id:prefix.id}}]};},
+          };},
+        };},
+      };
+      const hybrid=new HybridLegalCorpusSearchService(repo,incompleteIndex);
+      const exact=await hybrid.search({question:'§ 205 zákona č. 40/2009 Sb. krádež',decisionDate:'2025-01-15',maxResults:1});
+      assert.equal(searches,1);
+      assert.equal(exact.provisions[0]?.id,target.id);
+      assert.equal(exact.engine,'POSTGRES_FALLBACK');
+      assert.equal(exact.degradedReason,null);
+      const combined=await hybrid.search({question:'§ 205 zákona č. 40/2009 Sb. krádež',decisionDate:'2025-01-15',maxResults:2,maxContextChars:30000});
+      assert.deepEqual(combined.provisions.map(p=>p.id),[target.id,prefix.id]);
+      assert.equal(combined.engine,'TYPESENSE');
+      assert.ok(combined.provisions.reduce((n,p)=>n+p.text.length,0)<=30000);
     });
   },
 );
