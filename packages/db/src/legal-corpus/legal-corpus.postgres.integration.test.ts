@@ -701,5 +701,51 @@ describe(
         assert.deepEqual(checkpoint?.failedActsJson,{});
       }finally{await repo.resumeSync('CZ_STATUTE');await repo.releaseSyncLease('CZ_STATUTE',current);}
     });
+
+    it('commits full-import terminal receipts with activation, unchanged and rejection',async()=>{
+      const [seed]=await loadRealProvisions();
+      assert.ok(seed);
+      const collection='CZ_STATUTE' as const,channel='ESBIRKA_SPARQL' as const;
+      const sourceEndpoint='https://opendata.eselpoint.gov.cz/sparql';
+      const baseline=await repo.promoteProvisionsSnapshot({collection,channel,sourceEndpoint,rawSha256:'a'.repeat(64),provisions:[seed]});
+      createdSnapshotIds.push(baseline.snapshotId);
+      assert.equal(baseline.status,'PROMOTED');
+      const owner='terminal-fixture-owner';
+      assert.equal((await repo.acquireSyncLease(collection,owner)).acquired,true);
+      try{
+        const create=async(provision:NormalizedLegalProvision,complete=true)=>{
+          const {job}=await repo.startOrResumeSyncJob({collection,channel,mode:'INCREMENTAL',requestedActs:[seed.act],forceNew:true,leaseOwner:owner});
+          createdJobIds.push(job.id);
+          await repo.saveStagedActBatch({jobId:job.id,act:seed.act,batchIndex:0,rawSha256:'b'.repeat(64),rawByteLength:100,provisions:[provision],markActCompleted:complete,fence:{collection,leaseOwner:owner}});
+          return {jobId:job.id,collection,channel,sourceEndpoint,leaseOwner:owner};
+        };
+        const incomplete=await create(seed,false);
+        await assert.rejects(repo.validateAndPromoteJobSnapshot(incomplete),/checkpoint is incomplete/);
+        const unchanged=await create(seed);
+        await assert.rejects(repo.validateAndPromoteJobSnapshot(incomplete),/no longer active/);
+        const same=await repo.validateAndPromoteJobSnapshot(unchanged);
+        assert.equal(same.status,'UNCHANGED');
+        const [sameJob]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,unchanged.jobId));
+        assert.equal(sameJob?.status,'COMPLETED');
+        assert.equal(sameJob?.targetSnapshotId,baseline.snapshotId);
+        await assert.rejects(repo.validateAndPromoteJobSnapshot(unchanged),/no longer active/);
+        const invalid=await create({...seed,sha256:'0'.repeat(64)});
+        const rejected=await repo.validateAndPromoteJobSnapshot(invalid);
+        createdSnapshotIds.push(rejected.snapshotId);
+        assert.equal(rejected.status,'REJECTED');
+        const [badJob]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,invalid.jobId));
+        assert.equal(badJob?.status,'FAILED');
+        assert.equal(badJob?.targetSnapshotId,rejected.snapshotId);
+        assert.equal((await repo.getActiveSnapshot(collection))?.id,baseline.snapshotId);
+        const changed=await create({...seed,heading:seed.heading+' fixture'});
+        const promoted=await repo.validateAndPromoteJobSnapshot(changed);
+        createdSnapshotIds.push(promoted.snapshotId);
+        assert.equal(promoted.status,'PROMOTED');
+        const [done]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,changed.jobId));
+        assert.equal(done?.status,'COMPLETED');
+        assert.equal(done?.targetSnapshotId,promoted.snapshotId);
+        assert.equal((await repo.getActiveSnapshot(collection))?.id,promoted.snapshotId);
+      }finally{await repo.releaseSyncLease(collection,owner);}
+    });
   },
 );
