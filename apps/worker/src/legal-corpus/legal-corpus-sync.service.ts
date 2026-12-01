@@ -529,11 +529,13 @@ export class LegalCorpusSyncWorkerService {
           }
           const errMsg = err instanceof Error ? err.message : String(err);
           failedActs[act] = errMsg;
-          await repo.recordFailedAct(job.id, act, errMsg);
-          await repo.markJobStatus(job.id, 'FAILED', {
-            lastError: `${act}: ${errMsg}`,
-            cursor: { failedAct: act, failedIndex: idx },
-          });
+          try{
+            await repo.failStagedAct({jobId:job.id,collection,leaseOwner:this.workerId,act,error:errMsg,cursor:{failedAct:act,failedIndex:idx}});
+          }catch(fenceError){
+            if(!(fenceError instanceof LegalCorpusPromotionFenceError))throw fenceError;
+            lastError=fenceError.message;
+            return {status:fenceError.reason,jobId:job.id,resumed,mode,promotion:null,typesenseSync:null,completedActs:[...completed],failedActs,durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:lastError};
+          }
           lastError = `Sync interrupted at act ${act}: ${errMsg}`;
           return {
             status: 'PARTIAL_FAILED',
