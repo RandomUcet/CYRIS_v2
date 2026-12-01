@@ -207,7 +207,7 @@ export class LegalCorpusSyncWorkerService {
         if(lease.acquired){
           try{
             const indexer=new LegalCorpusTypesenseIndexer(repo,this.getTypesenseClient(),{collectionName:this.typesenseCollectionName});
-            await indexer.syncActiveSnapshot('CZ_STATUTE');
+            await indexer.syncActiveSnapshot('CZ_STATUTE',{leaseOwner:this.workerId,leaseMs:this.leaseMs});
           }finally{await repo.releaseSyncLease('CZ_STATUTE',this.workerId);}
         }
       }
@@ -627,7 +627,7 @@ export class LegalCorpusSyncWorkerService {
         this.getTypesenseClient(),
         { collectionName: this.typesenseCollectionName },
       );
-      const typesenseSync = await indexer.syncActiveSnapshot(collection);
+      const typesenseSync = await indexer.syncActiveSnapshot(collection,{leaseOwner:this.workerId,leaseMs:this.leaseMs});
       sampleHeap();
 
       return {
@@ -712,7 +712,7 @@ export class LegalCorpusSyncWorkerService {
           this.getTypesenseClient(),
           { collectionName: this.typesenseCollectionName },
         );
-        const typesenseSync = await indexer.syncActiveSnapshot(collection);
+        const typesenseSync = await indexer.syncActiveSnapshot(collection,{leaseOwner:this.workerId,leaseMs:this.leaseMs});
         result = { rollback, typesenseSync };
       } finally {
         await repo.releaseSyncLease(collection, this.workerId);
