@@ -652,5 +652,37 @@ describe(
       assert.equal(combined.engine,'TYPESENSE');
       assert.ok(combined.provisions.reduce((n,p)=>n+p.text.length,0)<=30000);
     });
+
+    it('rejects late staging and failure writes after lease transfer or pause',async()=>{
+      const [seed]=await loadRealProvisions();
+      assert.ok(seed);
+      const {job}=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'FULL_CORPUS',requestedActs:[seed.act],forceNew:true});
+      createdJobIds.push(job.id);
+      const old='staging-old-owner',current='staging-new-owner';
+      const stage={jobId:job.id,act:seed.act,batchIndex:0,rawSha256:'d'.repeat(64),rawByteLength:100,provisions:[seed],markActCompleted:true};
+      const fail={jobId:job.id,collection:'CZ_STATUTE' as const,leaseOwner:old,act:seed.act,error:'late error',cursor:{}};
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE',old)).acquired,true);
+      await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE',current)).acquired,true);
+      try{
+        const reason=(expected:string)=>(e:unknown)=>e instanceof LegalCorpusPromotionFenceError&&e.reason===expected;
+        await assert.rejects(repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:old}}),reason('LEASE_LOST'));
+        await assert.rejects(repo.failStagedAct(fail),reason('LEASE_LOST'));
+        await repo.pauseSync('CZ_STATUTE','Fixture mid-fetch pause');
+        await assert.rejects(repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:current}}),reason('PAUSED'));
+        await assert.rejects(repo.failStagedAct({...fail,leaseOwner:current}),reason('PAUSED'));
+        assert.equal((await db.select().from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,job.id))).length,0);
+        await repo.resumeSync('CZ_STATUTE');
+        await repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:current}});
+        await assert.rejects(repo.saveStagedActBatch({...stage,rawSha256:'e'.repeat(64),fence:{collection:'CZ_STATUTE',leaseOwner:current}}),/overwrite completed/);
+        await assert.rejects(repo.failStagedAct({...fail,leaseOwner:current}),/no longer eligible/);
+        const [saved]=await db.select().from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,job.id));
+        assert.equal(saved?.rawSha256,stage.rawSha256);
+        const [checkpoint]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,job.id));
+        assert.equal(checkpoint?.status,'RUNNING');
+        assert.equal(checkpoint?.completedActCount,1);
+        assert.deepEqual(checkpoint?.failedActsJson,{});
+      }finally{await repo.resumeSync('CZ_STATUTE');await repo.releaseSyncLease('CZ_STATUTE',current);}
+    });
   },
 );
