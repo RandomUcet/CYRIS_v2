@@ -1413,6 +1413,8 @@ export class PostgresLegalCorpusRepository {
     readonly maxResults?: number;
     readonly maxContextChars?: number;
     readonly includeRepealed?: boolean;
+    /** Internal hybrid retrieval lane: return only explicit act+provision matches. */
+    readonly exactOnly?: boolean;
   }): Promise<PersistentQueryResult> {
     const decisionDate = LegalDateSchema.parse(input.decisionDate);
     const collection: LegalCollectionKind = input.collection ?? 'CZ_STATUTE';
@@ -1515,7 +1517,7 @@ export class PostgresLegalCorpusRepository {
     const exactIds=new Set(exactRows.map(row=>row.id));
     const remaining=120-exactRows.length;
     const lexicalRows =
-      indexedConditions.length > 0 && remaining>0
+      !input.exactOnly && indexedConditions.length > 0 && remaining>0
         ? await this.db
             .select()
             .from(legalCorpusProvisions)
@@ -1530,7 +1532,7 @@ export class PostgresLegalCorpusRepository {
     let candidateRows=[...exactRows,...lexicalRows];
 
     // Pass 2 (SECONDARY FALLBACK ONLY if GIN/btree returned 0 rows — e.g. inflected Czech stem)
-    if (candidateRows.length === 0 && queryTerms.length > 0) {
+    if (!input.exactOnly && candidateRows.length === 0 && queryTerms.length > 0) {
       const substringConditions = queryTerms.slice(0, 6).map((term) =>
         sql`strpos(lower(${legalCorpusProvisions.act} || ' ' || ${legalCorpusProvisions.provision} || ' ' || ${legalCorpusProvisions.heading} || ' ' || ${legalCorpusProvisions.text}), ${term}) > 0`,
       );
