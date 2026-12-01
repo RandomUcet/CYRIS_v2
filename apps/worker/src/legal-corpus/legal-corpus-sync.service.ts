@@ -197,6 +197,14 @@ export class LegalCorpusSyncWorkerService {
       if(!coreReady){
         return this.executeSync({mode:diag.activeSnapshot?'INCREMENTAL':'CORE_BOOTSTRAP',acts:existing});
       }
+      // Expansion is not a refresh of existing statutes. A due full refresh
+      // takes precedence, including over a resumed expansion, so continuous
+      // catalog growth cannot indefinitely postpone checking current law.
+      const lastFullRefresh=diag.lastFullRefreshAt?Date.parse(diag.lastFullRefreshAt):0;
+      const refreshDue=!lastFullRefresh||Date.now()-lastFullRefresh>=(options?.maxAgeHours??24)*3600000;
+      if(refreshDue){
+        return this.executeSync({mode:'INCREMENTAL',acts:existing});
+      }
       // An interrupted expansion must resume its exact persisted request, even if the catalog changes.
       const pending=await repo.getPendingExpansionActs('CZ_STATUTE');
       if(pending&&pending.length<=5&&pending.every(act=>!existing.includes(act))&&existing.length+pending.length<=AUTOMATIC_ACT_LIMIT){
@@ -237,10 +245,7 @@ export class LegalCorpusSyncWorkerService {
       }else{
         await repo.recordAutomaticCatalogProgress({state:'CAPACITY_LIMIT',supportedActs:null,rawRecords:null,sha256:null});
       }
-      // Successful unchanged sync also refreshes freshness, even if snapshot activation is old.
-      const lastSuccess=diag.lastSuccessAt?Date.parse(diag.lastSuccessAt):0;
-      const stale=!lastSuccess||Date.now()-lastSuccess>=(options?.maxAgeHours??24)*3600000;
-      return stale?this.executeSync({mode:'INCREMENTAL',acts:existing}):null;
+      return null;
     }, null);
   }
 
