@@ -17,7 +17,7 @@ export function TeamRoleReview({eventId,onApplied}:{eventId:string;onApplied:()=
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{mutationLock.current=false;setSaving(false);}}
  async function assign(row:TeamRoleReviewItem){
    const key=row.unitId+':'+row.roleSlug,ids=selected[key]??[];
-   if(mutationLock.current||assigning||saving||loading||!row.primary||!row.rolePresent||row.missing.length||row.additional.length||!ids.length)return;
+   if(mutationLock.current||assigning||saving||loading||!(row.assignable??row.primary)||!row.rolePresent||row.missing.length||row.additional.length||!ids.length)return;
    mutationLock.current=true;setAssigning(key);setError('');setNotice('');
    try{
      const r=await apiClient.assignTeamOperatorProfile(eventId,{unitId:row.unitId,roleSlug:row.roleSlug,membershipIds:ids});
@@ -40,11 +40,11 @@ export function TeamRoleReview({eventId,onApplied}:{eventId:string;onApplied:()=
    {loading?<p role="status">{t('roles.reviewLoading')}</p>:error?<p role="alert">{error}</p>:!rows.length?<p>{t('roles.noTeam')}</p>:
     <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:660,textAlign:'left',fontSize:13,borderCollapse:'collapse'}}>
      <thead><tr>{[t('roles.teamProfile'),t('roles.template'),t('roles.unitAssignments'),t('roles.differences')].map(t=><th key={t} style={{padding:8}}>{t}</th>)}</tr></thead>
-     <tbody>{rows.map(row=><tr key={row.unitId+':'+row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
+     <tbody>{rows.map(row=><tr key={row.unitId+':'+row.roleSlug} data-unit-id={row.unitId} data-role-slug={row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
        <td style={{padding:8}}><strong>{row.unitName}</strong><div>{row.roleName}</div></td>
        <td style={{padding:8}}>{row.rolePresent?t('roles.present'):t('roles.missing')}</td>
        <td style={{padding:8}}>{row.unitBoundCount} / {row.memberCount}
-         {row.primary&&row.rolePresent&&!row.missing.length&&!row.additional.length&&row.eligibleMembers.length>0&&<details style={{marginTop:8}}>
+         {(row.assignable??row.primary)&&row.rolePresent&&!row.missing.length&&!row.additional.length&&row.eligibleMembers.length>0&&<details style={{marginTop:8}}>
            <summary>{t('roles.assignProfile')}</summary>
            <fieldset disabled={!!assigning||saving} style={{border:0,padding:0,margin:'8px 0',display:'grid',gap:6,maxHeight:210,overflow:'auto'}}>
              <legend>{t('roles.selectMembers')}</legend>

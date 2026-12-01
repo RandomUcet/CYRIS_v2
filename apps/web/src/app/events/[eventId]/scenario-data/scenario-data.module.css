@@ -68,3 +68,36 @@
 .columns > section, .page fieldset { min-width:0; }
 .batch { flex-wrap:wrap; }
 .batch > span { min-width:180px; }
+
+/* Dense, responsive workbench; keep all existing operations in the DOM. */
+.page{max-width:none;width:100%;margin:0;padding:clamp(12px,1.5vw,22px);display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;container-type:inline-size}
+.page>*,.columns>*,.history>*{min-width:0}
+.page h1{font-size:22px;line-height:1.3;margin:0}
+.page h2{font-size:15px;margin:0 0 10px}
+.page p{margin-block:5px}
+.navigation{margin:0;flex-wrap:wrap}
+.header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--border-default);padding-bottom:10px}
+.header>div:first-child{flex:1 1 240px;min-width:0}
+.summary{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.summary strong{font-size:20px;font-variant-numeric:tabular-nums}
+.columns{margin:0;gap:14px;grid-template-columns:minmax(0,1fr)}
+.columns section,.history{padding:10px 0;border-top:1px solid var(--border-default)}
+.page label{margin-bottom:8px}
+.page select,.page input,.page textarea{padding:7px;min-height:36px;margin-top:3px;box-sizing:border-box}
+.page button{min-height:36px}
+.page textarea{resize:vertical}
+.generatorModes{gap:6px;margin:0 0 10px}
+.generatorMode,.selectedMode{min-height:0;padding:9px!important;border-radius:3px;box-shadow:none}
+.sparkHint{margin:6px 0 8px;padding:7px 9px}
+.page .primary{margin-top:8px;min-height:40px}
+.review:empty{display:none}
+.review>p:empty{display:none}
+.historyFilters{gap:8px}
+.batch{gap:6px;padding:8px 0;align-items:start}
+.batch>span{flex:1 1 100%;min-width:0}
+.batch>span small{overflow-wrap:anywhere}
+.qualityPanel{padding:12px;margin:10px 0;border-radius:3px}
+.progressPanel{padding:10px;border-radius:3px}
+@container (min-width:700px){.columns{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(min-width:1450px){.page{grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr)}.page>nav,.page>header,.page>section:not(.history){grid-column:1/-1}.columns{grid-column:1;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.history{grid-column:2;grid-row:3 / span 2}.review{grid-column:1}.page:has(>section:not(.history)) .history{grid-row:4 / span 2}}
+@media(max-width:700px){.page button,.page select,.page input{min-height:44px}.counts{grid-template-columns:repeat(2,minmax(0,1fr))}}

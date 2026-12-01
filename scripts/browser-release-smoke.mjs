@@ -26,6 +26,104 @@ async function login(email){
 try{
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
+  // Real administrator landing page and data preparation at laptop and phone widths.
+  {
+    await page.goto(base+'/admin');
+    const operations=page.getByRole('region',{name:'Operations',exact:true});
+    const controlLink=operations.locator('a[href="/events/'+fixture.event+'/excon"]');
+    await controlLink.waitFor();
+    assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
+    const tools=page.locator('section[aria-labelledby="admin-tools"]');
+    await tools.locator('a[href="/admin/health"]').waitFor();
+    assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'admin-overview-dense-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
+    await page.setViewportSize({width:1600,height:1000});
+    await controlLink.click();
+    const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
+    await defconToggle.click();
+    await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();
+    await defconToggle.click();
+    const availabilityNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+    await availabilityNav.getByRole('link',{name:'Availability',exact:true}).click();
+    await page.getByRole('heading',{name:'Operational pause – real write lock',exact:false}).waitFor();
+    await page.getByRole('heading',{name:'Module availability restriction',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Activate pause',exact:true}).isEnabled(),false);
+    await page.screenshot({path:join(output,'excon-availability-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:join(output,'excon-availability-mobile.png'),fullPage:true});
+    // Presentation-only fixture: no operational hold is created or restored on the server.
+    const holdUrl=base+'/api/events/'+fixture.event+'/operational-holds/current';
+    let holdMode='clear';
+    const reason='Browser-only pause presentation fixture';
+    const holdFixture={id:'00000000-0000-4000-8000-000000000001',module:'ALL',reason,expiresAt:'2030-01-01T12:00:00.000Z'};
+    const holdRoute=async route=>{
+      if(holdMode==='unknown')return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Temporary test outage'})});
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({eventId:fixture.event,generatedAt:new Date().toISOString(),holds:holdMode==='active'?[holdFixture]:[]})});
+    };
+    await page.route(holdUrl,holdRoute);
+    const setHoldMode=async mode=>{
+      holdMode=mode;
+      await page.evaluate(()=>window.dispatchEvent(new Event('cyris:operational-hold-updated')));
+      await page.locator('[data-hold-state="'+mode+'"]').waitFor({state:'visible'});
+    };
+    const position=()=>page.locator('#workspace-main').evaluate(el=>({top:el.getBoundingClientRect().top,left:el.getBoundingClientRect().left}));
+    const samePosition=(a,b)=>{assert.ok(Math.abs(a.top-b.top)<=1,'operational hold must not shift workspace vertically');assert.ok(Math.abs(a.left-b.left)<=1,'operational hold must not shift workspace horizontally');};
+    try{
+      for(const viewport of [{width:1600,height:1000},{width:390,height:844}]){
+        await page.setViewportSize(viewport);
+        await setHoldMode('clear');
+        const before=await position();
+        await setHoldMode('active');
+        samePosition(before,await position());
+        const trigger=page.getByRole('button',{name:'Operational pause',exact:true});
+        await trigger.click();
+        const panel=page.getByRole('region',{name:'Operational pause status',exact:true});
+        await panel.getByText(reason,{exact:true}).waitFor();
+        await panel.getByText(/Scheduled end:/).waitFor();
+        samePosition(before,await position());
+        const bounds=await panel.boundingBox();
+        assert.ok(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=viewport.width+1&&bounds.y+bounds.height<=viewport.height+1,'hold details must stay inside the viewport');
+        await page.screenshot({path:join(output,'operational-pause-'+viewport.width+'.png'),fullPage:true});
+        await page.keyboard.press('Escape');
+        await panel.waitFor({state:'hidden'});
+        assert.ok(await trigger.evaluate(el=>document.activeElement===el),'Escape restores focus');
+        await setHoldMode('unknown');
+        samePosition(before,await position());
+        await page.getByRole('button',{name:'Unverified',exact:true}).click();
+        await panel.getByText('Last known restrictions',{exact:true}).waitFor();
+        await panel.getByText(reason,{exact:true}).waitFor();
+        await page.keyboard.press('Escape');
+        await setHoldMode('clear');
+        samePosition(before,await position());
+      }
+    }finally{
+      await page.unroute(holdUrl,holdRoute);
+      await page.evaluate(()=>window.dispatchEvent(new Event('cyris:operational-hold-updated')));
+      await page.setViewportSize({width:1600,height:1000});
+    }
+    const controlNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
+    await controlNav.getByRole('link',{name:'Data preparation',exact:true}).click();
+    await controlNav.locator('a[aria-current=page][href$="/scenario-data"]').waitFor();
+    assert.equal(await controlNav.locator('a[href$="/command"]').count(),0);
+    await page.getByRole('heading',{name:'Data preparation',exact:true}).waitFor();
+    const history=page.locator('#generation-history');
+    await history.getByRole('heading',{name:'Generation history',exact:true}).waitFor();
+    const preview=page.getByRole('button',{name:'Preview dataset',exact:true});
+    await preview.waitFor();
+    await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()==='Preview dataset')?.disabled);
+    await preview.click();
+    await page.getByRole('button',{name:'Add to registry',exact:true}).waitFor();
+    // Preview only: no publication or cleanup performed.
+    await page.screenshot({path:join(output,'data-preparation-dense-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.screenshot({path:join(output,'data-preparation-dense-mobile.png'),fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+  }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
   await page.getByText('Browser archived exercise',{exact:false}).first().waitFor();
@@ -51,7 +149,11 @@ try{
   const profile=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='team-bps-operator');
   const initial=profile(await readRoleReview());
   assert.ok(initial?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
-  const target=page.getByRole('row').filter({has:page.locator('label').filter({hasText:'Browser pending team member'})});
+  const target=page.locator('tr[data-unit-id="'+fixture.bpsUnit+'"][data-role-slug="team-bps-operator"]');
+  const supplemental=rows=>rows.find(r=>r.unitId===fixture.bpsUnit&&r.roleSlug==='legal-request-responder');
+  const supplementalBefore=supplemental(await readRoleReview());
+  assert.ok(supplementalBefore?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember),'supplemental profile must be independently selectable');
+  assert.equal(await target.count(),1);
   await target.locator('summary').filter({hasText:'Assign standard profile'}).click();
   const member=target.getByRole('checkbox',{name:'Browser pending team member',exact:true});
   await member.check();
@@ -63,6 +165,9 @@ try{
   assert.equal(after.unitBoundCount,initial.unitBoundCount+1);
   assert.equal(after.memberCount,initial.memberCount);
   assert.ok(!after.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
+  const supplementalAfter=supplemental(await readRoleReview());
+  assert.equal(supplementalAfter?.unitBoundCount,supplementalBefore.unitBoundCount,'standard profile must not assign supplemental role');
+  assert.ok(supplementalAfter?.eligibleMembers.some(m=>m.membershipId===fixture.pendingMember));
   await page.screenshot({path:join(output,'admin-team-role-review.png'),fullPage:true});
   }
   // Real signed-in navigation, active-state semantics and two locale variants.
@@ -164,6 +269,13 @@ try{
   await work.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
+  await work.goto(base+'/events/'+fixture.event+'/excon');
+  await work.getByRole('alert').filter({hasText:'This overview requires exercise scenario management rights'}).waitFor();
+  assert.equal(await work.getByRole('navigation',{name:'EXCON workspaces',exact:true}).count(),0);
+  assert.equal(await work.getByRole('button',{name:'Manage DEFCON',exact:true}).count(),0);
+  await work.goto(base+'/events/'+fixture.event+'/excon/availability');
+  await work.getByRole('alert').first().waitFor();
+  assert.equal(await work.getByRole('button',{name:'Activate pause',exact:true}).count(),0);
   const forbidden=await participant.request.get(base+'/api/events/'+fixture.archived+'/retention-plan');
   assert.equal(forbidden.status(),403);
   assert.equal((await participant.request.get(reviewEndpoint)).status(),403);
@@ -336,13 +448,27 @@ try{
   await requester.page.screenshot({path:join(output,'specialist-requester-result.png'),fullPage:true});
   // Independent chemical laboratory workflow, using real canonical roles.
   const labPurpose='Browser fingerprint comparison request',labConclusion='Synthetic fingerprint comparison report';
-  const registration=await requester.context.request.post(apiRoot+'/evidence',{data:{title:'Browser registered fingerprint sample',evidenceType:'FINGERPRINT',status:'SECURED',owningUnitId:fixture.bpsUnit,currentHolderType:'USER',currentHolderId:fixture.requesterId,visibility:'EVENT'}});
+  const collectionAnswers=['identity','condition','handling','package','custody','sample-context'].map(id=>({id,state:id==='package'?'NOT_APPLICABLE':'DONE',...(id==='package'?{note:'Synthetic exercise exception'}:{})}));
+  const registrationData={title:'Browser registered fingerprint sample',evidenceType:'FINGERPRINT',status:'SECURED',owningUnitId:fixture.bpsUnit,currentHolderType:'USER',currentHolderId:fixture.requesterId,visibility:'EVENT'};
+  const invalidRegistration=await requester.context.request.post(apiRoot+'/evidence',{data:{...registrationData,collectionChecklist:{version:'collection-v1',answers:collectionAnswers.map(a=>a.id==='sample-context'?{...a,id:'digital-context'}:a)}}});
+  assert.equal(invalidRegistration.status(),400,'Digital checklist must not be accepted for a physical sample');
+  const registration=await requester.context.request.post(apiRoot+'/evidence',{data:{...registrationData,collectionChecklist:{version:'collection-v1',answers:collectionAnswers}}});
   assert.equal(registration.status(),201);
   const registrationPayload=await registration.json(),sampleRecord=registrationPayload.data??registrationPayload;
   assert.ok(sampleRecord.id);assert.equal(sampleRecord.currentHolderId,fixture.requesterId);
   const evidenceEndpoint=apiRoot+'/evidence/'+sampleRecord.id,evidenceDetail=eventRoot+'/evidence/'+sampleRecord.id;
   const readEvidence=async()=>{const r=await requester.context.request.get(evidenceEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
+  const collectionReceipt=(await readEvidence()).collectionChecklist;
+  assert.equal(collectionReceipt.version,'collection-v1');
+  assert.equal(collectionReceipt.recordedBy,fixture.requesterId);
+  assert.equal(collectionReceipt.evidenceType,'FINGERPRINT');
+  assert.equal(collectionReceipt.answers[3].note,'Synthetic exercise exception');
+  assert.equal(collectionReceipt.answers[5].id,'sample-context');
+  assert.ok(collectionReceipt.answers.every(a=>a.cs&&a.en&&a.de&&a.pl));
   await requester.page.goto(evidenceDetail);
+  await requester.page.getByRole('heading',{name:'Collection checklist receipt',exact:true}).waitFor();
+  await requester.page.getByText('Synthetic exercise exception',{exact:false}).waitFor();
+  await requester.page.screenshot({path:join(output,'specialist-evidence-collection-receipt.png'),fullPage:true});
   await requester.page.getByRole('button',{name:'Dispatch evidence',exact:true}).first().click();
   await requester.page.getByLabel('Reason for transfer (required)',{exact:false}).fill('Synthetic sample dispatch to laboratory');
   await requester.page.getByLabel('Recipient type',{exact:true}).selectOption('UNIT');
@@ -389,14 +515,41 @@ try{
   await cp.getByText('Evidence Input',{exact:false}).first().click();
   await cp.getByText('Browser registered fingerprint sample',{exact:false}).first().waitFor();
   await cp.getByLabel('Observed condition of received sample').fill('Synthetic intact package');
-  await cp.getByRole('button',{name:'Confirm physical receipt',exact:true}).click();
+  const confirmIntake=cp.getByRole('button',{name:'Confirm physical receipt',exact:true});
+  assert.equal(await confirmIntake.isDisabled(),true,'Incomplete checklist must not submit');
+  const labIntake=cp.getByRole('group',{name:'Sample intake checklist',exact:true});
+  await labIntake.waitFor();
+  const labels=['Sample label matches the request','Sample and packaging condition recorded','Discrepancies or their absence recorded','Request scope and receipt responsibility verified'];
+  for(const label of labels)await labIntake.getByLabel(label,{exact:true}).selectOption('DONE');
+  await labIntake.getByLabel(labels[2],{exact:true}).selectOption('NOT_APPLICABLE');
+  assert.equal(await confirmIntake.isDisabled(),true,'Exception requires a reason');
+  const badReceipt={evidenceId:sampleRecord.id,transferId:dispatched.pendingCustody.dispatchId,condition:'Synthetic intact package',checklist:{version:'lab-intake-v1',answers:[]}};
+  assert.equal((await chem.context.request.post(labEndpoint+'/sample-receipts',{data:badReceipt})).status(),400,'API must reject malformed supplied checklist');
+  assert.equal((await readEvidence()).pendingCustody.dispatchId,dispatched.pendingCustody.dispatchId,'Invalid checklist must not resolve dispatch');
+  await labIntake.getByLabel('Reason for exception',{exact:true}).fill('Exercise fixture: no discrepancy to record');
+  assert.equal(await confirmIntake.isEnabled(),true);
+  await cp.screenshot({path:join(output,'specialist-lab-intake-checklist.png'),fullPage:true});
+  await confirmIntake.click();
   await cp.getByText('Physical receipt confirmed',{exact:true}).waitFor();
   const received=await readEvidence();
   assert.equal(received.currentHolderType,'UNIT');assert.equal(received.currentHolderId,fixture.chemicalUnit);
   assert.equal(received.custodyHistory.length,2);assert.equal(received.pendingCustody,null);
+  assert.deepEqual(received.collectionChecklist,collectionReceipt,'Lab intake must not rewrite the original collection receipt');
   assert.equal(received.custodyHistory.find(x=>x.id===dispatched.pendingCustody.dispatchId)?.transferredByUserId,fixture.labAnalyst);
   assert.equal((await chem.context.request.get(evidenceEndpoint)).status(),403);
-  assert.equal((await readLab(requester.context)).evidenceItems.find(e=>e.id===sampleRecord.id)?.receipt?.condition,'Synthetic intact package');
+  const requesterReceipt=(await readLab(requester.context)).evidenceItems.find(e=>e.id===sampleRecord.id)?.receipt;
+  assert.equal(requesterReceipt?.condition,'Synthetic intact package');
+  assert.equal(requesterReceipt?.checklist?.version,'lab-intake-v1');
+  assert.equal(requesterReceipt?.checklist?.recordedBy,fixture.labAnalyst);
+  assert.equal(requesterReceipt?.checklist?.recordedAt,requesterReceipt?.receivedAt);
+  assert.deepEqual(requesterReceipt?.checklist?.answers.map(a=>a.id),['identity','condition','discrepancies','scope']);
+  assert.equal(requesterReceipt?.checklist?.answers[2]?.note,'Exercise fixture: no discrepancy to record');
+  assert.equal(requesterReceipt?.checklist?.answers[2]?.state,'NOT_APPLICABLE');
+  assert.equal(requesterReceipt?.checklist?.answers[0]?.en,labels[0]);
+  assert.equal((await chem.context.request.post(labEndpoint+'/sample-receipts',{data:{...badReceipt,checklist:undefined}})).status(),409,'Resolved dispatch must not be accepted twice');
+  assert.equal((await readEvidence()).custodyHistory.length,2);
+  await cp.getByText('Recorded intake checklist',{exact:true}).click();
+  await cp.getByText('Exercise fixture: no discrepancy to record',{exact:false}).waitFor();
   await cp.screenshot({path:join(output,'specialist-lab-input.png'),fullPage:true});
   await cp.getByRole('button',{name:'Accept request',exact:true}).click();
   await cp.getByRole('button',{name:'Start analysis',exact:true}).click();

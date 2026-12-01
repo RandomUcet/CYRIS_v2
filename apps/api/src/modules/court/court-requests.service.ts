@@ -1,68 +1,156 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
-  courtCases, courtRequests, courtRequestUpdates, membershipUnitAssignments, eventMemberships, organizationalUnits,
-  resources, MembershipStatus, roleAssignments, rolePermissions, roles, notifications, users, labAnalyses, forensicAnalyses
+  courtCases,
+  courtRequests,
+  courtRequestUpdates,
+  membershipUnitAssignments,
+  eventMemberships,
+  organizationalUnits,
+  resources,
+  events,
+  MembershipStatus,
+  ResourceVisibility,
+  roleAssignments,
+  rolePermissions,
+  roles,
+  notifications,
+  users,
+  evidence,
+  documents,
+  labAnalyses,
+  forensicAnalyses,
+  medicalEncounters,
 } from '@cyris/db';
 import { generateId, Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
-import type { CourtRequestItem, CourtRequestUpdate, CreateCourtRequest, ReplyCourtRequest } from '@cyris/contracts';
+import type {
+  CourtRequestItem,
+  CourtRequestUpdate,
+  CreateCourtRequest,
+  ReplyCourtRequest,
+} from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { canRespondToUnit } from './court-recipient-policy.js';
+import {
+  buildCourtResourceHref,
+  type EnrichedCourtRequestItem,
+  type ResolvedLinkedResource,
+} from './court-disclosure.schemas.js';
 
-const linkPermissions:Readonly<Record<string,PermissionKey>>={
-  evidence:Permissions.EVIDENCE_READ,document:Permissions.DOCUMENT_READ,lab_analysis:Permissions.LAB_READ,
-  forensic_analysis:Permissions.FORENSICS_READ,medical_encounter:Permissions.MEDICAL_READ,
+const linkPermissions: Readonly<Record<string, PermissionKey>> = {
+  evidence: Permissions.EVIDENCE_READ,
+  document: Permissions.DOCUMENT_READ,
+  lab_analysis: Permissions.LAB_READ,
+  forensic_analysis: Permissions.FORENSICS_READ,
+  medical_encounter: Permissions.MEDICAL_READ,
 };
-const requestedLinkTypes:Readonly<Record<string,string>>={
-  EVIDENCE:'evidence',DOCUMENT:'document',LAB_REPORT:'lab_analysis',FORENSIC_REPORT:'forensic_analysis',MEDICAL_REPORT:'medical_encounter',
+
+const requestedLinkTypes: Readonly<Record<string, string>> = {
+  EVIDENCE: 'evidence',
+  DOCUMENT: 'document',
+  LAB_REPORT: 'lab_analysis',
+  FORENSIC_REPORT: 'forensic_analysis',
+  MEDICAL_REPORT: 'medical_encounter',
 };
 
 @Injectable()
 export class CourtRequestsService {
-  constructor(private readonly database: DatabaseService,
+  constructor(
+    private readonly database: DatabaseService,
     private readonly authz: AuthorizationService,
     private readonly access: ResourceAccessService,
-    private readonly audit: AuditService) {}
-  private get db() { return this.database.client; }
+    private readonly audit: AuditService
+  ) {}
+
+  private get db() {
+    return this.database.client;
+  }
+
+  private async batchAccessible(
+    user: AuthenticatedUser,
+    eventId: string,
+    ids: string[],
+    permission: PermissionKey
+  ): Promise<Set<string>> {
+    const unique = Array.from(new Set(ids));
+    if (unique.length === 0) return new Set();
+    if (typeof this.access.filterAccessibleResourceIds === 'function') {
+      return this.access.filterAccessibleResourceIds(user, eventId, unique, permission);
+    }
+    const allowed = new Set<string>();
+    for (const id of unique) {
+      if (await this.access.canAccessResource(user, id, permission)) {
+        allowed.add(id);
+      }
+    }
+    return allowed;
+  }
 
   private async assertCase(eventId: string, courtCaseId: string, user: AuthenticatedUser) {
-    const [court] = await this.db.select({ id: courtCases.id, eventId: courtCases.eventId,
-      status: courtCases.status }).from(courtCases)
-      .innerJoin(resources,eq(resources.id,courtCases.id))
-      .where(and(eq(courtCases.id, courtCaseId), eq(courtCases.eventId, eventId),
-        eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
+    const [court] = await this.db
+      .select({ id: courtCases.id, eventId: courtCases.eventId, status: courtCases.status })
+      .from(courtCases)
+      .innerJoin(resources, eq(resources.id, courtCases.id))
+      .where(
+        and(
+          eq(courtCases.id, courtCaseId),
+          eq(courtCases.eventId, eventId),
+          eq(resources.eventId, eventId),
+          eq(resources.resourceType, 'court_case')
+        )
+      )
+      .limit(1);
     if (!court) throw new NotFoundException('Legal matter not found in this exercise');
     await this.access.assertCanAccessResource(user, courtCaseId, Permissions.COURT_READ);
     return court;
   }
+
   private async assertPermission(eventId: string, user: AuthenticatedUser, permission: PermissionKey) {
     await this.authz.assertAuthorized({ user, permission, context: { eventId } });
   }
+
   private view(row: typeof courtRequests.$inferSelect): CourtRequestItem {
     return {
-      id: row.id, eventId: row.eventId, courtCaseId: row.courtCaseId,
-      kind: row.kind as CourtRequestItem['kind'], subject: row.subject, details: row.details,
-      requestedFromUnitId: row.requestedFromUnitId, requestedByUserId: row.requestedByUserId,
-      status: row.status as CourtRequestItem['status'], revision: row.revision,
+      id: row.id,
+      eventId: row.eventId,
+      courtCaseId: row.courtCaseId,
+      kind: row.kind as CourtRequestItem['kind'],
+      subject: row.subject,
+      details: row.details,
+      requestedFromUnitId: row.requestedFromUnitId,
+      requestedByUserId: row.requestedByUserId,
+      status: row.status as CourtRequestItem['status'],
+      revision: row.revision,
       dueAt: row.dueAt?.toISOString() ?? null,
-      response: row.response, linkedResourceId: row.linkedResourceId,
-      respondedByUserId: row.respondedByUserId, respondedAt: row.respondedAt?.toISOString() ?? null,
-      createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+      response: row.response,
+      linkedResourceId: row.linkedResourceId,
+      respondedByUserId: row.respondedByUserId,
+      respondedAt: row.respondedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
       history: [],
     };
   }
 
-
   private viewUpdate(row: typeof courtRequestUpdates.$inferSelect): CourtRequestUpdate {
     return {
-      id: row.id, requestId: row.requestId, revision: row.revision,
-      status: row.status as CourtRequestUpdate['status'], response: row.response,
-      linkedResourceId: row.linkedResourceId, actorUserId: row.actorUserId,
+      id: row.id,
+      requestId: row.requestId,
+      revision: row.revision,
+      status: row.status as CourtRequestUpdate['status'],
+      response: row.response,
+      linkedResourceId: row.linkedResourceId,
+      actorUserId: row.actorUserId,
       createdAt: row.createdAt.toISOString(),
     };
   }
@@ -70,8 +158,10 @@ export class CourtRequestsService {
   /** Attach only authorized request histories, in one bounded database query. */
   private async withHistory(rows: CourtRequestItem[]): Promise<CourtRequestItem[]> {
     if (rows.length === 0) return rows;
-    const updates = await this.db.select().from(courtRequestUpdates)
-      .where(inArray(courtRequestUpdates.requestId, rows.map(row => row.id)))
+    const updates = await this.db
+      .select()
+      .from(courtRequestUpdates)
+      .where(inArray(courtRequestUpdates.requestId, rows.map((row) => row.id)))
       .orderBy(asc(courtRequestUpdates.revision));
     const byId = new Map<string, CourtRequestUpdate[]>();
     for (const row of updates) {
@@ -79,43 +169,296 @@ export class CourtRequestsService {
       history.push(this.viewUpdate(row));
       byId.set(row.requestId, history);
     }
-    return rows.map(row => ({ ...row, history: byId.get(row.id) ?? [] }));
+    return rows.map((row) => ({ ...row, history: byId.get(row.id) ?? [] }));
   }
 
-  private async approvedReport(eventId:string,id:string,type:string):Promise<boolean>{
-    if(type==='lab_analysis'){
-      const [row]=await this.db.select({status:labAnalyses.status,approvedAt:labAnalyses.approvedAt}).from(labAnalyses)
-        .where(eq(labAnalyses.id,id)).limit(1);
-      return row?.status==='APPROVED'&&!!row.approvedAt;
+  private async approvedReport(eventId: string, id: string, type: string): Promise<boolean> {
+    if (type === 'lab_analysis') {
+      const [row] = await this.db
+        .select({ status: labAnalyses.status, approvedAt: labAnalyses.approvedAt })
+        .from(labAnalyses)
+        .innerJoin(resources, eq(resources.id, labAnalyses.id))
+        .where(and(eq(labAnalyses.id, id), eq(resources.eventId, eventId)))
+        .limit(1);
+      return row?.status === 'APPROVED' && !!row.approvedAt;
     }
-    if(type==='forensic_analysis'){
-      const [row]=await this.db.select({status:forensicAnalyses.status,approvedAt:forensicAnalyses.approvedAt}).from(forensicAnalyses)
-        .where(and(eq(forensicAnalyses.id,id),eq(forensicAnalyses.eventId,eventId))).limit(1);
-      return row?.status==='APPROVED'&&!!row.approvedAt;
+    if (type === 'forensic_analysis') {
+      const [row] = await this.db
+        .select({ status: forensicAnalyses.status, approvedAt: forensicAnalyses.approvedAt })
+        .from(forensicAnalyses)
+        .where(and(eq(forensicAnalyses.id, id), eq(forensicAnalyses.eventId, eventId)))
+        .limit(1);
+      return row?.status === 'APPROVED' && !!row.approvedAt;
     }
     return true;
   }
 
-  /** A historical link is not a disclosure grant. Recheck on every read. */
-  private async visibleLinks(eventId:string,user:AuthenticatedUser,items:CourtRequestItem[]):Promise<CourtRequestItem[]>{
-    const visibility=new Map<string,boolean>();
-    const safeLink=async(id:string|null)=>{
-      if(!id)return null;
-      if(!visibility.has(id)){
-        const [resource]=await this.db.select({type:resources.resourceType,eventId:resources.eventId}).from(resources).where(eq(resources.id,id)).limit(1);
-        const permission=resource&&Object.hasOwn(linkPermissions,resource.type)?linkPermissions[resource.type]:undefined;
-        visibility.set(id,Boolean(resource&&resource.eventId===eventId&&permission&&
-          await this.access.canAccessResource(user,id,permission)&&await this.approvedReport(eventId,id,resource.type)));
+  private async resolveAuthorizedLinkMetadata(
+    eventId: string,
+    authorizedByType: Map<string, string[]>
+  ): Promise<Map<string, ResolvedLinkedResource>> {
+    const resolved = new Map<string, ResolvedLinkedResource>();
+    const queries: Promise<void>[] = [];
+
+    const evIds = authorizedByType.get('evidence');
+    if (evIds?.length) {
+      queries.push(
+        this.db
+          .select({ id: evidence.id, num: evidence.evidenceNumber, title: evidence.title })
+          .from(evidence)
+          .where(inArray(evidence.id, evIds))
+          .then((rows) => {
+            for (const r of rows) {
+              resolved.set(r.id, {
+                id: r.id,
+                type: 'evidence',
+                identifier: r.num,
+                title: r.title,
+                href: buildCourtResourceHref(eventId, 'evidence', r.id),
+              });
+            }
+          })
+      );
+    }
+
+    const docIds = authorizedByType.get('document');
+    if (docIds?.length) {
+      queries.push(
+        this.db
+          .select({ id: documents.id, num: documents.documentNumber, title: documents.title })
+          .from(documents)
+          .where(inArray(documents.id, docIds))
+          .then((rows) => {
+            for (const r of rows) {
+              resolved.set(r.id, {
+                id: r.id,
+                type: 'document',
+                identifier: r.num || 'DOC',
+                title: r.title,
+                href: buildCourtResourceHref(eventId, 'document', r.id),
+              });
+            }
+          })
+      );
+    }
+
+    const labIds = authorizedByType.get('lab_analysis');
+    if (labIds?.length) {
+      queries.push(
+        this.db
+          .select({ id: labAnalyses.id, num: labAnalyses.analysisNumber, title: labAnalyses.analysisType })
+          .from(labAnalyses)
+          .where(inArray(labAnalyses.id, labIds))
+          .then((rows) => {
+            for (const r of rows) {
+              resolved.set(r.id, {
+                id: r.id,
+                type: 'lab_analysis',
+                identifier: r.num,
+                title: r.title,
+                href: buildCourtResourceHref(eventId, 'lab_analysis', r.id),
+              });
+            }
+          })
+      );
+    }
+
+    const forensicIds = authorizedByType.get('forensic_analysis');
+    if (forensicIds?.length) {
+      queries.push(
+        this.db
+          .select({ id: forensicAnalyses.id, num: forensicAnalyses.analysisNumber })
+          .from(forensicAnalyses)
+          .where(and(inArray(forensicAnalyses.id, forensicIds), eq(forensicAnalyses.eventId, eventId)))
+          .then((rows) => {
+            for (const r of rows) {
+              resolved.set(r.id, {
+                id: r.id,
+                type: 'forensic_analysis',
+                identifier: r.num,
+                title: r.num,
+                href: buildCourtResourceHref(eventId, 'forensic_analysis', r.id),
+              });
+            }
+          })
+      );
+    }
+
+    const medIds = authorizedByType.get('medical_encounter');
+    if (medIds?.length) {
+      queries.push(
+        this.db
+          .select({ id: medicalEncounters.id, num: medicalEncounters.medicalNumber })
+          .from(medicalEncounters)
+          .where(and(inArray(medicalEncounters.id, medIds), eq(medicalEncounters.eventId, eventId)))
+          .then((rows) => {
+            for (const r of rows) {
+              resolved.set(r.id, {
+                id: r.id,
+                type: 'medical_encounter',
+                identifier: r.num,
+                title: r.num,
+                href: buildCourtResourceHref(eventId, 'medical_encounter', r.id),
+              });
+            }
+          })
+      );
+    }
+
+    await Promise.all(queries);
+    return resolved;
+  }
+
+  /** A historical link is not a disclosure grant. Recheck in batch on every read. */
+  private async visibleLinks(
+    eventId: string,
+    user: AuthenticatedUser,
+    items: CourtRequestItem[]
+  ): Promise<EnrichedCourtRequestItem[]> {
+    if (items.length === 0) return [];
+
+    const allLinkIds = new Set<string>();
+    const allUserIds = new Set<string>();
+    const allUnitIds = new Set<string>();
+
+    for (const item of items) {
+      if (item.linkedResourceId) allLinkIds.add(item.linkedResourceId);
+      if (item.requestedByUserId) allUserIds.add(item.requestedByUserId);
+      if (item.respondedByUserId) allUserIds.add(item.respondedByUserId);
+      if (item.requestedFromUnitId) allUnitIds.add(item.requestedFromUnitId);
+      for (const update of item.history) {
+        if (update.linkedResourceId) allLinkIds.add(update.linkedResourceId);
+        if (update.actorUserId) allUserIds.add(update.actorUserId);
       }
-      return visibility.get(id)?id:null;
-    };
-    return Promise.all(items.map(async item=>({...item,linkedResourceId:await safeLink(item.linkedResourceId),
-      history:await Promise.all(item.history.map(async update=>({...update,linkedResourceId:await safeLink(update.linkedResourceId)})))})));
+    }
+
+    const [resourceRows, userRows, unitRows] = await Promise.all([
+      allLinkIds.size > 0
+        ? this.db
+            .select({
+              id: resources.id,
+              type: resources.resourceType,
+              eventId: resources.eventId,
+              visibility: resources.visibility,
+            })
+            .from(resources)
+            .where(inArray(resources.id, Array.from(allLinkIds)))
+        : Promise.resolve([]),
+      allUserIds.size > 0
+        ? this.db
+            .select({ id: users.id, displayName: users.displayName })
+            .from(users)
+            .where(inArray(users.id, Array.from(allUserIds)))
+        : Promise.resolve([]),
+      allUnitIds.size > 0
+        ? this.db
+            .select({ id: organizationalUnits.id, name: organizationalUnits.name })
+            .from(organizationalUnits)
+            .where(
+              and(
+                inArray(organizationalUnits.id, Array.from(allUnitIds)),
+                eq(organizationalUnits.eventId, eventId)
+              )
+            )
+        : Promise.resolve([]),
+    ]);
+
+    const userNames = new Map(userRows.map((u) => [u.id, u.displayName]));
+    const unitNames = new Map(unitRows.map((u) => [u.id, u.name]));
+
+    // Group candidate link IDs by resource type (same event, valid type, never SCENARIO)
+    const candidatesByType = new Map<string, string[]>();
+    for (const r of resourceRows) {
+      if (r.eventId !== eventId) continue;
+      if (r.visibility === ResourceVisibility.SCENARIO) continue;
+      if (!Object.hasOwn(linkPermissions, r.type)) continue;
+      const list = candidatesByType.get(r.type) ?? [];
+      list.push(r.id);
+      candidatesByType.set(r.type, list);
+    }
+
+    // Batch ACL check per permission type & batch approval check for lab/forensic reports
+    const labCandidateIds = candidatesByType.get('lab_analysis') ?? [];
+    const forensicCandidateIds = candidatesByType.get('forensic_analysis') ?? [];
+
+    const [approvedLabs, approvedForensics, ...aclSets] = await Promise.all([
+      labCandidateIds.length > 0
+        ? this.db
+            .select({ id: labAnalyses.id })
+            .from(labAnalyses)
+            .where(
+              and(
+                inArray(labAnalyses.id, labCandidateIds),
+                eq(labAnalyses.status, 'APPROVED'),
+                isNotNull(labAnalyses.approvedAt)
+              )
+            )
+        : Promise.resolve([]),
+      forensicCandidateIds.length > 0
+        ? this.db
+            .select({ id: forensicAnalyses.id })
+            .from(forensicAnalyses)
+            .where(
+              and(
+                inArray(forensicAnalyses.id, forensicCandidateIds),
+                eq(forensicAnalyses.eventId, eventId),
+                eq(forensicAnalyses.status, 'APPROVED'),
+                isNotNull(forensicAnalyses.approvedAt)
+              )
+            )
+        : Promise.resolve([]),
+      ...Array.from(candidatesByType.entries()).map(async ([type, ids]) => {
+        const permission = linkPermissions[type]!;
+        const allowed = await this.batchAccessible(user, eventId, ids, permission);
+        return [type, allowed] as const;
+      }),
+    ]);
+
+    const approvedLabSet = new Set(approvedLabs.map((r) => r.id));
+    const approvedForensicSet = new Set(approvedForensics.map((r) => r.id));
+
+    const visibleIds = new Set<string>();
+    const authorizedByType = new Map<string, string[]>();
+    for (const [type, allowedSet] of aclSets) {
+      const passed: string[] = [];
+      for (const id of allowedSet) {
+        if (type === 'lab_analysis' && !approvedLabSet.has(id)) continue;
+        if (type === 'forensic_analysis' && !approvedForensicSet.has(id)) continue;
+        visibleIds.add(id);
+        passed.push(id);
+      }
+      if (passed.length > 0) authorizedByType.set(type, passed);
+    }
+
+    const resolvedLinks = await this.resolveAuthorizedLinkMetadata(eventId, authorizedByType);
+
+    return items.map((item) => {
+      const visibleId = item.linkedResourceId && visibleIds.has(item.linkedResourceId) ? item.linkedResourceId : null;
+      return {
+        ...item,
+        linkedResourceId: visibleId,
+        linkedResource: visibleId ? resolvedLinks.get(visibleId) ?? null : null,
+        requestedFromUnitName: item.requestedFromUnitId ? unitNames.get(item.requestedFromUnitId) ?? null : null,
+        requestedByDisplayName: userNames.get(item.requestedByUserId) ?? null,
+        respondedByDisplayName: item.respondedByUserId ? userNames.get(item.respondedByUserId) ?? null : null,
+        history: item.history.map((update) => {
+          const updateVisibleId =
+            update.linkedResourceId && visibleIds.has(update.linkedResourceId) ? update.linkedResourceId : null;
+          return {
+            ...update,
+            linkedResourceId: updateVisibleId,
+            linkedResource: updateVisibleId ? resolvedLinks.get(updateVisibleId) ?? null : null,
+            actorDisplayName: update.actorUserId ? userNames.get(update.actorUserId) ?? null : null,
+          };
+        }),
+      };
+    });
   }
 
   private async visibleRequests(eventId: string, user: AuthenticatedUser,
-    rows: (typeof courtRequests.$inferSelect)[]) {
+    rows: (typeof courtRequests.$inferSelect)[], allowAssigned=false) {
     const isAdministrator = await this.authz.authorize({ user, permission: Permissions.PLATFORM_MANAGE });
+    const mayRespond=await this.authz.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}});
     const isLegalRequester = await this.authz.authorize({
       user, permission: Permissions.COURT_REQUEST_CREATE, context: { eventId },
     });
@@ -126,31 +469,55 @@ export class CourtRequestsService {
       .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
         eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
     const unitIds = new Set(memberships.map(x=>x.unitId));
-    const accessible = [];
+    const eligibleUnits=new Set<string>();
+    for(const unitId of unitIds)if(await canRespondToUnit(this.authz,user,eventId,unitId))eligibleUnits.add(unitId);
+    const caseIds=await this.batchAccessible(user,eventId,rows.map(row=>row.courtCaseId),Permissions.COURT_READ);
+    const accessible: CourtRequestItem[] = [];
     for (const row of rows) {
       const canSeeRecipient = isAdministrator || isLegalRequester ||
         row.requestedByUserId === user.id ||
         !row.requestedFromUnitId || unitIds.has(row.requestedFromUnitId);
-      if (canSeeRecipient && await this.access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ)) {
-        accessible.push(this.view(row));
+      // Addressed requests disclose their own contents, never the underlying case.
+      const assigned=Boolean(row.requestedFromUnitId&&eligibleUnits.has(row.requestedFromUnitId));
+      if(!canSeeRecipient)continue;
+      const canOpenCase=caseIds.has(row.courtCaseId);
+      if(canOpenCase||(allowAssigned&&assigned)){
+        accessible.push({...this.view(row),canOpenCase,canRespond:['OPEN','IN_PROGRESS'].includes(row.status)&&(assigned||(!allowAssigned&&canOpenCase&&mayRespond&&(isAdministrator||!row.requestedFromUnitId)))});
       }
     }
     return this.visibleLinks(eventId,user,await this.withHistory(accessible));
   }
-  async listEvent(eventId: string, user: AuthenticatedUser): Promise<CourtRequestItem[]> {
+  async listEvent(eventId: string, user: AuthenticatedUser): Promise<EnrichedCourtRequestItem[]> {
     await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
-    const rows = await this.db.select().from(courtRequests).where(eq(courtRequests.eventId,eventId))
+    const rows = await this.db.select({row:courtRequests}).from(courtRequests)
+      .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
+      .where(and(eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),ne(resources.visibility,ResourceVisibility.SCENARIO)))
       .orderBy(desc(courtRequests.createdAt)).limit(300);
-    return this.visibleRequests(eventId,user,rows);
+    return this.visibleRequests(eventId,user,rows.map(item=>item.row),true);
   }
 
-  async list(eventId: string, courtCaseId: string, user: AuthenticatedUser): Promise<CourtRequestItem[]> {
+  async list(eventId: string, courtCaseId: string, user: AuthenticatedUser): Promise<EnrichedCourtRequestItem[]> {
     await this.assertCase(eventId, courtCaseId, user);
     await this.assertPermission(eventId, user, Permissions.COURT_REQUEST_READ);
     const records = await this.db.select().from(courtRequests)
       .where(and(eq(courtRequests.eventId, eventId), eq(courtRequests.courtCaseId, courtCaseId)))
       .orderBy(desc(courtRequests.createdAt)).limit(300);
     return this.visibleRequests(eventId,user,records);
+  }
+
+  async listIfAuthorized(
+    eventId: string,
+    courtCaseId: string,
+    user: AuthenticatedUser
+  ): Promise<{ included: boolean; items: EnrichedCourtRequestItem[] }> {
+    const canRead = await this.authz.authorize({
+      user,
+      permission: Permissions.COURT_REQUEST_READ,
+      context: { eventId },
+    });
+    if (!canRead) return { included: false, items: [] };
+    const items = await this.list(eventId, courtCaseId, user);
+    return { included: true, items };
   }
 
   async create(eventId: string, courtCaseId: string, input: CreateCourtRequest, user: AuthenticatedUser) {
@@ -166,6 +533,10 @@ export class CourtRequestsService {
     const dueAt = input.dueAt ? new Date(input.dueAt) : null;
     if (dueAt && dueAt <= new Date()) throw new BadRequestException('Deadline must be in the future');
     return this.db.transaction(async tx => {
+      const [operation]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
+      const [matter]=await tx.select({status:courtCases.status}).from(courtCases).where(and(eq(courtCases.id,courtCaseId),eq(courtCases.eventId,eventId))).for('update').limit(1);
+      if(!operation||!matter)throw new NotFoundException('Legal matter not found');
+      if(['CLOSED','ARCHIVED'].includes(operation.status)||matter.status==='CLOSED')throw new ConflictException('Operation or legal matter is read-only');
       const [created] = await tx.insert(courtRequests).values({
         id: generateId(), eventId, courtCaseId,
         kind: input.kind, subject: input.subject, details: input.details,
@@ -204,7 +575,7 @@ export class CourtRequestsService {
               id: generateId(), userId: row.userId, eventId, type: 'COURT_REQUEST_CREATED',
               severity: 'ACTION', templateKey: 'court.request.created',
               templateParams: {}, resourceId: courtCaseId,
-              actionUrl: '/events/' + eventId + '/court/' + courtCaseId + '?tab=requests',
+              actionUrl: '/events/' + eventId + '/legal-requests',
               sourceEventId: created!.id,
             }))).onConflictDoNothing();
         }
@@ -213,37 +584,47 @@ export class CourtRequestsService {
     });
   }
 
+  async replyAssigned(eventId:string,requestId:string,input:ReplyCourtRequest,user:AuthenticatedUser):Promise<EnrichedCourtRequestItem>{
+    await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
+    await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_RESPOND);
+    const [target]=await this.db.select({caseId:courtRequests.courtCaseId,unitId:courtRequests.requestedFromUnitId,eventStatus:events.status}).from(courtRequests)
+      .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id)).innerJoin(events,eq(events.id,courtRequests.eventId))
+      .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),ne(resources.visibility,ResourceVisibility.SCENARIO))).limit(1);
+    if(!target||!await canRespondToUnit(this.authz,user,eventId,target.unitId))throw new NotFoundException('Addressed request not found');
+    if(['CLOSED','ARCHIVED'].includes(target.eventStatus))throw new ConflictException('Operation is read-only');
+    return this.applyReply(eventId,target.caseId,requestId,input,user,true);
+  }
   async reply(eventId: string, courtCaseId: string, requestId: string,
-    input: ReplyCourtRequest, user: AuthenticatedUser): Promise<CourtRequestItem> {
+    input: ReplyCourtRequest, user: AuthenticatedUser): Promise<EnrichedCourtRequestItem> {
     await this.assertCase(eventId, courtCaseId, user);
+    return this.applyReply(eventId,courtCaseId,requestId,input,user,false);
+  }
+  private async applyReply(eventId:string,courtCaseId:string,requestId:string,input:ReplyCourtRequest,user:AuthenticatedUser,assignedOnly:boolean):Promise<EnrichedCourtRequestItem>{
     await this.assertPermission(eventId, user, Permissions.COURT_REQUEST_RESPOND);
+    if(assignedOnly)await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
     const [request] = await this.db.select().from(courtRequests).where(and(
       eq(courtRequests.id, requestId), eq(courtRequests.courtCaseId, courtCaseId),
       eq(courtRequests.eventId, eventId),
     )).limit(1);
     if (!request) throw new NotFoundException('Legal request not found');
-    if (request.requestedFromUnitId && !(await this.authz.authorize({
+    if(assignedOnly&&!request.requestedFromUnitId)throw new NotFoundException('Addressed request not found');
+    if (request.requestedFromUnitId && (assignedOnly||!(await this.authz.authorize({
       user, permission: Permissions.PLATFORM_MANAGE,
-    }))) {
-      const [membership] = await this.db.select({ unitId: membershipUnitAssignments.unitId })
-        .from(eventMemberships).innerJoin(membershipUnitAssignments,
-          eq(membershipUnitAssignments.membershipId, eventMemberships.id))
-        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
-        .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, user.id),
-          eq(eventMemberships.status, MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),
-          isNull(organizationalUnits.archivedAt),
-          eq(membershipUnitAssignments.unitId, request.requestedFromUnitId))).limit(1);
-      if (!membership) throw new ForbiddenException('Only the addressed team can respond');
+    })))) {
+      if(!await canRespondToUnit(this.authz,user,eventId,request.requestedFromUnitId)){
+        if(assignedOnly)throw new NotFoundException('Addressed request not found');
+        throw new ForbiddenException('Only the addressed team can respond');
+      }
     }
     if (input.linkedResourceId) {
       const [linked] = await this.db.select({ eventId: resources.eventId,
-        type: resources.resourceType }).from(resources)
+        type: resources.resourceType,visibility:resources.visibility }).from(resources)
         .where(eq(resources.id, input.linkedResourceId)).limit(1);
-      if (!linked || linked.eventId !== eventId) throw new BadRequestException('Linked record belongs to another exercise');
-      const required=Object.hasOwn(linkPermissions,linked.type)?linkPermissions[linked.type]:undefined;
-      if(!required||!await this.access.canAccessResource(user,input.linkedResourceId,required)){
-        throw new ForbiddenException('Cannot disclose a record without permission to view it');
+      const required=linked&&Object.hasOwn(linkPermissions,linked.type)?linkPermissions[linked.type]:undefined;
+      if(!linked||linked.eventId!==eventId||!required||!await this.access.canAccessResource(user,input.linkedResourceId,required)){
+        throw new NotFoundException('Linked record not found');
       }
+      if(linked.visibility===ResourceVisibility.SCENARIO)throw new ForbiddenException('Scenario-only records cannot be disclosed via legal requests');
       const expectedType=Object.hasOwn(requestedLinkTypes,request.kind)?requestedLinkTypes[request.kind]:undefined;
       if(expectedType&&linked.type!==expectedType)throw new BadRequestException('Linked record does not match the requested type');
       if(!await this.approvedReport(eventId,input.linkedResourceId,linked.type))throw new BadRequestException('Only approved specialist reports can be linked');
@@ -255,6 +636,16 @@ export class CourtRequestsService {
       }
     }
     const updatedRow = await this.db.transaction(async tx => {
+      const [operation]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
+      const [matter]=await tx.select({status:courtCases.status}).from(courtCases).where(and(eq(courtCases.id,courtCaseId),eq(courtCases.eventId,eventId))).for('update').limit(1);
+      if(!operation||!matter)throw new NotFoundException('Legal request not found');
+      if(request.requestedFromUnitId&&(assignedOnly||!await this.authz.authorize({user,permission:Permissions.PLATFORM_MANAGE}))){
+        if(!await canRespondToUnit(this.authz,user,eventId,request.requestedFromUnitId,tx)){
+          if(assignedOnly)throw new NotFoundException('Addressed request not found');
+          throw new ForbiddenException('Only the addressed team can respond');
+        }
+      }
+      if(['CLOSED','ARCHIVED'].includes(operation.status)||matter.status==='CLOSED')throw new ConflictException('Operation or legal matter is read-only');
       const [updated] = await tx.update(courtRequests).set({
         status: input.status, response: input.response,
         linkedResourceId: input.linkedResourceId ?? null,

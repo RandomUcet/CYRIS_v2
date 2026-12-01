@@ -33,13 +33,13 @@ export default function ScenarioDataPage() {
 }
 
 function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
-  const {locale}=usePreferences();
+  const {locale,t}=usePreferences();
   const cs=locale==='cs';
   const tr=(cz:string,en:string)=>cs?cz:en;
   const kindName=(kind:keyof ScenarioDataCounts)=>({
     persons:tr('Osoby','Persons'),organisations:tr('Organizace','Organisations'),
     locations:tr('Místa','Locations'),vehicles:tr('Vozidla','Vehicles'),
-    devices:tr('Zařízení','Devices'),weapons:tr('Rekvizity','Props'),
+    devices:tr('Zařízení','Devices'),weapons:tr('Zbraně','Weapons'),
   })[kind];
   const statusName=(status:string)=>({
     DRAFT:tr('Koncept','Draft'),GENERATING:tr('Generování','Generating'),
@@ -214,7 +214,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     } finally { if (scope.current === eventId) setQualityBusy(false); }
   }
   async function publish() {
-    if (!window.confirm(tr('Opravdu zveřejnit tuto sadu v registru cvičení?','Add this dataset to the event registry?'))) return;
+    if (!window.confirm(tr('Opravdu zveřejnit tuto sadu v registru?','Add this dataset to the event registry?'))) return;
     const r = draft ? await apiClient.publishScenarioDraft(eventId, draft.id) : await apiClient.generateScenarioData(eventId, { ...payload, previewToken: preview?.previewToken });
     if (!r.ok || !r.data) throw Error(r.error ?? tr('Vytvoření záznamů selhalo','Generation failed'));
     if(scope.current!==eventId) return;
@@ -243,16 +243,14 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const countsValid=keys.every(k=>Number.isInteger(counts[k])&&counts[k]>=0&&counts[k]<=limitByKind[k])&&total(counts)<=12000&&total(counts)>0;
   const seedValid=seed!==null&&Number.isInteger(seed)&&seed>=-2147483648&&seed<=2147483647;
   return <AppShell breadcrumbs={[{ label: 'Operations', href: `/events/${eventId}/overview` }, { label: tr('Data scénáře','Scenario data') }]}>
-    <main className={styles.page}>
-      <nav aria-label="Exercise tools" className={styles.navigation}>
-        <Link href={`/events/${eventId}/scenario/control`}>{tr('Řízení scénáře','Scenario control')}</Link>
+    <div className={styles.page}>
+      <nav aria-label={t('admin.dashboard.tools')} className={styles.navigation}>
         <Link href={`/events/${eventId}/registry`}>{tr('Otevřít registr','Open registry')}</Link>
       </nav>
-      <h1>{tr('Generátor scénářových dat','Scenario data generator')}</h1>
-      <p>{tr('Připravte fiktivní osoby, místa a techniku pro cvičení. Před zveřejněním vždy zkontrolujte náhled nebo koncept.','Prepare the people, places and assets for this exercise. Review the draft before adding it to the registry.')}</p>
+      <header className={styles.header}><div><h1>{t('admin.dashboard.dataPreparation')}</h1><p>{t('data.workspace.subtitle')}</p></div><div className={styles.summary}><strong>{total(counts).toLocaleString(locale)}</strong><small>{t('data.workspace.records')}</small><a href="#generation-history">{t('data.workspace.history')}</a></div></header>
       {activeBatches.length>0&&<section aria-label={tr('Aktivní úlohy','Active jobs')}><h2>{tr('Generování na serveru','Server generation')} · {activeBatches.length}</h2><p>{tr('Úlohy běží nezávisle na této stránce. Otevřete koncept v historii pro náhled nebo pozastavení.','Jobs run independently of this page. Open a draft in history to inspect or pause it.')}</p>{activeBatches.map(b=><p key={b.id}><strong>{b.identifier}</strong> · {b.generation?.state==='QUEUED'?tr('Ve frontě','Queued'):tr('Zpracovává se','Running')} · {b.prepared??0}/{total(b.configuration)}</p>)}</section>}
       <div className={styles.columns}>
-        <section><h2>{tr('Datová sada','Dataset')}</h2>
+        <section className={styles.configuration}><h2>{tr('Datová sada','Dataset')}</h2>
           <fieldset disabled={busy || qualityBusy}>
             <div className={styles.generatorModes} role="group" aria-label={tr('Způsob generování dat','Dataset generation mode')}>
               <button type="button" aria-pressed={mode==='LOCAL'} className={mode==='LOCAL'?styles.selectedMode:styles.generatorMode} onClick={()=>{configure();setMode('LOCAL')}}>
@@ -261,7 +259,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               </button>
               <button type="button" aria-pressed={mode==='SPARK'} className={mode==='SPARK'?styles.selectedMode:styles.generatorMode} onClick={()=>{configure();setMode('SPARK')}}>
                 <strong>DGX Spark · AI</strong>
-                <small>{tr('Generujte data podle popisu cvičení s kontrolou konceptu','Generate scenario-aware data from your briefing and review the draft')}</small>
+                <small>{t('data.workspace.sparkDescription')}</small>
               </button>
             </div>
             {mode==='SPARK' && <label>{tr('Režim Sparku','Spark generation mode')}<select value={sparkStrategy} onChange={e => { configure(); setSparkStrategy(e.target.value as 'FAST' | 'DETAILED'); }}><option value="FAST">{tr('Rychlý – 1 AI návrh + propojená lokální databáze','Fast – 1 AI blueprint + linked local dataset')}</option><option value="DETAILED">{tr('Detailní – AI připravuje každý záznam (výrazně pomalejší)','Detailed – AI writes every record (much slower)')}</option></select></label>}
@@ -277,7 +275,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               setPreset(p);
               if (p !== 'CUSTOM') setCounts(presets[p]);
             }}>
-              <option value="SMALL">{tr('Malá · 108 záznamů','Small · 108 records')}</option><option value="STANDARD">{tr('Standardní · 685 záznamů','Standard · 685 records')}</option><option value="LARGE">{tr('Velká · 2 000 záznamů','Large · 2,000 records')}</option><option value="CUSTOM">{tr('Vlastní počty','Custom counts')}</option>
+              <option value="SMALL">{tr('Malá','Small')} · {total(presets.SMALL).toLocaleString(locale)}</option><option value="STANDARD">{tr('Standardní','Standard')} · {total(presets.STANDARD).toLocaleString(locale)}</option><option value="LARGE">{tr('Velká','Large')} · {total(presets.LARGE).toLocaleString(locale)}</option><option value="CUSTOM">{tr('Vlastní počty','Custom counts')}</option>
             </select></label>
             {preset === 'CUSTOM' && <div className={styles.counts}>{keys.map(k => <label key={k}>{kindName(k)}<input type="number" min={0} max={limitByKind[k]} value={counts[k]} onChange={e => {
               configure();
@@ -296,7 +294,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
             <button className={styles.primary} disabled={!seedValid || (preset === 'CUSTOM' && !countsValid) || (mode === 'SPARK' && !brief.trim())} onClick={() => void action(runPreview)}>{mode === 'LOCAL' ? tr('Zobrazit náhled','Preview dataset') : tr('Připravit se Sparkem','Prepare with Spark')}</button>
           </fieldset>
         </section>
-        <section aria-live="polite"><h2>{tr('Náhled','Preview')}</h2>
+        <section className={styles.preview} aria-live="polite"><h2>{tr('Náhled','Preview')}</h2>
           {(draft || generating) && <div className={styles.progressPanel}>
             <strong>{draft ? draft.identifier : tr('Zakládám koncept…','Creating draft…')}</strong>
             <span>{progress ? progress.prepared + ' / ' + progress.expected + ' · ' + progress.percent + '%' : tr('Čekám na založení konceptu','Waiting for draft creation')}</span>
@@ -315,7 +313,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
           {(complete || (preview && !draft)) && <button disabled={busy || qualityBusy} className={styles.primary} onClick={() => void action(publish)}>{tr('Zveřejnit v registru','Add to registry')}</button>}
         </section>
       </div>
-      {draft && draft.status === 'DRAFT' && <ScenarioDraftMediaManager key={draft.id} eventId={eventId} batch={draft} />}
+      <div className={styles.review}>{draft && draft.status === 'DRAFT' && <ScenarioDraftMediaManager key={draft.id} eventId={eventId} batch={draft} />}
       {draft && draft.status === 'DRAFT' && <section className={styles.qualityPanel}>
         <header><div>
           <h2>{tr('Kontrola kvality před publikací','Scenario preflight')}</h2>
@@ -336,8 +334,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
         </div>}
       </section>}
 
-      <p role="status">{message || (busy ? tr('Pracuji…','Working…') : '')}</p>
-      <section><h2>{tr('Historie generování','Generation history')}</h2>
+      <p role="status">{message || (busy ? tr('Pracuji…','Working…') : '')}</p></div>
+      <section id="generation-history" className={styles.history}><h2>{tr('Historie generování','Generation history')}</h2>
         <div className={styles.historyFilters}>
           <label>{tr('Hledat sadu','Find dataset')}<input type="search" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder={tr('Identifikátor, zadání, seed…','Identifier, brief, seed…')}/></label>
           <label>{tr('Stav','Status')}<select value={historyFilter} onChange={e=>setHistoryFilter(e.target.value)}><option value="ALL">{tr('Všechny','All')}</option>{['DRAFT','GENERATING','COMPLETED','FAILED','CLEANED'].map(status=><option key={status} value={status}>{statusName(status)}</option>)}</select></label>
@@ -347,7 +345,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
         {historyLoading && <p role="status">{tr('Načítám historii…','Loading history…')}</p>}
         {!historyLoading && !historyError && history.length === 0 && <p>{batches.length ? tr('Žádné sady neodpovídají filtru.','No datasets match the filter.') : tr('Zatím nebyla vytvořena žádná sada.','No datasets yet.')}</p>}
         {history.map(b => <div className={styles.batch} key={b.id}>
-          <span><button type="button" onClick={() => setDetail(detail?.id === b.id ? null : b)}>{b.identifier}</button> · {b.source === 'SPARK' ? 'Spark' : 'Local'} · {statusName(b.status)}{b.status==='DRAFT' && ' · '+(b.prepared ?? 0)+' / '+total(b.configuration)}{b.generation&&' · '+b.generation.state}<small>{total(b.configuration)} {tr('záznamů','records')} · seed {b.seed}{b.brief && ` · ${b.brief}`}</small></span>
+          <span><button type="button" onClick={() => setDetail(detail?.id === b.id ? null : b)}>{b.identifier}</button> · {b.source === 'SPARK' ? 'Spark' : 'Local'} · {statusName(b.status)}{b.status==='DRAFT' && ' · '+(b.prepared ?? 0)+' / '+total(b.configuration)}{b.generation&&' · '+b.generation.state}<small>{total(b.configuration)} {tr('záznamů','records')} · seed {b.seed}{b.brief && ` · ${b.brief.length>120?b.brief.slice(0,120)+'…':b.brief}`}</small></span>
           {b.status === 'COMPLETED' && <button type="button" disabled={busy} aria-expanded={mediaBatch?.id===b.id} onClick={() => {
             setMediaBatch(current=>current?.id===b.id?null:b);
           }}>{mediaBatch?.id === b.id ? tr('Zavřít obrázky','Close image manager') : tr('Spravovat obrázky','Manage record images')}</button>}
@@ -366,7 +364,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
             setDraft(r.data);
           })}>{tr('Otevřít koncept','Open draft')}</button>}
           {['DRAFT', 'COMPLETED'].includes(b.status) && <button disabled={busy || qualityBusy || ['QUEUED','RUNNING'].includes(b.generation?.state??'')} onClick={() => void action(async () => {
-            if (!confirm(tr(`Opravdu odstranit ${b.identifier} z tohoto cvičení?`,`Remove ${b.identifier} from this event?`))) return;
+            if (!confirm(tr(`Opravdu odstranit ${b.identifier} z této události?`,`Remove ${b.identifier} from this event?`))) return;
             const r = await apiClient.cleanupScenarioData(eventId, b.id);
             if (!r.ok) throw Error(r.error ?? tr('Odstranění selhalo','Removal failed'));
             if (!alive.current || scope.current !== eventId) return;
@@ -376,8 +374,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
           })}>{b.status === 'DRAFT' ? tr('Zahodit koncept','Discard') : tr('Odstranit sadu','Clean up')}</button>}
         </div>)}
         {mediaBatch && mediaBatch.eventId===eventId && mediaBatch.status==='COMPLETED' && <ScenarioBatchMediaManager eventId={eventId} batch={mediaBatch} />}
-        {detail && <aside><h3>{detail.identifier}</h3><p>{detail.preset} · {tr('generátor','generator')} v{detail.generatorVersion} · {detail.relationshipCount} {tr('vazeb','relationships')} · {new Date(detail.createdAt).toLocaleString()}</p><p>{keys.map(k => `${detail.configuration[k]} ${kindName(k)}`).join(' · ')}</p></aside>}
+        {detail && <aside><h3>{detail.identifier}</h3>{detail.brief&&<details><summary>{tr('Úplné zadání generování','Full generation brief')}</summary><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{detail.brief}</p></details>}<p>{detail.preset} · {tr('generátor','generator')} v{detail.generatorVersion} · {detail.relationshipCount} {tr('vazeb','relationships')} · {new Date(detail.createdAt).toLocaleString()}</p><p>{keys.map(k => `${detail.configuration[k]} ${kindName(k)}`).join(' · ')}</p></aside>}
       </section>
-    </main>
+    </div>
   </AppShell>;
 }
