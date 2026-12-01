@@ -204,6 +204,13 @@ export class PostgresLegalCorpusRepository {
     if(!live?.valid)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
   }
 
+  /** Caller already holds the collection row lock. Lease ownership alone is not job ownership. */
+  private async assertActiveSyncJob(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],collection:LegalCollectionKind,jobId:string){
+    const [state]=await tx.select({activeJobId:legalCorpusSyncState.activeJobId})
+      .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection));
+    if(state?.activeJobId!==jobId)throw Error('Legal import job is no longer active');
+  }
+
   async ensureSyncState(collection: LegalCollectionKind): Promise<void> {
     await this.db
       .insert(legalCorpusSyncState)
@@ -612,7 +619,10 @@ export class PostgresLegalCorpusRepository {
     readonly cursor?: Record<string, unknown>;
   }): Promise<void> {
     await this.db.transaction(async (tx) => {
-      if(input.fence)await this.lockPromotionFence(tx,input.fence.collection,input.fence.leaseOwner);
+      if(input.fence){
+        await this.lockPromotionFence(tx,input.fence.collection,input.fence.leaseOwner);
+        await this.assertActiveSyncJob(tx,input.fence.collection,input.jobId);
+      }
       const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
       if(!job||job.status!=='RUNNING'||!job.requestedActsJson.includes(input.act)||
         (input.fence&&job.collection!==input.fence.collection))throw Error('Staging job is no longer eligible');
@@ -678,6 +688,7 @@ export class PostgresLegalCorpusRepository {
   async failStagedAct(input:{jobId:string;collection:LegalCollectionKind;leaseOwner:string;act:string;error:string;cursor:Record<string,unknown>}):Promise<void>{
     await this.db.transaction(async tx=>{
       await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+      await this.assertActiveSyncJob(tx,input.collection,input.jobId);
       const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
       if(!job||job.collection!==input.collection||job.status!=='RUNNING'||!job.requestedActsJson.includes(input.act)||job.completedActsJson.includes(input.act))
         throw Error('Staging job is no longer eligible for failure update');
@@ -1107,9 +1118,10 @@ export class PostgresLegalCorpusRepository {
       await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
       const [base]=await tx.select().from(legalCorpusSnapshots).where(and(eq(legalCorpusSnapshots.collection,input.collection),eq(legalCorpusSnapshots.status,'ACTIVE'))).limit(1);
       if(!base||base.id!==input.baseId)throw Error('Active corpus changed before delta activation');
+      await this.assertActiveSyncJob(tx,input.collection,input.jobId);
       const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
       if(!job||job.status!=='RUNNING'||job.collection!==input.collection||job.channel!==input.channel||job.mode!=='FULL_CORPUS'||
-         job.requestedActsJson.length!==acts.length||acts.some(act=>!job.requestedActsJson.includes(act)||!job.completedActsJson.includes(act)))
+         job.completedActCount!==job.totalActs||job.requestedActsJson.length!==acts.length||acts.some(act=>!job.requestedActsJson.includes(act)||!job.completedActsJson.includes(act)))
         throw Error('Delta checkpoint changed before activation');
       const [overlap]=await tx.select({id:legalCorpusProvisions.id}).from(legalCorpusProvisions)
         .where(and(eq(legalCorpusProvisions.snapshotId,base.id),inArray(legalCorpusProvisions.act,acts))).limit(1);
@@ -1154,6 +1166,7 @@ export class PostgresLegalCorpusRepository {
         ...(input.metrics?{metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb`}:{}),
       }).where(eq(legalCorpusSyncState.collection,input.collection));
       await tx.update(legalCorpusSyncJobs).set({status:'COMPLETED',targetSnapshotId:snapshotId,lastError:null,completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,input.jobId));
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
       return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount,versionCount,normalizedSha256,validationErrors:[]} satisfies PersistentPromotionResult;
     });
   }

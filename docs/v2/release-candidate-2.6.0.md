@@ -81,3 +81,7 @@ All worker pause checkpoint paths (operator pause, shutdown, late fetch and prom
 ## Full import terminal receipt atomicity
 
 Non-append import validates the active RUNNING job, requested/completed act coverage and matching source inside the collection lock; snapshot rejection, unchanged success or promotion and terminal job receipt commit in the same transaction. Lease is checked again immediately before commit. This removes a split transaction window between activation and job completion. Isolated PostgreSQL regression covers incomplete/inactive job refusal, unchanged, rejected and promoted receipts. Direct ownerless fixture import retained; delta and stage payload immutability remain separately reviewed. No local execution or production mutation; exact CI pending.
+
+## Active checkpoint consistency
+
+Fenced staging and failure updates, and delta promotion, require the collection's current active job in addition to a live lease. A superseded RUNNING checkpoint cannot be mutated or promoted merely because the same worker still holds the lease. Explicit resumption reselects the checkpoint. Delta activation also verifies completed act count and rechecks the live lease after terminal writes, before commit. Isolated PostgreSQL regressions cover supersession and safe resumption. Exact CI required, no local execution or production mutation.
