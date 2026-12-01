@@ -80,6 +80,7 @@ export interface CorpusAdminDiagnostics {
     readonly expiresAt: string | null;
   };
   readonly lastSuccessAt: string | null;
+  readonly lastFullRefreshAt: string | null;
   readonly lastAttemptAt: string | null;
   readonly lastError: string | null;
   readonly activeSnapshot: {
@@ -782,6 +783,8 @@ export class PostgresLegalCorpusRepository {
       warnings,
       metrics: input.metrics,
       preserveExistingActs:true,
+      // A resumed job may contain older staged data; use the oldest batch timestamp.
+      fullRefreshAt:batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
       leaseOwner:input.leaseOwner,
       expectedActiveSnapshotId:input.appendToSnapshotId,
     });
@@ -815,6 +818,7 @@ export class PostgresLegalCorpusRepository {
     readonly metrics?: Record<string, unknown>;
     readonly insertBatchSize?: number;
     readonly preserveExistingActs?:boolean;
+    readonly fullRefreshAt?:string;
     readonly leaseOwner?:string;
     readonly expectedActiveSnapshotId?:string;
   }): Promise<PersistentPromotionResult> {
@@ -929,7 +933,7 @@ export class PostgresLegalCorpusRepository {
           .set({
             lastSuccessAt: now,
             lastError: null,
-            ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
+            metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({...input.metrics,...(input.fullRefreshAt?{lastFullRefreshAt:input.fullRefreshAt}:{})})}::jsonb`,
             updatedAt: now,
           })
           .where(eq(legalCorpusSyncState.collection, input.collection));
@@ -1018,7 +1022,7 @@ export class PostgresLegalCorpusRepository {
         .set({
           lastSuccessAt: now,
           lastError: null,
-          ...(input.metrics ? { metricsJson: sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb` } : {}),
+          metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({...input.metrics,...(input.fullRefreshAt?{lastFullRefreshAt:input.fullRefreshAt}:{})})}::jsonb`,
           updatedAt: now,
         })
         .where(eq(legalCorpusSyncState.collection, input.collection));
@@ -1214,6 +1218,7 @@ export class PostgresLegalCorpusRepository {
         .update(legalCorpusSyncState)
         .set({
           searchIndexStatus: 'DEGRADED',
+          metricsJson:sql`${legalCorpusSyncState.metricsJson}-'lastFullRefreshAt'`,
           updatedAt: now,
         })
         .where(eq(legalCorpusSyncState.collection, collection));
@@ -1237,9 +1242,11 @@ export class PostgresLegalCorpusRepository {
 
   async recordAutomaticCatalogProgress(progress:{state:'PARTIAL'|'IMPORT_PENDING'|'CAPACITY_LIMIT'|'CATALOG_COVERED'|'SOURCE_UNAVAILABLE';supportedActs:number|null;rawRecords:number|null;sha256:string|null}):Promise<void>{
     await this.ensureSyncState('CZ_STATUTE');
-    const payload={...progress,checkedAt:new Date().toISOString()};
+    const checkedAt=new Date().toISOString();
+    // An outage or capacity stop must not erase the last successfully observed denominator.
+    const payload={state:progress.state,checkedAt,...(progress.supportedActs!==null&&progress.rawRecords!==null&&progress.sha256!==null?{supportedActs:progress.supportedActs,rawRecords:progress.rawRecords,sha256:progress.sha256,lastSuccessfulCatalogAt:checkedAt}:{})};
     await this.db.update(legalCorpusSyncState).set({
-      metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({automaticCatalog:payload})}::jsonb`,
+      metricsJson:sql`${legalCorpusSyncState.metricsJson} || jsonb_build_object('automaticCatalog',coalesce(${legalCorpusSyncState.metricsJson}->'automaticCatalog','{}'::jsonb) || ${JSON.stringify(payload)}::jsonb)`,
     }).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
   }
 
@@ -1748,6 +1755,7 @@ export class PostgresLegalCorpusRepository {
         expiresAt: state?.leaseExpiresAt?.toISOString() ?? null,
       },
       lastSuccessAt: state?.lastSuccessAt?.toISOString() ?? null,
+      lastFullRefreshAt:typeof state?.metricsJson?.lastFullRefreshAt==='string'&&Number.isFinite(Date.parse(state.metricsJson.lastFullRefreshAt))?state.metricsJson.lastFullRefreshAt:null,
       lastAttemptAt: state?.lastAttemptAt?.toISOString() ?? null,
       lastError: state?.lastError ?? null,
       activeSnapshot: active

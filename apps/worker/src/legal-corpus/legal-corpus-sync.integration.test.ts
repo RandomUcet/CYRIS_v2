@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   closeDatabaseConnection,
   getDbClient,
@@ -259,8 +259,29 @@ describe(
         const previous=await repo.getActiveSnapshot('CZ_STATUTE');
         assert.equal(previous?.parentSnapshotId!==null,true);
         assert.equal(previous?.provisionCount,allReal.filter(p=>catalogActs.includes(p.act)).length);
+        const [beforeRefresh]=await db.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+        const catalogBefore=beforeRefresh?.metricsJson.automaticCatalog as Record<string,unknown>;
+        assert.equal(catalogBefore.supportedActs,3);
+        // An append just succeeded, but the existing laws' refresh is overdue.
+        // Simulate a stale full refresh timestamp without modifying lastSuccessAt.
+        await db.update(legalCorpusSyncState).set({metricsJson:sql`${legalCorpusSyncState.metricsJson} || '{"lastFullRefreshAt":"2000-01-01T00:00:00.000Z"}'::jsonb`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+        const beforeCatalogCalls=catalogCalls;
+        const beforeFetched=fetched.length;
+        const refresh=await worker.tick();
+        assert.equal(refresh?.status,'UNCHANGED');
+        assert.equal(refresh?.mode,'INCREMENTAL');
+        assert.equal(catalogCalls,beforeCatalogCalls,'due refresh precedes discovery');
+        assert.deepEqual(fetched.slice(beforeFetched),[...catalogActs].sort());
+        const refreshed=await worker.getDiagnostics('CZ_STATUTE');
+        assert.ok(refreshed.lastFullRefreshAt&&Date.parse(refreshed.lastFullRefreshAt)>Date.parse('2000-01-01'));
         sourceDown=true;
         await worker.tick();
+        const [afterOutage]=await db.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+        const catalogAfter=afterOutage?.metricsJson.automaticCatalog as Record<string,unknown>;
+        assert.equal(catalogAfter.state,'SOURCE_UNAVAILABLE');
+        assert.equal(catalogAfter.supportedActs,3);
+        assert.equal(catalogAfter.sha256,catalogBefore.sha256);
+        assert.equal(catalogAfter.lastSuccessfulCatalogAt,catalogBefore.lastSuccessfulCatalogAt);
         assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,expanded);
         assert.deepEqual(await repo.getCoveredActs('CZ_STATUTE'),[...catalogActs].sort());
         await worker.pause('Fixture pause');
