@@ -1,7 +1,7 @@
-import {Injectable,ForbiddenException,ConflictException,BadRequestException,NotFoundException,BadGatewayException,ServiceUnavailableException} from '@nestjs/common';
+import {Injectable,Optional,ForbiddenException,ConflictException,BadRequestException,NotFoundException,BadGatewayException,ServiceUnavailableException} from '@nestjs/common';
 import {and,eq,lte,gt,isNull,or,sql,asc,desc,inArray} from 'drizzle-orm';
 import {createHash} from 'node:crypto';
-import {events,legalLibrary,HybridLegalCorpusSearchService,PostgresLegalCorpusRepository} from '@cyris/db';
+import {events,legalLibrary,HybridLegalCorpusSearchService,PostgresLegalCorpusRepository,type TypesenseLegalCorpusClient} from '@cyris/db';
 import {resolveCombinedLegalSourcesForOperation} from '../legal-corpus/pr119-bridge-contract.js';
 import {Permissions,generateId} from '@cyris/shared';
 import {LegalResearchDraftSchema,type LegalSource,type LegalSourceInput,type LegalResearchInput,type LegalResearchResult,type LegalResearchSource,type LegalSearchResult,type LegalBulkImportResult} from '@cyris/contracts';
@@ -9,6 +9,7 @@ import {DatabaseService} from '../database/database.service.js';
 import {AuthorizationService} from '../authorization/authorization.service.js';
 import {AuditService} from '../audit/audit.service.js';
 import {AIGatewayService} from '../ai/ai-gateway.service.js';
+import {SearchService} from '../search/search.service.js';
 import type {AuthenticatedUser} from '../auth/session.service.js';
 
 export function validateLegalDraft(raw:string,ids:readonly string[]){
@@ -31,7 +32,7 @@ export function selectLegalBudget<T extends {text:string}>(rows:readonly T[]):T[
 }
 @Injectable()
 export class LegalLibraryService{
- constructor(private readonly db:DatabaseService,private readonly auth:AuthorizationService,private readonly audit:AuditService,private readonly gateway:AIGatewayService){}
+ constructor(private readonly db:DatabaseService,private readonly auth:AuthorizationService,private readonly audit:AuditService,private readonly gateway:AIGatewayService,@Optional() private readonly search?:SearchService){}
  private async read(eventId:string,user:AuthenticatedUser,fresh=false){
   for(const permission of [Permissions.COURT_READ,Permissions.COURT_REQUEST_READ,Permissions.SCENARIO_MANAGE])if(await this.auth.authorize({user,permission,context:{eventId},...(fresh?{txClient:this.db.client}:{})}))return;
   throw new ForbiddenException('Legal library access required');
@@ -94,12 +95,14 @@ export class LegalLibraryService{
   const score=sql<number>`(${sql.join(terms.map(term=>sql`case when strpos(${searchable},${term})>0 then ${/\d/.test(term)?5:1} else 0 end`),sql` + `)})`;
   const rows=await this.db.client.select().from(legalLibrary).where(and(this.effective(eventId,asOf),sql`${score}>0`)).orderBy(desc(score),asc(legalLibrary.act),asc(legalLibrary.provision),asc(legalLibrary.id)).limit(30);
   const selected=selectLegalBudget(rows);
-  // Read only from the local PostgreSQL corpus; never send case queries to the official ingestion provider.
-  const searchService=new HybridLegalCorpusSearchService(new PostgresLegalCorpusRepository(this.db.client),null);
+  // Query only the local search cluster; always re-read official text from PostgreSQL.
+  // The ingestion provider never receives research questions or case context.
+  const index=this.search?.typesenseClient as unknown as TypesenseLegalCorpusClient|undefined;
+  const searchService=new HybridLegalCorpusSearchService(new PostgresLegalCorpusRepository(this.db.client),index??null);
   const localSources=selected.map(r=>this.map(r));
   const combined=await resolveCombinedLegalSourcesForOperation({searchService,question,decisionDate:asOf,eventPrivateExcerpts:localSources});
   if(!combined.sources.length)throw new BadRequestException('No matching effective sources in the verified corpus or operation library; refine the question');
-  return combined.sources.map((source):LegalResearchSource=>{
+  const sources=combined.sources.map((source):LegalResearchSource=>{
    if(source.origin==='OFFICIAL_GLOBAL_CORPUS'){
     if(!source.snapshotId)throw new ConflictException('Official source snapshot missing');
     return {...source,origin:'OFFICIAL_GLOBAL_CORPUS',snapshotId:source.snapshotId,eventId:null};
@@ -108,13 +111,15 @@ export class LegalLibraryService{
    if(!local)throw new ConflictException('Operation source missing');
    return {...local,origin:'EXERCISE_CURATED_OVERRIDE',snapshotId:null};
   });
+  return {sources, retrieval:{engine:combined.searchEngine, snapshotId:combined.globalSnapshotId, degraded:combined.degradedReason!==null}};
  }
  async research(eventId:string,user:AuthenticatedUser,input:LegalResearchInput):Promise<LegalResearchResult>{
   await this.read(eventId,user);
   if(input.autoSources?input.sourceIds.length!==0:input.sourceIds.length===0)throw new BadRequestException('Invalid source selection');
   let sources:LegalResearchSource[];
+  let retrieval:LegalResearchResult['retrieval'];
   if(input.autoSources){
-   sources=await this.retrieve(eventId,input.asOf,input.question);
+   ({sources,retrieval}=await this.retrieve(eventId,input.asOf,input.question));
   }else{
    const rows=await this.db.client.select().from(legalLibrary).where(and(this.effective(eventId,input.asOf),inArray(legalLibrary.id,input.sourceIds)));
    if(rows.length!==input.sourceIds.length)throw new BadRequestException('All selected sources must belong to this operation and be effective on the selected date');
@@ -136,7 +141,7 @@ export class LegalLibraryService{
     const notice=input.locale==='cs'?'Rešerše nepoužila žádné ověřené ustanovení z oficiálního korpusu; pracuje pouze s podklady operace.':'No verified official corpus source was used; this research uses only operation-curated excerpts.';
     draft.limitations=[notice,...draft.limitations.slice(0,7)];
    }
-   return {...draft,sources,asOf:input.asOf,runId:result.runId,model:result.model,durationMs:result.durationMs};
+   return {...draft,sources,...(retrieval?{retrieval}:{}),asOf:input.asOf,runId:result.runId,model:result.model,durationMs:result.durationMs};
   }catch{throw new BadGatewayException('Invalid or unsupported source citations in AI response');}
  }
 }
