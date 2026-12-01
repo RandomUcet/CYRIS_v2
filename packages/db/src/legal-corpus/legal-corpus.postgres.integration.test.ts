@@ -666,9 +666,17 @@ describe(
       assert.equal((await repo.acquireSyncLease('CZ_STATUTE',current)).acquired,true);
       try{
         const reason=(expected:string)=>(e:unknown)=>e instanceof LegalCorpusPromotionFenceError&&e.reason===expected;
+        const request={collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,mode:'FULL_CORPUS' as const,requestedActs:[seed.act]};
+        await assert.rejects(repo.startOrResumeSyncJob({...request,leaseOwner:old}),reason('LEASE_LOST'));
+        await assert.rejects(repo.startOrResumeSyncJob({...request,leaseOwner:old,forceNew:true}),reason('LEASE_LOST'));
+        const resumed=await repo.startOrResumeSyncJob({...request,leaseOwner:current});
+        assert.equal(resumed.job.id,job.id);
+        assert.equal(resumed.resumed,true);
         await assert.rejects(repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:old}}),reason('LEASE_LOST'));
         await assert.rejects(repo.failStagedAct(fail),reason('LEASE_LOST'));
         await repo.pauseSync('CZ_STATUTE','Fixture mid-fetch pause');
+        await assert.rejects(repo.startOrResumeSyncJob({...request,leaseOwner:current}),reason('PAUSED'));
+        await assert.rejects(repo.startOrResumeSyncJob({...request,leaseOwner:current,forceNew:true}),reason('PAUSED'));
         await assert.rejects(repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:current}}),reason('PAUSED'));
         await assert.rejects(repo.failStagedAct({...fail,leaseOwner:current}),reason('PAUSED'));
         assert.equal((await db.select().from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,job.id))).length,0);
