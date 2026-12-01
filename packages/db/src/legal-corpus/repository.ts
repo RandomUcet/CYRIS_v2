@@ -193,12 +193,12 @@ export class PostgresLegalCorpusRepository {
   /** Check ownership and pause under the same row lock as snapshot activation.
    * clock_timestamp is deliberately used after acquiring the lock: now() is fixed
    * at transaction start and may hide a lease that expired while waiting. */
-  private async lockPromotionFence(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],collection:LegalCollectionKind,owner?:string){
+  private async lockPromotionFence(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],collection:LegalCollectionKind,owner?:string,allowPaused=false){
     const [state]=await tx.select({collection:legalCorpusSyncState.collection,paused:legalCorpusSyncState.paused,owner:legalCorpusSyncState.leaseOwner})
       .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).for('update');
     if(owner===undefined)return; // Direct offline fixture/import API; worker always supplies its lease.
     if(!state||state.owner!==owner)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
-    if(state.paused)throw new LegalCorpusPromotionFenceError('PAUSED');
+    if(state.paused&&!allowPaused)throw new LegalCorpusPromotionFenceError('PAUSED');
     const [live]=await tx.select({valid:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>clock_timestamp(),false)`})
       .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection));
     if(!live?.valid)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
@@ -710,6 +710,22 @@ export class PostgresLegalCorpusRepository {
         updatedAt: new Date(),
       })
       .where(eq(legalCorpusSyncJobs.id, jobId));
+  }
+
+  /** Only the live owner of the current unfinished job may persist a pause receipt. */
+  async pauseOwnedSyncJob(input:{collection:LegalCollectionKind;leaseOwner:string;jobId:string;reason:string;cursor?:Record<string,unknown>}):Promise<boolean>{
+    try{
+      return await this.db.transaction(async tx=>{
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner,true);
+        const [state]=await tx.select({activeJobId:legalCorpusSyncState.activeJobId}).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,input.collection));
+        if(state?.activeJobId!==input.jobId)return false;
+        const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
+        if(!job||job.collection!==input.collection||job.status!=='RUNNING')return false;
+        await tx.update(legalCorpusSyncJobs).set({status:'PAUSED',lastError:input.reason.slice(0,2000),...(input.cursor?{cursorJson:input.cursor}:{}),updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,input.jobId));
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner,true);
+        return true;
+      });
+    }catch(error){if(error instanceof LegalCorpusPromotionFenceError)return false;throw error;}
   }
 
   async markJobStatus(

@@ -73,3 +73,7 @@ Worker responses from external source calls cannot overwrite completed staged ac
 ## Resumable job acquisition fence
 
 Job creation/resumption and activeJobId publication now share one collection-row-locked transaction; worker supplies live lease and checks pause before mutation and immediately before commit. Stale workers cannot reactivate a job or create a competing checkpoint after lease transfer. Existing ownerless direct fixture path retained. Isolated PostgreSQL regression extends stale owner/pause tests to both new and resumed jobs. Other job status writes (pause, non-delta terminal completion) still require independent lifecycle review. Exact CI required, not locally executed, no production mutation.
+
+## Cooperative pause checkpoint ownership
+
+All worker pause checkpoint paths (operator pause, shutdown, late fetch and promotion refusal) use an atomic current-job/live-lease check; an operator-paused collection permits the current owner to record PAUSED but a stale owner, wrong job or already terminal job cannot overwrite it. Tests extend isolated PostgreSQL coverage for stale pause denial, duplicate pause, preserved cursor and resumed staging. Non-delta terminal completion remains a separate lifecycle concern. Exact CI required, no local execution or production mutation.
