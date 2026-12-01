@@ -128,6 +128,10 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       await assert.rejects(tx.transaction(async sub=>{
         await sub.execute(sql`INSERT INTO removed_exercise_receipts(event_id,slug,name,audit_count) VALUES(${a},${a},'Reset fixture',999)`);
       }),/audit count does not match/);
+      // Restore an operation-local excerpt so full removal also proves actual deletion,
+      // independently of the earlier reset having emptied the private library.
+      await tx.execute(sql`INSERT INTO legal_library(id,event_id,act,provision,heading,text,effective_from,source_url,sha256,created_by)
+        VALUES(${localA},${a},'99999/2026','§ 1','Operation A',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/',${digest},${user})`);
       const removal=await executeCombinedRehearsal(tx,removeIdentity);
       assert.equal(removal.outboxRemoved,1);
       assert.deepEqual(await outboxIds(),[pendingB,archiveA,resetIdentity.operationId,removeIdentity.operationId].sort());
@@ -140,6 +144,7 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       assert.equal(removal.order.at(-1),'events');
       assert.equal((await tx.execute(sql`SELECT id FROM events WHERE id=${a}`)).length,0);
       assert.equal((await tx.execute(sql`SELECT id FROM users WHERE id=${user}`)).length,1);
+      assert.equal((await tx.execute(sql`SELECT id FROM legal_library WHERE id=${localA}`)).length,0);
       assert.deepEqual(await readCorpus(),corpusBefore,'full removal must preserve all shared corpus rows');
       assert.deepEqual(await readForeignLegal(),foreignLegalBefore,'full removal must preserve foreign private excerpts');
       assert.deepEqual((await inspectRelationalRetention(tx,b)).tables,beforeB.tables);
