@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   aggregateRepeats,
+  classifyBenchmarkFailure,
   computePgDelta,
   inspectRegistryPersonsPayload,
   parseConfig,
@@ -306,4 +307,38 @@ test('computePgDelta calculates database and table deltas accurately', () => {
     idxScan: 0,
     idxTupFetch: 0,
   });
+});
+
+test('classifies known overload failures without leaking bodies or changing success semantics', () => {
+  const b = message => Buffer.from(JSON.stringify({message, privateDetail:'secret fixture marker'}));
+  assert.equal(classifyBenchmarkFailure(200, b('Server overloaded; retry shortly')), null);
+  assert.equal(classifyBenchmarkFailure(503, b('Server overloaded; retry shortly')), 'admission_503');
+  assert.equal(classifyBenchmarkFailure(503, b('Database query timed out; retry shortly')), 'database_timeout_503');
+  assert.equal(classifyBenchmarkFailure(503, b('Authentication service temporarily unavailable. Please retry shortly.')), 'auth_unavailable_503');
+  assert.equal(classifyBenchmarkFailure(503, b('other sensitive error')), 'unclassified_503');
+  assert.equal(classifyBenchmarkFailure(503, Buffer.from('<html>Gateway error</html>')), 'unclassified_503');
+  assert.equal(classifyBenchmarkFailure(503, Buffer.alloc(16385)), 'unclassified_503');
+  assert.equal(classifyBenchmarkFailure(503, null), 'unclassified_503');
+  assert.equal(classifyBenchmarkFailure(0, null), 'transport');
+  assert.equal(classifyBenchmarkFailure(403, b('private scope')), 'http_other');
+  const samples = [
+    {route:'registry-persons',status:200,ms:10,bytes:100},
+    {route:'registry-persons',status:503,ms:2,bytes:40,failureCategory:'admission_503'},
+    {route:'registry-persons',status:503,ms:3,bytes:40,failureCategory:'secret fixture marker'},
+    {route:'my-work',status:503,ms:8,bytes:30,failureCategory:'database_timeout_503'},
+    {route:'my-work',status:0,ms:100,bytes:0,failureCategory:'transport'},
+  ];
+  const result = summarize(samples,1);
+  assert.equal(result.errors,4);
+  assert.equal(result.success,1);
+  assert.equal(result.p95Ms,10);
+  assert.deepEqual(result.failureCategories,{admission_503:1,unclassified_503:1,database_timeout_503:1,transport:1});
+  assert.equal(Object.values(result.failureCategories).reduce((a,b)=>a+b,0),result.errors);
+  assert.ok(!JSON.stringify(result).includes('secret fixture marker'));
+  const routeNames=['registry-persons','my-work'];
+  const repeat={elapsedSeconds:1,overall:result,routes:Object.fromEntries(routeNames.map(name=>[name,summarize(samples.filter(s=>s.route===name),1)])),drain:{drainSeconds:3,drained:true},_samples:samples};
+  const aggregate=aggregateRepeats(20,[repeat,repeat],routeNames);
+  assert.equal(aggregate.overall.errors,8);
+  assert.equal(aggregate.overall.failureCategories.admission_503,2);
+  assert.equal(aggregate.routes['my-work'].failureCategories.transport,2);
 });

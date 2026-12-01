@@ -11,6 +11,7 @@ import { FilterBar } from '@/components/common/FilterBar';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import type { RegistryListQueryInput, RegistryProvenance } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -37,7 +38,8 @@ export default function RegistryPage() {
   const { hasPermission, viewAs,currentUser } = useAuth();
   const { formatDate, t, locale } = usePreferences();
   const cs=locale==='cs';
-  const names:Record<RegistryTab,[string,string]>={persons:['Osoby','Persons'],organisations:['Organizace','Organisations'],vehicles:['Vozidla','Vehicles'],devices:['Zařízení','Devices'],locations:['Místa','Locations'],weapons:['Zbraně','Weapons'],licences:['Oprávnění a licence','Licences & permits']};
+  const licenceDict=getLicenceDictionary(locale);
+  const names:Record<RegistryTab,[string,string]>={persons:['Osoby','Persons'],organisations:['Organizace','Organisations'],vehicles:['Vozidla','Vehicles'],devices:['Zařízení','Devices'],locations:['Místa','Locations'],weapons:['Zbraně','Weapons'],licences:[licenceDict.tabLabel,licenceDict.tabLabel]};
   const name=names;
   const tr=(cz:string,en:string)=>cs?cz:en;
 
@@ -328,14 +330,14 @@ export default function RegistryPage() {
 
     if (activeTab === 'licences') {
       return [
-        {header:'Identifier',accessor:item=><RecordIdentifier id={item.identifier || item.id} />,width:'130px'},
-        {header:'Licence / permit',accessor:item=><span style={{fontWeight:600}}>{item.title}</span>},
-        {header:'Category',accessor:item=>item.category},
-        {header:'Number',accessor:item=>item.licenceNumber || '—'},
-        {header:'Valid from',accessor:item=>item.validFrom},
-        {header:'Valid until',accessor:item=>item.validUntil || '—'},
-        {header:'Exercise validity',accessor:item=><span title={item.asOfDate||''}>{item.effectiveStatus??'—'}</span>},
-        {header:'Status',accessor:item=>item.status},
+        {header:licenceDict.tableColIdentifier,accessor:item=><RecordIdentifier id={item.identifier || item.id} />,width:'130px'},
+        {header:licenceDict.tableColTitle,accessor:item=><span style={{fontWeight:600}}>{item.title}</span>},
+        {header:licenceDict.tableColCategory,accessor:item=>licenceDict.categories[item.category] ?? item.category},
+        {header:licenceDict.tableColNumber,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.licenceNumber || '—'}</span>},
+        {header:licenceDict.tableColValidFrom,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validFrom}</span>},
+        {header:licenceDict.tableColValidUntil,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validUntil || '—'}</span>},
+        {header:licenceDict.tableColEffective,accessor:item=><span className="badge badge-neutral" title={item.asOfDate||''}>{item.effectiveStatus ? (licenceDict.effectiveStatuses[item.effectiveStatus] ?? item.effectiveStatus) : '—'}</span>},
+        {header:licenceDict.tableColStatus,accessor:item=>licenceDict.statuses[item.status] ?? item.status},
       ];
     }
     if (activeTab === 'weapons') {
@@ -1077,15 +1079,16 @@ export default function RegistryPage() {
 
                 {activeTab === 'licences' && (
                   <div style={{display:'grid',gap:12,marginBottom:16}}>
-                    <label className="form-label">Licence title<input required maxLength={200} className="input-field" style={{width:'100%'}} value={formData.title || ''} onChange={e=>setFormData({...formData,title:e.target.value})}/></label>
-                    <label className="form-label">Category<select className="input-field" style={{width:'100%'}} value={formData.category || 'OTHER'} onChange={e=>setFormData({...formData,category:e.target.value})}>{['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER'].map(v=><option key={v}>{v}</option>)}</select></label>
-                    <ResourcePicker eventId={eventId} label="Holder" types="person,organisation" required disabled={submitting} value={formData.holderId||''} onChange={id=>setFormData(old=>({...old,holderId:id,issuerId:old.issuerId===id?'':old.issuerId}))}/>
-                    <ResourcePicker eventId={eventId} label="Issuing authority" types="organisation" required disabled={submitting} value={formData.issuerId||''} onChange={id=>setFormData(old=>({...old,issuerId:id}))}/>
-                    <label className="form-label">Licence number<input maxLength={100} className="input-field" style={{width:'100%'}} value={formData.licenceNumber || ''} onChange={e=>setFormData({...formData,licenceNumber:e.target.value})}/></label>
-                    <label className="form-label">Valid from<input required type="date" className="input-field" style={{width:'100%'}} value={formData.validFrom || ''} onChange={e=>setFormData({...formData,validFrom:e.target.value})}/></label>
-                    <label className="form-label">Valid until (optional)<input type="date" min={formData.validFrom || undefined} className="input-field" style={{width:'100%'}} value={formData.validUntil || ''} onChange={e=>setFormData({...formData,validUntil:e.target.value})}/></label>
-                    <label className="form-label">Status<select className="input-field" style={{width:'100%'}} value={formData.status || 'ISSUED'} onChange={e=>setFormData({...formData,status:e.target.value})}>{['ISSUED','SUSPENDED','REVOKED','ARCHIVED'].map(v=><option key={v}>{v}</option>)}</select></label>
-                    <label className="form-label">Notes<textarea rows={3} className="input-field" style={{width:'100%'}} value={formData.notes || ''} onChange={e=>setFormData({...formData,notes:e.target.value})}/></label>
+                    <p style={{fontSize:11,color:'var(--color-text-dim)',margin:0}}>{licenceDict.ownershipDistinctBody}</p>
+                    <label className="form-label">{licenceDict.tableColTitle}<input required maxLength={200} className="input-field" style={{width:'100%'}} value={formData.title || ''} onChange={e=>setFormData({...formData,title:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.categoryLabel}<select className="input-field" style={{width:'100%'}} value={formData.category || 'OTHER'} onChange={e=>setFormData({...formData,category:e.target.value})}>{['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER'].map(v=><option key={v} value={v}>{licenceDict.categories[v] ?? v}</option>)}</select></label>
+                    <ResourcePicker eventId={eventId} label={licenceDict.holderLabel} types="person,organisation" required disabled={submitting} value={formData.holderId||''} onChange={id=>setFormData(old=>({...old,holderId:id,issuerId:old.issuerId===id?'':old.issuerId}))}/>
+                    <ResourcePicker eventId={eventId} label={licenceDict.issuerLabel} types="organisation" required disabled={submitting} value={formData.issuerId||''} onChange={id=>setFormData(old=>({...old,issuerId:id}))}/>
+                    <label className="form-label">{licenceDict.licenceNumberLabel}<input maxLength={100} className="input-field" style={{width:'100%'}} value={formData.licenceNumber || ''} onChange={e=>setFormData({...formData,licenceNumber:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.validFromLabel}<input required type="date" className="input-field" style={{width:'100%'}} value={formData.validFrom || ''} onChange={e=>setFormData({...formData,validFrom:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.validUntilLabel}<input type="date" min={formData.validFrom || undefined} className="input-field" style={{width:'100%'}} value={formData.validUntil || ''} onChange={e=>setFormData({...formData,validUntil:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.storedStatusLabel}<select className="input-field" style={{width:'100%'}} value={formData.status || 'ISSUED'} onChange={e=>setFormData({...formData,status:e.target.value})}>{['ISSUED','SUSPENDED','REVOKED','ARCHIVED'].map(v=><option key={v} value={v}>{licenceDict.statuses[v] ?? v}</option>)}</select></label>
+                    <label className="form-label">{licenceDict.descriptionLabel}<textarea rows={3} className="input-field" style={{width:'100%'}} value={formData.notes || ''} onChange={e=>setFormData({...formData,notes:e.target.value})}/></label>
                   </div>
                 )}
                 {activeTab === 'weapons' && (

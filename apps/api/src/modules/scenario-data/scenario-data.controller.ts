@@ -98,10 +98,12 @@ export class ScenarioDataController {
   }
 
   @Post('spark-drafts')
-  startDraft(@Param('eventId') eventId: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+  async startDraft(@Param('eventId') eventId: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const request = SparkDraftRequestSchema.safeParse(body);
     if (!request.success) throw new BadRequestException('Enter a scenario brief and valid counts.');
-    return this.service.startDraft(eventId, request.data, user);
+    const created = await this.service.startDraft(eventId, request.data, user);
+    if (created.generation?.state === 'QUEUED') this.generation.scheduleImmediateTick(0);
+    return created;
   }
 
   @Post('batches/:batchId/queue')

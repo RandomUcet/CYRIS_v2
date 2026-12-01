@@ -40,6 +40,9 @@ export const CourtRequestItemSchema = z.object({
   respondedByUserId: z.string().uuid().nullable(), respondedAt: z.string().nullable(),
   createdAt: z.string(), updatedAt: z.string(),
   history: z.array(CourtRequestUpdateSchema).default([]),
+  // Event inbox projection only; not a grant to read the judicial case.
+  canOpenCase: z.boolean().optional(),
+  canRespond: z.boolean().optional(),
 });
 export type CreateCourtRequest = z.infer<typeof CreateCourtRequestSchema>;
 export type ReplyCourtRequest = z.infer<typeof ReplyCourtRequestSchema>;

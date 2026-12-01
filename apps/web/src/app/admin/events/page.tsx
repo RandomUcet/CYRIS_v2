@@ -31,6 +31,7 @@ import {
   Radio,
   Shield,
   Database,
+  MoreHorizontal,
 } from 'lucide-react';
 import { CAPABILITY_CATALOG } from '@cyris/contracts';
 import { COMMON_TIMEZONES, SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -92,6 +93,13 @@ const LIFECYCLE_OPTIONS: Array<{ value: string; label: string; description: stri
   { value: 'ARCHIVED', label: 'Archived', description: 'Historical record. Preserved for after-action review.' },
 ];
 
+const EVENT_ACTION_COPY: Record<string,{more:string; archiveQuestion:string; archiveHelp:string; archiveFailure:string; archiving:string; messages:string}> = {
+  cs: {more:'Další akce',archiveQuestion:'Archivovat operaci',archiveHelp:'Operace přejde do historického režimu pouze pro čtení.',archiveFailure:'Operaci se nepodařilo archivovat.',archiving:'Archivuji…',messages:'Zprávy'},
+  en: {more:'More actions',archiveQuestion:'Archive operation',archiveHelp:'The operation will move to read-only historical status.',archiveFailure:'Unable to archive the operation.',archiving:'Archiving…',messages:'Messages'},
+  de: {more:'Weitere Aktionen',archiveQuestion:'Operation archivieren',archiveHelp:'Die Operation wird schreibgeschützt archiviert.',archiveFailure:'Die Operation konnte nicht archiviert werden.',archiving:'Wird archiviert…',messages:'Nachrichten'},
+  pl: {more:'Więcej działań',archiveQuestion:'Archiwizuj operację',archiveHelp:'Operacja przejdzie do archiwum tylko do odczytu.',archiveFailure:'Nie udało się zarchiwizować operacji.',archiving:'Archiwizowanie…',messages:'Wiadomości'},
+};
+
 export default function AdminEventsPage() {
   const router = useRouter();
   const { hasPermission, isPlatformAdmin } = useAuth();
@@ -99,6 +107,11 @@ export default function AdminEventsPage() {
   const { formatDate, formatTime, t, locale } = usePreferences();
   const cs = locale === 'cs';
 
+  const copy = EVENT_ACTION_COPY[locale] ?? EVENT_ACTION_COPY.en!;
+  const [expandedActions,setExpandedActions] = useState<string|null>(null);
+  const [archivingEvent,setArchivingEvent] = useState<EventItem|null>(null);
+  const [archiveSubmitting,setArchiveSubmitting] = useState(false);
+  const [archiveError,setArchiveError] = useState<string|null>(null);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [search,setSearch]=useState(''),[statusFilter,setStatusFilter]=useState('ALL');
   const filteredEvents=events.filter(item=>(statusFilter==='ALL'||item.status===statusFilter)&&[item.name,item.slug,item.description??''].some(value=>value.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale))));
@@ -159,7 +172,7 @@ export default function AdminEventsPage() {
   const [capsLoading,setCapsLoading]=useState(false),[capsError,setCapsError]=useState(''),[capsLoadedKey,setCapsLoadedKey]=useState('');
   const capsRequest=useRef(0);
   const capsKey=inspectingEvent&&editingUnitCaps?inspectingEvent.id+':'+editingUnitCaps.id:'';
-  useDialogAccessibility(showCreateModal || Boolean(editingEvent) || Boolean(duplicatingEvent) || Boolean(inspectingEvent), () => { if (!createSubmitting && !editSubmitting && !dupSubmitting && !savingCaps) { setShowCreateModal(false); setEditingEvent(null); setDuplicatingEvent(null); setInspectingEvent(null); } });
+  useDialogAccessibility(showCreateModal || Boolean(editingEvent) || Boolean(duplicatingEvent) || Boolean(inspectingEvent) || Boolean(archivingEvent), () => { if (!createSubmitting && !editSubmitting && !dupSubmitting && !savingCaps && !archiveSubmitting) { setShowCreateModal(false); setEditingEvent(null); setDuplicatingEvent(null); setInspectingEvent(null); setArchivingEvent(null); } });
 
   const canManage = hasPermission('event.create') || hasPermission('platform.manage');
 
@@ -329,20 +342,23 @@ export default function AdminEventsPage() {
     }
   };
 
-  // Handle Archive Event
-  const handleArchive = async (event: EventItem) => {
-    if (!window.confirm(`Are you sure you want to archive "${event.name}"? The event will transition to read-only historical status.`)) {
-      return;
-    }
+  const openArchiveDialog = (event: EventItem) => {
+    setArchiveError(null);
+    setArchivingEvent(event);
+  };
+  const handleArchive = async () => {
+    if (!archivingEvent || archiveSubmitting || !canManage || archivingEvent.status === 'ARCHIVED') return;
+    setArchiveSubmitting(true);
+    setArchiveError(null);
     try {
-      const res = await apiClient.archiveEvent(event.id);
-      if (res.ok) {
-        void fetchEvents();
-      } else {
-        alert(res.error || 'Failed to archive event');
-      }
-    } catch (err: any) {
-      alert(err.message);
+      const res = await apiClient.archiveEvent(archivingEvent.id);
+      if (!res.ok) throw new Error(res.error || copy.archiveFailure);
+      setArchivingEvent(null);
+      void fetchEvents();
+    } catch (err) {
+      setArchiveError(err instanceof Error && err.message ? err.message : copy.archiveFailure);
+    } finally {
+      setArchiveSubmitting(false);
     }
   };
 
@@ -479,7 +495,13 @@ export default function AdminEventsPage() {
     },
     {
       header: t('field.actions'),
-      accessor: (item) => (
+      accessor: (item) => {
+        const canExcon = isPlatformAdmin || hasPermission('scenario.manage', item.id);
+        const canBroadcast = canExcon && item.status !== 'CLOSED' && item.status !== 'ARCHIVED';
+        const hasSecondary = canBroadcast || isPlatformAdmin || canManage;
+        const expanded = expandedActions === item.id;
+        const triggerId = 'event-actions-' + item.id;
+        return (
         <div className={styles.rowActions}><div className={styles.actionGroup}>
           <button
             onClick={() => handleEnterEvent(item)}
@@ -490,19 +512,25 @@ export default function AdminEventsPage() {
             <ArrowRight size={12} color="var(--accent-active)" />
             {t('action.enter')}
           </button>
-          {(isPlatformAdmin || hasPermission('scenario.manage', item.id)) && <button type="button" className="btn btn-secondary"
+          {canExcon && <button type="button" className="btn btn-secondary"
             title={t('events.exconHint')}
             onClick={() => router.push('/events/' + item.id + '/excon')}
             style={{fontSize:'11px',padding:'3px 7px'}}>
             <BarChart3 size={12}/> EXCON
           </button>}
-          {(isPlatformAdmin || hasPermission('scenario.manage', item.id)) && item.status !== 'CLOSED' && item.status !== 'ARCHIVED' && <button className="btn btn-secondary"
+          {hasSecondary && <button type="button" id={triggerId} className="btn btn-ghost"
+            aria-expanded={expanded} aria-controls={triggerId+'-panel'} aria-label={copy.more+' · '+item.name}
+            onClick={()=>setExpandedActions(expanded?null:item.id)}><MoreHorizontal size={16} aria-hidden="true"/>{copy.more}</button>}
+          </div>
+          {hasSecondary && <div id={triggerId+'-panel'} className={styles.secondaryActions} hidden={!expanded}
+            onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();setExpandedActions(null);document.getElementById(triggerId)?.focus();}}}
+            onClick={e=>{if(e.target instanceof Element && e.target.closest('button')){setExpandedActions(null);document.getElementById(triggerId)?.focus();}}}>
+          {canBroadcast && <button className="btn btn-secondary"
             title={t('events.broadcastHint')}
             onClick={() => router.push('/events/' + item.id + '/broadcast')}
             style={{fontSize:'11px',padding:'3px 7px'}}>
-            <Radio size={12}/> {cs?'Zprávy':'Broadcast'}
+            <Radio size={12}/> {copy.messages}
           </button>}
-          </div><div className={styles.actionGroup}>
           {isPlatformAdmin && <button className="btn btn-secondary"
             title={t('events.reportHint')}
             onClick={() => router.push('/admin/events/' + item.id + '/report')}
@@ -539,7 +567,7 @@ export default function AdminEventsPage() {
               </button>
               {item.status !== 'ARCHIVED' && (
                 <button
-                  onClick={() => handleArchive(item)}
+                  onClick={() => openArchiveDialog(item)}
                   className="btn btn-ghost"
                   title={t('events.archive')} aria-label={t('events.archive')}
                   style={{ fontSize: '11px', padding: '3px 6px', color: 'var(--text-muted)' }}
@@ -549,9 +577,9 @@ export default function AdminEventsPage() {
               )}
             </>
           )}
-        </div></div>
-      ),
-      width: '310px',
+        </div>}</div>
+      );},
+      width: '240px',
     },
   ];
 
@@ -620,6 +648,21 @@ export default function AdminEventsPage() {
             />
           </div>
         )}
+
+        {archivingEvent && <div className="dialog-overlay dialog-overlay-top" role="presentation">
+          <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="archive-operation-heading" style={{maxWidth:'460px'}}>
+            <div className={styles.archiveBody}>
+              <h2 id="archive-operation-heading">{copy.archiveQuestion}</h2>
+              <strong>{archivingEvent.name}</strong>
+              <p>{copy.archiveHelp}</p>
+              {archiveError && <p className={styles.capsError} role="alert">{archiveError}</p>}
+              <div className={styles.archiveActions}>
+                <button type="button" className="btn btn-secondary" disabled={archiveSubmitting} onClick={()=>setArchivingEvent(null)}>{t('action.cancel')}</button>
+                <button type="button" className="btn btn-primary" disabled={archiveSubmitting || !canManage} onClick={()=>void handleArchive()}>{archiveSubmitting?copy.archiving:t('action.archive')}</button>
+              </div>
+            </div>
+          </div>
+        </div>}
 
         {/* Modal: Create Event */}
         {showCreateModal && (

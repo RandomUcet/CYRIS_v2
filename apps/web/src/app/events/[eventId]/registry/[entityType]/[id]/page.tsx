@@ -14,7 +14,8 @@ import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import styles from './registry-detail.module.css';
-import { effectiveLicenceStatus, LicenceStatusSchema } from '@cyris/contracts';
+import { LicenceWorkspaceSection } from '@/components/registry/LicenceWorkspaceSection';
+import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -52,7 +53,6 @@ export default function RegistryEntityDetailPage() {
   const canEdit = !viewAs && loadedScope===scope && Boolean(actions?.edit);
   const canLink = !viewAs && loadedScope===scope && Boolean(actions?.link);
   const canTimeline = loadedScope===scope && Boolean(actions?.timeline);
-  const [checkDate,setCheckDate]=useState('');
   const [timelineError,setTimelineError]=useState<string|null>(null);
   const [relationsLoadError,setRelationsLoadError]=useState<string|null>(null);
 
@@ -83,7 +83,9 @@ export default function RegistryEntityDetailPage() {
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaVersion, setMediaVersion] = useState(0);
+  const [licenceRefreshSignal, setLicenceRefreshSignal] = useState(0);
   const mediaInputRef = useRef<HTMLInputElement>(null);
+  const licenceDict = getLicenceDictionary(locale);
 
   const fetchEntityDetails = async () => {
     if(scopeRef.current!==scope)return;
@@ -140,7 +142,7 @@ export default function RegistryEntityDetailPage() {
   };
 
   useEffect(() => {
-    setEditOpen(false);setShowRelModal(false);setActiveTab('overview');setTimelineItems([]);setCheckDate('');
+    setEditOpen(false);setShowRelModal(false);setActiveTab('overview');setTimelineItems([]);
     if (eventId && entityType && id) void fetchEntityDetails();
     return ()=>{++detailRequest.current;++timelineRequest.current;};
   }, [scope]);
@@ -225,6 +227,7 @@ export default function RegistryEntityDetailPage() {
     if (result.ok) {
       setEditOpen(false);
       await fetchEntityDetails();
+      if (entityType === 'licences') setLicenceRefreshSignal((n) => n + 1);
     } else {
       setSaveError(result.error || 'Unable to save record');
     }
@@ -374,7 +377,7 @@ export default function RegistryEntityDetailPage() {
     locations: [['name', 'Name'], ['locationType', 'Type'], ['addressText', 'Address'], ['city', 'City'], ['region', 'Region'], ['postalCode', 'Postal code'], ['country', 'Country'], ['description', 'Notes']],
     vehicles: [['label', 'Label'], ['registrationPlate', 'Registration plate'], ['make', 'Manufacturer'], ['model', 'Model'], ['variant', 'Variant'], ['modelYear', 'Year'], ['colour', 'Colour'], ['description', 'Notes']],
     devices: [['label', 'Label'], ['deviceType', 'Type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['assetTag', 'Asset tag'], ['hostname', 'Hostname'], ['operatingSystem', 'Operating system'], ['macAddress', 'MAC address'], ['ipAddress', 'IP address'], ['description', 'Notes']],
-    licences: [['title','Title'],['category','Category'],['licenceNumber','Licence number'],['validFrom','Valid from'],['validUntil','Valid until'],['status','Status'],['description','Notes']],
+    licences: [['title', licenceDict.tableColTitle],['category', licenceDict.categoryLabel],['licenceNumber', licenceDict.licenceNumberLabel],['validFrom', licenceDict.validFromLabel],['validUntil', licenceDict.validUntilLabel],['status', licenceDict.storedStatusLabel],['description', licenceDict.descriptionLabel]],
     weapons: [['category', 'Category / type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['calibre', 'Calibre / descriptor'], ['description', 'Notes']],
   };
 
@@ -435,6 +438,19 @@ export default function RegistryEntityDetailPage() {
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                {entityType === 'licences' ? (
+                  <LicenceWorkspaceSection
+                    eventId={eventId}
+                    licenceId={id}
+                    locale={locale}
+                    readOnlyPreview={Boolean(viewAs)}
+                    refreshSignal={licenceRefreshSignal}
+                    formatTime={formatTime}
+                    onMutated={() => {
+                      void fetchEntityDetails();
+                    }}
+                  />
+                ) : (
                 <div
                   style={{
                     background: 'var(--color-bg-surface)',
@@ -496,12 +512,6 @@ export default function RegistryEntityDetailPage() {
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
-                    {entityType==='licences'&&<div style={{gridColumn:'1 / -1',padding:'12px 0'}}>
-                      <p role="status">{tr('Platnost ve scénáři','Exercise validity')}: <strong>{entityData.effectiveStatus??'—'}</strong>{entityData.asOfDate&&' · '+entityData.asOfDate}</p>
-                      <label className="form-label">{tr('Ověřit platnost k jinému datu','Check validity on another date')}<input type="date" className="input-field" value={checkDate} onChange={e=>setCheckDate(e.target.value)}/></label>
-                      {checkDate&&LicenceStatusSchema.safeParse(entityData.status).success&&<p role="status">{tr('Stav k vybranému datu: ','Status on selected date: ')}{effectiveLicenceStatus(entityData.status,entityData.validFrom,entityData.validUntil,checkDate)}</p>}
-                      <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{tr('Pouze scénářový záznam. Vyberte datum cvičení; nejde o právní ověření skutečného oprávnění.','Fictional exercise record only. Select the exercise date; this is not a real legal verification.')}</p>
-                    </div>}
                     {Object.entries(entityData)
                       .filter(([k]) => !['id', 'createdAt', 'updatedAt', 'eventId', 'owningUnitId'].includes(k))
                       .map(([key, val]) => (
@@ -516,6 +526,7 @@ export default function RegistryEntityDetailPage() {
                       ))}
                   </div>
                 </div>
+                )}
 
                 {/* Quick Relationship Preview */}
                 <div

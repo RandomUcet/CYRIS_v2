@@ -11,3 +11,5 @@
 .guides{margin-top:24px;border-top:1px solid var(--border-default);padding-top:12px}
 .guides :global(.work-guide){border:0;background:transparent;padding:8px 0;margin-bottom:4px}
 @media(max-width:700px){.header h1{font-size:20px}.viewButton{min-height:44px}}
+
+.emptyWork{display:grid;gap:8px;align-content:start}.emptyActions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px 16px}.emptyActions a,.emptyActions button{min-height:36px}@media(max-width:700px){.emptyActions{justify-content:flex-start}.emptyActions a,.emptyActions button{min-height:44px}}

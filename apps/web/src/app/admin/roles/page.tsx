@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useMemo,useState} from 'react';
+import {Fragment,useEffect,useMemo,useState} from 'react';
 import {KeyRound,RefreshCw,Search,Shield,ShieldOff} from 'lucide-react';
 import type {RoleResponse} from '@cyris/contracts';
 import layout from '@/components/admin/AdminWorkspace.module.css';
@@ -11,12 +11,13 @@ import {TeamRoleReview} from '@/components/admin/TeamRoleReview';
 import {usePreferences} from '@/contexts/PreferencesContext';
 import {apiClient} from '@/lib/api-client';
 import {EmptyState,ErrorState,LoadingState} from '@/components/common/StateViews';
-import {rolePermissionKeys,roleScopes} from '@/lib/role-catalog';
+import {rolePermissionKeys,roleScopes,roleDisplayName,permissionDisplay} from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 export default function AdminRolesPage(){
   const {currentEvent,events,selectEvent,loadingEvents}=useEvent();
-  const {t}=usePreferences();
+  const {t,locale}=usePreferences();
+  const [expanded,setExpanded]=useState<string|null>(null);
   const {isPlatformAdmin,viewAs}=useAuth();
   const [section,setSection]=useState<'catalog'|'review'>('catalog');
   const canReview=isPlatformAdmin&&!viewAs;
@@ -30,7 +31,7 @@ export default function AdminRolesPage(){
 
   useEffect(()=>{
     let alive=true;
-    setRoles([]);setLoadedEvent('');setError('');
+    setRoles([]);setLoadedEvent('');setError('');setExpanded(null);
     if(!currentEvent?.id){setLoading(false);return;}
     const eventId=currentEvent.id;
     setLoading(true);
@@ -50,9 +51,9 @@ export default function AdminRolesPage(){
   const matching=useMemo(()=>{
     const text=query.trim().toLocaleLowerCase();
     if(!text)return records;
-    return records.filter(r=>[r.name,r.slug,r.description??'',...rolePermissionKeys(r.permissions),...roleScopes(r.permissions),...roleScopes(r.permissions).map(scope=>t('roles.scope.'+scope))]
+    return records.filter(r=>[r.name,r.slug,r.description??'',roleDisplayName(locale,r.slug,r.name),...rolePermissionKeys(r.permissions),...rolePermissionKeys(r.permissions).map(key=>permissionDisplay(locale,key)),...roleScopes(r.permissions),...roleScopes(r.permissions).map(scope=>t('roles.scope.'+scope))]
       .some(part=>part.toLocaleLowerCase().includes(text)));
-  },[records,query,t]);
+  },[records,query,t,locale]);
 
   return <AppShell
     breadcrumbs={[{label:t('nav.administration'),href:'/admin'},{label:t('roles.title')}]}>
@@ -114,8 +115,9 @@ export default function AdminRolesPage(){
             <tbody>{matching.map(role=>{
               const scopes=roleScopes(role.permissions);
               const permissions=rolePermissionKeys(role.permissions);
-              return <tr key={role.id}>
-                <td><strong>{role.name}</strong>{role.description&&<p>{role.description}</p>}</td>
+              const open=expanded===role.id;
+              return <Fragment key={role.id}><tr>
+                <td><strong>{roleDisplayName(locale,role.slug,role.name)}</strong>{role.description&&<p>{role.description}</p>}</td>
                 <td><code className={layout.technicalCode}>{role.slug}</code></td>
                 <td><div className={styles.scopes}>
                   {scopes.length?scopes.map(scope=><span className={styles.scope} key={scope}>{t('roles.scope.'+scope)}</span>):
@@ -123,14 +125,9 @@ export default function AdminRolesPage(){
                 </div></td>
                 <td>{permissions.length===0?
                   <span className={styles.emptyScope}>{t('roles.noPermissions')}</span>:
-                  <details className={styles.details}>
-                    <summary>{t('roles.permissions',{count:permissions.length})}</summary>
-                    <ul>{role.permissions.map((grant,index)=><li key={grant.permissionKey+':'+grant.scope+':'+index}>
-                      <code>{grant.permissionKey}</code><span>{t('roles.scope.'+grant.scope)}</span>
-                    </li>)}</ul>
-                  </details>}
+                  <button type="button" className={styles.expand} aria-expanded={open} aria-controls={open?'role-permissions-'+role.id:undefined} onClick={()=>setExpanded(open?null:role.id)}>{t('roles.permissions',{count:permissions.length})}</button>}
                 </td>
-              </tr>;
+              </tr>{open&&<tr><td colSpan={4} className={styles.expandedCell}><section id={'role-permissions-'+role.id} className={styles.matrix} aria-label={roleDisplayName(locale,role.slug,role.name)+' · '+t('roles.permissions',{count:permissions.length})}><div className={styles.matrixGrid}>{[...role.permissions].sort((a,b)=>a.permissionKey.localeCompare(b.permissionKey)||a.scope.localeCompare(b.scope)).map((grant,index)=><div className={styles.matrixEntry} key={grant.permissionKey+':'+grant.scope+':'+index}><div><strong>{permissionDisplay(locale,grant.permissionKey)}</strong><code>{grant.permissionKey}</code></div><span>{t('roles.scope.'+grant.scope)}</span></div>)}</div></section></td></tr>}</Fragment>;
             })}</tbody>
           </table>
           <footer>{t('roles.displayed')}: {matching.length} / {records.length}</footer>
