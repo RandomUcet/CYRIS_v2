@@ -85,3 +85,7 @@ Non-append import validates the active RUNNING job, requested/completed act cove
 ## Active checkpoint consistency
 
 Fenced staging and failure updates, and delta promotion, require the collection's current active job in addition to a live lease. A superseded RUNNING checkpoint cannot be mutated or promoted merely because the same worker still holds the lease. Explicit resumption reselects the checkpoint. Delta activation also verifies completed act count and rechecks the live lease after terminal writes, before commit. Isolated PostgreSQL regressions cover supersession and safe resumption. Exact CI required, no local execution or production mutation.
+
+## Index acknowledgement integrity
+
+Typesense indexing requires exactly one explicit boolean success acknowledgement per submitted document (JSONL or array response). Empty, truncated, malformed, missing or nonaffirmative responses fail closed and cannot publish READY. Errors omit arbitrary upstream response contents. Isolated PostgreSQL controlled index tests cover invalid responses, with affirmative fixture receipts for healthy batches. This does not independently prove physical index durability or production throughput. Exact CI required, not locally executed, no production mutation.
