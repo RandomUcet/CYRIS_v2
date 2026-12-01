@@ -19,6 +19,7 @@ import {
 import {
   HybridLegalCorpusSearchService,
   canonicalProvisionRecord,
+  validateCorpusProvisions,
   LegalCorpusTypesenseIndexer,
   LegalCorpusPromotionFenceError,
   OfficialSourcePolicyError,
@@ -498,6 +499,34 @@ describe(
       const restored=await repo.rollbackActiveSnapshot('CZ_STATUTE');
       assert.equal(restored.activeSnapshotId,parent.snapshotId);
       assert.equal(restored.provisionCount,405);
+
+      // Append a genuinely different fixture act; no prior provision is restaged.
+      const all=await loadRealProvisions();
+      const different=all.find(p=>p.act!==seed.act);
+      assert.ok(different);
+      const delta=all.filter(p=>p.act===different.act);
+      const {job}=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'FULL_CORPUS',requestedActs:[different.act],forceNew:true});
+      createdJobIds.push(job.id);
+      await repo.saveStagedActBatch({jobId:job.id,act:different.act,batchIndex:0,rawSha256:'9'.repeat(64),rawByteLength:100,provisions:delta,markActCompleted:true});
+      const owner='delta-fixture-owner';
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE',owner)).acquired,true);
+      try{
+        const args={jobId:job.id,collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:base.sourceEndpoint,appendToSnapshotId:parent.snapshotId,leaseOwner:owner};
+        await assert.rejects(repo.validateAndPromoteJobSnapshot({...args,leaseOwner:'wrong-owner'}),e=>e instanceof LegalCorpusPromotionFenceError&&e.reason==='LEASE_LOST');
+        assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,parent.snapshotId);
+        const appended=await repo.validateAndPromoteJobSnapshot(args);
+        createdSnapshotIds.push(appended.snapshotId);
+        assert.equal(appended.status,'PROMOTED');
+        assert.equal(appended.provisionCount,405+delta.length);
+        assert.equal(appended.normalizedSha256,validateCorpusProvisions([...rows,...delta]).normalizedSha256);
+        const [finished]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,job.id));
+        assert.equal(finished?.status,'COMPLETED');
+        assert.equal(finished?.targetSnapshotId,appended.snapshotId);
+        assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,appended.snapshotId);
+        await assert.rejects(repo.validateAndPromoteJobSnapshot(args),/Active corpus changed/);
+        const back=await repo.rollbackActiveSnapshot('CZ_STATUTE');
+        assert.equal(back.activeSnapshotId,parent.snapshotId);
+      }finally{await repo.releaseSyncLease('CZ_STATUTE',owner);}
     });
   },
 );

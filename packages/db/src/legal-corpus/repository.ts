@@ -641,8 +641,7 @@ export class PostgresLegalCorpusRepository {
     const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
     const base=input.appendToSnapshotId?await this.getActiveSnapshot(input.collection):null;
     if(input.appendToSnapshotId&&base?.id!==input.appendToSnapshotId)throw Error('Active corpus changed before delta preparation');
-    const [baseSize]=base?await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(to_jsonb(${legalCorpusProvisions})::text)),0)::text`}).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id)):[{bytes:'0'}];
-    if(Number(size?.bytes??0)+Number(baseSize?.bytes??0)>64*1024*1024)throw Error('Combined corpus exceeds bounded promotion memory budget');
+    if(Number(size?.bytes??0)>64*1024*1024)throw Error('Staged corpus exceeds bounded promotion memory budget');
     const batches = await this.db
       .select()
       .from(legalCorpusStagedBatches)
@@ -674,14 +673,7 @@ export class PostgresLegalCorpusRepository {
       if(!job||job.collection!==input.collection||job.channel!==input.channel||job.mode!=='FULL_CORPUS'||
          !requested.size||requested.size!==incomingActs.size||[...requested].some(act=>!incomingActs.has(act)||!completed.has(act)))
         throw Error('Delta import checkpoint is incomplete or inconsistent');
-      const prior=await this.db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id));
-      const previous=prior.map(mapProvisionRow);
-      const integrity=validateCorpusProvisions(previous);
-      if(!integrity.valid||integrity.normalizedSha256!==base.normalizedSha256)throw Error('Active corpus failed integrity verification before delta import');
-      if(previous.some(p=>incomingActs.has(p.act)))throw Error('Delta import may not replace already-covered acts');
-      if(!provisions.length)throw Error('Empty delta import');
-      for(const row of previous)provisions.push(row);
-      rawHashes.push(base.rawSha256);
+      return this.promoteDeltaSnapshot({...input,baseId:base.id,provisions,rawSha256:createHash('sha256').update([...rawHashes,base.rawSha256].sort().join('|')).digest('hex'),warnings});
     }
     const rawSha256 = createHash('sha256')
       .update(rawHashes.sort().join('|') || input.jobId)
@@ -950,12 +942,78 @@ export class PostgresLegalCorpusRepository {
     });
   }
 
+  /** Copy immutable prior rows within PostgreSQL, never through application memory. */
+  private async promoteDeltaSnapshot(input:{
+    jobId:string;collection:LegalCollectionKind;channel:LegalSourceChannel;sourceEndpoint:string;
+    baseId:string;provisions:readonly NormalizedLegalProvision[];rawSha256:string;warnings:readonly string[];
+    leaseOwner?:string;metrics?:Record<string,unknown>;
+  }):Promise<PersistentPromotionResult>{
+    const validation=validateCorpusProvisions(input.provisions);
+    if(!validation.valid||input.provisions.some(p=>p.collection!==input.collection))throw Error('Delta provision validation failed');
+    const acts=[...new Set(input.provisions.map(p=>p.act))];
+    const now=new Date();
+    const snapshotId='snap_'+now.toISOString().replace(/[:.]/g,'-')+'_'+randomBytes(8).toString('hex');
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+      const [base]=await tx.select().from(legalCorpusSnapshots).where(and(eq(legalCorpusSnapshots.collection,input.collection),eq(legalCorpusSnapshots.status,'ACTIVE'))).limit(1);
+      if(!base||base.id!==input.baseId)throw Error('Active corpus changed before delta activation');
+      const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
+      if(!job||job.status!=='RUNNING'||job.collection!==input.collection||job.channel!==input.channel||job.mode!=='FULL_CORPUS'||
+         job.requestedActsJson.length!==acts.length||acts.some(act=>!job.requestedActsJson.includes(act)||!job.completedActsJson.includes(act)))
+        throw Error('Delta checkpoint changed before activation');
+      const [overlap]=await tx.select({id:legalCorpusProvisions.id}).from(legalCorpusProvisions)
+        .where(and(eq(legalCorpusProvisions.snapshotId,base.id),inArray(legalCorpusProvisions.act,acts))).limit(1);
+      if(overlap)throw Error('Delta import may not replace already-covered acts');
+      await this.verifyStoredSnapshot(tx,base);
+      const provisionCount=base.provisionCount+input.provisions.length;
+      const actCount=base.actCount+acts.length;
+      const versionCount=base.versionCount+new Set(input.provisions.map(p=>p.act+'|'+p.versionUri)).size;
+      await tx.insert(legalCorpusSnapshots).values({
+        id:snapshotId,collection:input.collection,sourceChannel:input.channel,sourceEndpoint:input.sourceEndpoint,
+        rawSha256:input.rawSha256,normalizedSha256:'0'.repeat(64),provisionCount,actCount,versionCount,
+        status:'STAGED',parentSnapshotId:base.id,warningsJson:[...input.warnings].slice(0,200),metricsJson:input.metrics??{},createdAt:now,
+      });
+      await tx.execute(sql`
+        insert into legal_corpus_provisions (
+          snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+        )
+        select ${snapshotId},id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+        from legal_corpus_provisions where snapshot_id=${base.id}
+      `);
+      for(let i=0;i<input.provisions.length;i+=200){
+        await tx.insert(legalCorpusProvisions).values(input.provisions.slice(i,i+200).map(p=>({
+          snapshotId,id:p.id,collection:p.collection,act:p.act,actTitle:p.actTitle,provision:p.provision,
+          heading:p.heading,text:p.text,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,
+          sourceInclusiveEffectiveTo:p.sourceInclusiveEffectiveTo,sourceUrl:p.sourceUrl,eliUri:p.eliUri,
+          versionUri:p.versionUri,versionType:p.versionType,repealed:p.repealed,repealDate:p.repealDate,
+          amendmentRefsJson:[...p.amendmentRefs],crossReferenceIdsJson:[...p.crossReferenceIds],hierarchyPath:p.hierarchyPath,
+          sortOrderHex:p.sortOrderHex,sha256:p.sha256,sourceChannel:p.sourceChannel,capturedAt:new Date(p.capturedAt),informativeNotice:p.informativeNotice,
+        })));
+      }
+      const normalizedSha256=await this.verifyStoredSnapshot(tx,{id:snapshotId,collection:input.collection,provisionCount},true);
+      // Recheck the live lease after copying/verification, not just before it.
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+      await tx.update(legalCorpusSnapshots).set({status:'VALIDATED'}).where(eq(legalCorpusSnapshots.id,base.id));
+      await tx.update(legalCorpusSnapshots).set({status:'ACTIVE',normalizedSha256,activatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSnapshots.id,snapshotId));
+      await tx.update(legalCorpusSyncState).set({
+        lastSuccessAt:sql`clock_timestamp()`,lastError:null,updatedAt:sql`clock_timestamp()`,
+        ...(input.metrics?{metricsJson:sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify(input.metrics)}::jsonb`}:{}),
+      }).where(eq(legalCorpusSyncState.collection,input.collection));
+      await tx.update(legalCorpusSyncJobs).set({status:'COMPLETED',targetSnapshotId:snapshotId,lastError:null,completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,input.jobId));
+      return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount,versionCount,normalizedSha256,validationErrors:[]} satisfies PersistentPromotionResult;
+    });
+  }
+
   /** Verify a persisted snapshot without materializing its provision rows.
    * UUID keyset order matches the canonical lowercase UUID string order.
    * Interval overlap is checked globally in PostgreSQL, including page boundaries.
    * The caller holds the collection promotion lock for the entire transaction.
    */
-  private async verifyStoredSnapshot(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],snapshot:typeof legalCorpusSnapshots.$inferSelect):Promise<void>{
+  private async verifyStoredSnapshot(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],snapshot:Pick<typeof legalCorpusSnapshots.$inferSelect,'id'|'collection'|'provisionCount'>&{normalizedSha256?:string},calculateDigest=false):Promise<string>{
     const hash=createHash('sha256').update('[');
     let cursor:string|undefined;
     let count=0;
@@ -978,7 +1036,7 @@ export class PostgresLegalCorpusRepository {
       }
     }
     const digest=hash.update(']').digest('hex');
-    if(!count||count!==snapshot.provisionCount||digest!==snapshot.normalizedSha256)
+    if(!count||count!==snapshot.provisionCount||(!calculateDigest&&digest!==snapshot.normalizedSha256))
       throw Error('Stored corpus snapshot count or digest mismatch');
     const overlap=await tx.execute<{overlap:boolean}>(sql`
       select exists(
@@ -989,6 +1047,7 @@ export class PostgresLegalCorpusRepository {
       ) as overlap
     `);
     if(overlap[0]?.overlap!==false)throw Error('Stored corpus effective intervals overlap or cannot be verified');
+    return digest;
   }
 
   /**
