@@ -14,3 +14,8 @@ test('specialist request attachments use canonical resource type and translated 
 test('review publication explicitly checks scoped rights and exposes failures',()=>{
  const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication failed.'));
 });
+
+test('inbox renders only authorized enriched delivery metadata, including history',()=>{
+ const s=read('app/events/[eventId]/legal-requests/page.tsx');
+ assert.ok(s.includes('record={req.linkedResource}'));assert.ok(s.includes('record={update.linkedResource}'));assert.ok(s.includes('buildCourtResourceHref(eventId,record.type,record.id)'));assert.ok(!s.includes('record={req.linkedResourceId}'));assert.ok(s.includes("ct(locale,'requests.history')"));
+});

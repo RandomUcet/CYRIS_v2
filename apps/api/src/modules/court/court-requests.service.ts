@@ -458,6 +458,7 @@ export class CourtRequestsService {
   private async visibleRequests(eventId: string, user: AuthenticatedUser,
     rows: (typeof courtRequests.$inferSelect)[], allowAssigned=false) {
     const isAdministrator = await this.authz.authorize({ user, permission: Permissions.PLATFORM_MANAGE });
+    const mayRespond=await this.authz.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}});
     const isLegalRequester = await this.authz.authorize({
       user, permission: Permissions.COURT_REQUEST_CREATE, context: { eventId },
     });
@@ -481,7 +482,7 @@ export class CourtRequestsService {
       if(!canSeeRecipient)continue;
       const canOpenCase=caseIds.has(row.courtCaseId);
       if(canOpenCase||(allowAssigned&&assigned)){
-        accessible.push({...this.view(row),canOpenCase,canRespond:assigned&&['OPEN','IN_PROGRESS'].includes(row.status)});
+        accessible.push({...this.view(row),canOpenCase,canRespond:['OPEN','IN_PROGRESS'].includes(row.status)&&(assigned||(!allowAssigned&&canOpenCase&&mayRespond&&(isAdministrator||!row.requestedFromUnitId)))});
       }
     }
     return this.visibleLinks(eventId,user,await this.withHistory(accessible));
