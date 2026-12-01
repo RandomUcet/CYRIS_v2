@@ -18,6 +18,7 @@ export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{source
 /** Bounded operational summary; no source text, provider URL, query or raw error. */
 export type LegalCorpusAdminStatus={
  checkedAt:string;
+ catalog?:{state:'PARTIAL'|'IMPORT_PENDING'|'CAPACITY_LIMIT'|'CATALOG_COVERED'|'SOURCE_UNAVAILABLE';supportedActs:number|null;rawRecords:number|null};
  snapshot:{activatedAt:string|null;acts:number;provisions:number;versions:number}|null;
  sync:{paused:boolean;active:boolean;lastAttemptAt:string|null;lastSuccessAt:string|null;hasError:boolean};
  index:{status:string;inSync:boolean;lastSyncAt:string|null};
