@@ -2,7 +2,7 @@
 import 'reflect-metadata';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {getDbClient,closeDatabaseConnection,sql} from '@cyris/db';
 import {inspectRelationalRetention,retentionOwnershipPredicate,childFirstRetentionOrder} from './retention-relational-plan.js';
 import {recordRemovedExerciseReceipt} from './retention-audit-receipt.js';
@@ -52,6 +52,40 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       const resetIdentity:RetentionCommitIdentity={installationId:randomUUID(),operationId:randomUUID(),eventId:a,profile:'reset',planDigest:'a'.repeat(64)};
       const removeIdentity:RetentionCommitIdentity={...resetIdentity,operationId:randomUUID(),profile:'remove',planDigest:'b'.repeat(64)};
       assert.equal(await readRetentionCommit(tx,resetIdentity),false);
+      // Populate all five shared corpus tables, including an active version and a resumable import.
+      // Any pre-existing state is restored by the outer transaction rollback.
+      const snapshot='retention-fixture-'+randomUUID(),provision=randomUUID(),job=randomUUID(),batch=randomUUID(),localA=randomUUID(),localB=randomUUID();
+      const fixtureText='Synthetic retention fixture only; not real statutory wording.';
+      const digest=createHash('sha256').update(fixtureText).digest('hex');
+      await tx.execute(sql`UPDATE legal_corpus_snapshots SET status='VALIDATED' WHERE collection='CZ_STATUTE' AND status='ACTIVE'`);
+      await tx.execute(sql`INSERT INTO legal_corpus_snapshots(id,collection,source_channel,source_endpoint,raw_sha256,normalized_sha256,provision_count,act_count,version_count,status,activated_at)
+        VALUES(${snapshot},'CZ_STATUTE','ESBIRKA_SPARQL','https://opendata.eselpoint.gov.cz/sparql',${digest},${digest},1,1,1,'ACTIVE',now())`);
+      await tx.execute(sql`INSERT INTO legal_corpus_provisions(snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,source_url,eli_uri,version_uri,version_type,sha256,source_channel,captured_at,informative_notice)
+        VALUES(${snapshot},${provision},'CZ_STATUTE','99999/2026','Synthetic fixture','§ 1','Fixture',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/','fixture','fixture','KONSOL',${digest},'ESBIRKA_SPARQL',now(),'Synthetic test only')`);
+      await tx.execute(sql`INSERT INTO legal_corpus_sync_jobs(id,collection,channel,mode,status,requested_acts_json,total_acts,staged_provisions_count,target_snapshot_id,cursor_json)
+        VALUES(${job},'CZ_STATUTE','ESBIRKA_SPARQL','INCREMENTAL','PAUSED','["99999/2026","99998/2026"]'::jsonb,2,1,${snapshot},'{"lastActIndex":1}'::jsonb)`);
+      await tx.execute(sql`INSERT INTO legal_corpus_staged_batches(id,job_id,act,batch_index,raw_sha256,raw_byte_length,provision_count,provisions_json)
+        VALUES(${batch},${job},'99999/2026',0,${digest},100,1,${JSON.stringify([{id:provision,text:fixtureText,sha256:digest}])}::jsonb)`);
+      await tx.execute(sql`INSERT INTO legal_corpus_sync_state(collection,paused,pause_reason,active_job_id,search_index_status,search_index_synced_snapshot_id)
+        VALUES('CZ_STATUTE',true,'Retention fixture',${job},'READY',${snapshot})
+        ON CONFLICT(collection) DO UPDATE SET paused=true,pause_reason='Retention fixture',active_job_id=${job},search_index_status='READY',search_index_synced_snapshot_id=${snapshot}`);
+      await tx.execute(sql`INSERT INTO legal_library(id,event_id,act,provision,heading,text,effective_from,source_url,sha256,created_by)
+        VALUES(${localA},${a},'99999/2026','§ 1','Operation A',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/',${digest},${user}),
+              (${localB},${b},'99999/2026','§ 1','Operation B',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/',${digest},${user})`);
+      // Compare complete rows (including hashes, text, staging payloads, timestamps, index state)
+      // rather than merely asserting a table is present or its count is unchanged.
+      const readCorpus=async()=>({
+        snapshots:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_snapshots t ORDER BY id`),
+        provisions:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_provisions t ORDER BY snapshot_id,id`),
+        jobs:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_sync_jobs t ORDER BY id`),
+        batches:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_staged_batches t ORDER BY id`),
+        state:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_sync_state t ORDER BY collection`),
+      });
+      const corpusBefore=await readCorpus();
+      assert.ok(Object.values(corpusBefore).every(rows=>rows.length>0),'all five global tables must be populated');
+      const readForeignLegal=()=>tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_library t WHERE id=${localB}`);
+      const foreignLegalBefore=await readForeignLegal();
+      assert.equal(foreignLegalBefore.length,1);
       const beforeB=await inspectRelationalRetention(tx,b);
       const auditBefore=await tx.execute<{body:unknown}>(sql`SELECT to_jsonb(a) AS body FROM audit_events a WHERE id=${audit}`);
       // Cross-event reference must refuse the entire operation before mutation.
@@ -60,6 +94,8 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       assert.deepEqual(await outboxIds(),initialOutbox,'relational rejection must roll back outbox deletion');
       assert.equal(await readRetentionCommit(tx,resetIdentity),false,'failed transaction must not leave a commit witness');
       assert.equal((await tx.execute(sql`SELECT id FROM resources WHERE id=${task}`)).length,1);
+      assert.deepEqual(await readCorpus(),corpusBefore,'failed retention must preserve entire global corpus');
+      assert.equal((await tx.execute(sql`SELECT id FROM legal_library WHERE id=${localA}`)).length,1);
       await tx.execute(sql`DELETE FROM resource_relationships WHERE id=${link}`);
       await tx.execute(sql`UPDATE events SET status='ACTIVE' WHERE id=${a}`);
       await assert.rejects(executeRehearsal(tx,a,'reset'),/archived/);
@@ -73,6 +109,9 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       assert.ok(reset.removed>=3);
       const afterReset=await inspectRelationalRetention(tx,a);
       assert.equal(afterReset.resetRows,0);
+      assert.equal((await tx.execute(sql`SELECT id FROM legal_library WHERE id=${localA}`)).length,0);
+      assert.deepEqual(await readCorpus(),corpusBefore,'reset must preserve all shared corpus rows');
+      assert.deepEqual(await readForeignLegal(),foreignLegalBefore,'reset must preserve foreign private excerpts');
       for(const table of ['events','organizational_units','roles','role_permissions','role_assignments','event_memberships','membership_unit_assignments','audit_events'])
         assert.equal(afterReset.tables.find(t=>t.table===table)?.count,table==='audit_events'?2:1,table);
       assert.deepEqual((await inspectRelationalRetention(tx,b)).tables,beforeB.tables);
@@ -101,6 +140,8 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       assert.equal(removal.order.at(-1),'events');
       assert.equal((await tx.execute(sql`SELECT id FROM events WHERE id=${a}`)).length,0);
       assert.equal((await tx.execute(sql`SELECT id FROM users WHERE id=${user}`)).length,1);
+      assert.deepEqual(await readCorpus(),corpusBefore,'full removal must preserve all shared corpus rows');
+      assert.deepEqual(await readForeignLegal(),foreignLegalBefore,'full removal must preserve foreign private excerpts');
       assert.deepEqual((await inspectRelationalRetention(tx,b)).tables,beforeB.tables);
       const [detached]=await tx.execute<{eventId:string|null;body:unknown}>(sql`SELECT event_id AS "eventId",to_jsonb(a) AS body FROM audit_events a WHERE id=${audit}`);
       assert.equal(detached?.eventId,a);assert.deepEqual(detached?.body,auditBefore[0]?.body);
