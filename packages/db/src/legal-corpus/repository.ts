@@ -813,7 +813,7 @@ export class PostgresLegalCorpusRepository {
       .update(rawHashes.sort().join('|') || input.jobId)
       .digest('hex');
 
-    const result = await this.promoteProvisionsSnapshot({
+    return this.promoteProvisionsSnapshot({
       collection: input.collection,
       channel: input.channel,
       sourceEndpoint: input.sourceEndpoint,
@@ -826,21 +826,8 @@ export class PostgresLegalCorpusRepository {
       fullRefreshAt:batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
       leaseOwner:input.leaseOwner,
       expectedActiveSnapshotId:input.appendToSnapshotId,
+      jobId:input.jobId,
     });
-
-    await this.markJobStatus(
-      input.jobId,
-      result.status === 'REJECTED' ? 'FAILED' : 'COMPLETED',
-      {
-        targetSnapshotId: result.snapshotId,
-        lastError:
-          result.status === 'REJECTED'
-            ? result.validationErrors.join('; ').slice(0, 2000)
-            : null,
-      },
-    );
-
-    return result;
   }
 
   /**
@@ -860,6 +847,7 @@ export class PostgresLegalCorpusRepository {
     readonly fullRefreshAt?:string;
     readonly leaseOwner?:string;
     readonly expectedActiveSnapshotId?:string;
+    readonly jobId?:string;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -875,10 +863,31 @@ export class PostgresLegalCorpusRepository {
     const entropy = randomBytes(3).toString('hex');
     const snapshotId = `snap_${now.toISOString().replace(/[:.]/g, '-')}_${validation.normalizedSha256.slice(0, 8)}_${entropy}`;
 
+    // The full-import job receipt commits with its snapshot, never in a later transaction.
+    const checkJob=async(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0])=>{
+      if(!input.jobId)return;
+      const [state]=await tx.select({activeJobId:legalCorpusSyncState.activeJobId}).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,input.collection));
+      const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
+      if(!job||job.status!=='RUNNING'||job.collection!==input.collection||job.channel!==input.channel||state?.activeJobId!==job.id)
+        throw Error('Full import job is no longer active');
+      const acts=new Set(input.provisions.map(p=>p.act));
+      if(!job.requestedActsJson.length||job.completedActCount!==job.totalActs||
+         job.requestedActsJson.length!==acts.size||job.requestedActsJson.some(act=>!acts.has(act)||!job.completedActsJson.includes(act)))
+        throw Error('Full import checkpoint is incomplete or inconsistent');
+    };
+    const finishJob=async(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],targetSnapshotId:string,error:string|null)=>{
+      if(input.jobId)await tx.update(legalCorpusSyncJobs).set({
+        status:error===null?'COMPLETED':'FAILED',targetSnapshotId,lastError:error,
+        completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`,
+      }).where(eq(legalCorpusSyncJobs.id,input.jobId));
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+    };
+
     if (!validation.valid || collectionErrors.length > 0) {
       let previousActiveId: string | null = null;
       await this.db.transaction(async (tx) => {
         await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+        await checkJob(tx);
 
         const [active] = await tx
           .select({ id: legalCorpusSnapshots.id })
@@ -917,6 +926,7 @@ export class PostgresLegalCorpusRepository {
             updatedAt: now,
           })
           .where(eq(legalCorpusSyncState.collection, input.collection));
+        await finishJob(tx,snapshotId,allErrors.join('; ').slice(0,2000));
       });
 
       return {
@@ -943,6 +953,7 @@ export class PostgresLegalCorpusRepository {
     // Atomic promotion inside a single PostgreSQL transaction serialized via FOR UPDATE on sync_state
     return this.db.transaction(async (tx) => {
       await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+      await checkJob(tx);
 
       const [active] = await tx
         .select()
@@ -977,6 +988,7 @@ export class PostgresLegalCorpusRepository {
           })
           .where(eq(legalCorpusSyncState.collection, input.collection));
 
+        await finishJob(tx,active.id,null);
         return {
           status: 'UNCHANGED',
           snapshotId: active.id,
@@ -1066,6 +1078,7 @@ export class PostgresLegalCorpusRepository {
         })
         .where(eq(legalCorpusSyncState.collection, input.collection));
 
+      await finishJob(tx,snapshotId,null);
       return {
         status: 'PROMOTED',
         snapshotId,
