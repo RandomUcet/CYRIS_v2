@@ -202,3 +202,24 @@
   color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 7px; }
 .assignmentControl small { font-weight: 400; line-height: 1.5; }
 .assignmentControl select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+/* Keep the operational queue and conversation in one compact workspace. */
+.workspace{width:100%;max-width:none;padding:clamp(12px,1.5vw,20px);gap:12px}
+.workspace .toolbar{min-height:36px}
+.workspace .waitingCount{margin:0}
+.workspace .layout{grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:12px;min-height:0}
+.workspace :global(.helpdesk-inbox),.workspace :global(.helpdesk-conversation){border-radius:var(--radius-sm)}
+.workspace :global(.helpdesk-inbox-header),.workspace :global(.helpdesk-conversation-header){padding:10px 12px}
+.workspace :global(.helpdesk-filters){padding:8px 10px}
+.workspace :global(.helpdesk-thread){padding:9px 12px;gap:4px;border-left:3px solid transparent}
+.workspace :global(.helpdesk-thread.selected){padding-left:12px;border-left-color:var(--cylab-orange)}
+.workspace :global(.helpdesk-thread small),.workspace :global(.helpdesk-conversation-header small),.workspace :global(.helpdesk-message small),.workspace :global(.helpdesk-empty){color:var(--text-secondary)}
+.workspace :global(.support-status){color:var(--text-primary);background:var(--bg-active);border-color:var(--border-default)}
+.workspace :global(.helpdesk-messages){padding:12px;gap:8px}
+.workspace :global(.helpdesk-message){border-radius:var(--radius-sm);padding:10px 12px}
+.workspace :global(.helpdesk-form),.workspace :global(.helpdesk-reply){padding:12px;gap:10px}
+.workspace :global(.helpdesk-empty){min-height:160px;padding:20px}
+.workspace :global(.helpdesk-thread):focus-visible,.workspace :global(.helpdesk-filters button):focus-visible{outline:2px solid var(--border-focus);outline-offset:-2px}
+.workspace .threadMeta time{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:950px){.workspace .layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.workspace :global(.helpdesk-filters button),.workspace .actions button,.workspace .pages button{min-height:44px}.workspace :global(.helpdesk-message){max-width:100%}.workspace .toolbar a{min-height:44px}}

@@ -14,6 +14,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { usePathname } from 'next/navigation';
 import { ViewAsBanner } from './ViewAsBanner';
+import { OperationControlNav } from './OperationControlNav';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -153,6 +154,7 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
             <span>{locale === 'cs' ? 'Záznamy můžete prohlížet. Ukládání změn je dočasně nedostupné.' : 'You can view records. Saving changes is temporarily unavailable.'}</span>
             <Link href={`/events/${services.eventId}/service-status`}>{t('serviceStatus.title')}</Link>
           </div>}
+          <OperationControlNav />
           {(title || actions) && <div className="workspace-page-header"><div className="workspace-page-title">{title && <h1>{typeof title === 'string' ? workspaceLabel(locale, title) : title}</h1>}</div>{actions && <div className="workspace-page-actions">{actions}</div>}</div>}
           <div className={paddedRoute ? 'workspace-content workspace-content-padded' : 'workspace-content'}>{children}</div>
         </main>

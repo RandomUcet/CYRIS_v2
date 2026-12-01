@@ -1,0 +1,3517 @@
+{
+  "_provenance": {
+    "source": "MV ČR e-Sbírka Official Open Data SPARQL Endpoint",
+    "endpoint": "https://opendata.eselpoint.gov.cz/sparql",
+    "capturedAtUtc": "2026-12-01T12:58:00Z",
+    "license": "CC0 / Public Domain (Czech Open Data, Act No. 106/1999 Coll.; consolidated versions are informative, promulgated text in Collection of Laws is legally binding)",
+    "rawResponseSha256": "e40c630c2dc72b01a69d1f79b12432aae3e241fb0300511efbbd61058ba2ceea",
+    "actsIncluded": [
+      "2/1993 Sb.",
+      "40/2009 Sb.",
+      "273/2008 Sb."
+    ],
+    "totalBindings": 58
+  },
+  "sparql": {
+    "head": {
+      "link": [],
+      "vars": [
+        "akt",
+        "citaceAktu",
+        "ver",
+        "od",
+        "do",
+        "typZneni",
+        "zf",
+        "citace",
+        "hier",
+        "poradi",
+        "url",
+        "typFrag",
+        "text"
+      ]
+    },
+    "results": {
+      "distinct": false,
+      "ordered": true,
+      "bindings": [
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "1999-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-09-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/1999-01-01#prilohy-cl_6"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Clanek"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Čl. 6"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "1999-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-09-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF580"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Každý má právo na život. Lidský život je hoden ochrany již před narozením."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "1999-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-09-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF680"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Nikdo nesmí být zbaven života."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "1999-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-09-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_3"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 3"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF780"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_3"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(3)</var> Trest smrti se nepřipouští."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "1999-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-09-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/1999-01-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 4"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF840"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/1999-01-01#prilohy-cl_6-odst_4"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(4)</var> Porušením práv podle tohoto článku není, jestliže byl někdo zbaven života v souvislosti s jednáním, které podle zákona není trestné."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_6"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Clanek"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Čl. 6"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF580"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Každý má právo na život. Lidský život je hoden ochrany již před narozením."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF680"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Nikdo nesmí být zbaven života."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_3"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 3"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF780"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_3"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(3)</var> Trest smrti se nepřipouští."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_6/odst_4"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 6 odst. 4"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/3/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765AF840"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_6-odst_4"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(4)</var> Porušením práv podle tohoto článku není, jestliže byl někdo zbaven života v souvislosti s jednáním, které podle zákona není trestné. Právo bránit život svůj či život jiného člověka i se zbraní je zaručeno za podmínek, které stanoví zákon."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B18"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Clanek"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Čl. 8"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1AC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Osobní svoboda je zaručena."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1B40"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Nikdo nesmí být stíhán nebo zbaven svobody jinak než z důvodů a způsobem, který stanoví zákon. Nikdo nesmí být zbaven svobody pouze pro neschopnost dostát smluvnímu závazku."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_3"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 3"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1BC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_3"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(3)</var> Obviněného nebo podezřelého z trestného činu je možno zadržet jen v případech stanovených v zákoně. Zadržená osoba musí být ihned seznámena s důvody zadržení, vyslechnuta a nejpozději do 48 hodin propuštěna na svobodu nebo odevzdána soudu. Soudce musí zadrženou osobu do 24 hodin od převzetí vyslechnout a rozhodnout o vazbě, nebo ji propustit na svobodu."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_4"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 4"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1C20"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_4"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(4)</var> Zatknout obviněného je možno jen na písemný odůvodněný příkaz soudce. Zatčená osoba musí být do 24 hodin odevzdána soudu. Soudce musí zatčenou osobu do 24 hodin od převzetí vyslechnout a rozhodnout o vazbě nebo ji propustit na svobodu."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_5"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 5"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1C60"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_5"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(5)</var> Nikdo nesmí být vzat do vazby, leč z důvodů a na dobu stanovenou zákonem a na základě rozhodnutí soudu."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "2/1993 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2021-10-01"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/1993/2/2021-10-01/dokument/prilohy/hlava_2/oddil_1/cl_8/odst_6"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Příloha  Čl. 8 odst. 6"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/4/1/12/2/5/6/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "85765B1CA0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/1993/2/2021-10-01#prilohy-cl_8-odst_6"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(6)</var> Zákon stanoví, ve kterých případech může být osoba převzata nebo držena v ústavní zdravotnické péči bez svého souhlasu. Takové opatření musí být do 24 hodin oznámeno soudu, který o tomto umístění rozhodne do 7 dnů."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2010-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2011-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01/dokument/norma/cast_1/hlava_8/par_138"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/30/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E1E8"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2010-01-01#par_138"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Paragraf"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>§ 138</var>"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2010-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2011-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01/dokument/norma/cast_1/hlava_8/par_138/frag_7269247"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/30/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E1EAC0"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Nadpis_pod"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Hranice výše škody, prospěchu, nákladů k odstranění poškození životního prostředí a hodnoty věci a jiné majetkové hodnoty"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2010-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2011-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/30/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E1EB40"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2010-01-01#par_138-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Škodou nikoli nepatrnou se rozumí škoda dosahující částky nejméně 5 000 Kč, škodou nikoli malou se rozumí škoda dosahující částky nejméně 25 000 Kč, větší škodou se rozumí škoda dosahující částky nejméně 50 000 Kč, značnou škodou se rozumí škoda dosahující částky nejméně 500 000 Kč a škodou velkého rozsahu se rozumí škoda dosahující nejméně částky 5 000 000 Kč."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2010-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2011-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2010-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/30/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E1EBC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2010-01-01#par_138-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Částek uvedených v <a data-odkaz-id=\"36650567\" href=\"#\" class=\"int_odkaz\">odstavci 1</a> se užije obdobně pro určení výše prospěchu, nákladů k odstranění následků poškození životního prostředí, hodnoty věci a jiné majetkové hodnoty."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4C8"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Paragraf"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>§ 138</var>"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/frag_7275419"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CAC0"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Nadpis_pod"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Hranice výše škody, prospěchu, nákladů k odstranění poškození životního prostředí a hodnoty věci"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB40"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Pro účely tohoto zákona se rozumí"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1/pism_a"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1 písm. a)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB56"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1-pism_a"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>a)</var> škodou nikoli nepatrnou škoda dosahující částky nejméně 10 000 Kč,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1/pism_b"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1 písm. b)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB5A"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1-pism_b"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>b)</var> škodou nikoli malou škoda dosahující částky nejméně 50 000 Kč,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1/pism_c"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1 písm. c)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB5E"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1-pism_c"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>c)</var> větší škodou škoda dosahující částky nejméně 100 000 Kč,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1/pism_d"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1 písm. d)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB61"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1-pism_d"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>d)</var> značnou škodou škoda dosahující částky nejméně 1 000 000 Kč a"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_1/pism_e"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 1 písm. e)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/2/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CB63"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_1-pism_e"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>e)</var> škodou velkého rozsahu škoda dosahující částky nejméně 10 000 000 Kč."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_1/hlava_8/par_138/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 138 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/9/36/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE9E4CBC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_138-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Částek uvedených v <a data-odkaz-id=\"36979597\" href=\"#\" class=\"int_odkaz\">odstavci 1</a> se užije obdobně pro určení výše prospěchu, nákladů k odstranění následků poškození životního prostředí a hodnoty věci."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B6568"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Paragraf"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>§ 205</var>"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/frag_7270707"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656AC0"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Nadpis_pod"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Krádež"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B40"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Kdo si přisvojí cizí věc tím, že se jí zmocní, a"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/pism_a"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1 písm. a)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B56"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1-pism_a"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>a)</var> způsobí tak na cizím majetku škodu nikoliv nepatrnou,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/pism_b"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1 písm. b)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B5A"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1-pism_b"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>b)</var> čin spáchá vloupáním,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/pism_c"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1 písm. c)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B5E"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1-pism_c"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>c)</var> bezprostředně po činu se pokusí uchovat si věc násilím nebo pohrůžkou bezprostředního násilí,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/pism_d"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1 písm. d)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B61"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1-pism_d"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>d)</var> čin spáchá na věci, kterou má jiný na sobě nebo při sobě, nebo"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/pism_e"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 1 písm. e)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B63"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_1-pism_e"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>e)</var> čin spáchá na území, na němž je prováděna nebo byla provedena evakuace osob,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_1/frag_7275235"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/2/6/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656B65"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pokracovani_Text"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "bude potrestán odnětím svobody až na dvě léta, zákazem činnosti nebo propadnutím věci."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656BC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Kdo si přisvojí cizí věc tím, že se jí zmocní, a byl za takový čin v posledních třech letech odsouzen nebo potrestán, bude potrestán odnětím svobody na šest měsíců až tři léta."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_3"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 3"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656C20"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_3"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(3)</var> Odnětím svobody na jeden rok až pět let nebo peněžitým trestem bude pachatel potrestán, způsobí-li činem uvedeným v <a data-odkaz-id=\"36752317\" href=\"#\" class=\"int_odkaz\">odstavci 1</a> nebo <a data-odkaz-id=\"36752403\" href=\"#\" class=\"int_odkaz\">2</a> větší škodu."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_4"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 4"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656C60"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_4"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(4)</var> Odnětím svobody na dvě léta až osm let bude pachatel potrestán,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_4/pism_a"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 4 písm. a)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/5/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656C6B"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_4-pism_a"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>a)</var> spáchá-li čin uvedený v <a data-odkaz-id=\"36752489\" href=\"#\" class=\"int_odkaz\">odstavci 1</a> nebo <a data-odkaz-id=\"36752575\" href=\"#\" class=\"int_odkaz\">2</a> jako člen organizované skupiny,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_4/pism_b"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 4 písm. b)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/5/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656C6D"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_4-pism_b"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>b)</var> spáchá-li takový čin za stavu ohrožení státu nebo za válečného stavu, za živelní pohromy nebo jiné události vážně ohrožující život nebo zdraví lidí, veřejný pořádek nebo majetek, nebo"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_4/pism_c"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 4 písm. c)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/5/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656C6F"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_4-pism_c"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>c)</var> způsobí-li takovým činem značnou škodu."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_5"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 5"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/6/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656CA0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_5"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(5)</var> Odnětím svobody na pět až deset let bude pachatel potrestán,"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_5/pism_a"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 5 písm. a)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/6/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656CAB"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_5-pism_a"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>a)</var> způsobí-li činem uvedeným v <a data-odkaz-id=\"36752661\" href=\"#\" class=\"int_odkaz\">odstavci 1</a> nebo <a data-odkaz-id=\"36752747\" href=\"#\" class=\"int_odkaz\">2</a> škodu velkého rozsahu, nebo"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_5/pism_b"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 5 písm. b)"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/6/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656CAD"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_5-pism_b"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Pismeno_Lb"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>b)</var> spáchá-li takový čin v úmyslu umožnit nebo usnadnit spáchání teroristického trestného činu, trestného činu financování terorismu (<a data-odkaz-id=\"37030159\" href=\"#\" class=\"int_odkaz\">§ 312d</a>) nebo vyhrožování teroristickým trestným činem (<a data-odkaz-id=\"37030199\" href=\"#\" class=\"int_odkaz\">§ 312f</a>)."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "40/2009 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-01-01"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2025-02-10"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2009/40/2025-01-01/dokument/norma/cast_2/hlava_5/par_205/odst_6"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 205 odst. 6"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/2/6/2/7/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6B656CE0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2009/40/2025-01-01#par_205-odst_6"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(6)</var> Příprava je trestná."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_1/par_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6ADAF0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Paragraf"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>§ 2</var>"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_1/par_2/frag_7124715"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/2/3/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6ADAF580"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Policie slouží veřejnosti. Jejím úkolem je chránit bezpečnost osob a majetku a veřejný pořádek, předcházet trestné činnosti, plnit úkoly podle <a data-odkaz-id=\"36252275\" href=\"#\" class=\"ext_odkaz\">trestního řádu</a> a další úkoly na úseku vnitřního pořádku a bezpečnosti svěřené jí zákony, přímo použitelnými předpisy Evropské unie nebo mezinárodními smlouvami, které jsou součástí právního řádu (dále jen „mezinárodní smlouva“)."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE568"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Paragraf"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>§ 24</var>"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/frag_7123127"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/1/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56AC0"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Nadpis_pod"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "Obecná ustanovení"
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/odst_1"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24 odst. 1"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/2/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56B40"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24-odst_1"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(1)</var> Osoba omezená na svobodě policistou nesmí být podrobena mučení nebo krutému, nelidskému anebo ponižujícímu zacházení a nesmí s ní být zacházeno takovým způsobem, který nerespektuje lidskou důstojnost. Policista, který se stane svědkem takového zacházení, má povinnost přijmout opatření k zamezení takovému zacházení a oznámit je bezodkladně svému nadřízenému."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/odst_2"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24 odst. 2"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/3/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56BC0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24-odst_2"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(2)</var> Policie na žádost osoby omezené na svobodě vyrozumí o této skutečnosti osobu jí blízkou nebo jinou osobu, kterou osoba omezená na svobodě určí. Jedná-li se o osobu nezletilou, osobu, jejíž svéprávnost byla omezena, vyrozumí také zákonného zástupce nebo opatrovníka této osoby. Jedná-li se o osobu mladší 15 let, vyrozumí také orgán sociálně právní ochrany dětí. Jde-li o vojáka v činné službě, vyrozumí také Vojenskou policii. Policie provede vyrozumění neprodleně."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/odst_3"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24 odst. 3"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/4/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56C20"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24-odst_3"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(3)</var> Vyrozumění podle <a data-odkaz-id=\"36510877\" href=\"#\" class=\"int_odkaz\">odstavce 2</a> policie neprovede, pokud by tím došlo k ohrožení splnění účelu závažného úkonu nebo pokud by bylo takové vyrozumění spojeno s nepřiměřenými obtížemi. O této skutečnosti bez zbytečného odkladu písemně informuje místně příslušného státního zástupce. Osobu podle <a data-odkaz-id=\"36510919\" href=\"#\" class=\"int_odkaz\">odstavce 2</a> vyrozumí ihned, jakmile překážka podle věty první pomine."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/odst_4"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24 odst. 4"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/5/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56C60"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24-odst_4"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(4)</var> Osoba omezená na svobodě má právo zajistit si právní pomoc<a data-odkaz-id=\"36292727\" href=\"#\" class=\"int_odkaz\"><sup>46</sup>)</a> a mluvit s právním zástupcem bez přítomnosti třetí osoby. Za tímto účelem poskytne policista neprodleně nezbytnou součinnost, požádá-li o ni tato osoba."
+          }
+        },
+        {
+          "akt": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273"
+          },
+          "citaceAktu": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "273/2008 Sb."
+          },
+          "ver": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12"
+          },
+          "od": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2026-06-12"
+          },
+          "do": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#date",
+            "value": "2027-06-30"
+          },
+          "typZneni": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL"
+          },
+          "zf": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/2008/273/2026-06-12/dokument/norma/cast_1/hlava_5/par_24/odst_5"
+          },
+          "citace": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "§ 24 odst. 5"
+          },
+          "hier": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/2/1/6/2/6/"
+          },
+          "poradi": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "6AE56CA0"
+          },
+          "url": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "/sb/2008/273/2026-06-12#par_24-odst_5"
+          },
+          "typFrag": {
+            "type": "uri",
+            "value": "https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-fragmentu/položka/Odstavec_Dc"
+          },
+          "text": {
+            "type": "typed-literal",
+            "datatype": "http://www.w3.org/2001/XMLSchema#string",
+            "value": "<var>(5)</var> Osoba omezená na svobodě má právo nechat se vyšetřit nebo ošetřit lékařem podle svého výběru; to neplatí pro vyšetření lékařem ke zjištění, zda ji lze umístit do policejní cely nebo je nutno ji z ní propustit. Policie za účelem ošetření nebo vyšetření umožní přístup lékaře k této osobě."
+          }
+        }
+      ]
+    }
+  }
+}

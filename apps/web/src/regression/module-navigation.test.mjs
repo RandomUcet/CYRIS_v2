@@ -8,10 +8,10 @@ test('admin and EXCON use shared section navigation without sidebar changes', ()
   assert.match(css,/\.module-section-nav button:focus-visible/);
   assert.match(css,/\.module-section-nav button\{min-height:44px/);
 });
-test('EXCON agenda is rendered once and retains permission gates; admin links use route guard', () => {
-  const ex=read('app/events/[eventId]/excon/page.tsx'), admin=read('app/admin/page.tsx');
-  assert.equal((ex.match(/className=\{styles.agendaNav\}/g)||[]).length,1);
-  assert.match(ex,/!item.permission\|\|hasPermission\(item.permission,eventId\)/);
+test('central operation navigation is rendered once in AppShell; platform access remains guarded', () => {
+  const shell=read('components/layout/AppShell.tsx'), nav=read('components/layout/OperationControlNav.tsx'), admin=read('app/admin/page.tsx');
+  assert.equal((shell.match(/<OperationControlNav \/>/g)||[]).length,1);
+  assert.match(nav,/operationControlLinks\(eventId,access\)/);
   assert.match(admin,/canAccessAdminRoute\(link.href/);
 });
 test('new workspace translation keys exist in every supported locale', () => {

@@ -24,6 +24,9 @@ test('EXCON dashboard route is protected and organizer-only across backend and f
   assert.match(service,/eq\(scenarioInjects.eventId,eventId\)/);
   assert.match(screen,/!viewAs && hasPermission\('scenario.manage',eventId\)/);
   assert.match(screen,/getExconDashboard/);
-  assert.match(nav,/!viewAs && selectedEventId && hasPermission\('scenario.manage', selectedEventId\)/);
+  const control=readFileSync(new URL('../../../web/src/lib/operation-control-navigation.ts',import.meta.url),'utf8');
+  assert.match(nav,/selectedEventId && canOpenOperationControl\(selectedEventId,\{viewAs,isPlatformAdmin,hasPermission\}\)/);
+  assert.match(control,/!access.viewAs && access.hasPermission\('scenario.manage', eventId\)/);
+  assert.match(nav,/!adminMode && selectedEventId && canControl/);
   assert.doesNotMatch(screen,/dangerouslySetInnerHTML/);
 });

@@ -155,41 +155,13 @@ export default function AdminUnitsPage() {
 
   const columns: Column<UnitItem>[] = [
     {
-      header: tr('Kód','Code'),
-      accessor: (item) => (
-        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)', fontSize: '12px', overflowWrap: 'anywhere' }}>
-          {item.slug}
-        </span>
-      ),
-      sortKey: 'slug',
-      width: '140px',
+      header: tr('Jednotka / tým','Unit / team'),
+      accessor: (item) => <div><strong>{item.name}</strong>{item.description&&<p style={{fontSize:12,color:'var(--text-secondary)'}}>{item.description}</p>}<details style={{fontSize:11,color:'var(--text-muted)'}}><summary>{tr('Technický kód','Technical code')}</summary><code style={{overflowWrap:'anywhere'}}>{item.slug}</code></details></div>,
+      sortKey:'name',
     },
     {
       header: tr('Typ / nadřazená jednotka','Type / parent'),
-      accessor: (item) => (
-        <div style={{ fontSize: '11px' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-active)' }}>
-            {item.parentUnitId ? 'SUBTEAM' : (item.kind || 'TEAM')}
-          </div>
-          {item.parentUnitId && (
-            <div style={{ color: 'var(--text-secondary)' }}>
-              Parent: {units.find((parent) => parent.id === item.parentUnitId)?.name || '—'}
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
-      header: tr('Jednotka / tým','Unit / team'),
-      accessor: (item) => (
-        <div>
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.name}</div>
-          {item.description && (
-            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{item.description}</div>
-          )}
-        </div>
-      ),
-      sortKey: 'name',
+      accessor: (item) => <div>{item.parentUnitId?tr('Podřízený tým','Subteam'):item.kind==='TEAM'||!item.kind?tr('Tým','Team'):item.kind}{item.parentUnitId&&<small style={{display:'block',color:'var(--text-secondary)'}}>{units.find(parent=>parent.id===item.parentUnitId)?.name||'—'}</small>}</div>,
     },
     {
       header: tr('Kompetence','Capabilities'),
@@ -215,9 +187,10 @@ export default function AdminUnitsPage() {
             type="button"
             onClick={() => openCapabilitiesModal(item)}
             style={{
-              padding: '2px 8px',
-              fontSize: '11px',
-              height: '24px',
+              padding: '6px 10px',
+              fontSize: '12px',
+              minHeight: '36px',
+              whiteSpace: 'normal',
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-default)',
               color: 'var(--text-primary)',
@@ -232,7 +205,7 @@ export default function AdminUnitsPage() {
           </button>
         ) : null
       ),
-      width: '120px',
+      width: '170px',
     },
   ];
 
@@ -301,8 +274,8 @@ export default function AdminUnitsPage() {
           <ErrorState message={error} onRetry={() => void fetchUnits()} />
         ) : units.length === 0 ? (
           <EmptyState
-            title="No Organizational Units"
-            description="Create your first specialist team or investigative division."
+            title={tr('Žádné jednotky ani týmy','No organizational units')}
+            description={tr('Vytvořte první odborný tým.','Create your first specialist team.')}
             action={
               canManage ? (
                 <button onClick={() => setShowModal(true)} className="btn btn-primary">

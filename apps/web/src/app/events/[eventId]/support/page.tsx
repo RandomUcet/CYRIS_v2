@@ -48,6 +48,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [drafts, setDrafts] = useState<Record<string, ReplyDraft>>({});
   const [saving, setSaving] = useState(false);
   const [assignees, setAssignees] = useState<SupportAssignee[]>([]);
+  const [assigneeState,setAssigneeState] = useState<'loading'|'ready'|'error'>('loading');
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
 
@@ -106,11 +107,15 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   }, [eventId, page, filter, category, searchTerm, selectedId, refreshVersion]);
 
   useEffect(() => {
-    if (!inbox?.canManage) { setAssignees([]); return; }
+    setAssignees([]);
+    setAssigneeState('loading');
+    if (!inbox?.canManage) return;
     let active = true;
     void apiClient.listSupportAssignees(eventId).then(result => {
-      if (active && result.ok && result.data) setAssignees(result.data);
-    });
+      if (!active) return;
+      if (result.ok && result.data) { setAssignees(result.data); setAssigneeState('ready'); }
+      else setAssigneeState('error');
+    }).catch(() => { if (active) setAssigneeState('error'); });
     return () => { active = false; };
   }, [eventId, inbox?.canManage, refreshVersion]);
 
@@ -121,7 +126,8 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const thread = selectedId && inbox?.selectedThread?.id === selectedId ? inbox.selectedThread : undefined;
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
-  const canWrite = !readOnly && !accessDenied;
+  // A stale or unverified inbox may be displayed, but must not authorize actions.
+  const canWrite = Boolean(inbox) && !readOnly && !accessDenied && !loadError;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
   const categories: Record<CreateSupportRequest['category'], string> = {
@@ -202,7 +208,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     }
   }
   async function assignThread(userId: string | null) {
-    if (!thread || !canManage || !canWrite || saving) return;
+    if (!thread || !canManage || !canWrite || saving || assigneeState !== 'ready') return;
     setSaving(true); setActionError(null);
     try {
       const result = await apiClient.assignSupport(eventId, thread.id, {
@@ -218,14 +224,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
 
   return (
     <AppShell title={canManage ? tr('Podpora EXCON', 'EXCON helpdesk') : tr('Pomoc a podpora', 'Help & support')}
-      breadcrumbs={[{ label: 'Exercise support' }, { label: 'Help & support' }]}
+      breadcrumbs={[{ label: tr('Pomoc a podpora', 'Help & support') }]}
       actions={<>
         <button type="button" onClick={refresh}><RefreshCw size={15} aria-hidden="true" />{tr('Obnovit', 'Refresh')}</button>
         {canWrite && view.kind !== 'create' && <button type="button" className="btn-primary" onClick={contact}>
           <Plus size={15} aria-hidden="true" />{tr('Napsat podpoře', 'Contact support')}
         </button>}
       </>}>
-      <div className="helpdesk">
+      <div className={'helpdesk ' + styles.workspace}>
         <div className={styles.toolbar}>
           {canManage && <p className={styles.waitingCount}><Inbox size={17} aria-hidden="true" />
             {tr('Čeká na odpověď', 'Waiting for a reply')} <strong>{inbox?.waiting ?? waiting.length}</strong>
@@ -242,7 +248,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         )}
         {readOnly && <p className={styles.note}>{tr('Náhled pouze pro čtení.', 'Read-only preview.')}</p>}
         {loadError && <ErrorState
-          message={accessDenied ? tr('Seznam žádostí pro toto cvičení není dostupný.', 'The request list for this exercise is unavailable.') : tr('Seznam žádostí se nepodařilo aktualizovat.', 'The request list could not be refreshed.')}
+          message={accessDenied ? tr('Seznam žádostí není dostupný.', 'The request list is unavailable.') : tr('Seznam žádostí se nepodařilo aktualizovat. Zobrazené údaje mohou být zastaralé; odesílání a změny jsou do obnovení pozastaveny.', 'The request list could not be refreshed. Displayed data may be stale; sending and changes are paused until refresh succeeds.')}
           onRetry={refresh} />}
         <div className={'helpdesk-layout ' + styles.layout}>
           <aside className="helpdesk-inbox" aria-labelledby="support-inbox-heading">
@@ -297,7 +303,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           </aside>
           <section className={'helpdesk-conversation ' + styles.conversation} aria-label={tr('Podpora', 'Support')}>
             {showFaq ? <SupportFaq locale={language} onContact={canWrite ? contact : undefined} />
-              : view.kind === 'create' && canWrite ? (
+              : view.kind === 'create' && !readOnly && !accessDenied ? (
                 <form className="helpdesk-form" onSubmit={create}>
                   <h2>{tr('Nová žádost o pomoc', 'New help request')}</h2>
                   <p className={styles.note}>{tr('Konverzaci vidíte vy a tým podpory. Hesla a přístupové údaje si ponechte pro sebe.', 'You and the support team can read this conversation. Keep passwords and credentials private.')}</p>
@@ -315,7 +321,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </label>
                   {actionError?.target === 'create' && <p className={styles.feedback} role="alert">{actionError.message}</p>}
                   <div className={styles.actions}>
-                    <button type="submit" className="btn-primary" disabled={saving || newRequest.subject.trim().length < 3 || !newRequest.body.trim()}>
+                    <button type="submit" className="btn-primary" disabled={!canWrite || saving || newRequest.subject.trim().length < 3 || !newRequest.body.trim()}>
                       <Send size={15} aria-hidden="true" />{tr('Odeslat žádost', 'Send request')}
                     </button>
                     <button type="button" onClick={() => navigate({ kind: 'faq' })}>{tr('Zpět', 'Back')}</button>
@@ -328,14 +334,16 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </header>
                   {canManage && <label className={styles.assignmentControl}>
                     {tr('Přiřazeno podpoře', 'Assigned responder')}
-                    <select value={thread.assignedToUserId ?? ''} disabled={!canWrite || saving || thread.status === 'RESOLVED'}
+                    <select value={thread.assignedToUserId ?? ''} disabled={!canWrite || saving || thread.status === 'RESOLVED' || assigneeState !== 'ready'}
                       onChange={event => void assignThread(event.target.value || null)}
                       aria-label={tr('Přiřadit žádost členovi podpory', 'Assign support request')}>
                       <option value="">{tr('Nepřiřazeno', 'Unassigned')}</option>
+                      {thread.assignedToUserId && !assignees.some(member=>member.id===thread.assignedToUserId) && <option value={thread.assignedToUserId}>{thread.assignedToName || tr('Aktuálně přiřazeno', 'Current assignment')}</option>}
                       {assignees.map(member => <option key={member.id} value={member.id}>
                         {member.displayName} · {member.activeLoad} {tr('aktivních', 'active')}
                       </option>)}
                     </select>
+                    {assigneeState === 'error' && <span role="alert" className={styles.feedback}>{tr('Seznam pracovníků není dostupný. Obnovte frontu.', 'Responder list unavailable. Refresh the queue.')}</span>}
                     <small>{tr('Nové žádosti se přiřazují automaticky dostupným pracovníkům.', 
                       'New requests are automatically routed to eligible responders.')}</small>
                   </label>}
@@ -347,11 +355,11 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                     </article>
                   ))}</div>
                   {actionError?.target === thread.id && <p role="alert" className={styles.feedback}>{actionError.message}</p>}
-                  {thread.status !== 'RESOLVED' && canWrite && <form className="helpdesk-reply" onSubmit={send}>
+                  {thread.status !== 'RESOLVED' && !readOnly && !accessDenied && <form className="helpdesk-reply" onSubmit={send}>
                     <label>{canRespond ? tr('Odpověď účastníkovi', 'Reply to participant') : tr('Doplnění žádosti', 'Follow-up')}
                       <textarea ref={replyField} rows={4} required maxLength={4000} value={reply.body} onChange={e => changeReply(thread.id, e.target.value)} />
                     </label>
-                    {canRespond && !saving && <SupportAssist key={[language, thread.id, thread.revision, reply.edit].join('/')}
+                    {canRespond && canWrite && !saving && <SupportAssist key={[language, thread.id, thread.revision, reply.edit].join('/')}
                       eventId={eventId} input={{ action: 'REPLY', threadId: thread.id, expectedRevision: thread.revision, locale: language }}
                       hasDraft={Boolean(reply.body)} applyReply={suggestion => {
                         changeReply(thread.id, reply.body ? reply.body + '\n\n' + suggestion : suggestion);
@@ -361,10 +369,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       {tr('Zkraťte odpověď na 4 000 znaků.', 'Shorten the reply to 4,000 characters.')}
                     </p>}
                     <div className={styles.actions}>
-                      <button type="submit" className="btn-primary" disabled={saving || !reply.body.trim() || reply.body.length > 4000}>
+                      <button type="submit" className="btn-primary" disabled={!canWrite || saving || !reply.body.trim() || reply.body.length > 4000}>
                         <Send size={15} aria-hidden="true" />{canRespond ? tr('Odeslat odpověď', 'Send reply') : tr('Odeslat doplnění', 'Send follow-up')}
                       </button>
-                      <button type="button" disabled={saving} onClick={() => void resolve()}>
+                      <button type="button" disabled={!canWrite || saving} onClick={() => void resolve()}>
                         <CheckCircle2 size={15} aria-hidden="true" />{tr('Označit jako vyřešené', 'Mark as resolved')}
                       </button>
                     </div>

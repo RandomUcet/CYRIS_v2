@@ -169,7 +169,13 @@ function WorkQueue({ eventId }: { eventId: string }) {
         {!loading && error && <ErrorState message={error} onRetry={() => setRefreshNonce((value) => value + 1)} />}
         {!loading && !error && needsUnitSelection && <EmptyState title={cs ? 'Vyber tým' : 'Select a team'} description={cs ? 'Zobrazí se dostupné úkoly a odborné rozbory vybraného týmu.' : 'See the selected team’s accessible tasks and specialist requests.'} />}
         {!loading && !error && !needsUnitSelection && displayResult && displayResult.items.length === 0 && (
-          <EmptyState title={viewCopy.empty} description={kind?(cs?'Zkuste odstranit filtr agendy.':'Try clearing the work type filter.'):viewCopy.description} actionLabel={kind?(cs?'Zrušit filtr':'Clear filter'):undefined} onAction={kind?()=>{setKind('');setPage(1);}:undefined} />
+          <div className={styles.emptyWork}><EmptyState title={viewCopy.empty} description={kind?(cs?'Zkuste odstranit filtr agendy.':'Try clearing the work type filter.'):(cs?'Momentálně zde nejsou žádné dostupné záznamy.':'There are currently no accessible records here.')} actionLabel={kind?(cs?'Zrušit filtr':'Clear filter'):undefined} onAction={kind?()=>{setKind('');setPage(1);}:undefined} />
+          {!kind&&<nav className={styles.emptyActions} aria-label={cs?'Další pracovní kroky':'Next actions'}>
+            {view!=='unit'&&availableViews.includes('unit')&&<button type="button" className="btn btn-secondary" onClick={()=>selectView('unit')}>{cs?'Práce týmu':'Team work'}</button>}
+            {view!=='requested'&&availableViews.includes('requested')&&<button type="button" className="btn btn-secondary" onClick={()=>selectView('requested')}>{cs?'Moje žádanky a výsledky':'My requests and results'}</button>}
+            {shortcuts.map(item=><Link className="btn btn-secondary" key={item.href} href={item.href}>{workspaceItemLabel(locale,item)}</Link>)}
+          </nav>}
+          </div>
         )}
         {!loading && !error && !needsUnitSelection && displayResult && displayResult.items.length > 0 && (
           <>
@@ -204,7 +210,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
         {!!team?.teamGuides?.length&&<details className="work-guide">
           <summary>{cs?'Metodiky a checklisty týmu':'Team guides and checklists'}</summary>
           <div style={{display:'grid',gap:12}}>
-            <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Výchozí cvičební pomůcky k odbornému posouzení instruktorem. Nejde o schválené odborné postupy ani záznam splnění.':'Exercise starter prompts for instructor review. Not approved professional procedures or completion records.'}</p>
+            <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{cs?'Orientační metodiky. Nenahrazují schválené odborné postupy ani záznam splnění.':'Exercise starter prompts for instructor review. Not approved professional procedures or completion records.'}</p>
             {team.teamGuides.map(guide=><section key={guide.unitId}>
               <h3 style={{fontSize:14,marginBottom:6}}>{guide.unitName} <small>{guide.version}</small></h3>
               <ol style={{paddingLeft:20,display:'grid',gap:6}}>{guide.items.map((item,index)=><li key={index}>{cs?item.cs:item.en}</li>)}</ol>
