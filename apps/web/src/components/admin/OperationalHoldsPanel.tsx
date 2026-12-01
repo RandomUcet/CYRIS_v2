@@ -74,6 +74,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       setReason(''); setExpiresAt(''); setConfirmed(false);
       setNotice(tr('Provozní pauza byla aktivována.', 'Operational pause activated.'));
       refresh();
+      window.dispatchEvent(new Event('cyris:operational-hold-updated'));
     } catch (e) { setError(e instanceof Error ? e.message : 'Operation failed'); }
     finally { setBusy(false); }
   }
@@ -87,6 +88,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       setRestoring(null); setRestoreReason('');
       setNotice(tr('Pauza byla ukončena.', 'Hold ended.'));
       refresh();
+      window.dispatchEvent(new Event('cyris:operational-hold-updated'));
     } catch (e) { setError(e instanceof Error ? e.message : 'Operation failed'); }
     finally { setBusy(false); }
   }
