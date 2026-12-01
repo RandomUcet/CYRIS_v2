@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_BASE = 'http://127.0.0.1:4400';
+export const BENCHMARK_PROFILES = ['read', 'write', 'worker', 'polling'];
 const KEY_TABLES = [
   'operational_tasks',
   'role_assignments',
@@ -110,6 +111,13 @@ export function parseConfig(env) {
   if (!['cold', 'warm', 'unspecified'].includes(runKind)) {
     throw Error('CYRIS_LOAD_RUN_KIND must be cold or warm when set');
   }
+  const profile = env.CYRIS_LOAD_PROFILE ?? 'mixed';
+  if (!['mixed', ...BENCHMARK_PROFILES].includes(profile)) {
+    throw Error('CYRIS_LOAD_PROFILE must be mixed, read, write, worker, or polling');
+  }
+  if (env.CYRIS_LOAD_BASE_URL && env.CYRIS_LOAD_BASE_URL !== DEFAULT_BASE) {
+    throw Error('Refusing non-loopback benchmark API URL');
+  }
   const repeats = parseIntEnv(env.CYRIS_LOAD_REPEATS, 'CYRIS_LOAD_REPEATS', 3, 1, 10);
   const stageSeconds = parseIntEnv(env.CYRIS_LOAD_STAGE_SECONDS, 'CYRIS_LOAD_STAGE_SECONDS', 20, 5, 120);
   const warmupSeconds = parseIntEnv(env.CYRIS_LOAD_WARMUP_SECONDS, 'CYRIS_LOAD_WARMUP_SECONDS', 5, 0, 60);
@@ -129,6 +137,34 @@ export function parseConfig(env) {
     1000,
     60000
   );
+  const pollIntervalMs = parseIntEnv(
+    env.CYRIS_LOAD_POLL_INTERVAL_MS,
+    'CYRIS_LOAD_POLL_INTERVAL_MS',
+    15000,
+    1000,
+    60000
+  );
+  const writeIntervalMs = parseIntEnv(
+    env.CYRIS_LOAD_WRITE_INTERVAL_MS,
+    'CYRIS_LOAD_WRITE_INTERVAL_MS',
+    1000,
+    100,
+    10000
+  );
+  const maxWritesPerPhase = parseIntEnv(
+    env.CYRIS_LOAD_MAX_WRITES_PER_PHASE,
+    'CYRIS_LOAD_MAX_WRITES_PER_PHASE',
+    2500,
+    1,
+    5000
+  );
+  const maxQueueWaitMs = parseIntEnv(
+    env.CYRIS_HTTP_MAX_QUEUE_WAIT_MS,
+    'CYRIS_HTTP_MAX_QUEUE_WAIT_MS',
+    1500,
+    50,
+    15000
+  );
   const databaseUrl = validateIsolatedDatabaseUrl(env.DATABASE_URL);
   let apiPid = null;
   if (env.CYRIS_LOAD_API_PID !== undefined && env.CYRIS_LOAD_API_PID !== '') {
@@ -140,6 +176,19 @@ export function parseConfig(env) {
       throw Error('CYRIS_LOAD_API_PID must be a positive integer when set');
     }
   }
+  let workerPid = null;
+  if (env.CYRIS_LOAD_WORKER_PID !== undefined && env.CYRIS_LOAD_WORKER_PID !== '') {
+    if (!/^\d+$/.test(String(env.CYRIS_LOAD_WORKER_PID).trim())) {
+      throw Error('CYRIS_LOAD_WORKER_PID must be a positive integer when set');
+    }
+    workerPid = Number.parseInt(String(env.CYRIS_LOAD_WORKER_PID).trim(), 10);
+    if (!Number.isInteger(workerPid) || workerPid <= 0) {
+      throw Error('CYRIS_LOAD_WORKER_PID must be a positive integer when set');
+    }
+  }
+  if (workerPid && !databaseUrl) {
+    throw Error('CYRIS_LOAD_WORKER_PID requires isolated DATABASE_URL telemetry');
+  }
   const containers = parseContainersEnv(env.CYRIS_LOAD_CONTAINERS);
   const gitRevision = env.CYRIS_LOAD_REVISION ?? 'unspecified';
 
@@ -148,6 +197,7 @@ export function parseConfig(env) {
     fixturePath,
     outputPath,
     runKind,
+    profile,
     gitRevision,
     repeats,
     stageSeconds,
@@ -156,10 +206,102 @@ export function parseConfig(env) {
     drainTimeoutSeconds,
     thinkMs,
     requestTimeoutMs,
+    pollIntervalMs,
+    writeIntervalMs,
+    maxWritesPerPhase,
+    maxQueueWaitMs,
     databaseUrl,
     apiPid,
+    workerPid,
     containers,
   };
+}
+
+export function selectBenchmarkActors(actors, profile, users) {
+  const selected = profile === 'mixed' ? actors : actors.filter((actor) => actor.profile === profile);
+  if (!Number.isInteger(users) || users < 1 || users > 200 || selected.length < users) {
+    throw Error('Insufficient synthetic actors for requested benchmark profile');
+  }
+  return selected.slice(0, users);
+}
+
+export function planBenchmarkRequest({ profile, actor, eventPath, iteration }) {
+  const workload = profile === 'mixed' ? actor.profile : profile;
+  if (!BENCHMARK_PROFILES.includes(workload)) {
+    throw Error('Invalid synthetic actor profile');
+  }
+  if (workload === 'read') {
+    const routes = [
+      { route: 'my-work', path: `${eventPath}/tasks/my-work?kind=TASK&view=personal` },
+      { route: 'registry-persons', path: `${eventPath}/registry/persons` },
+      { route: 'event-detail', path: eventPath },
+    ];
+    return { ...routes[iteration % routes.length], method: 'GET', body: null, profile: workload };
+  }
+  if (workload === 'polling') {
+    return {
+      route: 'my-work-poll',
+      path: `${eventPath}/tasks/my-work?kind=TASK&view=personal`,
+      method: 'GET',
+      body: null,
+      profile: workload,
+    };
+  }
+  if (!Array.isArray(actor.taskIds) || actor.taskIds.length === 0) {
+    throw Error('Synthetic write actor has no assigned task');
+  }
+  const target = actor.taskIds[iteration % actor.taskIds.length];
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) {
+    throw Error('Synthetic write actor has an invalid assigned task');
+  }
+  const title = `CYRIS load ${workload} ${actor.id} ${iteration}`;
+  return {
+    route: workload === 'worker' ? 'outbox-trigger' : 'task-update',
+    path: `${eventPath}/tasks/${target}`,
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+    profile: workload,
+  };
+}
+
+export function validateBenchmarkFixture(fixture, now = Date.now()) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const expectedActors = BENCHMARK_PROFILES.length * 200;
+  if (
+    !fixture ||
+    typeof fixture !== 'object' ||
+    Array.isArray(fixture) ||
+    fixture.kind !== 'cyris-isolated-load-v2' ||
+    !uuid.test(fixture.eventId) ||
+    !uuid.test(fixture.foreignEventId) ||
+    fixture.eventName !== 'CYRIS isolated load benchmark' ||
+    !Array.isArray(fixture.actors) ||
+    fixture.actors.length !== expectedActors ||
+    fixture.actors.some(
+      (actor) =>
+        !actor ||
+        typeof actor !== 'object' ||
+        !uuid.test(actor.id) ||
+        !/^[0-9a-f]{64}$/.test(actor.token) ||
+        !BENCHMARK_PROFILES.includes(actor.profile) ||
+        !Array.isArray(actor.taskIds) ||
+        actor.taskIds.length !== 2 ||
+        actor.taskIds.some((id) => !uuid.test(id))
+    ) ||
+    new Set(fixture.actors.map((actor) => actor.id)).size !== expectedActors ||
+    new Set(fixture.actors.map((actor) => actor.token)).size !== expectedActors ||
+    new Set(fixture.actors.flatMap((actor) => actor.taskIds)).size !== expectedActors * 2 ||
+    BENCHMARK_PROFILES.some(
+      (profile) => fixture.actors.filter((actor) => actor.profile === profile).length !== 200
+    ) ||
+    fixture.counts?.users !== expectedActors ||
+    fixture.counts?.tasks !== expectedActors * 2 ||
+    fixture.counts?.persons !== 1500 ||
+    !(Date.parse(fixture.expiresAt) > now + 600000)
+  ) {
+    throw Error('Invalid or expiring synthetic fixture');
+  }
+  return fixture;
 }
 
 export function inspectRegistryPersonsPayload(payload) {
@@ -211,9 +353,9 @@ export function summarizeNumbers(values, precision = 2) {
 /** Classify known 503 bodies without retaining raw response content or identities.
  * Unknown/changed formats are intentionally not guessed. The HTTP status still
  * determines success, and no retry is introduced into the measured workload. */
-export function classifyBenchmarkFailure(status, body) {
+export function classifyBenchmarkFailure(status, body, transportErrorName) {
   if (status === 200) return null;
-  if (status === 0) return 'transport';
+  if (status === 0) return transportErrorName === 'TimeoutError' ? 'timeout' : 'transport';
   if (status !== 503) return 'http_other';
   if (!body || body.byteLength > 16384) return 'unclassified_503';
   try {
@@ -228,18 +370,33 @@ export function classifyBenchmarkFailure(status, body) {
   return 'unclassified_503';
 }
 
+export function classifyAdmissionShedSubtype(failureCategory, elapsedMs, maxQueueWaitMs) {
+  if (failureCategory !== 'admission_503') return null;
+  if (!Number.isFinite(elapsedMs) || !Number.isFinite(maxQueueWaitMs) || maxQueueWaitMs < 50) {
+    return 'unknown';
+  }
+  return elapsedMs >= maxQueueWaitMs * 0.85 ? 'queue_timeout' : 'queue_full';
+}
+
 export function summarize(samples, seconds) {
   const successful = samples.filter((x) => x.status === 200);
   const latencies = successful.map((x) => x.ms).sort((a, b) => a - b);
   const statuses = {};
   const failureCategories = {};
-  const knownCategories = new Set(['admission_503','database_timeout_503','auth_unavailable_503','unclassified_503','transport','http_other']);
+  const admissionShedTypes = { queue_full: 0, queue_timeout: 0, unknown: 0 };
+  const knownCategories = new Set(['admission_503','database_timeout_503','auth_unavailable_503','unclassified_503','transport','timeout','http_other']);
   for (const x of samples) {
     statuses[x.status] = (statuses[x.status] ?? 0) + 1;
     if (x.status !== 200) {
       // Only fixed enum-like categories can reach reports.
       const category = knownCategories.has(x.failureCategory) ? x.failureCategory : classifyBenchmarkFailure(x.status, null);
       failureCategories[category] = (failureCategories[category] ?? 0) + 1;
+      if (category === 'admission_503') {
+        const subtype = ['queue_full', 'queue_timeout'].includes(x.admissionSubtype)
+          ? x.admissionSubtype
+          : 'unknown';
+        admissionShedTypes[subtype] += 1;
+      }
     }
   }
   const totalBytes = samples.reduce((sum, x) => sum + x.bytes, 0);
@@ -256,6 +413,7 @@ export function summarize(samples, seconds) {
     p99Ms: percentile(latencies, 0.99),
     statuses,
     failureCategories,
+    admissionShedTypes,
     bytes: totalBytes,
     meanResponseBytes: successful.length ? Math.round(successBytes / successful.length) : 0,
   };
@@ -278,6 +436,7 @@ function aggregateSummaryBucket(summaries, pooledSamples, totalElapsedSeconds) {
     errorRate: pooled.errorRate,
     statuses: pooled.statuses,
     failureCategories: pooled.failureCategories,
+    admissionShedTypes: pooled.admissionShedTypes,
     bytes: pooled.bytes,
     meanResponseBytes: pooled.meanResponseBytes,
     requestsPerSecond: pooled.requestsPerSecond,
@@ -302,7 +461,7 @@ function aggregateSummaryBucket(summaries, pooledSamples, totalElapsedSeconds) {
   };
 }
 
-export function aggregateRepeats(users, repeatRecords, routeNames) {
+export function aggregateRepeats(users, repeatRecords, routeNames, profileNames = BENCHMARK_PROFILES) {
   const totalElapsedSeconds = round2(
     repeatRecords.reduce((sum, entry) => sum + entry.elapsedSeconds, 0)
   );
@@ -322,12 +481,26 @@ export function aggregateRepeats(users, repeatRecords, routeNames) {
       ),
     ])
   );
+  const profiles = Object.fromEntries(
+    profileNames.map((profileName) => [
+      profileName,
+      aggregateSummaryBucket(
+        repeatRecords.map((entry) => entry.profiles?.[profileName] ?? summarize([], entry.elapsedSeconds)),
+        allSamples.filter((sample) => sample.profile === profileName),
+        totalElapsedSeconds
+      ),
+    ])
+  );
   const drainSecondsList = repeatRecords.map((entry) => entry.drain.drainSeconds);
+  const outboxDrainStates = repeatRecords.map((entry) => entry.drain.outboxDrained ?? null);
   const drain = {
     totalSeconds: round2(drainSecondsList.reduce((sum, item) => sum + item, 0)),
     maxSeconds: drainSecondsList.length ? round2(Math.max(...drainSecondsList)) : 0,
     perRepeatSeconds: drainSecondsList,
     allDrained: repeatRecords.every((entry) => entry.drain.drained),
+    allOutboxDrained: outboxDrainStates.every((state) => state === null)
+      ? null
+      : outboxDrainStates.every((state) => state === true),
   };
   const repeats = repeatRecords.map(({ _samples, ...publicRecord }) => publicRecord);
 
@@ -337,6 +510,7 @@ export function aggregateRepeats(users, repeatRecords, routeNames) {
     totalElapsedSeconds,
     overall,
     routes,
+    profiles,
     drain,
     repeats,
   };
@@ -444,6 +618,91 @@ async function readPgStats(sql) {
   };
 }
 
+async function readOutboxStats(sql) {
+  if (!sql) return null;
+  const rows = await sql`
+    SELECT status, event_type, count(*)::int AS count
+    FROM outbox_events
+    GROUP BY status, event_type
+  `;
+  const byStatus = {};
+  const byEventType = {};
+  for (const row of rows) {
+    const count = Number(row.count ?? 0);
+    byStatus[row.status] = (byStatus[row.status] ?? 0) + count;
+    byEventType[row.event_type] = (byEventType[row.event_type] ?? 0) + count;
+  }
+  return {
+    byStatus,
+    byEventType,
+    pending: (byStatus.PENDING ?? 0) + (byStatus.PROCESSING ?? 0),
+    failed: byStatus.FAILED ?? 0,
+    processed: byStatus.PROCESSED ?? 0,
+  };
+}
+
+export function computeOutboxDelta(before, after) {
+  if (!before || !after) return null;
+  const deltaMap = (left, right) =>
+    Object.fromEntries(
+      [...new Set([...Object.keys(left), ...Object.keys(right)])]
+        .sort()
+        .map((key) => [key, (right[key] ?? 0) - (left[key] ?? 0)])
+    );
+  return {
+    statusDelta: deltaMap(before.byStatus, after.byStatus),
+    eventTypeDelta: deltaMap(before.byEventType, after.byEventType),
+    pendingBefore: before.pending,
+    pendingAfter: after.pending,
+    failedBefore: before.failed,
+    failedAfter: after.failed,
+    processedBefore: before.processed,
+    processedAfter: after.processed,
+  };
+}
+
+async function readRuntimeDiagnostics(base) {
+  try {
+    const response = await fetch(base + '/health/ready', {
+      signal: AbortSignal.timeout(5000),
+      redirect: 'error',
+    });
+    const body = await response.json();
+    const runtime = body?.runtime;
+    if (!runtime || typeof runtime !== 'object') return null;
+    return {
+      status: response.status,
+      runtime: {
+        http: runtime.http ?? null,
+        db: runtime.db ?? null,
+        redis: runtime.redis ?? null,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function computeRuntimeCounterDelta(before, after) {
+  if (!before || !after) return null;
+  const paths = [
+    ['http', 'shedOverloadTotal'],
+    ['http', 'shedQueueFullTotal'],
+    ['http', 'shedQueueTimeoutTotal'],
+    ['db', 'timedOutQueriesTotal'],
+    ['redis', 'sessionUnavailableTotal'],
+  ];
+  const delta = {};
+  for (const [group, key] of paths) {
+    const left = before[group]?.[key];
+    const right = after[group]?.[key];
+    if (Number.isFinite(left) && Number.isFinite(right)) {
+      delta[`${group}.${key}`] = right - left;
+    }
+  }
+  return delta;
+}
+
 async function sampleApiProcess(pid) {
   if (!pid) return null;
   try {
@@ -503,13 +762,20 @@ async function checkHealth(base) {
   }
 }
 
-async function drainBetweenPhases({ base, sql, timeoutSeconds, minSettleMs = 2000 }) {
+async function drainBetweenPhases({
+  base,
+  sql,
+  timeoutSeconds,
+  waitForOutbox = false,
+  minSettleMs = 2000,
+}) {
   const start = performance.now();
   const deadline = start + timeoutSeconds * 1000;
   await delay(minSettleMs);
 
   let consecutiveIdle = 0;
   let lastActive = null;
+  let lastOutboxPending = null;
   let lastHealthOk = false;
 
   while (performance.now() <= deadline) {
@@ -520,13 +786,23 @@ async function drainBetweenPhases({ base, sql, timeoutSeconds, minSettleMs = 200
       } catch {
         lastActive = -1;
       }
-      if (lastHealthOk && lastActive === 0) {
+      if (waitForOutbox) {
+        try {
+          lastOutboxPending = (await readOutboxStats(sql))?.pending ?? -1;
+        } catch {
+          lastOutboxPending = -1;
+        }
+      }
+      const outboxIdle = !waitForOutbox || lastOutboxPending === 0;
+      if (lastHealthOk && lastActive === 0 && outboxIdle) {
         consecutiveIdle += 1;
         if (consecutiveIdle >= 2) {
           return {
             drainSeconds: round2((performance.now() - start) / 1000),
             drained: true,
             remainingActiveQueries: 0,
+            remainingOutbox: lastOutboxPending,
+            outboxDrained: waitForOutbox ? true : null,
             healthOk: true,
           };
         }
@@ -538,6 +814,8 @@ async function drainBetweenPhases({ base, sql, timeoutSeconds, minSettleMs = 200
         drainSeconds: round2((performance.now() - start) / 1000),
         drained: true,
         remainingActiveQueries: null,
+        remainingOutbox: null,
+        outboxDrained: null,
         healthOk: true,
       };
     }
@@ -548,6 +826,8 @@ async function drainBetweenPhases({ base, sql, timeoutSeconds, minSettleMs = 200
     drainSeconds: round2((performance.now() - start) / 1000),
     drained: false,
     remainingActiveQueries: lastActive,
+    remainingOutbox: lastOutboxPending,
+    outboxDrained: waitForOutbox ? lastOutboxPending === 0 : null,
     healthOk: lastHealthOk,
   };
 }
@@ -566,27 +846,49 @@ function summarizeProcessSamples(samples) {
   };
 }
 
+function summarizeRuntimeSamples(samples) {
+  const valid = samples.filter((sample) => sample?.runtime);
+  if (!valid.length) return null;
+  const max = (values) => {
+    const finite = values.filter(Number.isFinite);
+    return finite.length ? Math.max(...finite) : null;
+  };
+  return {
+    samples: valid.length,
+    httpInFlightPeak: max(valid.map((sample) => sample.runtime.http?.inFlightTotal)),
+    httpQueuedPeak: max(valid.map((sample) => sample.runtime.http?.queued)),
+    dbInFlightQueriesPeak: max(valid.map((sample) => sample.runtime.db?.inFlightQueries)),
+    dbPeakInFlightQueries: max(valid.map((sample) => sample.runtime.db?.peakInFlightQueries)),
+  };
+}
+
+function summarizeContainerSamples(samples, names) {
+  const valid = samples.filter(Boolean);
+  if (!valid.length) return null;
+  return Object.fromEntries(
+    names.map((name) => {
+      const entries = valid.map((sample) => sample[name]).filter(Boolean);
+      return [
+        name,
+        {
+          samples: entries.length,
+          cpuPctPeak: entries.length ? round2(Math.max(...entries.map((entry) => entry.cpuPct))) : null,
+          cpuPctMean: entries.length
+            ? round2(entries.reduce((sum, entry) => sum + entry.cpuPct, 0) / entries.length)
+            : null,
+          memUsageEnd: entries.at(-1)?.memUsage ?? null,
+        },
+      ];
+    })
+  );
+}
+
 export async function runBenchmark(env = process.env) {
   const config = parseConfig(env);
   if ((await stat(config.fixturePath)).mode & 0o077) {
     throw Error('Fixture permissions must exclude group/other access');
   }
-  const fixture = JSON.parse(await readFile(config.fixturePath, 'utf8'));
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (
-    fixture.kind !== 'cyris-isolated-load-v1' ||
-    !uuid.test(fixture.eventId) ||
-    !uuid.test(fixture.foreignEventId) ||
-    fixture.eventName !== 'CYRIS isolated load benchmark' ||
-    !Array.isArray(fixture.actors) ||
-    fixture.actors.length !== 200 ||
-    fixture.actors.some((x) => !uuid.test(x.id) || !/^[0-9a-f]{64}$/.test(x.token)) ||
-    new Set(fixture.actors.map((x) => x.id)).size !== 200 ||
-    new Set(fixture.actors.map((x) => x.token)).size !== 200 ||
-    !(Date.parse(fixture.expiresAt) > Date.now() + 600000)
-  ) {
-    throw Error('Invalid or expiring synthetic fixture');
-  }
+  const fixture = validateBenchmarkFixture(JSON.parse(await readFile(config.fixturePath, 'utf8')));
 
   try {
     await access(config.outputPath);
@@ -596,43 +898,75 @@ export async function runBenchmark(env = process.env) {
   }
 
   const event = '/events/' + fixture.eventId;
-  const routes = [
-    { name: 'my-work', path: event + '/tasks/my-work?kind=TASK&view=personal' },
-    { name: 'registry-persons', path: event + '/registry/persons' },
-    { name: 'event-detail', path: event },
+  const routeNames = [
+    'my-work',
+    'registry-persons',
+    'event-detail',
+    'task-update',
+    'outbox-trigger',
+    'my-work-poll',
   ];
 
-  async function request(path, actor) {
+  async function request(workload, actor) {
     const start = performance.now();
     try {
-      const response = await fetch(config.base + path, {
-        headers: { Authorization: 'Bearer ' + actor.token },
+      const response = await fetch(config.base + workload.path, {
+        method: workload.method,
+        headers: {
+          Authorization: 'Bearer ' + actor.token,
+          ...(workload.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(workload.body ? { body: workload.body } : {}),
         signal: AbortSignal.timeout(config.requestTimeoutMs),
         redirect: 'error',
       });
       const body = await response.arrayBuffer();
       const failureCategory = classifyBenchmarkFailure(response.status, body);
-      return { ms: performance.now() - start, status: response.status, bytes: body.byteLength, failureCategory, body };
-    } catch {
-      return { ms: performance.now() - start, status: 0, bytes: 0, failureCategory: 'transport', body: null };
+      const ms = performance.now() - start;
+      return {
+        ms,
+        status: response.status,
+        bytes: body.byteLength,
+        failureCategory,
+        admissionSubtype: classifyAdmissionShedSubtype(failureCategory, ms, config.maxQueueWaitMs),
+        body,
+      };
+    } catch (error) {
+      const failureCategory = classifyBenchmarkFailure(0, null, error?.name);
+      return {
+        ms: performance.now() - start,
+        status: 0,
+        bytes: 0,
+        failureCategory,
+        admissionSubtype: null,
+        body: null,
+      };
     }
   }
 
-  const preflight = await request(event, fixture.actors[0]);
+  const readers = selectBenchmarkActors(fixture.actors, 'read', 1);
+  const preflight = await request({ path: event, method: 'GET', body: null }, readers[0]);
   if (preflight.status !== 200) throw Error('Synthetic event preflight failed');
   const decoded = JSON.parse(Buffer.from(preflight.body).toString());
   if ((decoded.data ?? decoded).name !== fixture.eventName) {
     throw Error('Target is not the expected synthetic exercise');
   }
 
-  const denied = await request('/events/' + fixture.foreignEventId + '/tasks/my-work', fixture.actors[0]);
+  const denied = await request(
+    { path: '/events/' + fixture.foreignEventId + '/tasks/my-work', method: 'GET', body: null },
+    readers[0]
+  );
   if (![403, 404].includes(denied.status)) throw Error('Cross-exercise denial preflight failed');
 
   let registryPersonsPreflight = null;
-  for (const route of routes) {
-    const r = await request(route.path, fixture.actors[0]);
-    if (r.status !== 200) throw Error('Read route preflight failed: ' + route.name);
-    if (route.name === 'registry-persons') {
+  for (const workload of [
+    planBenchmarkRequest({ profile: 'read', actor: readers[0], eventPath: event, iteration: 0 }),
+    planBenchmarkRequest({ profile: 'read', actor: readers[0], eventPath: event, iteration: 1 }),
+    planBenchmarkRequest({ profile: 'read', actor: readers[0], eventPath: event, iteration: 2 }),
+  ]) {
+    const r = await request(workload, readers[0]);
+    if (r.status !== 200) throw Error('Read route preflight failed: ' + workload.route);
+    if (workload.route === 'registry-persons') {
       let parsed;
       try {
         parsed = JSON.parse(Buffer.from(r.body).toString());
@@ -646,64 +980,163 @@ export async function runBenchmark(env = process.env) {
       registryPersonsPreflight = { ...inspection, bytes: r.bytes };
     }
   }
+  const writers = selectBenchmarkActors(fixture.actors, 'write', 1);
+  const updatePreflight = planBenchmarkRequest({
+    profile: 'write',
+    actor: writers[0],
+    eventPath: event,
+    iteration: 0,
+  });
+  if ((await request(updatePreflight, writers[0])).status !== 200) {
+    throw Error('Synthetic task update preflight failed');
+  }
+  const workers = selectBenchmarkActors(fixture.actors, 'worker', 1);
+  const workerPreflight = planBenchmarkRequest({
+    profile: 'worker',
+    actor: workers[0],
+    eventPath: event,
+    iteration: 0,
+  });
+  if ((await request(workerPreflight, workers[0])).status !== 200) {
+    throw Error('Synthetic worker/outbox preflight failed');
+  }
+  if (![403, 404].includes((await request(updatePreflight, readers[0])).status)) {
+    throw Error('Read-only actor write denial preflight failed');
+  }
+  const pollers = selectBenchmarkActors(fixture.actors, 'polling', 1);
+  if (
+    (await request(
+      planBenchmarkRequest({
+        profile: 'polling',
+        actor: pollers[0],
+        eventPath: event,
+        iteration: 0,
+      }),
+      pollers[0]
+    )).status !== 200
+  ) {
+    throw Error('Synthetic polling preflight failed');
+  }
 
   const sql = openPgClient(config.databaseUrl);
   try {
-    async function phase(users, seconds) {
+    async function phase(users, seconds, writeBudget) {
       const start = performance.now();
       const deadline = start + seconds * 1000;
       const samples = [];
+      const actors = selectBenchmarkActors(fixture.actors, config.profile, users);
       await Promise.all(
-        fixture.actors.slice(0, users).map(async (actor, index) => {
+        actors.map(async (actor, index) => {
           let iteration = index;
-          await delay((index % 20) * 20);
+          await delay(
+            actor.profile === 'polling' || config.profile === 'polling'
+              ? (index % 10) * 150
+              : (index % 20) * 20
+          );
           while (performance.now() < deadline) {
-            const route = routes[iteration++ % routes.length];
-            const { body, ...measurement } = await request(route.path, actor);
-            samples.push({ ...measurement, route: route.name });
-            if (config.thinkMs > 0) await delay(config.thinkMs);
+            const workload = planBenchmarkRequest({
+              profile: config.profile,
+              actor,
+              eventPath: event,
+              iteration,
+            });
+            iteration += 1;
+            if (writeBudget && ['write', 'worker'].includes(workload.profile)) {
+              if (writeBudget.writes >= config.maxWritesPerPhase) {
+                writeBudget.capReached = true;
+                await delay(Math.max(0, deadline - performance.now()));
+                break;
+              }
+              writeBudget.writes += 1;
+            }
+            const { body, ...measurement } = await request(workload, actor);
+            samples.push({ ...measurement, route: workload.route, profile: workload.profile });
+            const intervalMs =
+              workload.profile === 'polling'
+                ? config.pollIntervalMs
+                : workload.profile === 'write' || workload.profile === 'worker'
+                  ? config.writeIntervalMs
+                  : config.thinkMs;
+            if (intervalMs > 0) await delay(intervalMs);
           }
         })
       );
       const elapsed = (performance.now() - start) / 1000;
+      const profiles = Object.fromEntries(
+        BENCHMARK_PROFILES.map((profile) => [
+          profile,
+          summarize(samples.filter((sample) => sample.profile === profile), elapsed),
+        ])
+      );
       return {
         elapsedSeconds: round2(elapsed),
         samples,
         overall: summarize(samples, elapsed),
+        profiles,
         routes: Object.fromEntries(
-          routes.map((r) => [r.name, summarize(samples.filter((s) => s.route === r.name), elapsed)])
+          routeNames.map((name) => [
+            name,
+            summarize(samples.filter((sample) => sample.route === name), elapsed),
+          ])
         ),
       };
     }
 
     const loadAvgBefore = loadavg().map(round2);
     const procStart = await sampleApiProcess(config.apiPid);
+    const workerProcStart = await sampleApiProcess(config.workerPid);
     const containersStart = await sampleContainers(config.containers);
     const runPgBefore = await readPgStats(sql);
+    const runOutboxBefore = await readOutboxStats(sql);
+    const runRuntimeBefore = await readRuntimeDiagnostics(config.base);
 
     const results = [];
     const allApiProcessSamples = procStart ? [procStart] : [];
+    const allWorkerProcessSamples = workerProcStart ? [workerProcStart] : [];
 
     for (const users of config.stages) {
       const repeatRecords = [];
       for (let repeat = 1; repeat <= config.repeats; repeat++) {
         const repeatPgBefore = await readPgStats(sql);
+        const repeatOutboxBefore = await readOutboxStats(sql);
         const repeatLoadBefore = loadavg().map(round2);
         const procBefore = await sampleApiProcess(config.apiPid);
+        const workerProcBefore = await sampleApiProcess(config.workerPid);
 
+        const warmupWriteBudget = { writes: 0, capReached: false };
         if (config.warmupSeconds > 0) {
-          await phase(users, config.warmupSeconds);
+          await phase(users, config.warmupSeconds, warmupWriteBudget);
         }
 
+        const repeatRuntimeBefore = await readRuntimeDiagnostics(config.base);
+        const measuredOutboxBefore = await readOutboxStats(sql);
+        const measuredWriteBudget = { writes: 0, capReached: false };
         const liveProcSamples = [];
+        const liveWorkerProcSamples = [];
+        const liveRuntimeSamples = [];
+        const liveActiveQuerySamples = [];
+        const liveContainerSamples = [];
         let samplerTimer = null;
-        if (config.apiPid) {
+        if (config.apiPid || config.workerPid || config.containers.length || sql) {
           const tick = async () => {
-            const sample = await sampleApiProcess(config.apiPid);
-            if (sample) {
-              liveProcSamples.push(sample);
-              allApiProcessSamples.push(sample);
+            const [apiSample, workerSample, runtimeSample, activeQueries, containerSample] = await Promise.all([
+              sampleApiProcess(config.apiPid),
+              sampleApiProcess(config.workerPid),
+              readRuntimeDiagnostics(config.base),
+              sql ? readActiveQueries(sql).catch(() => null) : Promise.resolve(null),
+              sampleContainers(config.containers),
+            ]);
+            if (apiSample) {
+              liveProcSamples.push(apiSample);
+              allApiProcessSamples.push(apiSample);
             }
+            if (workerSample) {
+              liveWorkerProcSamples.push(workerSample);
+              allWorkerProcessSamples.push(workerSample);
+            }
+            if (runtimeSample) liveRuntimeSamples.push(runtimeSample);
+            if (activeQueries !== null) liveActiveQuerySamples.push(activeQueries);
+            if (containerSample) liveContainerSamples.push(containerSample);
           };
           await tick();
           samplerTimer = setInterval(() => {
@@ -713,16 +1146,23 @@ export async function runBenchmark(env = process.env) {
 
         let measured;
         try {
-          measured = await phase(users, config.stageSeconds);
+          measured = await phase(users, config.stageSeconds, measuredWriteBudget);
         } finally {
           if (samplerTimer) clearInterval(samplerTimer);
         }
 
         const procEnd = await sampleApiProcess(config.apiPid);
+        const workerProcEnd = await sampleApiProcess(config.workerPid);
         if (procEnd) {
           liveProcSamples.push(procEnd);
           allApiProcessSamples.push(procEnd);
         }
+        if (workerProcEnd) {
+          liveWorkerProcSamples.push(workerProcEnd);
+          allWorkerProcessSamples.push(workerProcEnd);
+        }
+        const repeatRuntimeAfter = await readRuntimeDiagnostics(config.base);
+        const measuredOutboxAfter = await readOutboxStats(sql);
         const containersAfterPhase = await sampleContainers(config.containers);
         const repeatLoadAfter = loadavg().map(round2);
 
@@ -730,14 +1170,23 @@ export async function runBenchmark(env = process.env) {
           base: config.base,
           sql,
           timeoutSeconds: config.drainTimeoutSeconds,
+          waitForOutbox: Boolean(config.workerPid),
         });
         const repeatPgAfter = await readPgStats(sql);
+        const repeatOutboxAfter = await readOutboxStats(sql);
         const pgDelta = computePgDelta(repeatPgBefore, repeatPgAfter);
+        const outboxDelta = computeOutboxDelta(repeatOutboxBefore, repeatOutboxAfter);
 
         repeatRecords.push({
           repeat,
           elapsedSeconds: measured.elapsedSeconds,
+          writeBudget: {
+            warmup: warmupWriteBudget,
+            measurement: measuredWriteBudget,
+            maxWritesPerPhase: config.maxWritesPerPhase,
+          },
           overall: measured.overall,
+          profiles: measured.profiles,
           routes: measured.routes,
           drain,
           loadAvg: { before: repeatLoadBefore, after: repeatLoadAfter },
@@ -746,8 +1195,29 @@ export async function runBenchmark(env = process.env) {
             during: summarizeProcessSamples(liveProcSamples),
             end: procEnd,
           },
+          workerProcess: {
+            before: workerProcBefore,
+            during: summarizeProcessSamples(liveWorkerProcSamples),
+            end: workerProcEnd,
+            configured: Boolean(config.workerPid),
+          },
           containers: containersAfterPhase,
           pgDelta,
+          outboxDelta,
+          runtimeDiagnostics: {
+            before: repeatRuntimeBefore,
+            during: summarizeRuntimeSamples(liveRuntimeSamples),
+            after: repeatRuntimeAfter,
+            counterDelta: computeRuntimeCounterDelta(repeatRuntimeBefore?.runtime, repeatRuntimeAfter?.runtime),
+          },
+          saturation: {
+            postgresActiveQueriesPeak: liveActiveQuerySamples.length
+              ? Math.max(...liveActiveQuerySamples)
+              : null,
+            containers: summarizeContainerSamples(liveContainerSamples, config.containers),
+            samplingIntervalMs: 5000,
+          },
+          measuredOutboxDelta: computeOutboxDelta(measuredOutboxBefore, measuredOutboxAfter),
           _samples: measured.samples,
         });
 
@@ -757,6 +1227,9 @@ export async function runBenchmark(env = process.env) {
             repeat,
             repeats: config.repeats,
             ...measured.overall,
+            profiles: measured.profiles,
+            outboxDelta: computeOutboxDelta(measuredOutboxBefore, measuredOutboxAfter),
+            writeBudget: measuredWriteBudget,
             drainSeconds: drain.drainSeconds,
             drained: drain.drained,
           })
@@ -767,21 +1240,26 @@ export async function runBenchmark(env = process.env) {
         aggregateRepeats(
           users,
           repeatRecords,
-          routes.map((r) => r.name)
+          routeNames
         )
       );
     }
 
     const runPgAfter = await readPgStats(sql);
+    const runOutboxAfter = await readOutboxStats(sql);
+    const runRuntimeAfter = await readRuntimeDiagnostics(config.base);
     const procEnd = await sampleApiProcess(config.apiPid);
+    const workerProcEnd = await sampleApiProcess(config.workerPid);
     if (procEnd) allApiProcessSamples.push(procEnd);
+    if (workerProcEnd) allWorkerProcessSamples.push(workerProcEnd);
     const containersEnd = await sampleContainers(config.containers);
     const loadAvgAfter = loadavg().map(round2);
 
     const report = {
-      schema: 'cyris-load-result-v2',
+      schema: 'cyris-load-result-v3',
       createdAt: new Date().toISOString(),
       runKind: config.runKind,
+      profile: config.profile,
       gitRevision: config.gitRevision,
       dataset: fixture.counts,
       preflight: {
@@ -793,6 +1271,10 @@ export async function runBenchmark(env = process.env) {
         warmupSeconds: config.warmupSeconds,
         stageSeconds: config.stageSeconds,
         thinkMs: config.thinkMs,
+        pollIntervalMs: config.pollIntervalMs,
+        writeIntervalMs: config.writeIntervalMs,
+        maxWritesPerPhase: config.maxWritesPerPhase,
+        maxQueueWaitMs: config.maxQueueWaitMs,
         requestTimeoutMs: config.requestTimeoutMs,
         drainTimeoutSeconds: config.drainTimeoutSeconds,
         pgTelemetryEnabled: Boolean(sql),
@@ -814,13 +1296,25 @@ export async function runBenchmark(env = process.env) {
           overall: summarizeProcessSamples(allApiProcessSamples),
           end: procEnd,
         },
+        workerProcess: {
+          start: workerProcStart,
+          overall: summarizeProcessSamples(allWorkerProcessSamples),
+          end: workerProcEnd,
+          configured: Boolean(config.workerPid),
+        },
         containers: {
           start: containersStart,
           end: containersEnd,
         },
       },
       pgDelta: computePgDelta(runPgBefore, runPgAfter),
-      model: `closed-loop GET requests, ${config.thinkMs}ms think time, ${config.warmupSeconds}s warmup, ${config.stageSeconds}s measurement x ${config.repeats} repeat(s) per stage with inter-repeat drain; successful-response latency only`,
+      outboxDelta: computeOutboxDelta(runOutboxBefore, runOutboxAfter),
+      runtimeDiagnostics: {
+        before: runRuntimeBefore,
+        after: runRuntimeAfter,
+        counterDelta: computeRuntimeCounterDelta(runRuntimeBefore?.runtime, runRuntimeAfter?.runtime),
+      },
+      model: `synthetic ${config.profile} workload; successful-response latency only; queue_full/queue_timeout are latency-based admission shed estimates; ${config.warmupSeconds}s warmup, ${config.stageSeconds}s measurement x ${config.repeats} repeat(s) per stage with inter-repeat PostgreSQL drain`,
       results,
     };
 
@@ -829,7 +1323,15 @@ export async function runBenchmark(env = process.env) {
       flag: 'wx',
     });
 
-    if (results.some((r) => r.overall.errors > 0 || r.overall.requests === 0)) {
+    if (
+      results.some(
+        (result) =>
+          result.overall.errors > 0 ||
+          result.overall.requests === 0 ||
+          !result.drain.allDrained ||
+          result.drain.allOutboxDrained === false
+      )
+    ) {
       process.exitCode = 1;
     }
     return report;
