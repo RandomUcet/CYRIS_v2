@@ -12,6 +12,7 @@ import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { legalRequestLabel, legalAttachmentType } from '@/lib/legal-request-labels';
 import { legalRequestQueue,legalRequestCounts,requestOverdue } from '@/lib/legal-request-queue';
 import type { CourtRequestItem, CourtCaseListItemDto } from '@cyris/contracts';
+import { RequestDeliveryHistory, type InboxRequest } from '@/components/court/RequestDeliveryHistory';
 
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
@@ -32,7 +33,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   },[composer,mayCreate,eventId]);
   const cs=locale==='cs', tr=(c:string,e:string)=>cs?c:e;
   const display=(value:string)=>legalRequestLabel(locale,value);
-  const [requests,setRequests]=useState<CourtRequestItem[]>([]);
+  const [requests,setRequests]=useState<InboxRequest[]>([]);
   const [loading,setLoading]=useState(true),[error,setError]=useState('');
   const [status,setStatus]=useState('ALL'),[query,setQuery]=useState('');
   const [refresh,setRefresh]=useState(0);
@@ -52,7 +53,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       .finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false;controller.abort();};
   },[eventId,refresh,authLoading,mayRead]);
-  const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now),[requests,status,kind,query,deadline,now]);
+  const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
   if(authLoading)return <AppShell><p role="status">{tr('Načítám…','Loading…')}</p></AppShell>;
   if(!mayRead)return <AppShell><p role="alert">{tr('Přístup k žádostem není povolen.','Request access denied.')}</p></AppShell>;
@@ -66,7 +67,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <p>{tr('Důkazy, posudky, zprávy a dokumenty napříč soudními spisy.',
           'Evidence, expert opinions, reports and documents across judicial cases.')}</p>
         </div>
-        <div className="legal-inbox-actions"><Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>
+        <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>}
         {mayCreate&&<button type="button" className="btn btn-primary" aria-expanded={composer} onClick={()=>{setComposer(v=>!v);setCaseId('');}}><Plus size={15}/>{composer?tr('Zavřít formulář','Close form'):tr('Nová žádost','New request')}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
@@ -115,8 +116,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <small>{display(req.kind)} · {formatTime(req.createdAt)} · {tr('Revize','Revision')} {req.revision} · {tr('Vyjádření','Replies')}: {req.history.length}</small>
           {req.dueAt&&<p style={{color:requestOverdue(req,now)?'var(--status-danger)':'var(--text-secondary)'}}>{tr('Termín','Due')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+tr('Po termínu','Overdue'):''}</p>}
           <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{req.details}</p>
-          {req.response&&<p style={{padding:8,borderLeft:'3px solid var(--border-focus)'}}>
-            <strong>{tr('Odpověď','Response')}:</strong> {req.response}</p>}
+          <RequestDeliveryHistory eventId={eventId} request={req}/>
           {!viewAs&&req.canRespond&&<AssignedReply key={req.id+':'+req.revision} eventId={eventId} request={req} onSaved={()=>setRefresh(v=>v+1)}/>}
           {req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
             href={'/events/'+eventId+'/court/'+req.courtCaseId+'?tab=requests'}>

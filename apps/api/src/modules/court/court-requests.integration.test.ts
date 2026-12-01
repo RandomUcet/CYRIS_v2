@@ -181,7 +181,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Wrong evidence',
       linkedResourceId:otherResource,
-    },responder),BadRequestException);
+    },responder),NotFoundException);
     responderCaseAccess=false;
     const progress=await service.replyAssigned(eventA,created.id,{
       expectedRevision:1,status:'IN_PROGRESS',response:'Expert team is preparing the report.',
