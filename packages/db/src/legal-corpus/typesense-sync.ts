@@ -360,6 +360,12 @@ export class HybridLegalCorpusSearchService {
 
           // Strip Czech filler/stopwords & include resolved alias act numbers so Typesense matches natural-language questions accurately
           const citations = parseCzechLegalCitations(input.question);
+          const exact=citations.some(c=>c.act&&c.provisionNumber)?await this.repository.queryEffectiveProvisions({...input,decisionDate,collection,maxResults,maxContextChars,exactOnly:true}):null;
+          // Never combine results from different active snapshots.
+          if(exact&&exact.snapshotId!==activeId){
+            const current=await this.repository.queryEffectiveProvisions({...input,decisionDate,collection,maxResults,maxContextChars});
+            return {...current,engine:'POSTGRES_FALLBACK',degradedReason:'Active snapshot changed during retrieval',latencyMs:Date.now()-startedAt};
+          }
           const citationTokens = citations.flatMap((c) => [
             ...(c.act ? [c.act] : []),
             ...(c.provisionNumber ? [c.provisionNumber] : []),
@@ -393,11 +399,18 @@ export class HybridLegalCorpusSearchService {
                 includeRepealed: input.includeRepealed,
               });
             const selected: NormalizedLegalProvision[] = [];
+            const seen=new Set<string>();
             let chars = 0;
-            for (const prov of authoritative) {
+            let usedIndex=false;
+            const exactIds=new Set(exact?.provisions.map(p=>p.id)??[]);
+            const indexIds=new Set(authoritative.map(p=>p.id));
+            for (const prov of [...(exact?.provisions??[]),...authoritative]) {
+              if(seen.has(prov.id))continue;
               if (selected.length >= maxResults) break;
               if (chars + prov.text.length > maxContextChars) continue;
               selected.push(prov);
+              seen.add(prov.id);
+              if(indexIds.has(prov.id))usedIndex=true;
               chars += prov.text.length;
             }
             if (selected.length > 0) {
@@ -407,9 +420,9 @@ export class HybridLegalCorpusSearchService {
                 decisionDate,
                 collection,
                 provisions: selected,
-                totalCandidates: hitIds.length,
+                totalCandidates: new Set([...hitIds,...exactIds]).size,
                 failClosedReason: null,
-                engine: 'TYPESENSE',
+                engine: usedIndex?'TYPESENSE':'POSTGRES_FALLBACK',
                 degradedReason: null,
                 latencyMs: Date.now() - startedAt,
               };
