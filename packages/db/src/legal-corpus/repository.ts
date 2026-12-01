@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import type { CyrisDatabase } from '../client.js';
 import {
   legalCorpusProvisions,
@@ -1472,16 +1472,18 @@ export class PostgresLegalCorpusRepository {
           ]),
     );
 
-    // Pass 1 (FAST INDEXED PATH): use act/provision btree index + ONE combined GIN to_tsquery probe
+    // Reserve a separate bounded lane for explicit act+provision references.
+    // Lexical candidates sorted by act must never crowd out an exact citation.
+    const exactConditions = [];
     const indexedConditions = [];
     for (const cit of parsedCitations) {
       if (cit.act && cit.provisionNumber) {
-        indexedConditions.push(
-          and(
-            eq(legalCorpusProvisions.act, cit.act),
-            sql`strpos(lower(${legalCorpusProvisions.provision}), ${cit.provisionNumber}) > 0`,
-          ),
-        );
+        const kind=cit.provisionKind==='PARAGRAF'?'§':cit.provisionKind==='CLANEK'?'[čc]l[.]?':'(?:§|[čc]l[.]?)';
+        // Parser-derived numbers only; the regex is a SQL parameter, not SQL text.
+        if(/^[0-9]+[a-z]{0,2}$/.test(cit.provisionNumber)){
+          exactConditions.push(and(eq(legalCorpusProvisions.act,cit.act),
+            sql`${legalCorpusProvisions.provision} ~* ${kind+'[[:space:]]*'+cit.provisionNumber+'(?![0-9a-z])'}`));
+        }
       } else if (cit.act) {
         indexedConditions.push(eq(legalCorpusProvisions.act, cit.act));
       }
@@ -1507,19 +1509,25 @@ export class PostgresLegalCorpusRepository {
       );
     }
 
-    let candidateRows =
-      indexedConditions.length > 0
+    const exactRows=exactConditions.length?await this.db.select().from(legalCorpusProvisions)
+      .where(and(effectiveFilter,or(...exactConditions)))
+      .orderBy(asc(legalCorpusProvisions.act),asc(legalCorpusProvisions.provision),asc(legalCorpusProvisions.id)).limit(120):[];
+    const exactIds=new Set(exactRows.map(row=>row.id));
+    const remaining=120-exactRows.length;
+    const lexicalRows =
+      indexedConditions.length > 0 && remaining>0
         ? await this.db
             .select()
             .from(legalCorpusProvisions)
-            .where(and(effectiveFilter, or(...indexedConditions)))
+            .where(and(effectiveFilter, or(...indexedConditions),exactIds.size?notInArray(legalCorpusProvisions.id,[...exactIds]):undefined))
             .orderBy(
               asc(legalCorpusProvisions.act),
               asc(legalCorpusProvisions.provision),
               asc(legalCorpusProvisions.id),
             )
-            .limit(120)
+            .limit(remaining)
         : [];
+    let candidateRows=[...exactRows,...lexicalRows];
 
     // Pass 2 (SECONDARY FALLBACK ONLY if GIN/btree returned 0 rows — e.g. inflected Czech stem)
     if (candidateRows.length === 0 && queryTerms.length > 0) {
@@ -1599,6 +1607,8 @@ export class PostgresLegalCorpusRepository {
     }
 
     scored.sort((a, b) => {
+      const exactDifference=Number(exactIds.has(b.provision.id))-Number(exactIds.has(a.provision.id));
+      if(exactDifference)return exactDifference;
       if (b.score !== a.score) return b.score - a.score;
       if (a.provision.act !== b.provision.act) {
         return a.provision.act.localeCompare(b.provision.act);
