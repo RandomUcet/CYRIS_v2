@@ -55,7 +55,56 @@ try{
     await page.screenshot({path:join(output,'excon-availability-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:join(output,'excon-availability-mobile.png'),fullPage:true});
-    await page.setViewportSize({width:1600,height:1000});
+    // Presentation-only fixture: no operational hold is created or restored on the server.
+    const holdUrl=base+'/api/events/'+fixture.event+'/operational-holds/current';
+    let holdMode='clear';
+    const reason='Browser-only pause presentation fixture';
+    const holdFixture={id:'00000000-0000-4000-8000-000000000001',module:'ALL',reason,expiresAt:'2030-01-01T12:00:00.000Z'};
+    const holdRoute=async route=>{
+      if(holdMode==='unknown')return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Temporary test outage'})});
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({eventId:fixture.event,generatedAt:new Date().toISOString(),holds:holdMode==='active'?[holdFixture]:[]})});
+    };
+    await page.route(holdUrl,holdRoute);
+    const setHoldMode=async mode=>{
+      holdMode=mode;
+      await page.evaluate(()=>window.dispatchEvent(new Event('cyris:operational-hold-updated')));
+      await page.locator('[data-hold-state="'+mode+'"]').waitFor({state:'visible'});
+    };
+    const position=()=>page.locator('#workspace-main').evaluate(el=>({top:el.getBoundingClientRect().top,left:el.getBoundingClientRect().left}));
+    const samePosition=(a,b)=>{assert.ok(Math.abs(a.top-b.top)<=1,'operational hold must not shift workspace vertically');assert.ok(Math.abs(a.left-b.left)<=1,'operational hold must not shift workspace horizontally');};
+    try{
+      for(const viewport of [{width:1600,height:1000},{width:390,height:844}]){
+        await page.setViewportSize(viewport);
+        await setHoldMode('clear');
+        const before=await position();
+        await setHoldMode('active');
+        samePosition(before,await position());
+        const trigger=page.getByRole('button',{name:'Operational pause',exact:true});
+        await trigger.click();
+        const panel=page.getByRole('region',{name:'Operational pause status',exact:true});
+        await panel.getByText(reason,{exact:true}).waitFor();
+        await panel.getByText(/Scheduled end:/).waitFor();
+        samePosition(before,await position());
+        const bounds=await panel.boundingBox();
+        assert.ok(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=viewport.width+1&&bounds.y+bounds.height<=viewport.height+1,'hold details must stay inside the viewport');
+        await page.screenshot({path:join(output,'operational-pause-'+viewport.width+'.png'),fullPage:true});
+        await page.keyboard.press('Escape');
+        await panel.waitFor({state:'hidden'});
+        assert.ok(await trigger.evaluate(el=>document.activeElement===el),'Escape restores focus');
+        await setHoldMode('unknown');
+        samePosition(before,await position());
+        await page.getByRole('button',{name:'Unverified',exact:true}).click();
+        await panel.getByText('Last known restrictions',{exact:true}).waitFor();
+        await panel.getByText(reason,{exact:true}).waitFor();
+        await page.keyboard.press('Escape');
+        await setHoldMode('clear');
+        samePosition(before,await position());
+      }
+    }finally{
+      await page.unroute(holdUrl,holdRoute);
+      await page.evaluate(()=>window.dispatchEvent(new Event('cyris:operational-hold-updated')));
+      await page.setViewportSize({width:1600,height:1000});
+    }
     const controlNav=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
     await controlNav.getByRole('link',{name:'Data preparation',exact:true}).click();
     await controlNav.locator('a[aria-current=page][href$="/scenario-data"]').waitFor();
