@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { arePayloadsStructurallyEqual, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 import { RefreshCw, ExternalLink, Printer } from 'lucide-react';
@@ -14,10 +15,32 @@ import type {
   ParticipantBriefingsListResponse,
   ParticipantBriefing,
 } from '@cyris/contracts';
+import styles from './Briefings.module.css';
+
+type BriefingFilter = 'all' | 'unread' | 'ack_pending' | 'acknowledged';
+
+function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
+  const t = resourceType.toLowerCase();
+  if (t === 'evidence') return `/events/${eventId}/evidence/${resourceId}`;
+  if (t === 'case') return `/events/${eventId}/cases/${resourceId}`;
+  if (t === 'incident') return `/events/${eventId}/incidents/${resourceId}`;
+  if (t === 'document') return `/events/${eventId}/documents`;
+  if (t === 'task') return `/events/${eventId}/tasks/${resourceId}`;
+  return `/events/${eventId}/registry`;
+}
 
 export default function BriefingsPage() {
-  const {locale,t}=usePreferences();
-  const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
+  const { locale, t, formatTime } = usePreferences();
+  const { viewAs } = useAuth();
+  const readOnly = Boolean(viewAs);
+  const tr = useCallback(
+    (c: string, e: string, d: string, p: string) =>
+      locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e,
+    [locale]
+  );
+  const trRef = useRef(tr);
+  trRef.current = tr;
+
   const params = useParams();
   const eventId = params.eventId as string;
 
@@ -25,31 +48,54 @@ export default function BriefingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [filter, setFilter] = useState<BriefingFilter>('all');
+  const [query, setQuery] = useState('');
+
   const pollerRef = useRef<ScopedPoller | null>(null);
   const mountedRef = useRef(true);
 
-  const fetchBriefings = useCallback(async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
-    if (!quiet) setLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.getParticipantBriefings(eventId);
-      if (signal.aborted) return false;
-      if (res.ok && res.data) {
-        const nextData = res.data;
-        setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
-        return true;
+  const fetchBriefings = useCallback(
+    async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
+      if (!quiet) setLoading(true);
+      setError(null);
+      try {
+        const res = await apiClient.getParticipantBriefings(eventId);
+        if (signal.aborted) return false;
+        if (res.ok && res.data) {
+          const nextData = res.data;
+          setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
+          setLastUpdatedAt(new Date().toISOString());
+          return true;
+        }
+        setError(
+          res.error ||
+            trRef.current(
+              'Briefingy se nepodařilo načíst',
+              'Failed to load operational briefings',
+              'Briefings konnten nicht geladen werden',
+              'Nie udało się wczytać odpraw'
+            )
+        );
+        return false;
+      } catch {
+        if (!signal.aborted) {
+          setError(
+            trRef.current(
+              'Briefingy se nepodařilo načíst',
+              'Failed to load operational briefings',
+              'Briefings konnten nicht geladen werden',
+              'Nie udało się wczytać odpraw'
+            )
+          );
+        }
+        return false;
+      } finally {
+        if (!signal.aborted) setLoading(false);
       }
-      setError(res.error || tr('Briefingy se nepodařilo načíst','Failed to load operational briefings','Briefings konnten nicht geladen werden','Nie udało się wczytać odpraw'));
-      return false;
-    } catch {
-      if (!signal.aborted) {
-        setError(tr('Briefingy se nepodařilo načíst','Failed to load operational briefings','Briefings konnten nicht geladen werden','Nie udało się wczytać odpraw'));
-      }
-      return false;
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }, [eventId,locale]);
+    },
+    [eventId]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -59,7 +105,7 @@ export default function BriefingsPage() {
     let initialLoad = true;
 
     const poller = startScopedPoller({
-      intervalMs: 5000,
+      intervalMs: 10000,
       focusCooldownMs: 3000,
       fetcher: async (signal) => {
         const quiet = !initialLoad;
@@ -83,44 +129,89 @@ export default function BriefingsPage() {
   }, []);
 
   const handleMarkRead = async (deliveryId: string) => {
+    if (readOnly || actionLoadingId) return;
     setActionLoadingId(deliveryId);
+    setError(null);
     const res = await apiClient.markBriefingRead(eventId, deliveryId);
     if (!mountedRef.current) return;
     if (res.ok) {
       await loadBriefings(true);
     } else {
-      setError(res.error || tr('Označení přečtení se nezdařilo','Failed to mark briefing as read','Lesebestätigung fehlgeschlagen','Nie udało się oznaczyć jako przeczytane'));
+      setError(
+        res.error ||
+          tr(
+            'Označení přečtení se nezdařilo',
+            'Failed to mark briefing as read',
+            'Lesebestätigung fehlgeschlagen',
+            'Nie udało się oznaczyć jako przeczytane'
+          )
+      );
     }
     if (mountedRef.current) setActionLoadingId(null);
   };
 
   const handleAcknowledge = async (deliveryId: string) => {
+    if (readOnly || actionLoadingId) return;
     setActionLoadingId(deliveryId);
+    setError(null);
     const res = await apiClient.acknowledgeBriefing(eventId, deliveryId);
     if (!mountedRef.current) return;
     if (res.ok) {
       await loadBriefings(true);
     } else {
-      setError(res.error || tr('Potvrzení přijetí se nezdařilo','Failed to acknowledge briefing','Empfangsbestätigung fehlgeschlagen','Nie udało się potwierdzić odbioru'));
+      setError(
+        res.error ||
+          tr(
+            'Potvrzení přijetí se nezdařilo',
+            'Failed to acknowledge briefing',
+            'Empfangsbestätigung fehlgeschlagen',
+            'Nie udało się potwierdzić odbioru'
+          )
+      );
     }
     if (mountedRef.current) setActionLoadingId(null);
   };
 
-  const newBriefings = briefingsData?.newBriefings ?? [];
-  const earlierBriefings = briefingsData?.earlierBriefings ?? [];
+  const rawNew = briefingsData?.newBriefings ?? [];
+  const rawEarlier = briefingsData?.earlierBriefings ?? [];
+  const allCount = rawNew.length + rawEarlier.length;
+  const ackPendingCount = [...rawNew, ...rawEarlier].filter(
+    (b) => b.requiresAcknowledgement && !b.acknowledgedAt
+  ).length;
+  const ackDoneCount = [...rawNew, ...rawEarlier].filter((b) => Boolean(b.acknowledgedAt)).length;
+
+  const needle = query.trim().toLowerCase();
+  const matches = (b: ParticipantBriefing, isNew: boolean) => {
+    if (filter === 'unread' && !isNew) return false;
+    if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !b.acknowledgedAt)) return false;
+    if (filter === 'acknowledged' && !b.acknowledgedAt) return false;
+    if (!needle) return true;
+    return `${b.injectNumber} ${b.title} ${b.content ?? ''}`.toLowerCase().includes(needle);
+  };
+
+  const newBriefings = rawNew.filter((b) => matches(b, true));
+  const earlierBriefings = rawEarlier.filter((b) => matches(b, false));
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: tr('Operativa','Operations','Operative Arbeit','Operacje'), href: `/events/${eventId}/overview` },
-        { label: tr('Briefingy','Briefings','Briefings','Odprawy') },
+        {
+          label: tr('Operace', 'Operations', 'Einsatz', 'Operacja'),
+          href: `/events/${eventId}/my-work`,
+        },
+        { label: tr('Briefingy', 'Briefings', 'Briefings', 'Odprawy') },
       ]}
-      title={tr('Briefingy','Operational briefings','Operative Briefings','Odprawy operacyjne')}
+      title={tr('Briefingy', 'Operational briefings', 'Operative Briefings', 'Odprawy operacyjne')}
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Link href={`/events/${eventId}/briefings/print`} target="_blank" rel="noopener noreferrer"
-            className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
-            <Printer size={13} /> {tr('Tisk / PDF','Print / PDF','Druck / PDF','Druk / PDF')}
+          <Link
+            href={`/events/${eventId}/briefings/print`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
+          >
+            <Printer size={13} /> {tr('Tisk / PDF', 'Print / PDF', 'Druck / PDF', 'Druk / PDF')}
           </Link>
           <button
             type="button"
@@ -128,80 +219,179 @@ export default function BriefingsPage() {
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
-            <RefreshCw size={13} className={loading ? 'spin' : ''} />
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             {t('action.refresh')}
           </button>
         </div>
       }
     >
-      <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '12px', width: '100%', minWidth: 0 }}>
+      <div className={styles.page}>
+        {readOnly && (
+          <p role="status" className={styles.previewNote}>
+            {tr(
+              'Náhled pouze pro čtení. Označení přečtení a potvrzení přijetí jsou zakázány.',
+              'Read-only preview. Marking read and acknowledging receipt are disabled.',
+              'Schreibgeschützte Vorschau. Lese- und Empfangsbestätigungen sind deaktiviert.',
+              'Podgląd tylko do odczytu. Oznaczanie przeczytania i potwierdzanie odbioru są wyłączone.'
+            )}
+          </p>
+        )}
+
         {error && briefingsData && (
-          <div role="alert" style={{ padding: '12px 16px', border: '1px solid var(--color-status-warning)', borderRadius: '6px' }}>
-            {tr('Aktualizace se nezdařila:','Could not update briefings:','Aktualisierung fehlgeschlagen:','Aktualizacja nie powiodła się:')} {error}{' '}
-            <button type="button" onClick={() => void loadBriefings()} className="btn btn-secondary">{tr('Zkusit znovu','Retry','Erneut versuchen','Spróbuj ponownie')}</button>
+          <div role="alert" className={styles.alertBox}>
+            <span>
+              {tr(
+                'Aktualizace se nezdařila:',
+                'Could not update briefings:',
+                'Aktualisierung fehlgeschlagen:',
+                'Aktualizacja nie powiodła się:'
+              )}{' '}
+              {error}
+            </span>
+            <button type="button" onClick={() => void loadBriefings()} className="btn btn-secondary">
+              {tr('Zkusit znovu', 'Retry', 'Erneut versuchen', 'Spróbuj ponownie')}
+            </button>
           </div>
         )}
+
+        {allCount > 0 && (
+          <div className={styles.toolbar}>
+            <div
+              className={styles.filters}
+              role="group"
+              aria-label={tr('Filtr briefingů', 'Filter briefings', 'Briefings filtern', 'Filtruj odprawy')}
+            >
+              <button
+                type="button"
+                className={styles.filterBtn}
+                aria-pressed={filter === 'all'}
+                onClick={() => setFilter('all')}
+              >
+                {tr('Vše', 'All', 'Alle', 'Wszystkie')} ({allCount})
+              </button>
+              <button
+                type="button"
+                className={styles.filterBtn}
+                aria-pressed={filter === 'unread'}
+                onClick={() => setFilter('unread')}
+              >
+                {tr('Nepřečtené', 'Unread', 'Ungelesen', 'Nieprzeczytane')} ({rawNew.length})
+              </button>
+              <button
+                type="button"
+                className={styles.filterBtn}
+                aria-pressed={filter === 'ack_pending'}
+                onClick={() => setFilter('ack_pending')}
+              >
+                {tr('Čeká na potvrzení', 'Needs acknowledgement', 'Bestätigung offen', 'Do potwierdzenia')} ({ackPendingCount})
+              </button>
+              <button
+                type="button"
+                className={styles.filterBtn}
+                aria-pressed={filter === 'acknowledged'}
+                onClick={() => setFilter('acknowledged')}
+              >
+                {tr('Potvrzené', 'Acknowledged', 'Bestätigt', 'Potwierdzone')} ({ackDoneCount})
+              </button>
+            </div>
+            <div className={styles.searchGroup}>
+              <input
+                type="search"
+                className={styles.searchInput}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label={tr('Hledat v briefinzích', 'Search briefings', 'Briefings durchsuchen', 'Szukaj w odprawach')}
+                placeholder={tr('Hledat podle kódu nebo textu…', 'Search by code or text…', 'Nach Code oder Text suchen…', 'Szukaj po kodzie lub treści…')}
+              />
+              {lastUpdatedAt && (
+                <span className={styles.freshMeta}>
+                  {tr('Aktualizováno', 'Updated', 'Aktualisiert', 'Zaktualizowano')}:{' '}
+                  {formatTime(lastUpdatedAt)}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {loading && !briefingsData ? (
-          <LoadingState message={tr('Načítám briefingy…','Loading briefings…','Briefings werden geladen…','Wczytywanie odpraw…')} />
+          <LoadingState
+            message={tr(
+              'Načítám briefingy…',
+              'Loading briefings…',
+              'Briefings werden geladen…',
+              'Wczytywanie odpraw…'
+            )}
+          />
         ) : error && !briefingsData ? (
           <ErrorState message={error} onRetry={() => void loadBriefings()} />
+        ) : allCount === 0 ? (
+          <EmptyState
+            title={tr('Žádné briefingy', 'No briefings', 'Keine Briefings', 'Brak odpraw')}
+            description={tr(
+              'Vašemu týmu zatím nebyly doručeny žádné briefingy.',
+              'No briefings have been delivered to your unit yet.',
+              'Ihr Team hat noch keine Briefings erhalten.',
+              'Twój zespół nie otrzymał jeszcze odpraw.'
+            )}
+          />
         ) : newBriefings.length === 0 && earlierBriefings.length === 0 ? (
           <EmptyState
-            title={tr('Žádné briefingy','No briefings','Keine Briefings','Brak odpraw')}
-            description={tr('Vašemu týmu zatím nebyly doručeny žádné briefingy.','No briefings have been delivered to your unit yet.','Ihr Team hat noch keine Briefings erhalten.','Twój zespół nie otrzymał jeszcze odpraw.')}
+            title={tr('Žádné odpovídající briefingy', 'No matching briefings', 'Keine passenden Briefings', 'Brak pasujących odpraw')}
+            description={tr('Zkuste upravit filtr nebo hledaný výraz.', 'Try adjusting the filter or search query.', 'Passen Sie Filter oder Suchbegriff an.', 'Zmień filtr lub wyszukiwaną frazę.')}
+            actionLabel={tr('Zrušit filtr', 'Clear filter', 'Filter zurücksetzen', 'Wyczyść filtr')}
+            onAction={() => {
+              setFilter('all');
+              setQuery('');
+            }}
           />
         ) : (
           <>
-            {/* NEW BRIEFINGS */}
             {newBriefings.length > 0 && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--color-accent-ops)' }} />
-                  <span style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-text-main)' }}>
-                    {tr('Nové a nepřečtené','New / unread','Neu / ungelesen','Nowe / nieprzeczytane')} ({newBriefings.length})
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <span className={styles.dotNew} aria-hidden="true" />
+                  <span>
+                    {tr('Nové a nepřečtené', 'New / unread', 'Neu / ungelesen', 'Nowe / nieprzeczytane')}{' '}
+                    ({newBriefings.length})
                   </span>
                 </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {newBriefings.map((b) => (
-                    <BriefingItemCard
-                      key={b.deliveryId}
-                      briefing={b}
-                      eventId={eventId}
-                      isNew
-                      actionLoading={actionLoadingId === b.deliveryId}
-                      onMarkRead={() => void handleMarkRead(b.deliveryId)}
-                      onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
-                    />
-                  ))}
-                </div>
-              </div>
+                {newBriefings.map((b) => (
+                  <BriefingItemCard
+                    key={b.deliveryId}
+                    briefing={b}
+                    eventId={eventId}
+                    isNew
+                    readOnly={readOnly}
+                    actionLoading={actionLoadingId === b.deliveryId}
+                    onMarkRead={() => void handleMarkRead(b.deliveryId)}
+                    onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
+                  />
+                ))}
+              </section>
             )}
 
-            {/* EARLIER BRIEFINGS */}
             {earlierBriefings.length > 0 && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', marginTop: newBriefings.length > 0 ? '12px' : '0' }}>
-                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--color-border-subtle)' }} />
-                  <span style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--color-text-dim)' }}>
-                    {tr('Dříve doručené','Earlier deliveries','Frühere Zustellungen','Wcześniejsze dostawy')} ({earlierBriefings.length})
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <span className={styles.dotEarlier} aria-hidden="true" />
+                  <span>
+                    {tr('Dříve doručené', 'Earlier deliveries', 'Frühere Zustellungen', 'Wcześniejsze dostawy')}{' '}
+                    ({earlierBriefings.length})
                   </span>
                 </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {earlierBriefings.map((b) => (
-                    <BriefingItemCard
-                      key={b.deliveryId}
-                      briefing={b}
-                      eventId={eventId}
-                      isNew={false}
-                      actionLoading={actionLoadingId === b.deliveryId}
-                      onMarkRead={() => void handleMarkRead(b.deliveryId)}
-                      onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
-                    />
-                  ))}
-                </div>
-              </div>
+                {earlierBriefings.map((b) => (
+                  <BriefingItemCard
+                    key={b.deliveryId}
+                    briefing={b}
+                    eventId={eventId}
+                    isNew={false}
+                    readOnly={readOnly}
+                    actionLoading={actionLoadingId === b.deliveryId}
+                    onMarkRead={() => void handleMarkRead(b.deliveryId)}
+                    onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
+                  />
+                ))}
+              </section>
             )}
           </>
         )}
@@ -214,6 +404,7 @@ function BriefingItemCard({
   briefing,
   eventId,
   isNew,
+  readOnly,
   actionLoading,
   onMarkRead,
   onAcknowledge,
@@ -221,132 +412,102 @@ function BriefingItemCard({
   briefing: ParticipantBriefing;
   eventId: string;
   isNew: boolean;
+  readOnly: boolean;
   actionLoading: boolean;
   onMarkRead: () => void;
   onAcknowledge: () => void;
 }) {
-  const { formatTime,locale } = usePreferences();
-  const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
+  const { formatTime, locale } = usePreferences();
+  const tr = (c: string, e: string, d: string, p: string) =>
+    locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
   const timeStr = formatTime(briefing.deliveredAt);
 
   return (
-    <div
-      style={{
-        padding: '16px 20px',
-        backgroundColor: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border-subtle)',
-        borderLeft: isNew ? '3px solid var(--color-accent-ops)' : '1px solid var(--color-border-subtle)',
-        borderRadius: 'var(--radius-sm)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        boxShadow: 'var(--shadow-sm)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: isNew ? 'var(--color-accent-ops)' : 'var(--color-text-dim)' }}>
-            {timeStr}
-          </span>
-          <RecordIdentifier id={briefing.injectNumber} prefix="" />
+    <article className={styles.card} data-new={isNew}>
+      <div className={styles.cardTop}>
+        <div className={styles.metaRow}>
+          <span className={styles.time}>{timeStr}</span>
+          <RecordIdentifier code={briefing.injectNumber} />
           {isNew && (
-            <span
-              style={{
-                fontSize: '10px',
-                fontFamily: 'var(--font-mono)',
-                fontWeight: 700,
-                color: 'var(--color-accent-ops)',
-                backgroundColor: 'rgba(2, 132, 199, 0.15)',
-                padding: '1px 6px',
-                borderRadius: '3px',
-              }}
-            >
-              {tr('NOVÉ','NEW','NEU','NOWE')}
-            </span>
+            <span className={styles.pillNew}>{tr('NOVÉ', 'NEW', 'NEU', 'NOWE')}</span>
           )}
           {briefing.requiresAcknowledgement && (
-            <span
-              style={{
-                fontSize: '10px',
-                fontFamily: 'var(--font-mono)',
-                fontWeight: 700,
-                color: briefing.acknowledgedAt ? 'var(--color-status-success)' : 'var(--color-accent-ops)',
-                backgroundColor: briefing.acknowledgedAt ? 'rgba(34, 197, 94, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-                padding: '1px 6px',
-                borderRadius: '3px',
-                border: briefing.acknowledgedAt ? '1px solid rgba(34, 197, 94, 0.3)' : '1px solid rgba(245, 158, 11, 0.3)',
-              }}
-            >
-              {briefing.acknowledgedAt ? tr('POTVRZENO','ACKNOWLEDGED','BESTÄTIGT','POTWIERDZONE') : tr('VYŽADUJE POTVRZENÍ','ACKNOWLEDGEMENT REQUIRED','BESTÄTIGUNG ERFORDERLICH','WYMAGA POTWIERDZENIA')}
+            <span className={briefing.acknowledgedAt ? styles.pillAckDone : styles.pillAckPending}>
+              {briefing.acknowledgedAt
+                ? tr('POTVRZENO', 'ACKNOWLEDGED', 'BESTÄTIGT', 'POTWIERDZONE')
+                : tr(
+                    'VYŽADUJE POTVRZENÍ',
+                    'ACKNOWLEDGEMENT REQUIRED',
+                    'BESTÄTIGUNG ERFORDERLICH',
+                    'WYMAGA POTWIERDZENIA'
+                  )}
             </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          {briefing.requiresAcknowledgement && !briefing.acknowledgedAt && (
-            <button
-              disabled={actionLoading}
-              onClick={onAcknowledge}
-              className="btn btn-primary"
-              style={{ padding: '4px 10px', fontSize: '11px' }}
-            >
-              {actionLoading ? tr('Potvrzuji…','Acknowledging…','Bestätigen…','Potwierdzanie…') : tr('Potvrdit přijetí','Acknowledge receipt','Empfang bestätigen','Potwierdź odbiór')}
-            </button>
-          )}
+        {!readOnly && (
+          <div className={styles.cardActions}>
+            {briefing.requiresAcknowledgement && !briefing.acknowledgedAt && (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={onAcknowledge}
+                className="btn btn-primary"
+              >
+                {actionLoading
+                  ? tr('Potvrzuji…', 'Acknowledging…', 'Bestätigen…', 'Potwierdzanie…')
+                  : tr('Potvrdit přijetí', 'Acknowledge receipt', 'Empfang bestätigen', 'Potwierdź odbiór')}
+              </button>
+            )}
 
-          {isNew && (
-            <button
-              disabled={actionLoading}
-              onClick={onMarkRead}
-              className="btn btn-secondary"
-              style={{ padding: '4px 10px', fontSize: '11px' }}
-            >
-              {tr('Označit za přečtené','Mark read','Als gelesen markieren','Oznacz jako przeczytane')}
-            </button>
-          )}
-        </div>
+            {isNew && (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={onMarkRead}
+                className="btn btn-secondary"
+              >
+                {tr('Označit za přečtené', 'Mark read', 'Als gelesen markieren', 'Oznacz jako przeczytane')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-text-main)' }}>
-        {briefing.title}
-      </div>
+      <h3 className={styles.cardTitle}>{briefing.title}</h3>
 
-      {briefing.content && (
-        <div style={{ fontSize: '13px', color: 'var(--color-text-secondary)', lineHeight: '1.5', whiteSpace: 'pre-wrap' }}>
-          {briefing.content}
-        </div>
-      )}
+      {briefing.content && <p className={styles.cardBody}>{briefing.content}</p>}
 
       {briefing.disclosedResources && briefing.disclosedResources.length > 0 && (
-        <div style={{ marginTop: '4px', paddingTop: '8px', borderTop: '1px solid var(--color-border-subtle)' }}>
-          <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-            {tr('Zpřístupněné důkazy a podklady','Disclosed evidence and resources','Freigegebene Beweise und Unterlagen','Udostępnione dowody i materiały')}
-          </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div className={styles.resources}>
+          <span className={styles.resourcesLabel}>
+            {tr(
+              'Zpřístupněné důkazy a podklady',
+              'Disclosed evidence and resources',
+              'Freigegebene Beweise und Unterlagen',
+              'Udostępnione dowody i materiały'
+            )}
+          </span>
+          <div className={styles.resourceLinks}>
             {briefing.disclosedResources.map((res) => (
               <Link
                 key={res.resourceId}
-                href={`/events/${eventId}/${res.resourceType === 'evidence' ? 'evidence' : res.resourceType === 'case' ? 'cases' : 'registry'}/${res.resourceId}`}
-                style={{
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-mono)',
-                  color: 'var(--color-accent-ops)',
-                  textDecoration: 'none',
-                  padding: '2px 6px',
-                  backgroundColor: 'var(--color-bg-panel)',
-                  border: '1px solid var(--color-border-subtle)',
-                  borderRadius: '3px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
+                href={resourceHref(eventId, res.resourceType, res.resourceId)}
+                className={styles.resourceLink}
               >
-                <ExternalLink size={11} /> {res.identifier ?? tr('Zpřístupněný záznam','Disclosed record','Freigegebener Datensatz','Udostępniony zapis')}
+                <ExternalLink size={11} aria-hidden="true" />{' '}
+                {res.identifier ??
+                  tr(
+                    'Zpřístupněný záznam',
+                    'Disclosed record',
+                    'Freigegebener Datensatz',
+                    'Udostępniony zapis'
+                  )}
               </Link>
             ))}
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 }
