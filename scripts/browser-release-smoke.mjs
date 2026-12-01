@@ -165,6 +165,59 @@ try{
     await trigger.click();
     await page.setViewportSize({width:1440,height:1000});
   }
+  // Support workspace presentation and failure handling, with GET-only intercepted data.
+  await page.setViewportSize({width:1440,height:1000});
+  {
+    const endpoint=base+'/api/events/'+fixture.event+'/support';
+    const threadId='00000000-0000-4000-8000-000000000021';
+    const responderId='00000000-0000-4000-8000-000000000022';
+    const requesterId='00000000-0000-4000-8000-000000000023';
+    const thread={id:threadId,eventId:fixture.event,requesterId,requesterName:'Browser requester',assignedToUserId:responderId,assignedToName:'Browser responder',category:'TECHNICAL',subject:'Browser helpdesk fixture',status:'OPEN',revision:1,createdAt:'2026-01-01T10:00:00Z',updatedAt:'2026-01-01T10:00:00Z',messages:[]};
+    let inboxFailure=false,assigneeFailure=false;
+    const queuePattern=url=>url.origin===base&&url.pathname===new URL(endpoint).pathname;
+    const assigneePattern=endpoint+'/assignees';
+    const queueRoute=async route=>{
+      if(route.request().method()!=='GET')return route.continue();
+      if(inboxFailure)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Temporary test outage'})});
+      const selected=new URL(route.request().url()).searchParams.get('threadId');
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({canManage:true,threads:[thread],waiting:1,page:1,pageSize:25,total:1,selectedThread:selected===threadId?thread:null})});
+    };
+    const assigneeRoute=async route=>route.fulfill({status:assigneeFailure?503:200,contentType:'application/json',body:JSON.stringify(assigneeFailure?{message:'Temporary test outage'}:[{id:responderId,displayName:'Browser responder',activeLoad:1}])});
+    await page.route(queuePattern,queueRoute);
+    await page.route(assigneePattern,assigneeRoute);
+    try{
+      await page.goto(base+'/events/'+fixture.event+'/support');
+      const reply=page.getByRole('textbox',{name:'Reply to participant',exact:true});
+      const send=page.getByRole('button',{name:'Send reply',exact:true});
+      const assignee=page.getByRole('combobox',{name:'Assign support request',exact:true});
+      const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+      await reply.waitFor();
+      await reply.fill('Unsaved browser fixture draft');
+      await page.waitForFunction(()=>!document.querySelector('[aria-label="Assign support request"]')?.disabled);
+      assert.equal(await send.isEnabled(),true);
+      await page.screenshot({path:join(output,'support-queue-desktop.png'),fullPage:true});
+      inboxFailure=true;assigneeFailure=true;
+      await refresh.click();
+      await page.getByText('The request list could not be refreshed.',{exact:false}).waitFor();
+      await page.getByText('Responder list unavailable. Refresh the queue.',{exact:true}).waitFor();
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      assert.equal(await send.isEnabled(),false);
+      assert.equal(await assignee.isEnabled(),false);
+      assert.equal(await assignee.inputValue(),responderId);
+      inboxFailure=false;assigneeFailure=false;
+      await refresh.click();
+      await page.getByText('The request list could not be refreshed.',{exact:false}).waitFor({state:'hidden'});
+      await page.waitForFunction(()=>!document.querySelector('[aria-label="Assign support request"]')?.disabled);
+      assert.equal(await send.isEnabled(),true);
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      await page.setViewportSize({width:390,height:844});
+      await page.screenshot({path:join(output,'support-queue-mobile.png'),fullPage:true});
+    }finally{
+      await page.unroute(queuePattern,queueRoute);
+      await page.unroute(assigneePattern,assigneeRoute);
+      await page.setViewportSize({width:1440,height:1000});
+    }
+  }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
   await page.getByText('Browser archived exercise',{exact:false}).first().waitFor();
