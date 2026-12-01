@@ -28,11 +28,15 @@ export class LegalCorpusAdminController {
   // Bounded metadata only; no provision scans, network probes or initialization writes.
   const [snapshots,states,jobs]=await Promise.all([
    this.db.client.select({id:legalCorpusSnapshots.id,activatedAt:legalCorpusSnapshots.activatedAt,acts:legalCorpusSnapshots.actCount,provisions:legalCorpusSnapshots.provisionCount,versions:legalCorpusSnapshots.versionCount}).from(legalCorpusSnapshots).where(and(eq(legalCorpusSnapshots.collection,collection),eq(legalCorpusSnapshots.status,'ACTIVE'))).limit(1),
-   this.db.client.select({paused:legalCorpusSyncState.paused,active:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>now(),false)`,lastAttemptAt:legalCorpusSyncState.lastAttemptAt,lastSuccessAt:legalCorpusSyncState.lastSuccessAt,hasError:sql<boolean>`${legalCorpusSyncState.lastError} is not null`,indexStatus:legalCorpusSyncState.searchIndexStatus,indexSnapshot:legalCorpusSyncState.searchIndexSyncedSnapshotId,indexLastSyncAt:legalCorpusSyncState.searchIndexLastSyncAt}).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).limit(1),
+   this.db.client.select({paused:legalCorpusSyncState.paused,active:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>now(),false)`,lastAttemptAt:legalCorpusSyncState.lastAttemptAt,lastSuccessAt:legalCorpusSyncState.lastSuccessAt,hasError:sql<boolean>`${legalCorpusSyncState.lastError} is not null`,indexStatus:legalCorpusSyncState.searchIndexStatus,indexSnapshot:legalCorpusSyncState.searchIndexSyncedSnapshotId,indexLastSyncAt:legalCorpusSyncState.searchIndexLastSyncAt,catalog:sql<unknown>`${legalCorpusSyncState.metricsJson}->'automaticCatalog'`}).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).limit(1),
    this.db.client.select({status:legalCorpusSyncJobs.status,totalActs:legalCorpusSyncJobs.totalActs,completedActs:legalCorpusSyncJobs.completedActCount,stagedProvisions:legalCorpusSyncJobs.stagedProvisionsCount,updatedAt:legalCorpusSyncJobs.updatedAt,hasError:sql<boolean>`${legalCorpusSyncJobs.lastError} is not null`}).from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.collection,collection)).orderBy(desc(legalCorpusSyncJobs.updatedAt)).limit(1),
   ]);
   const snapshot=snapshots[0],state=states[0],job=jobs[0];
+  const catalog=state?.catalog as Partial<NonNullable<LegalCorpusAdminStatus['catalog']>>|null|undefined;
+  const validCatalog=catalog&&typeof catalog==='object'&&['PARTIAL','IMPORT_PENDING','CAPACITY_LIMIT','CATALOG_COVERED','SOURCE_UNAVAILABLE'].includes(String(catalog.state));
+  const count=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0?n:null;
   return {checkedAt:new Date().toISOString(),
+   ...(validCatalog?{catalog:{state:catalog!.state!,supportedActs:count(catalog!.supportedActs),rawRecords:count(catalog!.rawRecords)}}:{}),
    snapshot:snapshot?{activatedAt:iso(snapshot.activatedAt),acts:snapshot.acts,provisions:snapshot.provisions,versions:snapshot.versions}:null,
    sync:{paused:state?.paused??false,active:state?.active??false,lastAttemptAt:iso(state?.lastAttemptAt),lastSuccessAt:iso(state?.lastSuccessAt),hasError:state?.hasError??false},
    index:{status:state?.indexStatus??'UNAVAILABLE',inSync:Boolean(snapshot&&state?.indexStatus==='READY'&&state.indexSnapshot===snapshot.id),lastSyncAt:iso(state?.indexLastSyncAt)},
