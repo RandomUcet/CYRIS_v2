@@ -353,6 +353,45 @@ try{
     await page.keyboard.press('Escape');
     await detail.waitFor({state:'hidden'});
   }
+  // Read actual platform-only corpus status, then exercise presentation failures with GET-only fixtures.
+  {
+    await page.setViewportSize({width:1440,height:1000});
+    const endpoint=base+'/api/admin/legal-corpus';
+    const initial=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==='GET');
+    await page.goto(base+'/admin/settings/integrations/ai');
+    assert.equal((await initial).status(),200);
+    const panel=page.getByRole('region',{name:'Czech legislation',exact:true});
+    await panel.getByText('Checked:',{exact:false}).waitFor();
+    let fail=false;
+    const fixtureStatus={checkedAt:'2026-01-01T10:00:00Z',snapshot:{activatedAt:'2026-01-01T09:00:00Z',acts:10,provisions:50,versions:12},sync:{paused:false,active:true,lastAttemptAt:null,lastSuccessAt:null,hasError:false},index:{status:'READY',inSync:true,lastSyncAt:null},job:{status:'RUNNING',totalActs:10,completedActs:5,stagedProvisions:25,updatedAt:'2026-01-01T10:00:00Z',hasError:false}};
+    const route=async r=>r.request().method()==='GET'?r.fulfill({status:fail?503:200,contentType:'application/json',body:JSON.stringify(fail?{message:'Temporary test outage'}:fixtureStatus)}):r.continue();
+    await page.route(endpoint,route);
+    try{
+      const refresh=panel.getByRole('button',{name:'Refresh status',exact:true});
+      const pause=panel.getByRole('button',{name:'Pause synchronization',exact:true});
+      await refresh.click();
+      await panel.getByText('Typesense',{exact:true}).waitFor();
+      await panel.getByRole('progressbar',{name:'Import progress'}).waitFor();
+      assert.equal(await pause.isEnabled(),false);
+      await panel.getByRole('textbox',{name:'Pause reason'}).fill('Browser fixture only');
+      assert.equal(await pause.isEnabled(),true);
+      await page.screenshot({path:join(output,'legal-corpus-admin-desktop.png'),fullPage:true});
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'corpus panel must not overflow');
+      await page.screenshot({path:join(output,'legal-corpus-admin-mobile.png'),fullPage:true});
+      fail=true;
+      await refresh.click();
+      await panel.getByRole('alert').getByText('Status unavailable.',{exact:false}).waitFor();
+      assert.equal(await pause.isEnabled(),false);
+      fail=false;
+      await refresh.click();
+      await panel.getByRole('alert').waitFor({state:'hidden'});
+      assert.equal(await pause.isEnabled(),true);
+    }finally{
+      await page.unroute(endpoint,route);
+      await page.setViewportSize({width:1440,height:1000});
+    }
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
