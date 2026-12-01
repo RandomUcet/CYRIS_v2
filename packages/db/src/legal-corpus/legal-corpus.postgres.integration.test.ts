@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../schema/index.js';
@@ -18,6 +18,7 @@ import {
 import {
   HybridLegalCorpusSearchService,
   LegalCorpusTypesenseIndexer,
+  LegalCorpusPromotionFenceError,
   OfficialSourcePolicyError,
   parseEsbirkaSparqlResponse,
   PostgresLegalCorpusRepository,
@@ -225,6 +226,20 @@ describe(
       assert.equal(p1.status, 'PROMOTED');
       assert.equal(p1.provisionCount, v1Subset.length);
       assert.equal(p1.actCount, 2);
+
+      // A stale or paused worker must not activate even a fully valid snapshot.
+      const fenced={collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'7'.repeat(64),provisions:realProvisions,leaseOwner:'fixture-owner'};
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE','fixture-owner')).acquired,true);
+      const fence=(reason:string)=>(err:unknown)=>err instanceof LegalCorpusPromotionFenceError&&err.reason===reason;
+      await assert.rejects(repo.promoteProvisionsSnapshot({...fenced,leaseOwner:'stale-owner'}),fence('LEASE_LOST'));
+      await repo.pauseSync('CZ_STATUTE','Fixture pause before activation');
+      await assert.rejects(repo.promoteProvisionsSnapshot(fenced),fence('PAUSED'));
+      await repo.resumeSync('CZ_STATUTE');
+      await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+      await assert.rejects(repo.promoteProvisionsSnapshot(fenced),fence('LEASE_LOST'));
+      await repo.releaseSyncLease('CZ_STATUTE','fixture-owner');
+      assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,p1.snapshotId);
+      assert.equal((await db.select().from(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.collection,'CZ_STATUTE'))).length,1);
 
       // 2. Repeatable idempotent replay -> UNCHANGED
       const replay = await repo.promoteProvisionsSnapshot({

@@ -23,6 +23,12 @@ import {
   tokenizeCzechLegalText,
 } from './czech-legal-rag.js';
 
+export class LegalCorpusPromotionFenceError extends Error {
+  constructor(readonly reason:'PAUSED'|'LEASE_LOST'){
+    super(reason==='PAUSED'?'Corpus synchronization paused before activation':'Corpus synchronization lease lost before activation');
+    this.name='LegalCorpusPromotionFenceError';
+  }
+}
 export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL';
 export type SyncJobStatus =
   | 'PENDING'
@@ -181,6 +187,20 @@ function mapProvisionRow(
  */
 export class PostgresLegalCorpusRepository {
   constructor(private readonly db: CyrisDatabase) {}
+
+  /** Check ownership and pause under the same row lock as snapshot activation.
+   * clock_timestamp is deliberately used after acquiring the lock: now() is fixed
+   * at transaction start and may hide a lease that expired while waiting. */
+  private async lockPromotionFence(tx:Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0],collection:LegalCollectionKind,owner?:string){
+    const [state]=await tx.select({collection:legalCorpusSyncState.collection,paused:legalCorpusSyncState.paused,owner:legalCorpusSyncState.leaseOwner})
+      .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).for('update');
+    if(owner===undefined)return; // Direct offline fixture/import API; worker always supplies its lease.
+    if(!state||state.owner!==owner)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
+    if(state.paused)throw new LegalCorpusPromotionFenceError('PAUSED');
+    const [live]=await tx.select({valid:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>clock_timestamp(),false)`})
+      .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection));
+    if(!live?.valid)throw new LegalCorpusPromotionFenceError('LEASE_LOST');
+  }
 
   async ensureSyncState(collection: LegalCollectionKind): Promise<void> {
     await this.db
@@ -612,6 +632,7 @@ export class PostgresLegalCorpusRepository {
     readonly channel: LegalSourceChannel;
     readonly sourceEndpoint: string;
     readonly metrics?: Record<string, unknown>;
+    readonly leaseOwner?:string;
   }): Promise<PersistentPromotionResult> {
     // The existing validator materializes all staged rows; enforce a conservative
     // serialized payload cap before allocating that memory.
@@ -653,6 +674,7 @@ export class PostgresLegalCorpusRepository {
       warnings,
       metrics: input.metrics,
       preserveExistingActs:true,
+      leaseOwner:input.leaseOwner,
     });
 
     await this.markJobStatus(
@@ -684,6 +706,7 @@ export class PostgresLegalCorpusRepository {
     readonly metrics?: Record<string, unknown>;
     readonly insertBatchSize?: number;
     readonly preserveExistingActs?:boolean;
+    readonly leaseOwner?:string;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -702,11 +725,7 @@ export class PostgresLegalCorpusRepository {
     if (!validation.valid || collectionErrors.length > 0) {
       let previousActiveId: string | null = null;
       await this.db.transaction(async (tx) => {
-        await tx
-          .select({ collection: legalCorpusSyncState.collection })
-          .from(legalCorpusSyncState)
-          .where(eq(legalCorpusSyncState.collection, input.collection))
-          .for('update');
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
 
         const [active] = await tx
           .select({ id: legalCorpusSnapshots.id })
@@ -769,11 +788,7 @@ export class PostgresLegalCorpusRepository {
 
     // Atomic promotion inside a single PostgreSQL transaction serialized via FOR UPDATE on sync_state
     return this.db.transaction(async (tx) => {
-      await tx
-        .select({ collection: legalCorpusSyncState.collection })
-        .from(legalCorpusSyncState)
-        .where(eq(legalCorpusSyncState.collection, input.collection))
-        .for('update');
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
 
       const [active] = await tx
         .select()

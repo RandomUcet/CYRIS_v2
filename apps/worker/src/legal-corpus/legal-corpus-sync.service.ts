@@ -7,6 +7,7 @@ import {
   EsbirkaSparqlAdapter,
   getDbClient,
   LegalCorpusTypesenseIndexer,
+  LegalCorpusPromotionFenceError,
   PostgresLegalCorpusRepository,
   streamEsbirkaOpenDataActCatalog,
   type CorpusAdminDiagnostics,
@@ -559,9 +560,12 @@ export class LegalCorpusSyncWorkerService {
 
       // 4. Fail-closed validation & atomic promotion in PostgreSQL
       sampleHeap();
-      const promotion = await repo.validateAndPromoteJobSnapshot({
+      let promotion:PersistentPromotionResult;
+      try {
+        promotion = await repo.validateAndPromoteJobSnapshot({
         jobId: job.id,
         collection,
+        leaseOwner:this.workerId,
         channel: provider.channel,
         sourceEndpoint: provider.allowedHosts[0]
           ? `https://${provider.allowedHosts[0]}`
@@ -573,6 +577,12 @@ export class LegalCorpusSyncWorkerService {
           mode,
         },
       });
+      } catch(error) {
+        if(!(error instanceof LegalCorpusPromotionFenceError))throw error;
+        if(error.reason==='PAUSED')await repo.markJobStatus(job.id,'PAUSED',{lastError:error.message});
+        lastError=error.message;
+        return {status:error.reason,jobId:job.id,resumed,mode,promotion:null,typesenseSync:null,completedActs:[...completed],failedActs,durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:error.message};
+      }
       preservePromotionMetrics = promotion.status !== 'REJECTED';
 
       if (promotion.status === 'REJECTED') {
