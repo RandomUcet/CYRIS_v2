@@ -159,6 +159,8 @@ export class AIGatewayService {
 
   admissionSnapshot(){return this.admission.snapshot();}
 
+  detailedAdmissionSnapshot(){return this.admission.detailedSnapshot();}
+
   async embed(
     input: string | string[],
     options?: AIEmbeddingOptions
@@ -252,13 +254,15 @@ export class AIGatewayService {
 
     try {
       const support = params.operationType === 'SUPPORT_REPLY' || params.operationType === 'SUPPORT_HANDOVER';
+      const background = params.operationType === 'SCENARIO_DATA';
+      const lane = support ? 'support' : background ? 'background' : 'regular';
       const timeoutMs = inferenceTimeoutMs(params.options?.timeoutMs ?? active.timeoutMs);
       const allowParallelBatchSlot = Boolean(
         params.allowParallelBatchSlot &&
-        params.operationType === 'SCENARIO_DATA' &&
+        background &&
         params.exclusiveScope
       );
-      result = await this.admission.run(support ? 'support' : 'regular', params.userId, timeoutMs,
+      result = await this.admission.run(lane, params.userId, timeoutMs,
         async () => {
           admissionMs=Math.round(performance.now()-admissionStarted);
           const started=performance.now();

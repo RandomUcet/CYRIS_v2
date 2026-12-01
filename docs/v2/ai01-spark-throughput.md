@@ -39,7 +39,11 @@ Meanwhile, `publish()` (chunked bulk inserts + outbox emission) takes only **~45
 - **Immediate wave continuation** ([`scenario-generation.service.ts`](../../apps/api/src/modules/scenario-data/scenario-generation.service.ts), [`scenario-data.controller.ts`](../../apps/api/src/modules/scenario-data/scenario-data.controller.ts)):
   - Schedules next wave via `scheduleImmediateTick()` (default `10 ms` yield) on `startDraft()`, `enqueue()`, and after each completed wave while keeping the 3-second `setInterval` strictly as a crash/multi-replica heartbeat.
   - Persists internal phase metrics (`queueWaitMs`, `admissionMs`, `inferenceMs`, `validationMs`, `dbWriteMs`, `inferenceCalls`, `waves`, `retries`, `salvagedPages`, `repairedNames`, `peakConcurrency`) on `GenerationJob` (redacted from public `generationView()`, zero prompt/secret persistence).
-- **Controlled admission & secret-decrypt caching** ([`ai-admission.service.ts`](../../apps/api/src/modules/ai/ai-admission.service.ts), [`ai-gateway.service.ts`](../../apps/api/src/modules/ai/ai-gateway.service.ts)):
+- **3-tier AI admission fairness & secret-decrypt caching** ([`ai-admission.service.ts`](../../apps/api/src/modules/ai/ai-admission.service.ts), [`ai-gateway.service.ts`](../../apps/api/src/modules/ai/ai-gateway.service.ts)):
+  - Priority hierarchy in atomic Redis Lua: **`support`** (`SUPPORT_REPLY`, `SUPPORT_HANDOVER`) > **`regular`** (interactive: `LEGAL_RESEARCH`, `WRITING_ASSIST`, `CASE_SUMMARY`, `CATCH_ME_UP`, `TIMELINE_EXPLAIN`, `EXERCISE_ADVISOR`) > **`background`** (`SCENARIO_DATA`).
+  - Dynamic interactive headroom reservation: idle cluster lets `SCENARIO_DATA` burst up to full `regularCapacity = max(1, limit - 1)`; when any interactive `regular` call arrives, Redis sets a 15 s `interactive-active-until` window that reserves 1 dedicated interactive slot (in addition to the permanent EXCON `support` slot) and lets `regular` waiters preempt queued `background` waiters.
+  - Live-pressure-aware wave sizing: `advanceWave()` inspects `detailedAdmissionSnapshot()` before each wave and scales down concurrency automatically under interactive/support load (`1` slot if interactive/support waiters exist; `regularCapacity - 1` under recent interactive pressure).
+  - Adaptive Redis wait polling (`40 ms` for first 500 ms, then `120 ms`, down from fixed `200 ms`) cuts contended admission handoff latency by up to 5×.
   - Scoped `allowParallelBatchSlot` opt-in honored **only** for server-dispatched `SCENARIO_DATA` requests with explicit per-slot `exclusiveScope` (`scenario-draft:<id>:slot-<k>`), keeping global cap, `regularLimit`, support priority, and per-slot uniqueness intact.
   - Versioned provider cache keyed by `(integrationId, updatedAtMs)` with 15 s TTL: still checks `integrations.enabled = true` on every call (0 ms stale-disable window) while avoiding repeated `integration_secrets` decryptions.
 
@@ -80,6 +84,16 @@ Meanwhile, `publish()` (chunked bulk inserts + outbox emission) takes only **~45
 ### Fault-Injection Run (`BENCH_FAULTS=true`, 108 Records: 1 `TRUNCATED` + Duplicate Person Names)
 
 - **AG-AI01 DETAILED** self-healed automatically with **0 failed drafts**: `wallMs = 1,404 ms`, `publishMs = 54 ms`, `calls = 9`, `waves = 5`, `retries = 1` (adaptive shrink `20 -> 10`), `repairedNames = 1`, `errors = 0`.
+
+### Mixed-Workload Admission Fairness (`BENCH_MIXED=true`, `CYRIS_AI_MAX_CONCURRENT=4`)
+
+Simultaneous **108-record `SCENARIO_DATA` (`DETAILED`)** + **6 interactive `LEGAL_RESEARCH`** + **2 EXCON `SUPPORT_REPLY`** calls through `AIGatewayService` + Redis `AIAdmissionService` + PostgreSQL:
+
+| Workload | Requests / Records | Errors (429 / Other) | p50 Admission Wait | p95 / Max Admission Wait | Outcome |
+|---|---:|---:|---:|---:|---|
+| `SCENARIO_DATA` (`background`) | 108 records | 0 | — | — | `COMPLETED` (`1,412 ms` total mixed wall-clock) |
+| `LEGAL_RESEARCH` (`regular`) | 6 calls | **0** | **1 ms** | **3 ms / 3 ms** | Zero starvation during active generation |
+| `SUPPORT_REPLY` (`support`) | 2 calls | **0** | **1 ms** | **1 ms / 1 ms** | Immediate reserved-lane execution |
 
 ### Reproduce Locally
 

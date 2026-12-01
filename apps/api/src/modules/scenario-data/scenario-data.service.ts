@@ -537,7 +537,21 @@ export class ScenarioDataService {
 
     const tuning = readScenarioTuning();
     const regularCap = typeof this.ai.regularLaneCapacity === 'function' ? this.ai.regularLaneCapacity() : 1;
-    const waveConcurrency = resolveWaveConcurrency(regularCap, options?.maxConcurrency ?? tuning.maxConcurrentPages);
+    let dynamicRegularCap = regularCap;
+    const livePressure = typeof this.ai.detailedAdmissionSnapshot === 'function'
+      ? await this.ai.detailedAdmissionSnapshot().catch(() => null)
+      : null;
+    if (livePressure) {
+      if (livePressure.waitingSupport > 0 || livePressure.waitingRegular > 0) {
+        // Active interactive/support waiters: scale background wave down to 1 slot to yield immediately.
+        dynamicRegularCap = 1;
+      } else {
+        const freeRegular = Math.max(1, Math.max(1, livePressure.limit - 1) - livePressure.regular);
+        const interactiveHeadroom = livePressure.interactivePressure && regularCap > 1 ? regularCap - 1 : regularCap;
+        dynamicRegularCap = Math.max(1, Math.min(regularCap, freeRegular, interactiveHeadroom));
+      }
+    }
+    const waveConcurrency = resolveWaveConcurrency(dynamicRegularCap, options?.maxConcurrency ?? tuning.maxConcurrentPages);
     const maxPageSize = options?.maxPageSize ?? tuning.maxPageSize;
     let nextAdaptivePageSize = options?.adaptivePageSize;
 

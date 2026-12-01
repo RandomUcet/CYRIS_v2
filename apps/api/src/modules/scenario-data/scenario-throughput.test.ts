@@ -154,26 +154,27 @@ test('AIAdmissionService parallel batch slots respect regularLimit, per-slot uni
     });
 
   try {
-    // Wait for Redis ready
+    // Wait for Redis ready and clear any interactive-hold residue from earlier tests
     for (let i = 0; i < 40; i++) {
       if (await admission.snapshot()) break;
       await delay(20);
     }
+    await (admission as any).redis.del('cyris:{ai-admission}:interactive-active-until');
 
-    // Same user can occupy up to regularCapacity (3) parallel scenario slots with distinct slot scopes
-    const s0 = admission.run('regular', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-0', false, true);
-    const s1 = admission.run('regular', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-1', false, true);
-    const s2 = admission.run('regular', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-2', false, true);
+    // Idle cluster: same user can occupy up to regularCapacity (3) parallel background scenario slots
+    const s0 = admission.run('background', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-0', false, true);
+    const s1 = admission.run('background', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-1', false, true);
+    const s2 = admission.run('background', 'excon-1', 5000, hold, 'scenario-draft:batch-1:slot-2', false, true);
     while (releases.length < 3) await delay(5);
 
-    // 4th regular slot MUST be rejected (support lane stays reserved!)
+    // 4th background slot MUST be rejected (support lane stays reserved!)
     await assert.rejects(
-      admission.run('regular', 'excon-1', 5000, async () => assert.fail('exceeded regularCapacity'), 'scenario-draft:batch-1:slot-3', false, true),
+      admission.run('background', 'excon-1', 5000, async () => assert.fail('exceeded regularCapacity'), 'scenario-draft:batch-1:slot-3', false, true),
       expect429,
     );
     // Duplicate slot-0 MUST be rejected
     await assert.rejects(
-      admission.run('regular', 'excon-2', 5000, async () => assert.fail('duplicate slot'), 'scenario-draft:batch-1:slot-0', false, true),
+      admission.run('background', 'excon-2', 5000, async () => assert.fail('duplicate slot'), 'scenario-draft:batch-1:slot-0', false, true),
       expect429,
     );
     // Support lane STILL gets its reserved 4th slot immediately!
@@ -186,6 +187,71 @@ test('AIAdmissionService parallel batch slots respect regularLimit, per-slot uni
     assert.equal((await admission.snapshot())?.active, 0);
   } finally {
     releases.splice(0).forEach((r) => r());
+    admission.onModuleDestroy();
+  }
+});
+
+test('AIAdmissionService 3-tier fairness: support > interactive regular (LEGAL_RESEARCH) > background (SCENARIO_DATA)', { skip: !isolatedRedis, timeout: 12_000 }, async () => {
+  const config = { values: { REDIS_URL: redisUrl, CYRIS_AI_MAX_CONCURRENT: 4, CYRIS_AI_MAX_WAIT_MS: 2500, CYRIS_AI_MAX_PENDING: 12 } } as ConfigService;
+  const admission = new AIAdmissionService(config);
+  const expect429 = (e: unknown) => e instanceof HttpException && e.getStatus() === 429;
+  const releases: Array<() => void> = [];
+  const hold = () => new Promise<void>((resolve) => { releases.push(resolve); });
+  const order: string[] = [];
+
+  try {
+    for (let i = 0; i < 40; i++) {
+      if (await admission.snapshot()) break;
+      await delay(20);
+    }
+    await (admission as any).redis.del('cyris:{ai-admission}:interactive-active-until');
+
+    // 1. Trigger interactive activity (e.g. LEGAL_RESEARCH) -> activates interactive headroom reservation
+    const legal0 = await admission.run('regular', 'investigator-1', 5000, async () => 'legal-ok');
+    assert.equal(legal0, 'legal-ok');
+    const pressureSnap = await admission.detailedSnapshot();
+    assert.equal(pressureSnap?.interactivePressure, true);
+
+    // 2. Under interactivePressure with limit=4 (regularLimit=3), background SCENARIO_DATA is capped at 2 slots
+    //    so 1 slot remains immediately available for LEGAL_RESEARCH + 1 slot for EXCON support!
+    const bg0 = admission.run('background', 'excon-1', 5000, hold, 'scenario-draft:b2:slot-0', false, true);
+    const bg1 = admission.run('background', 'excon-1', 5000, hold, 'scenario-draft:b2:slot-1', false, true);
+    while (releases.length < 2) await delay(5);
+
+    // 3rd background slot cannot steal the interactive headroom slot!
+    await assert.rejects(
+      admission.run('background', 'excon-1', 5000, async () => assert.fail('stole interactive slot'), 'scenario-draft:b2:slot-2', false, true),
+      expect429,
+    );
+
+    // Interactive LEGAL_RESEARCH enters immediately (0 wait!) into the reserved interactive slot
+    const legal1 = admission.run('regular', 'investigator-2', 5000, hold);
+    while (releases.length < 3) await delay(5);
+
+    // 3. Now all 3 regular/background slots are busy. Queue background first, then interactive regular, then support.
+    const queuedBg = admission.run('background', 'excon-1', 5000, async () => { order.push('background'); }, 'scenario-draft:b2:slot-3', true, true);
+    void queuedBg.catch(() => {});
+    for (let i = 0; i < 40 && ((await admission.detailedSnapshot())?.waitingBackground ?? 0) < 1; i++) await delay(15);
+
+    const queuedLegal = admission.run('regular', 'investigator-3', 5000, async () => { order.push('regular'); }, undefined, true);
+    void queuedLegal.catch(() => {});
+    for (let i = 0; i < 40 && ((await admission.detailedSnapshot())?.waitingRegular ?? 0) < 1; i++) await delay(15);
+
+    // Support enters its reserved 4th slot immediately ahead of both
+    await admission.run('support', 'excon-support', 5000, async () => { order.push('support'); }, undefined, true);
+
+    // Release 1 slot -> interactive LEGAL_RESEARCH MUST overtake queued background SCENARIO_DATA!
+    releases.shift()!();
+    await queuedLegal;
+    // Release remaining slots -> queued background completes cleanly
+    releases.splice(0).forEach((r) => r());
+    await Promise.all([bg0, bg1, legal1, queuedBg]);
+
+    assert.deepEqual(order, ['support', 'regular', 'background']);
+    assert.equal((await admission.snapshot())?.active, 0);
+  } finally {
+    releases.splice(0).forEach((r) => r());
+    await (admission as any).redis.del('cyris:{ai-admission}:interactive-active-until').catch(() => {});
     admission.onModuleDestroy();
   }
 });

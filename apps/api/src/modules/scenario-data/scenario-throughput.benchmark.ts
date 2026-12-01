@@ -92,9 +92,11 @@ async function startControlledSparkServer(faultRate: { duplicateEveryN?: number;
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    const userMsg = JSON.parse(body.messages[1].content);
+    let userMsg: Record<string, any> = {};
+    try { userMsg = JSON.parse(body.messages[1].content); } catch { userMsg = {}; }
+    const isInteractive = !userMsg.kind && !userMsg.recordCounts;
     const isFast = Boolean(userMsg.scenario && userMsg.recordCounts);
-    const count = isFast ? 1 : Number(userMsg.count ?? 12);
+    const count = isInteractive ? 2 : isFast ? 1 : Number(userMsg.count ?? 12);
 
     stats.calls++;
     stats.inFlight++;
@@ -119,7 +121,9 @@ async function startControlledSparkServer(faultRate: { duplicateEveryN?: number;
       }
 
       let content: string;
-      if (isFast) {
+      if (isInteractive) {
+        content = JSON.stringify({ summary: 'Synthetic interactive legal/support response' });
+      } else if (isFast) {
         content = JSON.stringify({
           setting: 'Simulovaný regionální dopravní uzel během výpadku',
           activities: ['předání směny', 'evidence zásilek', 'kontrola skladů'],
@@ -425,6 +429,101 @@ async function run() {
     console.log('\n=== AG-AI01 LOCAL SYNTHETIC CONTROLLED-PROVIDER BENCHMARK ===');
     console.log(`Config: TTFT=${MOCK_TTFT_MS}ms, perRecord=${MOCK_PER_RECORD_MS}ms, baselinePoll=${BASELINE_POLL_INTERVAL_MS}ms (real prod baseline=3000ms), CYRIS_AI_MAX_CONCURRENT=4 (regularLimit=3)`);
     console.log(JSON.stringify(results, null, 2));
+
+    if (process.env.BENCH_MIXED === 'true') {
+      // 4. MIXED-WORKLOAD ADMISSION FAIRNESS BENCHMARK:
+      // 108-record SCENARIO_DATA DETAILED generation running concurrently with
+      // 6 interactive LEGAL_RESEARCH queries + 2 EXCON SUPPORT_REPLY calls.
+      spark.resetStats();
+      await (admission as any).redis.del('cyris:{ai-admission}:interactive-active-until');
+      const mixedDraft = await svc.startDraft(
+        eventId,
+        { preset: 'CUSTOM', counts: SCALES[0]!.counts, seed: 4040, brief: 'Smíšený provoz Spark', strategy: 'DETAILED', requestId: generateId() },
+        user,
+      );
+      const mixedQueue = new ScenarioGenerationService(database, auth, svc);
+      const legalAdmissionMs: number[] = [];
+      const supportAdmissionMs: number[] = [];
+      let legalErrors = 0;
+      let supportErrors = 0;
+
+      const mixedStart = performance.now();
+      mixedQueue.onModuleInit();
+      mixedQueue.scheduleImmediateTick(0);
+
+      const interactiveWork = Promise.all([
+        ...Array.from({ length: 6 }, async (_, idx) => {
+          await delay(80 + idx * 140);
+          try {
+            const res = await ai.execute({
+              eventId,
+              userId: null,
+              operationType: 'LEGAL_RESEARCH',
+              promptTemplateVersion: 'legal-bench-v1',
+              messages: [
+                { role: 'system', content: 'Return JSON summary.' },
+                { role: 'user', content: `Legal query #${idx}` },
+              ],
+              options: { maxTokens: 256, timeoutMs: 10_000 },
+            });
+            legalAdmissionMs.push(res.admissionMs ?? 0);
+          } catch {
+            legalErrors++;
+          }
+        }),
+        ...Array.from({ length: 2 }, async (_, idx) => {
+          await delay(150 + idx * 350);
+          try {
+            const res = await ai.execute({
+              eventId,
+              userId: null,
+              operationType: 'SUPPORT_REPLY',
+              promptTemplateVersion: 'support-bench-v1',
+              messages: [
+                { role: 'system', content: 'Return JSON summary.' },
+                { role: 'user', content: `Support query #${idx}` },
+              ],
+              options: { maxTokens: 256, timeoutMs: 10_000 },
+            });
+            supportAdmissionMs.push(res.admissionMs ?? 0);
+          } catch {
+            supportErrors++;
+          }
+        }),
+      ]);
+
+      let mixedState = await svc.get(eventId, mixedDraft.id, user);
+      while (mixedState.generation?.state !== 'COMPLETED' && mixedState.generation?.state !== 'FAILED') {
+        await delay(15);
+        mixedState = await svc.get(eventId, mixedDraft.id, user);
+      }
+      await interactiveWork;
+      mixedQueue.onModuleDestroy();
+      const mixedWallMs = Math.round(performance.now() - mixedStart);
+      await svc.cleanup(eventId, mixedDraft.id, user);
+
+      console.log('\n=== MIXED-WORKLOAD ADMISSION FAIRNESS (SCENARIO_DATA + LEGAL_RESEARCH + SUPPORT_REPLY) ===');
+      console.log(JSON.stringify({
+        scenarioState: mixedState.generation?.state,
+        scenarioPrepared: mixedState.prepared,
+        totalWallMs: mixedWallMs,
+        peakTotalConcurrency: spark.stats.peakInFlight,
+        legalResearch: {
+          count: 6,
+          errors: legalErrors,
+          p50AdmissionMs: percentile(legalAdmissionMs, 50),
+          p95AdmissionMs: percentile(legalAdmissionMs, 95),
+          maxAdmissionMs: Math.max(0, ...legalAdmissionMs),
+        },
+        supportReply: {
+          count: 2,
+          errors: supportErrors,
+          p50AdmissionMs: percentile(supportAdmissionMs, 50),
+          p95AdmissionMs: percentile(supportAdmissionMs, 95),
+          maxAdmissionMs: Math.max(0, ...supportAdmissionMs),
+        },
+      }, null, 2));
+    }
   } finally {
     queue.onModuleDestroy();
     admission.onModuleDestroy();
