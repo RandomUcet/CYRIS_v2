@@ -594,6 +594,7 @@ export class PostgresLegalCorpusRepository {
    */
   async saveStagedActBatch(input: {
     readonly jobId: string;
+    readonly fence?:{collection:LegalCollectionKind;leaseOwner:string};
     readonly act: string;
     readonly batchIndex: number;
     readonly rawSha256: string;
@@ -604,6 +605,11 @@ export class PostgresLegalCorpusRepository {
     readonly cursor?: Record<string, unknown>;
   }): Promise<void> {
     await this.db.transaction(async (tx) => {
+      if(input.fence)await this.lockPromotionFence(tx,input.fence.collection,input.fence.leaseOwner);
+      const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
+      if(!job||job.status!=='RUNNING'||!job.requestedActsJson.includes(input.act)||
+        (input.fence&&job.collection!==input.fence.collection))throw Error('Staging job is no longer eligible');
+      if(job.completedActsJson.includes(input.act))throw Error('Cannot overwrite completed staged act');
       await tx
         .insert(legalCorpusStagedBatches)
         .values({
@@ -632,13 +638,6 @@ export class PostgresLegalCorpusRepository {
           },
         });
 
-      const [job] = await tx
-        .select()
-        .from(legalCorpusSyncJobs)
-        .where(eq(legalCorpusSyncJobs.id, input.jobId))
-        .limit(1);
-      if (!job) return;
-
       const completedSet = new Set(job.completedActsJson ?? []);
       const failedMap = { ...(job.failedActsJson ?? {}) };
       if (input.markActCompleted) {
@@ -664,6 +663,7 @@ export class PostgresLegalCorpusRepository {
           updatedAt: new Date(),
         })
         .where(eq(legalCorpusSyncJobs.id, input.jobId));
+      if(input.fence)await this.lockPromotionFence(tx,input.fence.collection,input.fence.leaseOwner);
     });
   }
 
