@@ -1,0 +1,109 @@
+'use client';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {BookOpen,RefreshCw} from 'lucide-react';
+import type {LegalCorpusAdminStatus,LegalCorpusControl} from '@cyris/contracts';
+import {usePreferences} from '@/contexts/PreferencesContext';
+import {apiClient} from '@/lib/api-client';
+import styles from './providers.module.css';
+
+export function LegalCorpusPanel(){
+ const {locale,formatDate,formatTime}=usePreferences();
+ const tr=(cs:string,en:string,de:string,pl:string)=>locale==='cs'?cs:locale==='de'?de:locale==='pl'?pl:en;
+ const [data,setData]=useState<LegalCorpusAdminStatus|null>(null);
+ const [failed,setFailed]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [saving,setSaving]=useState(false);
+ const [actionError,setActionError]=useState(false);
+ const [reason,setReason]=useState('');
+ const alive=useRef(false),lock=useRef(false),sequence=useRef(0);
+
+ const refresh=useCallback(async()=>{
+  if(lock.current)return;
+  lock.current=true;
+  const request=++sequence.current;
+  setBusy(true);
+  try{
+   const result=await apiClient.getLegalCorpusStatus();
+   if(!alive.current||request!==sequence.current)return;
+   if(result.ok&&result.data){setData(result.data);setFailed(false);}
+   else{if([401,403,404].includes(result.status??0))setData(null);setFailed(true);}
+  }catch{if(alive.current&&request===sequence.current)setFailed(true);}
+  finally{if(request===sequence.current){lock.current=false;if(alive.current)setBusy(false);}}
+ },[]);
+ useEffect(()=>{
+  alive.current=true;
+  void refresh();
+  const tick=()=>{if(!document.hidden)void refresh();};
+  const timer=window.setInterval(tick,30000);
+  document.addEventListener('visibilitychange',tick);
+  return()=>{alive.current=false;sequence.current++;lock.current=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);};
+ },[refresh]);
+
+ async function control(){
+  if(!data||failed||lock.current||(!data.sync.paused&&reason.trim().length<3))return;
+  const input:LegalCorpusControl=data.sync.paused?{action:'RESUME',expectedPaused:true}:{action:'PAUSE',expectedPaused:false,reason:reason.trim()};
+  const request=++sequence.current;
+  lock.current=true;setSaving(true);setActionError(false);
+  try{
+   const result=await apiClient.controlLegalCorpus(input);
+   if(!alive.current||request!==sequence.current)return;
+   if(!result.ok)throw Error();
+   setReason('');
+  }catch{if(alive.current&&request===sequence.current)setActionError(true);}
+  finally{
+   if(alive.current&&request===sequence.current){
+    lock.current=false;setSaving(false);setFailed(true);void refresh();
+   }
+  }
+ }
+
+ const time=(value:string|null|undefined)=>value?formatDate(value)+' · '+formatTime(value):'—';
+ const number=(value:number|undefined)=>value===undefined?'—':new Intl.NumberFormat(locale).format(value);
+ const jobStatus=(value:string)=>({
+  RUNNING:tr('Probíhá','Running','Läuft','W toku'),
+  PAUSED:tr('Pozastaveno','Paused','Pausiert','Wstrzymano'),
+  COMPLETED:tr('Dokončeno','Completed','Abgeschlossen','Zakończono'),
+  PROMOTED:tr('Dokončeno','Completed','Abgeschlossen','Zakończono'),
+  UNCHANGED:tr('Beze změny','Unchanged','Unverändert','Bez zmian'),
+  PARTIAL_FAILED:tr('Částečná chyba','Partial failure','Teilfehler','Częściowy błąd'),
+  FAILED:tr('Chyba','Failed','Fehler','Błąd'),
+  SOURCE_UNAVAILABLE:tr('Zdroj nedostupný','Source unavailable','Quelle nicht verfügbar','Źródło niedostępne'),
+  PENDING:tr('Čeká','Pending','Ausstehend','Oczekuje'),
+ } as Record<string,string>)[value]??tr('Jiný stav','Other state','Anderer Status','Inny stan');
+ const disabled=busy||saving||failed||!data;
+ return <section className={styles.card} aria-labelledby="legal-corpus-admin-heading">
+  <header className={styles.header}>
+   <div className={styles.title}><BookOpen size={19} aria-hidden="true"/><h2 id="legal-corpus-admin-heading">{tr('Česká legislativa','Czech legislation','Tschechische Gesetzgebung','Czeskie prawodawstwo')}</h2></div>
+   <button type="button" className="btn btn-secondary" disabled={busy||saving} onClick={()=>void refresh()}><RefreshCw size={15} aria-hidden="true"/>{tr('Obnovit stav','Refresh status','Status aktualisieren','Odśwież stan')}</button>
+  </header>
+  <p className={styles.help}>{tr('Sdílený korpus pro všechny operace. Synchronizace nevyžaduje Spark.','Shared corpus for all operations. Synchronization does not require Spark.','Gemeinsamer Korpus für alle Operationen. Die Synchronisierung benötigt kein Spark.','Wspólny korpus dla wszystkich operacji. Synchronizacja nie wymaga Spark.')}</p>
+  {failed&&<p role="alert" className={styles.error}>{tr('Stav nelze ověřit. Údaje mohou být zastaralé; změny jsou blokovány.','Status unavailable. Data may be stale; controls are disabled.','Status nicht verfügbar. Daten können veraltet sein; Änderungen sind gesperrt.','Nie można zweryfikować stanu. Dane mogą być nieaktualne; zmiany są zablokowane.')}</p>}
+  {!data&&!failed&&<p role="status">{tr('Načítání stavu…','Loading status…','Status wird geladen…','Wczytywanie stanu…')}</p>}
+  {data&&<>
+   <dl className={styles.corpusMetrics}>
+    <div><dt>{tr('Předpisy','Acts','Rechtsakte','Akty prawne')}</dt><dd>{number(data.snapshot?.acts)}</dd></div>
+    <div><dt>{tr('Ustanovení','Provisions','Bestimmungen','Przepisy')}</dt><dd>{number(data.snapshot?.provisions)}</dd></div>
+    <div><dt>{tr('Verze','Versions','Versionen','Wersje')}</dt><dd>{number(data.snapshot?.versions)}</dd></div>
+    <div><dt>{tr('Vyhledávání','Search','Suche','Wyszukiwanie')}</dt><dd>{!data.snapshot?tr('Bez dat','No data','Keine Daten','Brak danych'):data.index.inSync?'Typesense':'PostgreSQL'}</dd></div>
+   </dl>
+   <div className={styles.corpusDetails}>
+    <div><strong>{tr('Aktivní znění','Active snapshot','Aktiver Datenstand','Aktywny stan danych')}</strong><span>{data.snapshot?time(data.snapshot.activatedAt):tr('Dosud nenačteno','Not imported yet','Noch nicht importiert','Jeszcze nie zaimportowano')}</span></div>
+    <div><strong>{tr('Poslední úspěšná synchronizace','Last successful sync','Letzte erfolgreiche Synchronisierung','Ostatnia udana synchronizacja')}</strong><span>{time(data.sync.lastSuccessAt)}</span></div>
+    <div><strong>{tr('Synchronizace','Synchronization','Synchronisierung','Synchronizacja')}</strong><span>{data.sync.paused?tr('Pozastavení vyžádáno','Pause requested','Pause angefordert','Zażądano wstrzymania'):data.sync.active?tr('Aktivní worker','Worker active','Worker aktiv','Worker aktywny'):tr('Bez aktivní úlohy','No active job','Kein aktiver Auftrag','Brak aktywnego zadania')}</span></div>
+    <div><strong>{tr('Index','Index','Index','Indeks')}</strong><span>{data.index.inSync?tr('Synchronizován','In sync','Synchronisiert','Zsynchronizowany'):tr('Náhradní režim / nepřipraven','Fallback / not ready','Ersatzmodus / nicht bereit','Tryb zastępczy / niegotowy')}</span></div>
+   </div>
+   {data.job&&<div className={styles.corpusJob}><div className={styles.header}><strong>{tr('Poslední import','Latest import','Letzter Import','Ostatni import')} · {jobStatus(data.job.status)}</strong><span>{number(data.job.completedActs)} / {number(data.job.totalActs)}</span></div>
+    {data.job.totalActs>0&&<progress aria-label={tr('Průběh importu','Import progress','Importfortschritt','Postęp importu')} max={data.job.totalActs} value={Math.min(data.job.totalActs,data.job.completedActs)}/>}
+    <p className={styles.help}>{tr('Připravená ustanovení','Staged provisions','Vorbereitete Bestimmungen','Przygotowane przepisy')}: {number(data.job.stagedProvisions)} · {time(data.job.updatedAt)}</p>
+   </div>}
+   {(data.sync.hasError||data.job?.hasError)&&<p role="status" className={styles.error}>{tr('Synchronizace zaznamenala problém. Poslední aktivní data zůstávají dostupná, pokud existují.','Synchronization reported a problem. The last active data remains available if present.','Die Synchronisierung meldete ein Problem. Letzte aktive Daten bleiben verfügbar, sofern vorhanden.','Synchronizacja zgłosiła problem. Ostatnie aktywne dane pozostają dostępne, jeśli istnieją.')}</p>}
+   <form className={styles.corpusControl} onSubmit={e=>{e.preventDefault();void control();}}>
+    {!data.sync.paused&&<label>{tr('Důvod pozastavení','Pause reason','Grund für Pause','Powód wstrzymania')}<input value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={250} required disabled={disabled}/></label>}
+    <button type="submit" className="btn btn-secondary" disabled={disabled||(!data.sync.paused&&reason.trim().length<3)}>{data.sync.paused?tr('Povolit synchronizaci','Resume synchronization','Synchronisierung fortsetzen','Wznów synchronizację'):tr('Pozastavit synchronizaci','Pause synchronization','Synchronisierung pausieren','Wstrzymaj synchronizację')}</button>
+   </form>
+   <p className={styles.help}>{tr('Pozastavení zabrání novým běhům. Probíhající krok může doběhnout; aktivní znění se nesmaže. Obnovení povolí další plánovaný běh, nespouští okamžitý import.','Pausing prevents new runs. An in-flight step may finish; active data is retained. Resuming allows the next scheduled run, not an immediate import.','Die Pause verhindert neue Läufe. Ein laufender Schritt kann enden; aktive Daten bleiben erhalten. Fortsetzen erlaubt den nächsten geplanten Lauf, keinen sofortigen Import.','Wstrzymanie blokuje nowe przebiegi. Trwający krok może się zakończyć; aktywne dane pozostają. Wznowienie pozwala na kolejny zaplanowany przebieg, nie natychmiastowy import.')}</p>
+   {actionError&&<p role="alert" className={styles.error}>{tr('Změna nebyla potvrzena. Ověřte aktuální stav před opakováním.','Change not confirmed. Verify current state before retrying.','Änderung nicht bestätigt. Prüfen Sie den aktuellen Status.','Zmiana nie została potwierdzona. Sprawdź aktualny stan przed ponowieniem.')}</p>}
+   <p className={styles.help}>{tr('Ověřeno','Checked','Geprüft','Sprawdzono')}: {time(data.checkedAt)}</p>
+  </>}
+ </section>;
+}
