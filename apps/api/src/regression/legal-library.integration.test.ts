@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {BadRequestException,ConflictException,ForbiddenException,BadGatewayException} from '@nestjs/common';
 import {eq} from 'drizzle-orm';
-import {getDbClient,closeDatabaseConnection,events,users,eventMemberships,roles,rolePermissions,roleAssignments,legalLibrary} from '@cyris/db';
+import {getDbClient,closeDatabaseConnection,events,users,eventMemberships,roles,rolePermissions,roleAssignments,legalLibrary,legalCorpusSnapshots,legalCorpusProvisions} from '@cyris/db';
 import {generateId,Permissions} from '@cyris/shared';
 import type {LegalSourceInput,LegalResearchInput} from '@cyris/contracts';
 import {AuthorizationService,beginAuthorizationRequest} from '../modules/authorization/authorization.service.js';
@@ -38,7 +39,7 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
   await assert.rejects(service.research(eventId,legalReader,question),BadRequestException);
   assert.equal(calls,0);
   cited=next.id;const result=await service.research(eventId,legalReader,{...question,sourceIds:[next.id]});assert.equal(result.sources[0]?.id,next.id);assert.equal(calls,1);
-  const automatic=await service.research(eventId,legalReader,{...question,question:'Find the 99999/2026 provision',sourceIds:[],autoSources:true});assert.equal(automatic.sources[0]?.id,next.id);assert.equal(calls,2);
+  const automatic=await service.research(eventId,legalReader,{...question,question:'Find the 99999/2026 provision',sourceIds:[],autoSources:true});assert.equal(automatic.sources[0]?.id,next.id);assert.equal(automatic.sources[0]?.origin,'EXERCISE_CURATED_OVERRIDE');assert.match(automatic.limitations[0]!,/oficiálního korpusu/);assert.equal(calls,2);
   assert.deepEqual(await service.bulkImport(eventId,actor,[input]),{inserted:0,unchanged:1});
   await assert.rejects(service.bulkImport(eventId,legalReader,[input]),ForbiddenException);
   await assert.rejects(service.bulkImport(eventId,actor,[{...input,act:'99998/2026'},{...input,text:'Conflicting altered fixture text.'}]),ConflictException);
@@ -60,5 +61,31 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
   await db.insert(roleAssignments).values({roleId:readerRole,membershipId:readerMember});
   await db.update(legalLibrary).set({text:'Changed fixture text without corresponding digest.'}).where(eq(legalLibrary.id,next.id));
   await assert.rejects(service.research(eventId,legalReader,{...question,sourceIds:[next.id]}),ConflictException);assert.equal(calls,4);
+  // A synthetic official snapshot is visible only in this rolled-back transaction.
+  // Never write test law to a real corpus or copy it to event-private legal_library.
+  const rollback=new Error('rollback synthetic legal corpus fixture');
+  await assert.rejects(db.transaction(async tx=>{
+   const snapshotId='fixture-'+generateId(),officialId=generateId();
+   const text='Synthetic legal corpus test fixture only, not a real statute.';
+   const digest=createHash('sha256').update(text).digest('hex');
+   await tx.insert(legalCorpusSnapshots).values({id:snapshotId,collection:'CZ_STATUTE',sourceChannel:'ESBIRKA_SPARQL',sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:digest,normalizedSha256:digest,status:'ACTIVE',provisionCount:1,actCount:1,versionCount:1,activatedAt:new Date()});
+   await tx.insert(legalCorpusProvisions).values({snapshotId,id:officialId,collection:'CZ_STATUTE',act:'99998/2026',actTitle:'Synthetic fixture only',provision:'§ 123',heading:'Synthetic fixture',text,effectiveFrom:'2026-07-01',effectiveTo:'2027-01-01',sourceUrl:'https://e-sbirka.gov.cz/',eliUri:'fixture',versionUri:'fixture',versionType:'KONSOL',sha256:digest,sourceChannel:'ESBIRKA_SPARQL',capturedAt:new Date(),informativeNotice:'Test fixture'});
+   const scopedProvider={client:tx} as any;
+   const scopedService=new LegalLibraryService(scopedProvider,new AuthorizationService(scopedProvider),new AuditService(scopedProvider),gateway as any);
+   const request={...question,question:'§ 123 zák. č. 99998/2026 Sb.',sourceIds:[],autoSources:true};
+   cited=officialId;
+   await assert.rejects(scopedService.research(eventId,denied,request),ForbiddenException);
+   await assert.rejects(scopedService.research(other,legalReader,request),ForbiddenException);
+   await assert.rejects(scopedService.research(eventId,legalReader,{...request,asOf:'2026-06-30'}),BadRequestException);
+   const global=await scopedService.research(eventId,legalReader,request);
+   assert.equal(global.sources[0]?.origin,'OFFICIAL_GLOBAL_CORPUS');
+   assert.equal(global.sources[0]?.snapshotId,snapshotId);
+   assert.equal(global.sources[0]?.eventId,null);
+   assert.equal(global.sources[0]?.sha256,digest);
+   assert.equal((await tx.select().from(legalLibrary).where(eq(legalLibrary.id,officialId))).length,0);
+   await assert.rejects(scopedService.research(eventId,legalReader,{...request,sourceIds:[officialId],autoSources:false}),BadRequestException);
+   assert.equal(calls,5);
+   throw rollback;
+  }),err=>err===rollback);
  }finally{await closeDatabaseConnection();}
 });
