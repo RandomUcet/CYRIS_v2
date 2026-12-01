@@ -409,6 +409,44 @@ export class PostgresLegalCorpusRepository {
       .where(eq(legalCorpusSyncState.collection, collection));
   }
 
+  /** Fence index publication against the active generation, current run and worker lease. */
+  async indexSnapshotStep(input:{
+    collection:LegalCollectionKind;snapshotId:string;activatedAt:Date|null;runId:string;
+    phase:'BEGIN'|'CHECK'|'READY'|'UNAVAILABLE';leaseOwner?:string;leaseMs?:number;
+  }):Promise<boolean>{
+    await this.ensureSyncState(input.collection);
+    try{
+      return await this.db.transaction(async tx=>{
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
+        const [active]=await tx.select({id:legalCorpusSnapshots.id,activatedAt:legalCorpusSnapshots.activatedAt})
+          .from(legalCorpusSnapshots).where(and(eq(legalCorpusSnapshots.collection,input.collection),eq(legalCorpusSnapshots.status,'ACTIVE'))).limit(1);
+        if(!active||active.id!==input.snapshotId||active.activatedAt?.getTime()!==input.activatedAt?.getTime())return false;
+        const [state]=await tx.select({run:sql<string|null>`${legalCorpusSyncState.metricsJson}->>'indexRun'`})
+          .from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,input.collection));
+        if(input.phase!=='BEGIN'&&state?.run!==input.runId)return false;
+        if(input.leaseOwner){
+          const ms=Math.max(5000,Math.floor(input.leaseMs??120000));
+          await tx.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()+(${ms}::int*interval '1 millisecond')`})
+            .where(eq(legalCorpusSyncState.collection,input.collection));
+        }
+        if(input.phase==='CHECK')return true;
+        await tx.update(legalCorpusSyncState).set({
+          searchIndexStatus:input.phase==='BEGIN'?'REINDEXING':input.phase,
+          ...(input.phase==='READY'?{searchIndexSyncedSnapshotId:input.snapshotId,searchIndexLastSyncAt:sql`clock_timestamp()`}:{}),
+          searchIndexLastError:input.phase==='UNAVAILABLE'?'Legal index synchronization unavailable; PostgreSQL fallback active':null,
+          metricsJson:input.phase==='BEGIN'
+            ?sql`${legalCorpusSyncState.metricsJson} || ${JSON.stringify({indexRun:input.runId})}::jsonb`
+            :sql`${legalCorpusSyncState.metricsJson}-'indexRun'`,
+          updatedAt:sql`clock_timestamp()`,
+        }).where(eq(legalCorpusSyncState.collection,input.collection));
+        return true;
+      });
+    }catch(error){
+      if(error instanceof LegalCorpusPromotionFenceError)return false;
+      throw error;
+    }
+  }
+
   /**
    * Reclaim duplicate staging payloads only after successful activation and a
    * seven-day grace period. Retain the job, source hash, counts, warnings and
