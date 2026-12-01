@@ -565,6 +565,12 @@ describe(
         const args={jobId:job.id,collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:base.sourceEndpoint,appendToSnapshotId:parent.snapshotId,leaseOwner:owner};
         await assert.rejects(repo.validateAndPromoteJobSnapshot({...args,leaseOwner:'wrong-owner'}),e=>e instanceof LegalCorpusPromotionFenceError&&e.reason==='LEASE_LOST');
         assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,parent.snapshotId);
+        const replacement=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'INCREMENTAL',requestedActs:[different.act],forceNew:true,leaseOwner:owner});
+        createdJobIds.push(replacement.job.id);
+        await assert.rejects(repo.validateAndPromoteJobSnapshot(args),/no longer active/);
+        assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,parent.snapshotId);
+        const reopened=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'FULL_CORPUS',requestedActs:[different.act],leaseOwner:owner});
+        assert.equal(reopened.job.id,job.id);
         const appended=await repo.validateAndPromoteJobSnapshot(args);
         createdSnapshotIds.push(appended.snapshotId);
         assert.equal(appended.status,'PROMOTED');
@@ -690,6 +696,13 @@ describe(
         await repo.resumeSync('CZ_STATUTE');
         const reopened=await repo.startOrResumeSyncJob({...request,leaseOwner:current});
         assert.equal(reopened.job.id,job.id);
+        const replacement=await repo.startOrResumeSyncJob({...request,mode:'INCREMENTAL',forceNew:true,leaseOwner:current});
+        createdJobIds.push(replacement.job.id);
+        await assert.rejects(repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:current}}),/no longer active/);
+        await assert.rejects(repo.failStagedAct({...fail,leaseOwner:current}),/no longer active/);
+        assert.equal((await db.select().from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,job.id))).length,0);
+        const restored=await repo.startOrResumeSyncJob({...request,leaseOwner:current});
+        assert.equal(restored.job.id,job.id);
         await repo.saveStagedActBatch({...stage,fence:{collection:'CZ_STATUTE',leaseOwner:current}});
         await assert.rejects(repo.saveStagedActBatch({...stage,rawSha256:'e'.repeat(64),fence:{collection:'CZ_STATUTE',leaseOwner:current}}),/overwrite completed/);
         await assert.rejects(repo.failStagedAct({...fail,leaseOwner:current}),/no longer eligible/);
