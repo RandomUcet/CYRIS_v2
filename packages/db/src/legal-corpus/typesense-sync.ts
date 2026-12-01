@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {
   CYRIS_LEGAL_CORPUS_TYPESENSE_COLLECTION,
   CYRIS_LEGAL_CORPUS_TYPESENSE_SCHEMA,
@@ -138,8 +139,8 @@ export function toTypesenseLegalDocument(
 /**
  * Zero-downtime, bounded-batch Typesense indexer for the active global legal corpus snapshot.
  * - Verifies per-document import responses fail-closed (never ignores `{ success: false }`).
- * - Flips PostgreSQL `search_index_synced_snapshot_id` to `READY` BEFORE deleting obsolete
- *   snapshot documents so a mid-swap crash never deletes live indexed documents.
+ * - Publishes READY only for the current snapshot generation and index run.
+ * - Never issues a broad cross-snapshot deletion during indexing.
  * - Fails gracefully to `UNAVAILABLE` without disturbing PostgreSQL fallback search.
  */
 export class LegalCorpusTypesenseIndexer {
@@ -185,7 +186,7 @@ export class LegalCorpusTypesenseIndexer {
 
   async syncActiveSnapshot(
     collection: LegalCollectionKind = 'CZ_STATUTE',
-    options?: { readonly batchSize?: number },
+    options?: { readonly batchSize?: number;readonly leaseOwner?:string;readonly leaseMs?:number },
   ): Promise<TypesenseSyncSummary> {
     const safeCollection = assertSafeFilterCollection(collection);
     const startedAt = Date.now();
@@ -202,12 +203,13 @@ export class LegalCorpusTypesenseIndexer {
     }
 
     const safeSnapshotId = assertSafeFilterSnapshotId(active.id);
+    const runId=randomUUID();
+    const step=(phase:'BEGIN'|'CHECK'|'READY'|'UNAVAILABLE')=>this.repository.indexSnapshotStep({collection:safeCollection,snapshotId:safeSnapshotId,activatedAt:active.activatedAt,runId,phase,leaseOwner:options?.leaseOwner,leaseMs:options?.leaseMs});
+    const superseded=()=>({indexed:false,snapshotId:safeSnapshotId,documentsIndexed:0,batches:0,durationMs:Date.now()-startedAt,error:'Index synchronization superseded or paused'});
+    if(!await step('BEGIN'))return superseded();
 
     if (!this.typesense) {
-      await this.repository.updateSearchIndexState(safeCollection, {
-        status: 'UNAVAILABLE',
-        lastError: 'Typesense client not configured; PostgreSQL fallback active',
-      });
+      if(!await step('UNAVAILABLE'))return superseded();
       return {
         indexed: false,
         snapshotId: safeSnapshotId,
@@ -217,11 +219,6 @@ export class LegalCorpusTypesenseIndexer {
         error: 'Typesense client not configured',
       };
     }
-
-    await this.repository.updateSearchIndexState(safeCollection, {
-      status: 'REINDEXING',
-      lastError: null,
-    });
 
     try {
       await this.ensureCollection();
@@ -238,6 +235,7 @@ export class LegalCorpusTypesenseIndexer {
         safeSnapshotId,
         batchSize,
         async (rows) => {
+          if(!await step('CHECK'))throw new Error('Index synchronization superseded or paused');
           const docs = rows.map((row) =>
             toTypesenseLegalDocument(row, safeSnapshotId),
           );
@@ -253,20 +251,11 @@ export class LegalCorpusTypesenseIndexer {
         },
       );
 
-      // Flip DB pointer to READY BEFORE deleting obsolete snapshot docs (true zero-downtime swap!)
-      await this.repository.updateSearchIndexState(safeCollection, {
-        status: 'READY',
-        syncedSnapshotId: safeSnapshotId,
-        lastError: null,
-      });
-
-      try {
-        await docsHandle.delete({
-          filter_by: `collection:=\`${safeCollection}\` && snapshot_id:!=\`${safeSnapshotId}\``,
-        });
-      } catch {
-        // Non-fatal if no obsolete snapshot documents existed
-      }
+      if(totalIndexed!==active.provisionCount)throw new Error('Indexed provision count differs from active snapshot');
+      if(!await step('READY'))return superseded();
+      // Obsolete documents are intentionally retained. A delayed broad delete
+      // can remove a newer or rolled-back snapshot; generation-specific cleanup
+      // needs its own retention protocol.
 
       return {
         indexed: true,
@@ -278,10 +267,7 @@ export class LegalCorpusTypesenseIndexer {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      await this.repository.updateSearchIndexState(safeCollection, {
-        status: 'UNAVAILABLE',
-        lastError: msg.slice(0, 1000),
-      });
+      if(!await step('UNAVAILABLE'))return superseded();
       return {
         indexed: false,
         snapshotId: safeSnapshotId,
