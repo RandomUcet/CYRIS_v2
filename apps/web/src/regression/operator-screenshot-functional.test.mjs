@@ -9,7 +9,7 @@ test('specialist request attachments use canonical resource type and translated 
  const {legalAttachmentType,legalRequestLabel}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
  assert.equal(legalAttachmentType('LAB_REPORT'),'lab_analysis');assert.equal(legalAttachmentType('FORENSIC_REPORT'),'forensic_analysis');assert.equal(legalAttachmentType('MEDICAL_REPORT'),'medical_encounter');assert.equal(legalAttachmentType('EVIDENCE'),'evidence');assert.equal(legalAttachmentType('OTHER'),undefined);
  for(const locale of ['cs','en','de','pl'])assert.notEqual(legalRequestLabel(locale,'FULFILLED'),'FULFILLED');
- const p=read('components/court/CourtRequestsPanel.tsx');assert.match(p,/setLinkedType\(legalAttachmentType\(req.kind\)/);assert.match(p,/types=\{linkedType\}/);
+ const p=read('components/court/CourtRequestsPanel.tsx');assert.match(p,/setLinkedType\(defaultLinkTypeForRequestKind\(req.kind\)\)/);assert.match(p,/disabled=\{busy\|\|Boolean\(legalAttachmentType\(req.kind\)\)\}/);assert.match(p,/types=\{linkedType\}/);
 });
 test('review publication explicitly checks scoped rights and exposes failures',()=>{
  const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication failed.'));
