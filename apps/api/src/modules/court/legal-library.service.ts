@@ -32,7 +32,7 @@ export function selectLegalBudget<T extends {text:string}>(rows:readonly T[]):T[
 }
 @Injectable()
 export class LegalLibraryService{
- constructor(private readonly db:DatabaseService,private readonly auth:AuthorizationService,private readonly audit:AuditService,private readonly gateway:AIGatewayService,@Optional() private readonly search?:SearchService){}
+ constructor(private readonly db:DatabaseService,private readonly auth:AuthorizationService,private readonly audit:AuditService,private readonly gateway:AIGatewayService,@Optional() private readonly searchIndex?:SearchService){}
  private async read(eventId:string,user:AuthenticatedUser,fresh=false){
   for(const permission of [Permissions.COURT_READ,Permissions.COURT_REQUEST_READ,Permissions.SCENARIO_MANAGE])if(await this.auth.authorize({user,permission,context:{eventId},...(fresh?{txClient:this.db.client}:{})}))return;
   throw new ForbiddenException('Legal library access required');
@@ -97,7 +97,7 @@ export class LegalLibraryService{
   const selected=selectLegalBudget(rows);
   // Query only the local search cluster; always re-read official text from PostgreSQL.
   // The ingestion provider never receives research questions or case context.
-  const index=this.search?.typesenseClient as unknown as TypesenseLegalCorpusClient|undefined;
+  const index=this.searchIndex?.typesenseClient as unknown as TypesenseLegalCorpusClient|undefined;
   const searchService=new HybridLegalCorpusSearchService(new PostgresLegalCorpusRepository(this.db.client),index??null);
   const localSources=selected.map(r=>this.map(r));
   const combined=await resolveCombinedLegalSourcesForOperation({searchService,question,decisionDate:asOf,eventPrivateExcerpts:localSources});
