@@ -77,3 +77,7 @@ Job creation/resumption and activeJobId publication now share one collection-row
 ## Cooperative pause checkpoint ownership
 
 All worker pause checkpoint paths (operator pause, shutdown, late fetch and promotion refusal) use an atomic current-job/live-lease check; an operator-paused collection permits the current owner to record PAUSED but a stale owner, wrong job or already terminal job cannot overwrite it. Tests extend isolated PostgreSQL coverage for stale pause denial, duplicate pause, preserved cursor and resumed staging. Non-delta terminal completion remains a separate lifecycle concern. Exact CI required, no local execution or production mutation.
+
+## Full import terminal receipt atomicity
+
+Non-append import validates the active RUNNING job, requested/completed act coverage and matching source inside the collection lock; snapshot rejection, unchanged success or promotion and terminal job receipt commit in the same transaction. Lease is checked again immediately before commit. This removes a split transaction window between activation and job completion. Isolated PostgreSQL regression covers incomplete/inactive job refusal, unchanged, rejected and promoted receipts. Direct ownerless fixture import retained; delta and stage payload immutability remain separately reviewed. No local execution or production mutation; exact CI pending.
