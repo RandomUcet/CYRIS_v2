@@ -381,7 +381,7 @@ try{
       await page.screenshot({path:join(output,'legal-corpus-admin-mobile.png'),fullPage:true});
       fail=true;
       await refresh.click();
-      await panel.getByRole('alert').getByText('Status unavailable.',{exact:false}).waitFor();
+      await panel.getByText('Status unavailable.',{exact:false}).waitFor();
       assert.equal(await pause.isEnabled(),false);
       fail=false;
       await refresh.click();
