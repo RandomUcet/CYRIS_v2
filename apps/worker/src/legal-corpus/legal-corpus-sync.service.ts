@@ -425,6 +425,7 @@ export class LegalCorpusSyncWorkerService {
         mode,
         requestedActs,
         forceNew: input?.forceNewJob,
+        leaseOwner:this.workerId,
       });
 
       const completed = new Set<string>(job.completedActsJson ?? []);
@@ -662,6 +663,10 @@ export class LegalCorpusSyncWorkerService {
             : `Corpus unchanged (active snapshot ${promotion.snapshotId})`,
       };
     } catch (unexpectedErr) {
+      if(unexpectedErr instanceof LegalCorpusPromotionFenceError){
+        lastError=unexpectedErr.message;
+        return {status:unexpectedErr.reason,jobId:null,resumed:false,mode,promotion:null,typesenseSync:null,completedActs:[],failedActs:{},durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:lastError};
+      }
       lastError =
         unexpectedErr instanceof Error
           ? unexpectedErr.message
