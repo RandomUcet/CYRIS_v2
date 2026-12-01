@@ -69,3 +69,7 @@ Append-only expansion no longer postpones verification of already-covered law. S
 ## Staging write fence
 
 Worker responses from external source calls cannot overwrite completed staged acts or mutate checkpoints after lease transfer or operator pause. Staging and failure writes take collection fence then job row lock, validate RUNNING job, requested act and unfinished state; recheck lease before commit. Failures are recorded atomically instead of split job updates. Shutdown/abort discards late network response. Isolated PostgreSQL regression exercises expired old lease, new owner, pause, completed-act overwrite and late failure denial. Other job lifecycle writes and lease ownership at job acquisition/promotion still warrant further review; no physical source/load acceptance. No local execution or production mutation; exact CI pending.
+
+## Resumable job acquisition fence
+
+Job creation/resumption and activeJobId publication now share one collection-row-locked transaction; worker supplies live lease and checks pause before mutation and immediately before commit. Stale workers cannot reactivate a job or create a competing checkpoint after lease transfer. Existing ownerless direct fixture path retained. Isolated PostgreSQL regression extends stale owner/pause tests to both new and resumed jobs. Other job status writes (pause, non-delta terminal completion) still require independent lifecycle review. Exact CI required, not locally executed, no production mutation.
