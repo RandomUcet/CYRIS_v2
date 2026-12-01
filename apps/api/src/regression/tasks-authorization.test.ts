@@ -786,15 +786,43 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       await assert.rejects(tasks.listMyWork(eventA, MyWorkQuerySchema.parse({}), outsider), ForbiddenException);
     });
     await t.test('evidence requester receives status and approved laboratory result without a worker role',async()=>{
-      const row=await lab.createAnalysis(eventA,{analysisType:'Fingerprint comparison',evidenceIds:[evidenceId],requestedFromUnitId:unitA,visibility:'EVENT'},requester);
+      const sample=await evidenceService.createEvidence(eventA,CreateEvidenceRequestSchema.parse({
+        title:'Requester laboratory return fixture',evidenceType:'FINGERPRINT',
+        currentHolderType:'USER',currentHolderId:requester.id,owningUnitId:unitA,
+      }),requester);
+      const dispatch={dispatchId:generateId(),toHolderType:'UNIT' as const,toHolderId:unitA,reason:'Synthetic laboratory delivery'};
+      await evidenceService.dispatchCustody(eventA,sample.id,dispatch,requester);
+      const row=await lab.createAnalysis(eventA,{analysisType:'Fingerprint comparison',evidenceIds:[sample.id],requestedFromUnitId:unitA,visibility:'EVENT'},requester);
       const analyst=row.assignedToUserId===worker.id?worker:secondWorker;
       const [requesterRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'laboratory-requester')));
+      const [organizerRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'exercise-control')));
+      const [leadRole]=await db.select({id:roles.id}).from(roles).where(and(eq(roles.eventId,eventA),eq(roles.slug,'laboratory-leader')));
+      assert.ok(requesterRole);assert.ok(organizerRole);assert.ok(leadRole);
+      await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,organizerRole.id),eq(rolePermissions.permissionKey,Permissions.LAB_APPROVE)));
+      await db.insert(rolePermissions).values({roleId:leadRole.id,permissionKey:Permissions.LAB_APPROVE,scope:'UNIT'});
       await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,requesterRole!.id),eq(rolePermissions.permissionKey,Permissions.LAB_READ)));
+      await db.insert(membershipUnitAssignments).values({membershipId:memberships.get(courtReader.id)!,unitId:unitB});
+      await addRole('unrelated-laboratory-team',courtReader,[[Permissions.LAB_READ,'UNIT']],unitB);
       try{
+        assert.equal(await access.canAccessResource(courtReader,row.id,Permissions.LAB_READ),false);
+        await assert.rejects(lab.getAnalysisDetail(eventA,row.id,courtReader),ForbiddenException);
         const assigned=await lab.getAnalysisDetail(eventA,row.id,analyst);
-        assert.equal(assigned.evidenceItems.find(x=>x.id===evidenceId)?.canOpen,false);
-        assert.equal(await access.canAccessResource(analyst,evidenceId,Permissions.EVIDENCE_READ),false);
+        assert.equal(assigned.evidenceItems.find(x=>x.id===sample.id)?.canOpen,false);
+        assert.equal(assigned.evidenceItems.find(x=>x.id===sample.id)?.pendingReceiptTransferId,dispatch.dispatchId);
+        assert.equal(await access.canAccessResource(analyst,sample.id,Permissions.EVIDENCE_READ),false);
         assert.deepEqual(assigned.evidenceIds,[]);
+        const receipt=await lab.confirmSampleReceipt(eventA,row.id,{
+          evidenceId:sample.id,transferId:dispatch.dispatchId,condition:'Synthetic package with a label discrepancy',
+          checklist:{version:'lab-intake-v1',answers:[
+            {id:'identity',state:'DONE'},
+            {id:'condition',state:'DONE'},
+            {id:'discrepancies',state:'NOT_DONE',note:'Clarify the label discrepancy with the submitting team'},
+            {id:'scope',state:'DONE'},
+          ]},
+        },analyst);
+        assert.equal(receipt.transferId,dispatch.dispatchId);
+        assert.equal(receipt.checklist?.answers.find(answer=>answer.id==='discrepancies')?.note,'Clarify the label discrepancy with the submitting team');
+        assert.equal(await access.canAccessResource(analyst,sample.id,Permissions.EVIDENCE_READ),false);
         const initial=await lab.getAnalysisDetail(eventA,row.id,requester);
         assert.equal(initial.status,'REQUESTED');assert.equal(initial.reportAvailable,false);
         assert.ok(Object.values(initial.actions).every(v=>!v));
@@ -805,28 +833,37 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await lab.updateAnalysis(eventA,row.id,{method:'Comparison',findings:'Fixture intermediate findings',conclusion:'Fixture final conclusion',status:'COMPLETED'},analyst);
         const pending=await lab.getAnalysisDetail(eventA,row.id,requester);
         assert.equal(pending.status,'COMPLETED');assert.equal(pending.findings,null);assert.equal(pending.conclusion,null);
-        assert.equal((await lab.listAnalyses(eventA,requester,evidenceId)).find(x=>x.id===row.id)?.reportAvailable,false);
+        assert.equal((await lab.getAnalysisDetail(eventA,row.id,analyst)).findings,'Fixture intermediate findings');
+        assert.equal((await lab.listAnalyses(eventA,requester,sample.id)).find(x=>x.id===row.id)?.reportAvailable,false);
         const approvalQuery=MyWorkQuerySchema.parse({view:'approval'});
-        assert.ok((await tasks.listMyWork(eventA,approvalQuery,organizer)).items.some(x=>x.id===row.id&&x.kind==='LAB_ANALYSIS'&&x.status==='COMPLETED'));
-        await assert.rejects(tasks.listMyWork(eventA,approvalQuery,analyst),ForbiddenException);
-        await lab.updateAnalysis(eventA,row.id,{status:'APPROVED'},organizer);
         assert.ok(!(await tasks.listMyWork(eventA,approvalQuery,organizer)).items.some(x=>x.id===row.id));
+        assert.ok((await tasks.listMyWork(eventA,approvalQuery,leader)).items.some(x=>x.id===row.id&&x.kind==='LAB_ANALYSIS'&&x.status==='COMPLETED'));
+        await assert.rejects(tasks.listMyWork(eventA,approvalQuery,analyst),ForbiddenException);
+        await assert.rejects(lab.updateAnalysis(eventA,row.id,{status:'APPROVED'},organizer),ForbiddenException);
+        await lab.updateAnalysis(eventA,row.id,{status:'APPROVED'},leader);
+        assert.ok(!(await tasks.listMyWork(eventA,approvalQuery,leader)).items.some(x=>x.id===row.id));
         const result=await lab.getAnalysisDetail(eventA,row.id,requester);
         assert.equal(result.reportAvailable,true);assert.equal(result.conclusion,'Fixture final conclusion');
         assert.equal(result.findings,'Fixture intermediate findings');assert.equal(result.requesterName,requester.displayName);
-        assert.deepEqual(result.evidenceIds,[evidenceId]);
+        assert.deepEqual(result.evidenceIds,[sample.id]);
         await assert.rejects(lab.updateAnalysis(eventA,row.id,{findings:'Unauthorized revision'},analyst),BadRequestException);
         await assert.rejects(lab.getAnalysisDetail(eventA,row.id,outsider),ForbiddenException);
         await assert.rejects(lab.getAnalysisDetail(eventB,row.id,requester),NotFoundException);
+        assert.equal(await access.canAccessResource(courtReader,row.id,Permissions.LAB_READ),false);
+        await assert.rejects(lab.getAnalysisDetail(eventA,row.id,courtReader),ForbiddenException);
         const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,auth);
         const receipts=(await inbox.getNotifications(requester.id,eventA)).newItems.filter(x=>x.resourceId===row.id&&x.templateKey==='lab.request.status');
         assert.deepEqual(receipts.map(x=>x.templateParams.status).sort(),['ACCEPTED','APPROVED','COMPLETED','IN_PROGRESS','REQUESTED']);
+        assert.equal(new Set(receipts.map(x=>x.sourceEventId)).size,receipts.length);
         assert.ok(receipts.every(x=>!JSON.stringify(x.templateParams).includes('Fixture')));
         await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,requesterRole!.id),eq(rolePermissions.permissionKey,Permissions.LAB_REQUEST)));
         assert.equal((await inbox.getNotifications(requester.id,eventA)).newItems.filter(x=>x.resourceId===row.id).length,0);
         await assert.rejects(lab.getAnalysisDetail(eventA,row.id,requester),ForbiddenException);
       }finally{
         await db.insert(rolePermissions).values([{roleId:requesterRole!.id,permissionKey:Permissions.LAB_READ,scope:'OWN'},{roleId:requesterRole!.id,permissionKey:Permissions.LAB_REQUEST,scope:'EVENT'}]).onConflictDoNothing();
+        await db.insert(rolePermissions).values({roleId:organizerRole!.id,permissionKey:Permissions.LAB_APPROVE,scope:'EVENT'}).onConflictDoNothing();
+        await db.delete(rolePermissions).where(and(eq(rolePermissions.roleId,leadRole!.id),eq(rolePermissions.permissionKey,Permissions.LAB_APPROVE)));
+        await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberships.get(courtReader.id)!),eq(membershipUnitAssignments.unitId,unitB)));
       }
     });
     await t.test('laboratory correction preserves findings, invalidates approval and rejects a competing stale correction',async()=>{
