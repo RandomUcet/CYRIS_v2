@@ -433,10 +433,7 @@ export class HybridLegalCorpusSearchService {
       } catch {
         // Client errors can contain the query URL, case terms or credentials. Never persist them.
         try {
-          await this.repository.updateSearchIndexState(collection, {
-            status: 'DEGRADED',
-            lastError: 'Legal corpus index query failed',
-          });
+          await this.repository.markSearchQueryDegraded(collection,activeId);
         } catch { /* diagnostic write must not block authoritative fallback */ }
         const fallback = await this.repository.queryEffectiveProvisions({
           ...input,
