@@ -14,3 +14,17 @@ export const LegalResearchDraftSchema=z.object({points:z.array(z.object({analysi
 // Global citations are immutable snapshot references, not event-private library records.
 export type LegalResearchSource=(LegalSource&{origin:'EXERCISE_CURATED_OVERRIDE';snapshotId:null})|(Omit<LegalSource,'eventId'|'createdAt'>&{origin:'OFFICIAL_GLOBAL_CORPUS';snapshotId:string;eventId:null});
 export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];retrieval?:{engine:'TYPESENSE'|'POSTGRES_FALLBACK';snapshotId:string|null;degraded:boolean};asOf:string;runId:string;model:string;durationMs:number};
+
+/** Bounded operational summary; no source text, provider URL, query or raw error. */
+export type LegalCorpusAdminStatus={
+ checkedAt:string;
+ snapshot:{activatedAt:string|null;acts:number;provisions:number;versions:number}|null;
+ sync:{paused:boolean;active:boolean;lastAttemptAt:string|null;lastSuccessAt:string|null;hasError:boolean};
+ index:{status:string;inSync:boolean;lastSyncAt:string|null};
+ job:{status:string;totalActs:number;completedActs:number;stagedProvisions:number;updatedAt:string;hasError:boolean}|null;
+};
+export const LegalCorpusControlSchema=z.discriminatedUnion('action',[
+ z.object({action:z.literal('PAUSE'),expectedPaused:z.literal(false),reason:z.string().trim().min(3).max(250)}).strict(),
+ z.object({action:z.literal('RESUME'),expectedPaused:z.literal(true)}).strict(),
+]);
+export type LegalCorpusControl=z.infer<typeof LegalCorpusControlSchema>;
