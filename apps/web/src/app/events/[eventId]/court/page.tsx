@@ -101,6 +101,12 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
     }
   }, [eventId]);
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of courtCases) counts[c.status] = (counts[c.status] ?? 0) + 1;
+    return counts;
+  }, [courtCases]);
+
   const filteredCases = useMemo(() => {
     return courtCases.filter((c) => {
       const matchSearch =
@@ -226,35 +232,50 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
           </div>
           <div className={workStyles.actions}>
             <button
+              type="button"
               className="btn btn-secondary"
               onClick={fetchCourtCases}
               title={tr('docket.refresh')}
               aria-label={tr('docket.refresh')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} className={loading ? 'spin' : ''} />
+              {tr('docket.refresh')}
             </button>
             {!viewAs &&
               (hasPermission('court.read', eventId) ||
                 hasPermission('court.request.read', eventId) ||
                 hasPermission('scenario.manage', eventId)) && (
-                <Link className="btn btn-secondary" href={`/events/${eventId}/legal-library`}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => router.push(`/events/${eventId}/legal-library`)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
                   <BookOpen size={14} /> {tr('docket.legalLibrary')}
-                </Link>
+                </button>
               )}
             {hasPermission('court.request.read', eventId) && (
-              <Link className="btn btn-secondary" href={`/events/${eventId}/legal-requests`}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => router.push(`/events/${eventId}/legal-requests`)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
                 <FileText size={14} /> {tr('docket.requests')}
-              </Link>
+              </button>
             )}
             {canCreate && (
               <button
+                type="button"
                 className="btn btn-primary"
                 onClick={() => {
                   setFormError(null);
                   setShowCreateModal(true);
                 }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                <Plus size={14} style={{ marginRight: '6px' }} />
+                <Plus size={14} />
                 {tr('docket.create')}
               </button>
             )}
@@ -262,21 +283,49 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
         </header>
 
         <div
-          className="card"
           style={{
-            padding: '10px 14px',
-            marginBottom: '12px',
+            padding: '8px 12px',
+            marginBottom: '10px',
             display: 'flex',
             alignItems: 'center',
-            gap: '10px',
+            gap: '8px',
             flexWrap: 'wrap',
-            fontSize: '13px',
+            fontSize: '12.5px',
+            background: 'var(--bg-panel)',
+            border: '1px solid var(--border-default)',
+            borderRadius: 'var(--radius-sm)',
           }}
         >
-          <Shield size={15} style={{ color: 'var(--color-accent-ops)', flexShrink: 0 }} aria-hidden />
+          <Shield size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} aria-hidden />
           <strong>{tr(roleProfile.labelKey)}</strong>
-          <span style={{ color: 'var(--color-text-dim)' }}>{tr('role.boundaryNote')}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{tr('role.boundaryNote')}</span>
         </div>
+
+        {courtCases.length > 0 && (
+          <div className={workStyles.views} role="group" aria-label={tr('docket.statusFilter')}>
+            <button
+              type="button"
+              className={workStyles.view}
+              aria-pressed={statusFilter === ''}
+              onClick={() => setStatusFilter('')}
+            >
+              {tr('docket.allStatuses')} ({courtCases.length})
+            </button>
+            {(['PREPARATION', 'FILED', 'ACTIVE', 'DELIBERATION', 'DECIDED', 'CLOSED'] as const)
+              .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
+              .map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={workStyles.view}
+                  aria-pressed={statusFilter === st}
+                  onClick={() => setStatusFilter(statusFilter === st ? '' : st)}
+                >
+                  {tr(`status.${st}` as Parameters<typeof ct>[1])} ({statusCounts[st] ?? 0})
+                </button>
+              ))}
+          </div>
+        )}
 
         <FilterBar
           searchValue={search}
