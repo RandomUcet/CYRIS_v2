@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 import type { DatabaseService } from '../database/database.service.js';
 import type { AuthorizationService } from '../authorization/authorization.service.js';
 import type { ResourceAccessService } from '../resources/resource-access.service.js';
+import { canRespondToUnit } from './court-recipient-policy.js';
 
 /** Same event-level legal-request grant as the canonical court requests API.
  * Targeted responders receive the request only, not the underlying matter. */
@@ -23,8 +24,10 @@ export async function listCourtWork(
       .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
       .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
         eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
-    if(!membership.length)return [];
-    targetFilter=and(inArray(courtRequests.requestedFromUnitId,membership.map(m=>m.unitId)),inArray(courtRequests.status,['OPEN','IN_PROGRESS']));
+    const eligible:string[]=[];
+    for(const {unitId} of membership)if(await canRespondToUnit(auth,user,eventId,unitId))eligible.push(unitId);
+    if(!eligible.length)return [];
+    targetFilter=and(inArray(courtRequests.requestedFromUnitId,eligible),inArray(courtRequests.status,['OPEN','IN_PROGRESS']));
   }else{
     targetFilter=eq(courtRequests.requestedByUserId,user.id);
   }

@@ -13,6 +13,7 @@ import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { canRespondToUnit } from './court-recipient-policy.js';
 
 const linkPermissions:Readonly<Record<string,PermissionKey>>={
   evidence:Permissions.EVIDENCE_READ,document:Permissions.DOCUMENT_READ,lab_analysis:Permissions.LAB_READ,
@@ -119,7 +120,6 @@ export class CourtRequestsService {
     const isLegalRequester = await this.authz.authorize({
       user, permission: Permissions.COURT_REQUEST_CREATE, context: { eventId },
     });
-    const mayRespond=await this.authz.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}});
     const memberships = await this.db.select({ unitId: membershipUnitAssignments.unitId })
       .from(eventMemberships).innerJoin(membershipUnitAssignments,
         eq(membershipUnitAssignments.membershipId, eventMemberships.id))
@@ -127,13 +127,15 @@ export class CourtRequestsService {
       .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
         eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
     const unitIds = new Set(memberships.map(x=>x.unitId));
+    const eligibleUnits=new Set<string>();
+    for(const unitId of unitIds)if(await canRespondToUnit(this.authz,user,eventId,unitId))eligibleUnits.add(unitId);
     const accessible = [];
     for (const row of rows) {
       const canSeeRecipient = isAdministrator || isLegalRequester ||
         row.requestedByUserId === user.id ||
         !row.requestedFromUnitId || unitIds.has(row.requestedFromUnitId);
       // Addressed requests disclose their own contents, never the underlying case.
-      const assigned=Boolean(row.requestedFromUnitId&&unitIds.has(row.requestedFromUnitId)&&mayRespond);
+      const assigned=Boolean(row.requestedFromUnitId&&eligibleUnits.has(row.requestedFromUnitId));
       if(!canSeeRecipient)continue;
       const canOpenCase=await this.access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ);
       if(canOpenCase||(allowAssigned&&assigned)){
@@ -226,7 +228,7 @@ export class CourtRequestsService {
     const [target]=await this.db.select({caseId:courtRequests.courtCaseId,unitId:courtRequests.requestedFromUnitId,eventStatus:events.status}).from(courtRequests)
       .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id)).innerJoin(events,eq(events.id,courtRequests.eventId))
       .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
-    if(!target||!target.unitId)throw new NotFoundException('Addressed request not found');
+    if(!target||!await canRespondToUnit(this.authz,user,eventId,target.unitId))throw new NotFoundException('Addressed request not found');
     if(['CLOSED','ARCHIVED'].includes(target.eventStatus))throw new ConflictException('Operation is read-only');
     return this.applyReply(eventId,target.caseId,requestId,input,user,true);
   }
@@ -247,15 +249,10 @@ export class CourtRequestsService {
     if (request.requestedFromUnitId && (assignedOnly||!(await this.authz.authorize({
       user, permission: Permissions.PLATFORM_MANAGE,
     })))) {
-      const [membership] = await this.db.select({ unitId: membershipUnitAssignments.unitId })
-        .from(eventMemberships).innerJoin(membershipUnitAssignments,
-          eq(membershipUnitAssignments.membershipId, eventMemberships.id))
-        .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
-        .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, user.id),
-          eq(eventMemberships.status, MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),
-          isNull(organizationalUnits.archivedAt),
-          eq(membershipUnitAssignments.unitId, request.requestedFromUnitId))).limit(1);
-      if (!membership) throw new ForbiddenException('Only the addressed team can respond');
+      if(!await canRespondToUnit(this.authz,user,eventId,request.requestedFromUnitId)){
+        if(assignedOnly)throw new NotFoundException('Addressed request not found');
+        throw new ForbiddenException('Only the addressed team can respond');
+      }
     }
     if (input.linkedResourceId) {
       const [linked] = await this.db.select({ eventId: resources.eventId,
@@ -277,14 +274,16 @@ export class CourtRequestsService {
       }
     }
     const updatedRow = await this.db.transaction(async tx => {
-      if(assignedOnly){
-        const [current]=await tx.select({id:eventMemberships.id}).from(eventMemberships).innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id)).innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId)).innerJoin(events,eq(events.id,eventMemberships.eventId)).where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.id,request.requestedFromUnitId!),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
-        if(!current)throw new ForbiddenException('Addressed team membership required');
-        const [operation]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
-        if(!operation||['CLOSED','ARCHIVED'].includes(operation.status))throw new ConflictException('Operation is read-only');
-        await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
-        await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_RESPOND);
+      const [operation]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);
+      const [matter]=await tx.select({status:courtCases.status}).from(courtCases).where(and(eq(courtCases.id,courtCaseId),eq(courtCases.eventId,eventId))).for('update').limit(1);
+      if(!operation||!matter)throw new NotFoundException('Legal request not found');
+      if(request.requestedFromUnitId&&(assignedOnly||!await this.authz.authorize({user,permission:Permissions.PLATFORM_MANAGE}))){
+        if(!await canRespondToUnit(this.authz,user,eventId,request.requestedFromUnitId,tx)){
+          if(assignedOnly)throw new NotFoundException('Addressed request not found');
+          throw new ForbiddenException('Only the addressed team can respond');
+        }
       }
+      if(['CLOSED','ARCHIVED'].includes(operation.status)||matter.status==='CLOSED')throw new ConflictException('Operation or legal matter is read-only');
       const [updated] = await tx.update(courtRequests).set({
         status: input.status, response: input.response,
         linkedResourceId: input.linkedResourceId ?? null,
