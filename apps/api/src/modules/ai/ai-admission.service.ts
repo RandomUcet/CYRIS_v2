@@ -77,10 +77,14 @@ export class AIAdmissionService implements OnModuleDestroy{
   this.redis.on('error',()=>{});
  }
 
- async run<T>(lane:'regular'|'support',userId:string|null|undefined,timeoutMs:number,work:()=>Promise<T>,exclusiveScope?:string,waitForCapacity=false):Promise<T>{
+ get regularCapacity():number{
+  return Math.max(1,this.limit-1);
+ }
+
+ async run<T>(lane:'regular'|'support',userId:string|null|undefined,timeoutMs:number,work:()=>Promise<T>,exclusiveScope?:string,waitForCapacity=false,skipUserLock=false):Promise<T>{
   if(this.stopping)throw new ServiceUnavailableException('AI is shutting down');
   const keys=[...sharedKeys];
-  if(userId)keys.push(keyPrefix+'user:'+userId);
+  if(userId&&!(skipUserLock&&exclusiveScope))keys.push(keyPrefix+'user:'+userId);
   if(exclusiveScope)keys.push(keyPrefix+'scope:'+exclusiveScope);
   const token=randomUUID(),wait=waitForCapacity?this.maxWaitMs:0;
   const deadline=performance.now()+wait;

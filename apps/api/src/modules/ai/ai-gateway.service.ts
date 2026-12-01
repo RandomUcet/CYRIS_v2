@@ -36,6 +36,12 @@ export interface ExecuteAIOperationParams {
   contextResourceIds?: string[];
   /** Internal server-derived scope; never supplied by the browser. */
   exclusiveScope?: string;
+  /**
+   * Internal server-only opt-in for worker-managed bounded parallel scenario
+   * pages. Only honored for SCENARIO_DATA with an explicit per-slot exclusiveScope;
+   * global concurrency, support-lane reservation, and backpressure still apply.
+   */
+  allowParallelBatchSlot?: boolean;
   messages: AIMessage[];
   options?: AIGenerateOptions;
 }
@@ -45,6 +51,8 @@ export interface ExecuteAIOperationResult {
   model: string;
   durationMs: number;
   runId: string;
+  admissionMs?: number;
+  providerMs?: number;
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
@@ -55,12 +63,26 @@ export interface ExecuteAIOperationResult {
 @Injectable()
 export class AIGatewayService {
   private readonly logger = new Logger(AIGatewayService.name);
+  private readonly providerCache = new Map<
+    string,
+    {
+      updatedAtMs: number;
+      cachedAtMs: number;
+      provider: OpenAICompatibleProvider;
+      timeoutMs: number;
+      model: string;
+    }
+  >();
 
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly integrationSecretService: IntegrationSecretService,
     private readonly admission: AIAdmissionService
   ) {}
+
+  regularLaneCapacity(): number {
+    return this.admission.regularCapacity;
+  }
 
   /**
    * Retrieves the currently active and enabled AI provider instance.
@@ -90,14 +112,28 @@ export class AIGatewayService {
       return null;
     }
 
+    const updatedAtMs = activeRow.updatedAt ? activeRow.updatedAt.getTime() : 0;
+    const nowMs = Date.now();
+    const cached = this.providerCache.get(activeRow.id);
+    if (cached && cached.updatedAtMs === updatedAtMs && nowMs - cached.cachedAtMs < 15_000) {
+      return {
+        provider: cached.provider,
+        integrationId: activeRow.id,
+        timeoutMs: cached.timeoutMs,
+        model: cached.model,
+      };
+    }
+
     const config = (activeRow.config as Record<string, unknown>) || {};
     const apiKey = await this.integrationSecretService.getSecret(activeRow.id, 'API_KEY');
+    const chatModel = String(config.chatModel || 'default-chat-model');
+    const timeoutMs = inferenceTimeoutMs(Number(config.timeoutSeconds || 60) * 1000);
 
     const provider = new OpenAICompatibleProvider({
       id: activeRow.id,
       name: activeRow.name,
       endpoint: String(config.endpoint || 'http://localhost:8000/v1'),
-      chatModel: String(config.chatModel || 'default-chat-model'),
+      chatModel,
       embeddingEndpoint: config.embeddingEndpoint
         ? String(config.embeddingEndpoint)
         : undefined,
@@ -107,11 +143,17 @@ export class AIGatewayService {
       tlsVerify: config.tlsVerify !== false,
     });
 
+    if (this.providerCache.size >= 16) {
+      const oldestKey = this.providerCache.keys().next().value;
+      if (oldestKey) this.providerCache.delete(oldestKey);
+    }
+    this.providerCache.set(activeRow.id, { updatedAtMs, cachedAtMs: nowMs, provider, timeoutMs, model: chatModel });
+
     return {
       provider,
       integrationId: activeRow.id,
-      timeoutMs: inferenceTimeoutMs(Number(config.timeoutSeconds || 60) * 1000),
-      model: String(config.chatModel || 'default-chat-model'),
+      timeoutMs,
+      model: chatModel,
     };
   }
 
@@ -211,18 +253,25 @@ export class AIGatewayService {
     try {
       const support = params.operationType === 'SUPPORT_REPLY' || params.operationType === 'SUPPORT_HANDOVER';
       const timeoutMs = inferenceTimeoutMs(params.options?.timeoutMs ?? active.timeoutMs);
+      const allowParallelBatchSlot = Boolean(
+        params.allowParallelBatchSlot &&
+        params.operationType === 'SCENARIO_DATA' &&
+        params.exclusiveScope
+      );
       result = await this.admission.run(support ? 'support' : 'regular', params.userId, timeoutMs,
         async () => {
           admissionMs=Math.round(performance.now()-admissionStarted);
           const started=performance.now();
           try{return await provider.generate(params.messages, { ...params.options, timeoutMs });}
           finally{providerMs=Math.round(performance.now()-started);}
-        }, params.exclusiveScope, true);
+        }, params.exclusiveScope, true, allowParallelBatchSlot);
       return {
         text: result.text,
         model: result.model,
         durationMs: result.durationMs,
         runId,
+        admissionMs: admissionMs ?? undefined,
+        providerMs: providerMs ?? undefined,
         usage: result.usage,
       };
     } catch (err: unknown) {

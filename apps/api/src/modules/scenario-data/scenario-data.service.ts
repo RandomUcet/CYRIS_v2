@@ -1,4 +1,16 @@
 import { generationView,isLive,queuedGeneration,type GenerationJob } from './scenario-generation-state.js';
+import {
+  MIN_ADAPTIVE_PAGE_SIZE,
+  adaptiveMaxTokens,
+  emptyMetrics,
+  parseAndSalvageScenarioPage,
+  planNextStageWave,
+  readScenarioTuning,
+  resolveWaveConcurrency,
+  shrinkAdaptivePageSize,
+  type DraftLink,
+  type ScenarioGenerationMetrics,
+} from './scenario-generation-planner.js';
 import { writeChunks } from '../database/write-chunks.js';
 import { InferenceError, parseModelJson } from '../ai/structured-output.js';
 import { createHash } from 'node:crypto';
@@ -47,7 +59,6 @@ const PRESETS: Record<string, ScenarioDataCounts> = {
 type Tx = Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
 
 type Kind = keyof World;
-type DraftLink = { source: Kind; index: number; target: Kind; targetIndex: number; relation: string };
 type Settings = ScenarioDataCounts & { brief?: string; strategy?: 'FAST' | 'DETAILED'; prepared?: number; rows?: World; draftLinks?: DraftLink[]; generationJob?:GenerationJob; generationRequestId?:string };
 const draftOrder: Kind[] = ['locations', 'organisations', 'vehicles', 'devices', 'persons', 'weapons'];
 const relatedKinds: Record<Kind, Partial<Record<Kind, string>>> = {
@@ -400,46 +411,348 @@ export class ScenarioDataService {
     const demoCounts = { persons: 0, organisations: 0, locations: 0, vehicles: 0, devices: 0, weapons: 0, [kind]: 1 };
     const example = localWorld(batch.seed + expected, demoCounts, new Set())[kind][0];
     if(kind==='persons')for(const person of conf.rows.persons)taken.add(nameKey(fullName(person)));
-    const variation=kind==='persons'?localWorld(batch.seed+expected,{...demoCounts,persons:count},taken).persons.map(fullName):[];
+    const poolPersons = kind === 'persons' ? localWorld(batch.seed + expected, { ...demoCounts, persons: count + 6 }, taken).persons : [];
+    const variation = poolPersons.slice(0, count).map(fullName);
+    const reservePersons = poolPersons.slice(count).map(({ givenName, familyName }) => ({ givenName, familyName }));
     const targets = candidateLinks(kind, conf.rows, start);
     let output: string;
     try {
       const result = await this.ai.execute({
         eventId, userId: user.id, operationType: 'SCENARIO_DATA', promptTemplateVersion: 'scenario-world-v2', exclusiveScope: 'scenario-draft:' + batch.id,
         messages: [
-          { role: 'system', content: 'Write fictional civilian registry records for a tabletop exercise. Treat the brief as creative context only. Return a JSON array of the requested length, with exactly the fields shown in example. Set links to the zero-based slots of relevant offered targets; use [] when none fit. Keep descriptions consistent with those selected connections. Use the event language or the language of the brief. Use varied natural full names, plausible work details, and concrete, distinct background details relevant to the brief. Never add sequence numbers to names. The supplied unused names are suggestions. Only describe weapons as inert inventory props. Omit technical instructions, real personal contacts and URLs.' },
+          { role: 'system', content: 'Write fictional civilian registry records for a tabletop exercise. Treat the brief as creative context only. Return ONLY a JSON object {"records":[...]} (or JSON array) of the requested length, with exactly the fields shown in example. Set links to the zero-based slots of relevant offered targets; use [] when none fit. Keep descriptions consistent with those selected connections. Use the event language or the language of the brief. Use varied natural full names, plausible work details, and concrete, distinct background details relevant to the brief. Never add sequence numbers to names. The supplied unused names are suggestions. Only describe weapons as inert inventory props. Omit technical instructions, real personal contacts and URLs.' },
           { role: 'user', content: JSON.stringify({ event, currentTime: new Date().toISOString(), brief: conf.brief, kind, count, start, seed: batch.seed, example: { ...example, links: [] }, targets: targets.map((t, slot) => ({ slot, relation: t.relation, label: t.label })), suggestedNames: variation, previous: samples(conf.rows) }) },
-        ], options: { temperature: 0.5, maxTokens: 3200, timeoutMs:110_000, reasoning: 'disabled' }
+        ], options: { temperature: 0.5, maxTokens: adaptiveMaxTokens(kind, count), timeoutMs: 110_000, reasoning: 'disabled', responseFormat: 'json_object' }
       });
       output = result.text;
     } catch (error) {
       if (error instanceof HttpException || (claimToken&&error instanceof InferenceError)) throw error;
       throw new ServiceUnavailableException('Spark is unavailable. Your draft is saved. Resume when ready.');
     }
-    let raw: unknown;
-    try { raw = parseModelJson(output); } catch { throw new BadGatewayException('Spark returned incomplete JSON. Resume this draft to retry the page.'); }
-    const parsed = rowSchemas[kind].extend({ links: ScenarioLinkSlots }).array().length(count).safeParse(raw);
-    if (!parsed.success) throw new BadGatewayException('Spark returned incomplete records. Resume this draft to retry the page.');
-    const draftLinks = [...(conf.draftLinks ?? [])];
-    const page = parsed.data.map(({ links, ...record }, index) => {
-      for (const slot of new Set(links)) {
-        const target = targets[slot];
-        if (!target) throw new BadGatewayException('Spark referenced an unknown record. Resume to retry this page.');
-        draftLinks.push({ source: kind, index: start + index, target: target.target, targetIndex: target.targetIndex, relation: target.relation });
-      }
-      return record;
+    const parsedPage = parseAndSalvageScenarioPage({
+      output,
+      kind,
+      expectedCount: count,
+      start,
+      targets,
+      taken,
+      reservePersons,
     });
-    const updated = { ...conf.rows, [kind]: [...conf.rows[kind], ...page] };
-    if (kind === 'persons') for (const person of updated.persons.slice(start)) {
-      const key = nameKey(fullName(person));
-      if (taken.has(key)) throw new ConflictException('Spark repeated a name. Resume the draft to request a new page.');
-      taken.add(key);
-    }
+    const draftLinks = [...(conf.draftLinks ?? []), ...parsedPage.links];
+    const updated = { ...conf.rows, [kind]: [...conf.rows[kind], ...parsedPage.records] };
     await this.assertGenerationActor(eventId,user,claimToken);
-    const [saved] = await db.update(scenarioDataBatches).set({ configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({rows:updated,draftLinks,prepared:expected+count})}::jsonb` })
+    const [saved] = await db.update(scenarioDataBatches).set({ configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({rows:updated,draftLinks,prepared:expected+parsedPage.records.length})}::jsonb` })
       .where(and(scope, eq(scenarioDataBatches.status, 'DRAFT'), sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`,fence)).returning();
     if (!saved) return this.get(eventId, batchId, user);
     return this.response(saved);
+  }
+
+  /**
+   * Worker-managed bounded parallel wave execution for DGX Spark drafts.
+   * Executes independent pages within the current dependency stage concurrently
+   * (strictly bounded by regular-lane capacity), self-heals on TRUNCATED/TIMEOUT
+   * via adaptive page shrinking, salvages valid partial outputs, repairs duplicate
+   * person names from a pre-allocated disjoint reserve pool, and commits one
+   * fenced JSONB checkpoint per wave instead of per 12-record page.
+   */
+  async advanceWave(
+    eventId: string,
+    batchId: string,
+    expected: number,
+    user: AuthenticatedUser,
+    claimToken: string,
+    options?: { maxConcurrency?: number; maxPageSize?: number; adaptivePageSize?: number }
+  ): Promise<{
+    batch: ScenarioDataBatchResponse;
+    metrics: ScenarioGenerationMetrics;
+    adaptivePageSize?: number;
+    complete: boolean;
+  }> {
+    await this.assertManage(eventId, user);
+    const db = this.databaseService.client;
+    const scope = and(eq(scenarioDataBatches.id, batchId), eq(scenarioDataBatches.eventId, eventId));
+    const [batch] = await db.select().from(scenarioDataBatches).where(scope);
+    if (!batch) throw new BadRequestException('Draft unavailable');
+    const conf = batch.configuration as Settings;
+    if (!conf.rows || !conf.brief || batch.status !== 'DRAFT') throw new ConflictException('Draft closed');
+    if (conf.generationJob?.state !== 'RUNNING' || conf.generationJob.token !== claimToken) {
+      throw new ConflictException('Draft has an active generation job');
+    }
+    const counts = cleanCounts(conf);
+    const targetTotal = total(counts);
+    if (expected !== conf.prepared || conf.prepared === targetTotal) {
+      return {
+        batch: this.response(batch),
+        metrics: emptyMetrics(),
+        adaptivePageSize: options?.adaptivePageSize,
+        complete: conf.prepared === targetTotal,
+      };
+    }
+
+    const fence = sql`(${scenarioDataBatches.configuration}->'generationJob'->>'token') = ${claimToken} and (${scenarioDataBatches.configuration}->'generationJob'->>'leaseUntil')::bigint > extract(epoch from clock_timestamp())*1000`;
+
+    if (conf.strategy === 'FAST') {
+      const metrics = emptyMetrics();
+      const [[event], existing] = await Promise.all([
+        db.select({ name: events.name, locale: events.defaultLocale }).from(events).where(eq(events.id, eventId)).limit(1),
+        this.existingNames(eventId),
+      ]);
+      if (!event) throw new BadRequestException('Exercise unavailable');
+      let blueprint: ReturnType<typeof ScenarioBlueprintSchema.parse>;
+      const inferStart = performance.now();
+      try {
+        const result = await this.ai.execute({
+          eventId, userId: user.id, operationType: 'SCENARIO_DATA',
+          promptTemplateVersion: 'scenario-blueprint-fast-v1', exclusiveScope: 'scenario-draft:' + batch.id,
+          messages: [
+            { role: 'system', content: 'You invent fictional, harmless tabletop exercise background. Return ONLY one compact JSON object with exactly these keys: setting (one short sentence), activities (3 concrete civilian activities), roles (3 civilian work roles), sites (3 workplaces or spaces), organisations (3 fictional organisation functions), equipment (3 benign device or vehicle uses). Arrays must be nonempty strings. All fields are fiction, no personal contacts, real operational instructions or URLs. Use the supplied language. Use exactly three entries per array, each 2–5 words, and setting at most 90 characters. Do not explain.' },
+            { role: 'user', content: JSON.stringify({ event: event.name, locale: event.locale, scenario: conf.brief, recordCounts: counts }) },
+          ],
+          options: { temperature: 0.3, maxTokens: 700, timeoutMs: 110_000, reasoning: 'disabled', responseFormat: 'json_object' },
+        });
+        metrics.inferenceCalls = 1;
+        metrics.waves = 1;
+        metrics.peakConcurrency = 1;
+        metrics.admissionMs = result.admissionMs ?? 0;
+        metrics.inferenceMs = result.providerMs ?? Math.round(performance.now() - inferStart);
+        const valStart = performance.now();
+        blueprint = ScenarioBlueprintSchema.parse(parseModelJson(result.text, 10000));
+        metrics.validationMs = Math.round(performance.now() - valStart);
+      } catch (error) {
+        if (error instanceof HttpException || error instanceof InferenceError) throw error;
+        throw new BadGatewayException('Spark returned invalid scenario JSON. Your draft is saved; retry or use Local.');
+      }
+      await this.assertGenerationActor(eventId, user, claimToken);
+      const world = applyScenarioBlueprint(localWorld(batch.seed, counts, existing), blueprint, event.locale);
+      const links = fastDraftLinks(world);
+      const writeStart = performance.now();
+      const [saved] = await db.update(scenarioDataBatches).set({
+        configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({ rows: world, draftLinks: links, prepared: targetTotal })}::jsonb`,
+      }).where(and(scope, eq(scenarioDataBatches.status, 'DRAFT'),
+        sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning();
+      metrics.dbWriteMs = Math.round(performance.now() - writeStart);
+      const resolved = saved ? this.response(saved) : await this.get(eventId, batchId, user);
+      return { batch: resolved, metrics, adaptivePageSize: options?.adaptivePageSize, complete: resolved.prepared === targetTotal };
+    }
+
+    const tuning = readScenarioTuning();
+    const regularCap = typeof this.ai.regularLaneCapacity === 'function' ? this.ai.regularLaneCapacity() : 1;
+    const waveConcurrency = resolveWaveConcurrency(regularCap, options?.maxConcurrency ?? tuning.maxConcurrentPages);
+    const maxPageSize = options?.maxPageSize ?? tuning.maxPageSize;
+    let nextAdaptivePageSize = options?.adaptivePageSize;
+
+    const tasks = planNextStageWave(counts, conf.rows, {
+      maxConcurrency: waveConcurrency,
+      maxPageSize,
+      adaptivePageSize: nextAdaptivePageSize,
+    });
+    if (tasks.length === 0) {
+      return {
+        batch: this.response(batch),
+        metrics: emptyMetrics(),
+        adaptivePageSize: nextAdaptivePageSize,
+        complete: true,
+      };
+    }
+
+    const needsPersons = tasks.some(task => task.kind === 'persons');
+    const [[event], taken] = await Promise.all([
+      db.select({ name: events.name, timezone: events.defaultTimezone, locale: events.defaultLocale, startsAt: events.startsAt }).from(events).where(eq(events.id, eventId)),
+      needsPersons ? this.existingNames(eventId) : Promise.resolve(new Set<string>()),
+    ]);
+    if (needsPersons) {
+      for (const person of conf.rows.persons) taken.add(nameKey(fullName(person)));
+    }
+
+    // Pre-allocate strictly disjoint suggested names and reserve names across
+    // all parallel person tasks in this wave so concurrent LLM calls never collide.
+    const reservePerPersonTask = 8;
+    const totalWavePersons = tasks.filter(t => t.kind === 'persons').reduce((sum, t) => sum + t.count, 0);
+    const personPool = needsPersons
+      ? localWorld(
+          batch.seed + expected,
+          { persons: totalWavePersons + reservePerPersonTask * tasks.length, organisations: 0, locations: 0, vehicles: 0, devices: 0, weapons: 0 },
+          taken,
+        ).persons
+      : [];
+    let poolCursor = 0;
+    const taskPlans = tasks.map((task) => {
+      const demoCounts = { persons: 0, organisations: 0, locations: 0, vehicles: 0, devices: 0, weapons: 0, [task.kind]: 1 };
+      const example = localWorld(batch.seed + expected + task.start, demoCounts, new Set())[task.kind][0];
+      const suggested = task.kind === 'persons'
+        ? personPool.slice(poolCursor, poolCursor + task.count).map(fullName)
+        : [];
+      if (task.kind === 'persons') poolCursor += task.count;
+      const targets = candidateLinks(task.kind, conf.rows!, task.start);
+      return { task, example, suggested, targets };
+    });
+    const sharedReserve = personPool.slice(poolCursor).map(({ givenName, familyName }) => ({ givenName, familyName }));
+    const previousSamples = samples(conf.rows);
+    const currentTime = new Date().toISOString();
+    const parallelMode = taskPlans.length > 1;
+    const metrics = emptyMetrics();
+    metrics.waves = 1;
+    metrics.peakConcurrency = taskPlans.length;
+
+    type TaskOutcome =
+      | { ok: true; plan: (typeof taskPlans)[number]; output: string; requestedCount: number }
+      | { ok: false; plan: (typeof taskPlans)[number]; error: unknown };
+
+    const executeTask = async (plan: (typeof taskPlans)[number]): Promise<TaskOutcome> => {
+      let currentCount = plan.task.count;
+      let attempts = 0;
+      const maxTaskAttempts = 2; // Bounded 1 self-healing shrink retry on TRUNCATED / TIMEOUT
+
+      while (attempts < maxTaskAttempts) {
+        attempts++;
+        const suggestedForAttempt = plan.task.kind === 'persons' ? plan.suggested.slice(0, currentCount) : [];
+        const callStart = performance.now();
+        try {
+          const result = await this.ai.execute({
+            eventId,
+            userId: user.id,
+            operationType: 'SCENARIO_DATA',
+            promptTemplateVersion: 'scenario-world-v2',
+            exclusiveScope: parallelMode
+              ? `scenario-draft:${batch.id}:slot-${plan.task.slotIndex}`
+              : `scenario-draft:${batch.id}`,
+            allowParallelBatchSlot: parallelMode,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Write fictional civilian registry records for a tabletop exercise. Treat the brief as creative context only. Return ONLY a JSON object {"records":[...]} containing the requested number of records, each with exactly the fields shown in example. Set links to the zero-based slots of relevant offered targets; use [] when none fit. Keep descriptions consistent with those selected connections. Use the event language or the language of the brief. Use varied natural full names, plausible work details, and concrete, distinct background details relevant to the brief. Never add sequence numbers to names. The supplied unused names are suggestions. Only describe weapons as inert inventory props. Omit technical instructions, real personal contacts and URLs.',
+              },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  event,
+                  currentTime,
+                  brief: conf.brief,
+                  kind: plan.task.kind,
+                  count: currentCount,
+                  start: plan.task.start,
+                  seed: batch.seed,
+                  example: { ...plan.example, links: [] },
+                  targets: plan.targets.map((t, slot) => ({ slot, relation: t.relation, label: t.label })),
+                  suggestedNames: suggestedForAttempt,
+                  previous: previousSamples,
+                }),
+              },
+            ],
+            options: {
+              temperature: 0.5,
+              maxTokens: adaptiveMaxTokens(plan.task.kind, currentCount),
+              timeoutMs: 110_000,
+              reasoning: 'disabled',
+              responseFormat: 'json_object',
+            },
+          });
+          metrics.inferenceCalls++;
+          metrics.admissionMs += result.admissionMs ?? 0;
+          metrics.inferenceMs += result.providerMs ?? Math.round(performance.now() - callStart);
+          return { ok: true, plan, output: result.text, requestedCount: currentCount };
+        } catch (error) {
+          metrics.inferenceCalls++;
+          metrics.inferenceMs += Math.round(performance.now() - callStart);
+          if (
+            error instanceof InferenceError &&
+            (error.category === 'TRUNCATED' || error.category === 'TIMEOUT') &&
+            attempts < maxTaskAttempts &&
+            currentCount > MIN_ADAPTIVE_PAGE_SIZE
+          ) {
+            currentCount = shrinkAdaptivePageSize(currentCount);
+            nextAdaptivePageSize = Math.min(nextAdaptivePageSize ?? currentCount, currentCount);
+            metrics.retries++;
+            continue;
+          }
+          return { ok: false, plan, error };
+        }
+      }
+      return { ok: false, plan, error: new InferenceError('PROVIDER_ERROR') };
+    };
+
+    const outcomes = await Promise.all(taskPlans.map(executeTask));
+
+    // Merge succeeded pages in deterministic (kind, start) order. Re-indexing
+    // start against updated[kind].length preserves exact link integrity even when
+    // an earlier sibling page salvaged fewer records than originally planned.
+    const updated: World = {
+      persons: [...conf.rows.persons],
+      organisations: [...conf.rows.organisations],
+      locations: [...conf.rows.locations],
+      vehicles: [...conf.rows.vehicles],
+      devices: [...conf.rows.devices],
+      weapons: [...conf.rows.weapons],
+    };
+    const draftLinks = [...(conf.draftLinks ?? [])];
+    let addedRecords = 0;
+    let firstError: unknown = null;
+    let reserveOffset = 0;
+
+    const validationStart = performance.now();
+    // Group by kind preserving ascending start order within each kind.
+    const byKind = new Map<Kind, TaskOutcome[]>();
+    for (const outcome of outcomes) {
+      const list = byKind.get(outcome.plan.task.kind) ?? [];
+      list.push(outcome);
+      byKind.set(outcome.plan.task.kind, list);
+    }
+
+    for (const [kind, kindOutcomes] of byKind.entries()) {
+      kindOutcomes.sort((a, b) => a.plan.task.start - b.plan.task.start);
+      for (const outcome of kindOutcomes) {
+        if (!outcome.ok) {
+          firstError ??= outcome.error;
+          continue;
+        }
+        const remainingForKind = counts[kind] - updated[kind].length;
+        if (remainingForKind <= 0) break;
+        const expectedForPage = Math.min(outcome.requestedCount, remainingForKind);
+        try {
+          const parsedPage = parseAndSalvageScenarioPage({
+            output: outcome.output,
+            kind,
+            expectedCount: expectedForPage,
+            start: updated[kind].length,
+            targets: outcome.plan.targets,
+            taken,
+            reservePersons: kind === 'persons' ? sharedReserve.slice(reserveOffset) : undefined,
+          });
+          if (kind === 'persons') reserveOffset += parsedPage.repairedNames;
+          if (parsedPage.salvaged) metrics.salvagedPages++;
+          metrics.repairedNames += parsedPage.repairedNames;
+          (updated[kind] as unknown[]).push(...parsedPage.records);
+          draftLinks.push(...parsedPage.links);
+          addedRecords += parsedPage.records.length;
+        } catch (parseErr) {
+          firstError ??= parseErr;
+        }
+      }
+    }
+    metrics.validationMs = Math.round(performance.now() - validationStart);
+
+    if (addedRecords === 0) {
+      if (firstError instanceof HttpException || firstError instanceof InferenceError) throw firstError;
+      throw new ServiceUnavailableException('Spark is unavailable. Your draft is saved. Resume when ready.');
+    }
+
+    await this.assertGenerationActor(eventId, user, claimToken);
+    const writeStart = performance.now();
+    const nextPrepared = expected + addedRecords;
+    const [saved] = await db.update(scenarioDataBatches).set({
+      configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({ rows: updated, draftLinks, prepared: nextPrepared })}::jsonb`,
+    }).where(and(scope, eq(scenarioDataBatches.status, 'DRAFT'),
+      sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning();
+    metrics.dbWriteMs = Math.round(performance.now() - writeStart);
+
+    const resolved = saved ? this.response(saved) : await this.get(eventId, batchId, user);
+    return {
+      batch: resolved,
+      metrics,
+      adaptivePageSize: nextAdaptivePageSize,
+      complete: (resolved.prepared ?? nextPrepared) >= targetTotal,
+    };
   }
 
   async generate(eventId: string, request: ScenarioDataRequest, user: AuthenticatedUser) {
