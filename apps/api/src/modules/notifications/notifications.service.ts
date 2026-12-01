@@ -7,6 +7,7 @@ import { EmailNotificationProvider } from './providers/email-notification.provid
 import { notifications, users, labAnalyses, forensicAnalyses, medicalEncounters, courtRequests, courtCases, resources, eventMemberships, membershipUnitAssignments, organizationalUnits, evidenceCustodyDispatches, evidence, previewTeamAccounts, events } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
+import { canRespondToUnit } from '../court/court-recipient-policy.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { readModuleImpacts } from '../disruptions/read-module-impacts.js';
 import { serviceModuleForAction } from '../disruptions/module-resources.js';
@@ -333,14 +334,9 @@ export class NotificationsService {
           const [request]=await db.select({author:courtRequests.requestedByUserId,unitId:courtRequests.requestedFromUnitId}).from(courtRequests)
             .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
             .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtRequests.courtCaseId,resourceId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
-          if(!request||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}})||!await access.canAccessResource(user,resourceId,Permissions.COURT_READ))return false;
-          if(templateKey==='court.request.responded')return request.author===userId;
-          if(!request.unitId||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_RESPOND,context:{eventId}}))return false;
-          const [member]=await db.select({id:eventMemberships.id}).from(eventMemberships)
-            .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
-            .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
-            .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,userId),eq(eventMemberships.status,'ACTIVE'),eq(organizationalUnits.id,request.unitId),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
-          return Boolean(member);
+          if(!request||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}}))return false;
+          if(templateKey==='court.request.responded')return request.author===userId&&await access.canAccessResource(user,resourceId,Permissions.COURT_READ);
+          return canRespondToUnit(this.authorization,user,eventId,request.unitId);
         })();labVisibility.set(key,visible);}
         return visible;
       }

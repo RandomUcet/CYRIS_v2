@@ -8,3 +8,5 @@
 .row p { margin: .3rem 0 0; }
 .links { display: flex; flex-wrap: wrap; gap: 1.2rem; font-size: .875rem; margin-top: 1rem; }
 .links a { color: var(--accent-active); }
+
+.page{width:100%;max-width:none;align-self:stretch;margin:0;padding:clamp(12px,2vw,24px);min-width:0}.panel{border-radius:3px}.heading{padding:12px;align-items:center}.heading h2{font-size:15px}.row{padding:10px 12px}.links{margin-top:12px;gap:12px}

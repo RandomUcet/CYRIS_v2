@@ -6,6 +6,8 @@ import {
   Param,
   Query,
   Body,
+  Header,
+  BadRequestException,
   ParseUUIDPipe,
   UseGuards,
 } from '@nestjs/common';
@@ -21,6 +23,7 @@ import {
   UpdateCourtCaseStatusRequestSchema,
   AddCourtCasePartyRequestSchema,
   CreateChargeRequestSchema,
+  UpdateChargeStatusRequestSchema,
   SubmitCourtExhibitRequestSchema,
   DecideCourtExhibitRequestSchema,
   CreateCourtHearingRequestSchema,
@@ -37,6 +40,12 @@ import {
   type CourtDecision,
   type CourtTimelineEvent,
 } from '@cyris/contracts';
+import {
+  parseCreateCourtDisclosure,
+  type CourtAuditEntry,
+  type CourtDisclosureItem,
+  type CourtPrintableReport,
+} from './court-disclosure.schemas.js';
 
 @Controller('events/:eventId/court')
 @UseGuards(AuthGuard)
@@ -56,6 +65,7 @@ export class CourtController {
   }
 
   @Get()
+  @Header('Cache-Control', 'private, no-store')
   async listCases(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Query() query: unknown,
@@ -66,6 +76,7 @@ export class CourtController {
   }
 
   @Get(':courtCaseId')
+  @Header('Cache-Control', 'private, no-store')
   async getDetail(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
@@ -109,6 +120,19 @@ export class CourtController {
     await this.courtService.assertCaseInEvent(eventId, courtCaseId);
     const dto = CreateChargeRequestSchema.parse(body);
     return this.courtService.createCharge(courtCaseId, dto, user);
+  }
+
+  @Patch(':courtCaseId/charges/:chargeId/status')
+  async updateChargeStatus(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @Param('chargeId', ParseUUIDPipe) chargeId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<Charge> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    const dto = UpdateChargeStatusRequestSchema.parse(body);
+    return this.courtService.updateChargeStatus(courtCaseId, chargeId, dto, user);
   }
 
   @Post(':courtCaseId/exhibits')
@@ -185,7 +209,56 @@ export class CourtController {
     return this.courtService.createDecision(courtCaseId, dto, user);
   }
 
+  @Get(':courtCaseId/disclosures')
+  @Header('Cache-Control', 'private, no-store')
+  async listDisclosures(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<CourtDisclosureItem[]> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    return this.courtService.listDisclosures(eventId, courtCaseId, user);
+  }
+
+  @Post(':courtCaseId/disclosures')
+  async discloseResource(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<CourtDisclosureItem> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    const parsed = parseCreateCourtDisclosure(body);
+    if (!parsed.ok) {
+      throw new BadRequestException(parsed.error);
+    }
+    return this.courtService.discloseResource(eventId, courtCaseId, parsed.data, user);
+  }
+
+  @Get(':courtCaseId/audit')
+  @Header('Cache-Control', 'private, no-store')
+  async getAuditHistory(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<CourtAuditEntry[]> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    return this.courtService.getCourtAuditHistory(eventId, courtCaseId, user);
+  }
+
+  @Get(':courtCaseId/report')
+  @Header('Cache-Control', 'private, no-store')
+  async getPrintableReport(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<CourtPrintableReport> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    return this.courtService.getPrintableReport(eventId, courtCaseId, user);
+  }
+
   @Get(':courtCaseId/timeline')
+  @Header('Cache-Control', 'private, no-store')
   async getTimeline(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
