@@ -11,4 +11,6 @@ export type LegalSearchResult={items:LegalSource[];asOf:string;hasMore:boolean};
 export const LegalResearchInputSchema=z.object({question:z.string().trim().min(10).max(3000),asOf:LegalDateSchema,sourceIds:z.array(z.string().uuid()).max(5).refine(a=>new Set(a).size===a.length),autoSources:z.boolean().optional(),locale:z.enum(['cs','en']).default('cs')}).strict().refine(x=>x.autoSources===true?x.sourceIds.length===0:x.sourceIds.length>0,'Choose automatic retrieval or explicit sources');
 export type LegalResearchInput=z.infer<typeof LegalResearchInputSchema>;
 export const LegalResearchDraftSchema=z.object({points:z.array(z.object({analysis:z.string().min(1).max(1600),sourceIds:z.array(z.string().uuid()).min(1).max(5)}).strict()).min(1).max(8),missingFacts:z.array(z.string().max(600)).max(8),limitations:z.array(z.string().max(600)).min(1).max(8)}).strict();
-export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalSource[];asOf:string;runId:string;model:string;durationMs:number};
+// Global citations are immutable snapshot references, not event-private library records.
+export type LegalResearchSource=(LegalSource&{origin:'EXERCISE_CURATED_OVERRIDE';snapshotId:null})|(Omit<LegalSource,'eventId'|'createdAt'>&{origin:'OFFICIAL_GLOBAL_CORPUS';snapshotId:string;eventId:null});
+export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];asOf:string;runId:string;model:string;durationMs:number};
