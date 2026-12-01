@@ -606,5 +606,28 @@ describe(
         assert.equal((await db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,appended.snapshotId))).length,405+delta.length);
       }finally{await repo.releaseSyncLease('CZ_STATUTE',owner);}
     });
+
+    it('never crowds out a date-effective explicit citation behind more than 120 lexical matches',async()=>{
+      const real=await loadRealProvisions();
+      const target=real.find(p=>p.act==='40/2009'&&p.provision==='§ 205'&&p.effectiveFrom<='2025-01-15'&&(!p.effectiveTo||p.effectiveTo>'2025-01-15'));
+      assert.ok(target);
+      // Earlier-sorting synthetic acts deliberately share the exact same search words.
+      const distractors:NormalizedLegalProvision[]=Array.from({length:135},(_,i)=>({
+        ...target,id:'33333333-3333-5333-8333-'+(i+1).toString(16).padStart(12,'0'),
+        act:'1/1990',actTitle:'Synthetic lexical distractor',provision:'§ '+(1000+i),
+      }));
+      const prefix:NormalizedLegalProvision={...target,id:'44444444-4444-5444-8444-444444444444',provision:'§ 2050'};
+      const created=await repo.promoteProvisionsSnapshot({
+        collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',
+        rawSha256:'c'.repeat(64),provisions:[...distractors,prefix,target],
+      });
+      createdSnapshotIds.push(created.snapshotId);
+      assert.equal(created.status,'PROMOTED');
+      const result=await repo.queryEffectiveProvisions({question:'§ 205 zákona č. 40/2009 Sb. krádež',decisionDate:'2025-01-15',maxResults:1});
+      assert.equal(result.provisions[0]?.id,target.id);
+      assert.ok(result.totalCandidates<=120);
+      const prefixResult=await repo.queryEffectiveProvisions({question:'§ 2050 zákona č. 40/2009 Sb. krádež',decisionDate:'2025-01-15',maxResults:1});
+      assert.equal(prefixResult.provisions[0]?.id,prefix.id);
+    });
   },
 );
