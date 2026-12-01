@@ -73,6 +73,108 @@ Raw per-repeat samples for the warm 200-user stage:
 
 ---
 
+## Profile-Specific Candidate Runs (2026-12-01)
+
+These runs exercise the profile-specific harness at candidate SHA `a0634600bb5e34a02fc78007b88c7a19361fd8f9`, based on `integration/26-operations-legal-consolidated` at `df3656b9ba221faf4132c1667c7fdc717185796b`. CI run `46755344703` completed successfully (3/3 jobs) on that SHA. The dataset was the isolated synthetic fixture described above: 800 accounts, 1,600 actor-owned tasks, and 1,500 fictional persons. No participant data, production credentials, or production endpoints were used.
+
+- **Services and host**: API at `127.0.0.1:4400`, PostgreSQL at `127.0.0.1:5449`, and Redis at `127.0.0.1:6389`, all bound to loopback in a disposable environment. PostgreSQL was `16.16`, Redis `7.4.12`, Typesense `27.1`, and Node `22.23.5`; host was Linux x64 with 4 vCPUs (AMD EPYC 7763) and 15.61 GiB RAM. Process/container telemetry used the API PID and `cyris-prof-api`, `cyris-prof-pg`, `cyris-prof-redis`, and `cyris-prof-typesense`.
+- **Command and bounds**: from the repository root, each profile was run sequentially with `node scripts/load-benchmark.mjs`, `CYRIS_LOAD_RUN_KIND=warm`, `CYRIS_LOAD_REPEATS=3`, `CYRIS_LOAD_STAGES=50,100,200`, `CYRIS_LOAD_WARMUP_SECONDS=5`, `CYRIS_LOAD_WRITE_INTERVAL_MS=1000`, `CYRIS_LOAD_MAX_WRITES_PER_PHASE=500`, and a distinct result path under `/tmp/cyris-profile-bench/`. Exported isolation variables included `NODE_ENV=development`, `CYRIS_LOAD_BENCHMARK_ISOLATED=true`, `CYRIS_LOAD_REVISION=a0634600bb5e34a02fc78007b88c7a19361fd8f9`, `CYRIS_LOAD_FIXTURE_PATH=/tmp/cyris-profile-bench/fixture.json`, `CYRIS_LOAD_API_PID=5407`, `CYRIS_LOAD_CONTAINERS=cyris-prof-pg,cyris-prof-redis,cyris-prof-typesense,cyris-prof-api`, `DATABASE_URL=postgresql://127.0.0.1:5449/cyris_load_benchmark`, and `PGUSER=bench`; the ephemeral local-only `PGPASSWORD` is not recorded. API traffic used the harness default `http://127.0.0.1:4400`. The high-rate pass used `CYRIS_LOAD_STAGE_SECONDS=5`, `CYRIS_LOAD_THINK_MS=0`, and `CYRIS_LOAD_POLL_INTERVAL_MS=1000`. The paced pass used `CYRIS_LOAD_THINK_MS=500` and `CYRIS_LOAD_POLL_INTERVAL_MS=15000`; read/write/worker stages measured for `5 s`, while polling stages measured for `20 s` so each poller could make a second request. The `write` and `worker` lanes remained bounded by the 500-write-per-phase cap. The private fixture, raw JSON artifacts, and logs were kept outside the repository and removed after recording.
+- **Invocations** (with the exported variables above already set):
+
+  ```sh
+  set +e
+  for profile in read write worker polling; do
+    export CYRIS_LOAD_PROFILE="$profile"
+    export CYRIS_LOAD_RESULT_PATH="/tmp/cyris-profile-bench/${profile}-warm.json"
+    node scripts/load-benchmark.mjs >"/tmp/cyris-profile-bench/${profile}.log" 2>&1
+  done
+
+  for profile in read write worker polling; do
+    export CYRIS_LOAD_PROFILE="$profile"
+    export CYRIS_LOAD_THINK_MS=500 CYRIS_LOAD_POLL_INTERVAL_MS=15000
+    export CYRIS_LOAD_STAGE_SECONDS=5
+    if [ "$profile" = polling ]; then export CYRIS_LOAD_STAGE_SECONDS=20; fi
+    export CYRIS_LOAD_RESULT_PATH="/tmp/cyris-profile-bench/${profile}-paced.json"
+    node scripts/load-benchmark.mjs >"/tmp/cyris-profile-bench/${profile}-paced.log" 2>&1
+  done
+  ```
+
+- **Cache conditions**: both passes are warm-labeled, not cold comparisons. Services and the seeded DB were already running, preflight exercised the routes, and no DB/OS caches were flushed. Runs shared the same disposable DB sequentially; write/outbox side effects accumulated across profiles.
+- **Storage/worker blocker**: Typesense was available, but disposable MinIO could not be started: the Docker Hub image pull was denied and the Quay image pull returned unauthorized. Therefore no API worker process ran and S3-backed work was not processed. `/health/ready` returned `503` before and after runs because object storage was unavailable; `/health` and the benchmarked routes remained usable. The `worker` profile below measures task-update/outbox generation only, not worker throughput, CPU, or drain capacity.
+
+The first pass intentionally had no read think time and a `1 s` polling interval; it is a high-rate stress diagnostic, not representative user pacing. The second pass is the paced synthetic run. All percentiles are successful-HTTP-`200` latency. Rates are total attempted requests/s and successful requests/s. The observed shed delta is the runtime's combined `http.shedOverloadTotal` counter for the measurement window; queue subtype counts are harness estimates, not server counters.
+
+### High-Rate Diagnostic (5 s Warmup + 5 s Measurement, Three Repeats)
+
+| Profile | Users | Requests | HTTP 200 / 503 | Requests/s / successes/s | Successful p50 / p95 / p99 ms (pooled) | Observed shed counter | Inferred queue_full / queue_timeout |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| read | 50 | 2,372 | 2,372 / 0 | 149.46 / 149.46 | 339.44 / 434.11 / 461.03 | 0 | 0 / 0 |
+| read | 100 | 33,603 | 1,396 / 32,207 | 2,052.72 / 85.28 | 952.15 / 1,282.16 / 1,343.36 | 32,207 | 32,207 / 0 |
+| read | 200 | 51,374 | 835 / 50,539 | 3,113.58 / 50.61 | 1,616.61 / 2,545.67 / 2,628.10 | 50,539 | 50,526 / 13 |
+| write | 50 | 738 | 738 / 0 | 40.73 / 40.73 | 44.76 / 254.70 / 296.06 | 0 | 0 / 0 |
+| write | 100 | 1,315 | 1,307 / 8 | 71.39 / 70.96 | 184.59 / 695.52 / 741.30 | 8 | 8 / 0 |
+| write | 200 | 1,500 | 932 / 568 | 99.80 / 62.01 | 667.81 / 877.00 / 907.92 | 568 | 568 / 0 |
+| worker | 50 | 750 | 750 / 0 | 41.25 / 41.25 | 39.21 / 250.39 / 286.18 | 0 | 0 / 0 |
+| worker | 100 | 1,299 | 1,291 / 8 | 71.02 / 70.59 | 199.16 / 671.56 / 736.88 | 8 | 8 / 0 |
+| worker | 200 | 1,500 | 928 / 572 | 99.80 / 61.74 | 697.31 / 921.38 / 969.24 | 572 | 572 / 0 |
+| polling | 50 | 705 | 705 / 0 | 38.99 / 38.99 | 21.97 / 31.41 / 42.08 | 0 | 0 / 0 |
+| polling | 100 | 1,381 | 1,381 / 0 | 77.06 / 77.06 | 42.58 / 78.65 / 100.55 | 0 | 0 / 0 |
+| polling | 200 | 2,711 | 2,711 / 0 | 149.12 / 149.12 | 80.52 / 159.58 / 223.28 | 0 | 0 / 0 |
+
+### Paced Pass (Three Repeats per Stage)
+
+Each row is one measured repeat. HTTP status counts and the runtime shed-counter delta are exact for that repeat; successful latency percentiles are calculated from its successful responses.
+
+| Profile | Users | Repeat | Requests | HTTP 200 / 503 | Requests/s / successes/s | Successful p50 / p95 / p99 ms | Observed shed delta | Inferred queue_full / queue_timeout |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| read | 50 | 1 | 486 | 486 / 0 | 87.65 / 87.65 | 19.78 / 59.03 / 91.87 | 0 | 0 / 0 |
+| read | 50 | 2 | 486 | 486 / 0 | 87.88 / 87.88 | 18.84 / 65.59 / 77.87 | 0 | 0 / 0 |
+| read | 50 | 3 | 488 | 488 / 0 | 88.11 / 88.11 | 18.82 / 56.02 / 76.54 | 0 | 0 / 0 |
+| read | 100 | 1 | 781 | 781 / 0 | 137.85 / 137.85 | 143.72 / 303.94 / 366.21 | 0 | 0 / 0 |
+| read | 100 | 2 | 802 | 802 / 0 | 140.67 / 140.67 | 134.83 / 283.10 / 312.81 | 0 | 0 / 0 |
+| read | 100 | 3 | 778 | 778 / 0 | 138.95 / 138.95 | 142.86 / 298.84 / 320.56 | 0 | 0 / 0 |
+| read | 200 | 1 | 1,308 | 837 / 471 | 220.00 / 140.78 | 498.15 / 613.93 / 660.80 | 471 | 471 / 0 |
+| read | 200 | 2 | 1,306 | 857 / 449 | 220.02 / 144.37 | 483.27 / 601.99 / 634.54 | 449 | 449 / 0 |
+| read | 200 | 3 | 1,310 | 830 / 480 | 220.15 / 139.48 | 506.06 / 614.51 / 658.66 | 480 | 480 / 0 |
+| write | 50 | 1 | 250 | 250 / 0 | 41.47 / 41.47 | 37.86 / 260.78 / 279.93 | 0 | 0 / 0 |
+| write | 50 | 2 | 250 | 250 / 0 | 41.15 / 41.15 | 44.10 / 282.98 / 291.23 | 0 | 0 / 0 |
+| write | 50 | 3 | 250 | 250 / 0 | 41.80 / 41.80 | 40.07 / 241.21 / 259.68 | 0 | 0 / 0 |
+| write | 100 | 1 | 433 | 431 / 2 | 70.68 / 70.35 | 210.22 / 724.83 / 769.96 | 2 | 2 / 0 |
+| write | 100 | 2 | 426 | 422 / 4 | 70.08 / 69.42 | 233.52 / 680.40 / 726.43 | 4 | 4 / 0 |
+| write | 100 | 3 | 439 | 437 / 2 | 71.93 / 71.60 | 165.96 / 685.57 / 718.07 | 2 | 2 / 0 |
+| write | 200 | 1 | 500 | 319 / 181 | 99.83 / 63.69 | 672.75 / 854.71 / 887.51 | 181 | 181 / 0 |
+| write | 200 | 2 | 500 | 313 / 187 | 99.83 / 62.49 | 659.60 / 863.45 / 912.65 | 187 | 187 / 0 |
+| write | 200 | 3 | 500 | 313 / 187 | 99.84 / 62.50 | 686.92 / 863.92 / 914.56 | 187 | 187 / 0 |
+| worker | 50 | 1 | 250 | 250 / 0 | 41.25 / 41.25 | 35.94 / 279.34 / 300.34 | 0 | 0 / 0 |
+| worker | 50 | 2 | 250 | 250 / 0 | 41.79 / 41.79 | 37.62 / 234.10 / 245.11 | 0 | 0 / 0 |
+| worker | 50 | 3 | 241 | 241 / 0 | 39.95 / 39.95 | 35.90 / 285.94 / 302.97 | 0 | 0 / 0 |
+| worker | 100 | 1 | 428 | 428 / 0 | 70.44 / 70.44 | 207.57 / 708.42 / 743.45 | 0 | 0 / 0 |
+| worker | 100 | 2 | 430 | 430 / 0 | 70.56 / 70.56 | 192.58 / 701.50 / 733.58 | 0 | 0 / 0 |
+| worker | 100 | 3 | 430 | 425 / 5 | 69.83 / 69.01 | 263.71 / 675.98 / 725.44 | 5 | 5 / 0 |
+| worker | 200 | 1 | 500 | 313 / 187 | 99.83 / 62.49 | 652.35 / 861.53 / 895.72 | 187 | 187 / 0 |
+| worker | 200 | 2 | 500 | 315 / 185 | 99.85 / 62.91 | 707.63 / 896.65 / 957.66 | 185 | 185 / 0 |
+| worker | 200 | 3 | 500 | 315 / 185 | 99.83 / 62.89 | 650.73 / 864.68 / 891.64 | 185 | 185 / 0 |
+| polling | 50 | 1 | 100 | 100 / 0 | 3.18 / 3.18 | 30.16 / 53.97 / 60.08 | 0 | 0 / 0 |
+| polling | 50 | 2 | 100 | 100 / 0 | 3.18 / 3.18 | 27.56 / 37.89 / 42.91 | 0 | 0 / 0 |
+| polling | 50 | 3 | 100 | 100 / 0 | 3.18 / 3.18 | 26.97 / 33.39 / 49.80 | 0 | 0 / 0 |
+| polling | 100 | 1 | 200 | 200 / 0 | 6.36 / 6.36 | 47.17 / 59.65 / 70.50 | 0 | 0 / 0 |
+| polling | 100 | 2 | 200 | 200 / 0 | 6.36 / 6.36 | 47.33 / 57.83 / 61.77 | 0 | 0 / 0 |
+| polling | 100 | 3 | 200 | 200 / 0 | 6.36 / 6.36 | 54.41 / 86.91 / 94.36 | 0 | 0 / 0 |
+| polling | 200 | 1 | 400 | 400 / 0 | 12.68 / 12.68 | 91.79 / 140.65 / 147.96 | 0 | 0 / 0 |
+| polling | 200 | 2 | 400 | 400 / 0 | 12.69 / 12.69 | 91.06 / 145.60 / 164.89 | 0 | 0 / 0 |
+| polling | 200 | 3 | 400 | 400 / 0 | 12.69 / 12.69 | 90.35 / 141.04 / 148.16 | 0 | 0 / 0 |
+
+### Saturation Evidence and Interpretation
+
+- Across the paced pass, 50-user stages returned all `200`s. At 100 users, 13 of 5,547 requests returned `503` (8 write, 5 worker-profile); at 200 users, read/write/worker stages returned 2,512 `503`s combined, while polling returned none. In the high-rate pass, 83,902 requests returned `503`. All measured errors were HTTP admission `503`s; there were no client timeouts or other transport failures. For both passes, the exact `http.shedOverloadTotal` delta matched the number of measured `503`s. The runtime exposes this combined counter but no exact queue-full/queue-timeout counters; those subtype columns are estimates based on response latency.
+- Admission was configured at `maxConcurrent=32`, `maxQueued=48`, and `maxQueueWaitMs=1500`. In the paced pass, the largest sampled API-process CPU was `44.9%` and peak process RSS was `429.18 MiB`; sampled container CPU peaks were API `113.35%`, PostgreSQL `36.05%`, Redis `0.66%`, and Typesense `0.32%`. The high-rate pass peaked at API-process CPU `45.8%` / RSS `424.71 MiB`; sampled container CPU peaks were API `59.13%`, PostgreSQL `43.31%`, Redis `0.67%`, and Typesense `0.33%`. Container CPU was sampled every `5 s`; Docker memory values were end-of-repeat snapshots rather than peaks (paced maxima: API `383.5 MiB`, PostgreSQL `136.5 MiB`, Redis `4.66 MiB`, Typesense `35.30 MiB`).
+- PostgreSQL reported `poolMax=20`, zero statement-timeout deltas, and `100%` buffer-cache hit rate for paced stages (`99.99–100%` in the high-rate pass). The largest sampled `pg_stat_activity` active-query count was `14`; the API's sampled in-flight-query count peaked at `55` in the paced pass (`56` high-rate). The latter is not a PostgreSQL connection count, and no pool-checkout wait or connection-saturation metric was available. Redis `sessionUnavailableTotal` remained `0`; sampled Redis CPU stayed below `0.7%`. These signals do not show PostgreSQL or Redis saturation explaining the admission sheds.
+- The paced write-profile pending outbox deltas were `3,000`, `5,166`, and `3,792` at 50/100/200 users; worker-profile deltas were `2,982`, `5,154`, and `3,750`. No worker processed those rows, so this is synthetic outbox generation only. PostgreSQL query drains and `/health` checks succeeded after every repeat; this does not mean the separate readiness check passed.
+
+**Recommendation**: the paced run shows the strongest admission shedding at 200 users in read, write, and worker-profile request paths, while the 15-second polling profile remained below the admission limit. Investigate admission queue fairness and burst behavior, and collect PostgreSQL pool-checkout/active-connection telemetry in a fully ready disposable stack with a real worker before proposing runtime changes. The zero statement-timeout and Redis session-unavailable deltas do not identify those services as the immediate cause. Do not tune production admission or database limits from these synthetic short runs.
+
+---
+
 ## CYRIS 2.5.4 Baseline Measurements (2026-11-30, Issue #99 Phase 1)
 
 ### Environment & Configuration
