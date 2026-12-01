@@ -652,7 +652,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     </label>
                     <textarea id="lab-method"
                       rows={3}
-                      placeholder="Describe the approved exercise analysis method"
+                      placeholder={cs ? 'Popište schválenou analytickou metodu' : 'Describe the approved laboratory analysis method'}
                       value={method}
                       onChange={(e) => setMethod(e.target.value)}
                       readOnly={!canEdit}
