@@ -1,0 +1,716 @@
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Client as TypesenseClient } from 'typesense';
+import { loadConfig } from '@cyris/config';
+import {
+  CYRIS_CORE_STATUTES,
+  EsbirkaSparqlAdapter,
+  getDbClient,
+  LegalCorpusTypesenseIndexer,
+  PostgresLegalCorpusRepository,
+  streamEsbirkaOpenDataActCatalog,
+  type CorpusAdminDiagnostics,
+  type CyrisDatabase,
+  type LegalCollectionKind,
+  type LegalCorpusSourceProvider,
+  type PersistentPromotionResult,
+  type PersistentRollbackResult,
+  type SyncJobMode,
+  type TypesenseLegalCorpusClient,
+  type TypesenseSyncSummary,
+} from '@cyris/db';
+import { DrainableWork } from '../drainable-work.js';
+
+export const LEGAL_CORPUS_SYNC_OPTIONS = Symbol('LEGAL_CORPUS_SYNC_OPTIONS');
+
+export interface LegalCorpusSyncWorkerOptions {
+  readonly db?: CyrisDatabase;
+  readonly provider?: LegalCorpusSourceProvider;
+  readonly typesenseClient?: TypesenseLegalCorpusClient | null;
+  readonly workerId?: string;
+  readonly leaseMs?: number;
+  readonly coreActs?: readonly string[];
+  /** Optional inter-act pacing delay in ms to prevent starving live CYRIS / DGX Spark workloads. */
+  readonly pacingDelayMs?: number;
+  /** Maximum additional acts to expand per FULL_CORPUS incremental wave. */
+  readonly maxExpansionActsPerWave?: number;
+  readonly typesenseCollectionName?: string;
+}
+
+export interface LegalCorpusSyncRunResult {
+  readonly status:
+    | 'PROMOTED'
+    | 'UNCHANGED'
+    | 'PAUSED'
+    | 'SKIPPED_LOCKED'
+    | 'LEASE_LOST'
+    | 'SOURCE_UNAVAILABLE'
+    | 'PARTIAL_FAILED'
+    | 'REJECTED';
+  readonly jobId: string | null;
+  readonly resumed: boolean;
+  readonly mode: SyncJobMode;
+  readonly promotion: PersistentPromotionResult | null;
+  readonly typesenseSync: TypesenseSyncSummary | null;
+  readonly completedActs: readonly string[];
+  readonly failedActs: Record<string, string>;
+  readonly durationMs: number;
+  readonly peakHeapMb: number;
+  readonly message: string;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Background worker service responsible for automated, bounded, crash-resumable
+ * synchronization of the central versioned Czech legal corpus (`legal_corpus_*` tables)
+ * and zero-downtime Typesense index refresh with safe PostgreSQL fallback.
+ */
+@Injectable()
+export class LegalCorpusSyncWorkerService {
+  private readonly logger = new Logger('LegalCorpusSyncWorker');
+  private readonly work = new DrainableWork<LegalCorpusSyncRunResult | null>();
+  private readonly workerId: string;
+  private readonly leaseMs: number;
+  private readonly coreActs: readonly string[];
+  private readonly pacingDelayMs: number;
+  private readonly maxExpansionActsPerWave: number;
+  private readonly typesenseCollectionName?: string;
+  private readonly customDb?: CyrisDatabase;
+  private readonly customProvider?: LegalCorpusSourceProvider;
+  private readonly customTypesense?: TypesenseLegalCorpusClient | null;
+  private stopping = false;
+  private abortController: AbortController | null = null;
+
+  constructor(
+    @Optional()
+    @Inject(LEGAL_CORPUS_SYNC_OPTIONS)
+    options?: LegalCorpusSyncWorkerOptions,
+  ) {
+    this.customDb = options?.db;
+    this.customProvider = options?.provider;
+    this.customTypesense = options?.typesenseClient;
+    this.workerId =
+      options?.workerId ??
+      `worker-${process.pid}-${randomUUID().slice(0, 8)}`;
+    this.leaseMs = options?.leaseMs ?? 120_000;
+    this.coreActs = options?.coreActs ?? CYRIS_CORE_STATUTES;
+    this.pacingDelayMs = options?.pacingDelayMs ?? 150;
+    this.maxExpansionActsPerWave = options?.maxExpansionActsPerWave ?? 25;
+    this.typesenseCollectionName = options?.typesenseCollectionName;
+  }
+
+  private getRepository(): PostgresLegalCorpusRepository {
+    if (this.customDb) {
+      return new PostgresLegalCorpusRepository(this.customDb);
+    }
+    const config = loadConfig();
+    return new PostgresLegalCorpusRepository(
+      getDbClient({ url: config.DATABASE_URL }),
+    );
+  }
+
+  private getProvider(): LegalCorpusSourceProvider {
+    if (this.customProvider) return this.customProvider;
+    return new EsbirkaSparqlAdapter();
+  }
+
+  private getTypesenseClient(): TypesenseLegalCorpusClient | null {
+    if (this.customTypesense !== undefined) return this.customTypesense;
+    try {
+      const config = loadConfig();
+      return new TypesenseClient({
+        nodes: [
+          {
+            host: config.TYPESENSE_HOST,
+            port: config.TYPESENSE_PORT,
+            protocol: 'http',
+          },
+        ],
+        apiKey: config.TYPESENSE_API_KEY,
+        connectionTimeoutSeconds: 5,
+      }) as unknown as TypesenseLegalCorpusClient;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Periodic worker tick (guarded by DrainableWork):
+   * 1. Bootstraps core Czech statutes automatically if no active corpus exists yet.
+   * 2. Repairs Typesense index (under distributed lease) if out of sync OR degraded/unavailable.
+   * 3. Runs bounded refresh if active corpus exceeds `maxAgeHours` (default 24h).
+   */
+  async tick(options?: {
+    readonly maxAgeHours?: number;
+    readonly expansionCatalogPath?: string;
+  }): Promise<LegalCorpusSyncRunResult | null> {
+    if (this.stopping) return null;
+    return this.work.run(async () => {
+      const repo = this.getRepository();
+      const diag = await repo.getDiagnostics('CZ_STATUTE', {
+        maxAgeHours: options?.maxAgeHours ?? 24,
+      });
+
+      if (diag.paused) {
+        return {
+          status: 'PAUSED',
+          jobId: diag.importProgress?.jobId ?? null,
+          resumed: false,
+          mode: 'CORE_BOOTSTRAP',
+          promotion: null,
+          typesenseSync: null,
+          completedActs: [],
+          failedActs: {},
+          durationMs: 0,
+          peakHeapMb: Number((process.memoryUsage().heapUsed / 1_048_576).toFixed(2)),
+          message: `Sync paused: ${diag.pauseReason ?? 'operator request'}`,
+        };
+      }
+
+      // If corpus is active and fresh, repair Typesense if out of sync OR degraded/unavailable
+      if (
+        diag.activeSnapshot &&
+        !diag.activeSnapshot.stale &&
+        diag.coverage.missingCoreStatutes.length === 0
+      ) {
+        if (
+          !diag.searchIndex.inSyncWithActive ||
+          diag.searchIndex.status !== 'READY'
+        ) {
+          const lease = await repo.acquireSyncLease(
+            'CZ_STATUTE',
+            this.workerId,
+            this.leaseMs,
+          );
+          if (lease.acquired) {
+            try {
+              const indexer = new LegalCorpusTypesenseIndexer(
+                repo,
+                this.getTypesenseClient(),
+                { collectionName: this.typesenseCollectionName },
+              );
+              await indexer.syncActiveSnapshot('CZ_STATUTE');
+            } finally {
+              await repo.releaseSyncLease('CZ_STATUTE', this.workerId);
+            }
+          }
+        }
+        return null;
+      }
+
+      if (
+        options?.expansionCatalogPath &&
+        diag.coverage.missingCoreStatutes.length === 0
+      ) {
+        return this.executeCatalogExpansionWave(options.expansionCatalogPath);
+      }
+
+      return this.executeSync({
+        mode: diag.activeSnapshot ? 'INCREMENTAL' : 'CORE_BOOTSTRAP',
+        acts: this.coreActs,
+      });
+    }, null);
+  }
+
+  /**
+   * Streams `002PravniAkt.json.gz` (or `.json`) with bounded memory to discover
+   * the next wave of Czech statutes beyond already-covered acts and runs a bounded sync wave.
+   */
+  async runCatalogExpansionWave(
+    catalogFilePath: string,
+    options?: {
+      readonly skipItems?: number;
+      readonly maxNewActs?: number;
+    },
+  ): Promise<LegalCorpusSyncRunResult> {
+    const res = await this.work.run(
+      () => this.executeCatalogExpansionWave(catalogFilePath, options),
+      null,
+    );
+    return (
+      res ?? {
+        status: 'PAUSED',
+        jobId: null,
+        resumed: false,
+        mode: 'FULL_CORPUS',
+        promotion: null,
+        typesenseSync: null,
+        completedActs: [],
+        failedActs: {},
+        durationMs: 0,
+        peakHeapMb: Number((process.memoryUsage().heapUsed / 1_048_576).toFixed(2)),
+        message: 'Worker is stopping',
+      }
+    );
+  }
+
+  private async executeCatalogExpansionWave(
+    catalogFilePath: string,
+    options?: {
+      readonly skipItems?: number;
+      readonly maxNewActs?: number;
+    },
+  ): Promise<LegalCorpusSyncRunResult> {
+    const repo = this.getRepository();
+    const existingCovered = await repo.getCoveredActs('CZ_STATUTE');
+    const alreadyCovered = new Set([...this.coreActs, ...existingCovered]);
+    const maxNew = Math.max(
+      1,
+      Math.min(50, options?.maxNewActs ?? this.maxExpansionActsPerWave),
+    );
+    const discovered: string[] = [];
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    try {
+      await streamEsbirkaOpenDataActCatalog(
+        catalogFilePath,
+        (batch) => {
+          for (const entry of batch) {
+            if (discovered.length >= maxNew) break;
+            if (!alreadyCovered.has(entry.act) && !discovered.includes(entry.act)) {
+              discovered.push(entry.act);
+            }
+          }
+        },
+        {
+          batchSize: 200,
+          skipItems: options?.skipItems ?? 0,
+          maxItems: maxNew * 5,
+          signal: controller.signal,
+        },
+      );
+    } finally {
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+
+    // Preserve ALL already-covered acts + newly discovered wave (never drop prior expanded acts!)
+    const actsToSync = [...new Set([...alreadyCovered, ...discovered])];
+    return this.executeSync({
+      mode: 'FULL_CORPUS',
+      acts: actsToSync,
+    });
+  }
+
+  /**
+   * Public entrypoint guarded by DrainableWork so `stop()` drains cleanly before closing DB.
+   */
+  async runSync(input?: {
+    readonly collection?: LegalCollectionKind;
+    readonly mode?: SyncJobMode;
+    readonly acts?: readonly string[];
+    readonly versionDates?: readonly string[];
+    readonly forceNewJob?: boolean;
+  }): Promise<LegalCorpusSyncRunResult> {
+    const res = await this.work.run(() => this.executeSync(input), null);
+    return (
+      res ?? {
+        status: 'PAUSED',
+        jobId: null,
+        resumed: false,
+        mode: input?.mode ?? 'CORE_BOOTSTRAP',
+        promotion: null,
+        typesenseSync: null,
+        completedActs: [],
+        failedActs: {},
+        durationMs: 0,
+        peakHeapMb: Number((process.memoryUsage().heapUsed / 1_048_576).toFixed(2)),
+        message: 'Worker is stopping',
+      }
+    );
+  }
+
+  private async executeSync(input?: {
+    readonly collection?: LegalCollectionKind;
+    readonly mode?: SyncJobMode;
+    readonly acts?: readonly string[];
+    readonly versionDates?: readonly string[];
+    readonly forceNewJob?: boolean;
+  }): Promise<LegalCorpusSyncRunResult> {
+    const startedAt = Date.now();
+    const collection: LegalCollectionKind = input?.collection ?? 'CZ_STATUTE';
+    const mode: SyncJobMode = input?.mode ?? 'CORE_BOOTSTRAP';
+    const requestedActs = [...new Set(input?.acts ?? this.coreActs)].sort();
+
+    const repo = this.getRepository();
+    const provider = this.getProvider();
+    let peakHeapBytes = process.memoryUsage().heapUsed;
+    const sampleHeap = () => {
+      const used = process.memoryUsage().heapUsed;
+      if (used > peakHeapBytes) peakHeapBytes = used;
+    };
+
+    const lease = await repo.acquireSyncLease(
+      collection,
+      this.workerId,
+      this.leaseMs,
+    );
+    if (!lease.acquired) {
+      return {
+        status: lease.reason === 'PAUSED' ? 'PAUSED' : 'SKIPPED_LOCKED',
+        jobId: null,
+        resumed: false,
+        mode,
+        promotion: null,
+        typesenseSync: null,
+        completedActs: [],
+        failedActs: {},
+        durationMs: Date.now() - startedAt,
+        peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+        message:
+          lease.reason === 'PAUSED'
+            ? 'Legal corpus synchronization is paused'
+            : `Sync lease currently held by ${lease.holder ?? 'another worker'}`,
+      };
+    }
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    let lastError: string | null = null;
+    let preservePromotionMetrics = false;
+
+    try {
+      // 1. Official source availability check BEFORE mutating anything
+      const sourceStatus = await provider.checkAvailability();
+      await repo.recordSourceStatuses(
+        collection,
+        [sourceStatus],
+        sourceStatus.available ? null : sourceStatus.message,
+      );
+
+      if (!sourceStatus.available) {
+        lastError = `Official source unavailable: ${sourceStatus.message}`;
+        return {
+          status: 'SOURCE_UNAVAILABLE',
+          jobId: null,
+          resumed: false,
+          mode,
+          promotion: null,
+          typesenseSync: null,
+          completedActs: [],
+          failedActs: {},
+          durationMs: Date.now() - startedAt,
+          peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+          message: lastError,
+        };
+      }
+
+      // 2. Start or resume persisted checkpoint job
+      const { job, resumed } = await repo.startOrResumeSyncJob({
+        collection,
+        channel: provider.channel,
+        mode,
+        requestedActs,
+        forceNew: input?.forceNewJob,
+      });
+
+      const completed = new Set<string>(job.completedActsJson ?? []);
+      const failedActs: Record<string, string> = { ...(job.failedActsJson ?? {}) };
+
+      // 3. Bounded per-act streaming/staging loop with lease fencing & pause/shutdown checks
+      for (let idx = 0; idx < requestedActs.length; idx++) {
+        const act = requestedActs[idx]!;
+        if (completed.has(act)) continue;
+
+        if (this.stopping || controller.signal.aborted) {
+          await repo.markJobStatus(job.id, 'PAUSED', {
+            lastError: 'Worker graceful shutdown requested',
+            cursor: { lastActIndex: idx, act },
+          });
+          return {
+            status: 'PAUSED',
+            jobId: job.id,
+            resumed,
+            mode,
+            promotion: null,
+            typesenseSync: null,
+            completedActs: [...completed],
+            failedActs,
+            durationMs: Date.now() - startedAt,
+            peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+            message: 'Sync paused cleanly for worker shutdown; checkpoint saved',
+          };
+        }
+
+        if (await repo.isSyncPaused(collection)) {
+          await repo.markJobStatus(job.id, 'PAUSED', {
+            lastError: 'Paused by operator',
+            cursor: { lastActIndex: idx, act },
+          });
+          return {
+            status: 'PAUSED',
+            jobId: job.id,
+            resumed,
+            mode,
+            promotion: null,
+            typesenseSync: null,
+            completedActs: [...completed],
+            failedActs,
+            durationMs: Date.now() - startedAt,
+            peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+            message: 'Sync paused by operator mid-run; checkpoint saved',
+          };
+        }
+
+        const renewed = await repo.renewSyncLease(
+          collection,
+          this.workerId,
+          this.leaseMs,
+        );
+        if (!renewed) {
+          lastError = `Lost distributed sync lease for ${collection} before act ${act}; aborting fail-closed`;
+          return {
+            status: 'LEASE_LOST',
+            jobId: job.id,
+            resumed,
+            mode,
+            promotion: null,
+            typesenseSync: null,
+            completedActs: [...completed],
+            failedActs,
+            durationMs: Date.now() - startedAt,
+            peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+            message: lastError,
+          };
+        }
+
+        try {
+          const batch = await provider.fetchNormalizedBatch({
+            acts: [act],
+            versionDates: input?.versionDates,
+          });
+          sampleHeap();
+
+          await repo.saveStagedActBatch({
+            jobId: job.id,
+            act,
+            batchIndex: 0,
+            rawSha256: batch.rawSha256,
+            rawByteLength: batch.rawByteLength,
+            provisions: batch.provisions,
+            warnings: batch.warnings,
+            markActCompleted: true,
+            cursor: { lastCompletedAct: act, nextIndex: idx + 1 },
+          });
+          completed.add(act);
+          delete failedActs[act];
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          failedActs[act] = errMsg;
+          await repo.recordFailedAct(job.id, act, errMsg);
+          await repo.markJobStatus(job.id, 'FAILED', {
+            lastError: `${act}: ${errMsg}`,
+            cursor: { failedAct: act, failedIndex: idx },
+          });
+          lastError = `Sync interrupted at act ${act}: ${errMsg}`;
+          return {
+            status: 'PARTIAL_FAILED',
+            jobId: job.id,
+            resumed,
+            mode,
+            promotion: null,
+            typesenseSync: null,
+            completedActs: [...completed],
+            failedActs,
+            durationMs: Date.now() - startedAt,
+            peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+            message: lastError,
+          };
+        }
+
+        if (this.pacingDelayMs > 0 && idx < requestedActs.length - 1) {
+          await sleepAbortable(this.pacingDelayMs, controller.signal);
+        }
+      }
+
+      // Re-verify lease ownership immediately BEFORE atomic snapshot promotion (fencing!)
+      const stillOwnsLease = await repo.renewSyncLease(
+        collection,
+        this.workerId,
+        this.leaseMs,
+      );
+      if (!stillOwnsLease) {
+        lastError = `Lost distributed sync lease for ${collection} before promotion; refusing split-brain promotion`;
+        return {
+          status: 'LEASE_LOST',
+          jobId: job.id,
+          resumed,
+          mode,
+          promotion: null,
+          typesenseSync: null,
+          completedActs: [...completed],
+          failedActs,
+          durationMs: Date.now() - startedAt,
+          peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+          message: lastError,
+        };
+      }
+
+      // 4. Fail-closed validation & atomic promotion in PostgreSQL
+      sampleHeap();
+      const promotion = await repo.validateAndPromoteJobSnapshot({
+        jobId: job.id,
+        collection,
+        channel: provider.channel,
+        sourceEndpoint: provider.allowedHosts[0]
+          ? `https://${provider.allowedHosts[0]}`
+          : 'offline',
+        metrics: {
+          syncDurationMs: Date.now() - startedAt,
+          peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+          resumed,
+          mode,
+        },
+      });
+      preservePromotionMetrics = promotion.status !== 'REJECTED';
+
+      if (promotion.status === 'REJECTED') {
+        lastError = `Snapshot validation failed: ${promotion.validationErrors.join('; ')}`;
+        return {
+          status: 'REJECTED',
+          jobId: job.id,
+          resumed,
+          mode,
+          promotion,
+          typesenseSync: null,
+          completedActs: [...completed],
+          failedActs,
+          durationMs: Date.now() - startedAt,
+          peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+          message: lastError,
+        };
+      }
+
+      // 5. Zero-downtime Typesense index sync (non-fatal on Typesense outage -> PG fallback stays active)
+      const indexer = new LegalCorpusTypesenseIndexer(
+        repo,
+        this.getTypesenseClient(),
+        { collectionName: this.typesenseCollectionName },
+      );
+      const typesenseSync = await indexer.syncActiveSnapshot(collection);
+      sampleHeap();
+
+      return {
+        status: promotion.status,
+        jobId: job.id,
+        resumed,
+        mode,
+        promotion,
+        typesenseSync,
+        completedActs: [...completed],
+        failedActs,
+        durationMs: Date.now() - startedAt,
+        peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+        message:
+          promotion.status === 'PROMOTED'
+            ? `Promoted snapshot ${promotion.snapshotId} (${promotion.provisionCount} provisions across ${promotion.actCount} acts)`
+            : `Corpus unchanged (active snapshot ${promotion.snapshotId})`,
+      };
+    } catch (unexpectedErr) {
+      lastError =
+        unexpectedErr instanceof Error
+          ? unexpectedErr.message
+          : String(unexpectedErr);
+      throw unexpectedErr;
+    } finally {
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+      await repo.releaseSyncLease(collection, this.workerId, {
+        lastError,
+        activeJobId: null,
+        ...(preservePromotionMetrics
+          ? {}
+          : {
+              metrics: {
+                lastRunDurationMs: Date.now() - startedAt,
+                peakHeapMb: Number((peakHeapBytes / 1_048_576).toFixed(2)),
+              },
+            }),
+      });
+    }
+  }
+
+  async pause(
+    reason: string,
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+  ): Promise<void> {
+    await this.getRepository().pauseSync(collection, reason);
+  }
+
+  async resume(collection: LegalCollectionKind = 'CZ_STATUTE'): Promise<void> {
+    await this.getRepository().resumeSync(collection);
+  }
+
+  async rollback(
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+  ): Promise<{
+    readonly rollback: PersistentRollbackResult;
+    readonly typesenseSync: TypesenseSyncSummary;
+  }> {
+    let result: {
+      readonly rollback: PersistentRollbackResult;
+      readonly typesenseSync: TypesenseSyncSummary;
+    } | null = null;
+
+    await this.work.run(async () => {
+      const repo = this.getRepository();
+      const lease = await repo.acquireSyncLease(
+        collection,
+        this.workerId,
+        this.leaseMs,
+      );
+      if (!lease.acquired) {
+        throw new Error(
+          `Cannot rollback ${collection}: sync lease unavailable (${lease.reason})`,
+        );
+      }
+      try {
+        const rollback = await repo.rollbackActiveSnapshot(collection);
+        const indexer = new LegalCorpusTypesenseIndexer(
+          repo,
+          this.getTypesenseClient(),
+          { collectionName: this.typesenseCollectionName },
+        );
+        const typesenseSync = await indexer.syncActiveSnapshot(collection);
+        result = { rollback, typesenseSync };
+      } finally {
+        await repo.releaseSyncLease(collection, this.workerId);
+      }
+      return null;
+    }, null);
+
+    if (!result) {
+      throw new Error('Worker is stopping; rollback aborted');
+    }
+    return result;
+  }
+
+  async getDiagnostics(
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+  ): Promise<CorpusAdminDiagnostics> {
+    return this.getRepository().getDiagnostics(collection);
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    this.abortController?.abort();
+    await this.work.close();
+  }
+}

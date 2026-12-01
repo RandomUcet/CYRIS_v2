@@ -8,6 +8,7 @@ import { Worker, type Processor, type WorkerOptions } from 'bullmq';
 import { OutboxProcessorService } from './outbox/outbox-processor.service.js';
 import { ScenarioSchedulerWorkerService } from './scenario/scenario-scheduler.service.js';
 import { ExerciseObserverWorkerService } from './scenario/exercise-observer.service.js';
+import { LegalCorpusSyncWorkerService } from './legal-corpus/legal-corpus-sync.service.js';
 
 @Injectable()
 export class WorkerService implements OnModuleInit, OnModuleDestroy {
@@ -19,6 +20,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private outboxTimer: NodeJS.Timeout | null = null;
   private scenarioTimer: NodeJS.Timeout | null = null;
   private observerTimer: NodeJS.Timeout | null = null;
+  private legalCorpusTimer: NodeJS.Timeout | null = null;
   private readonly outboxWork=new DrainableWork<number>();
   private readonly heartbeat=new WorkerHeartbeat();
   private heartbeatTimer:NodeJS.Timeout|null=null;
@@ -28,7 +30,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly outboxProcessor: OutboxProcessorService,
     private readonly scenarioScheduler: ScenarioSchedulerWorkerService,
-    private readonly exerciseObserver: ExerciseObserverWorkerService
+    private readonly exerciseObserver: ExerciseObserverWorkerService,
+    private readonly legalCorpusSync: LegalCorpusSyncWorkerService
   ) {
     this.config = loadConfig();
     const url = new URL(this.config.REDIS_URL);
@@ -94,7 +97,36 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     void this.runScenarioTick();
     void this.exerciseObserver.tick();
     this.observerTimer=setInterval(()=>void this.exerciseObserver.tick(),60000);
-    this.logger.log('CYRIS Worker runtime initialized: Outbox archival, scenario scheduling and exercise observation active.');
+
+    // 6. Start bounded periodic official legal corpus synchronization (disabled in test mode or when explicitly opted out)
+    const autoLegalSync =
+      process.env['CYRIS_LEGAL_CORPUS_AUTO_SYNC'] !== 'false' &&
+      this.config.NODE_ENV !== 'test';
+    if (autoLegalSync) {
+      const intervalMs = Math.max(
+        60_000,
+        Number(process.env['CYRIS_LEGAL_CORPUS_SYNC_INTERVAL_MS'] ?? 6 * 3_600_000) ||
+          6 * 3_600_000,
+      );
+      void this.legalCorpusSync
+        .tick()
+        .catch((err) =>
+          this.logger.warn(
+            `Initial legal corpus sync check deferred: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      this.legalCorpusTimer = setInterval(() => {
+        void this.legalCorpusSync
+          .tick()
+          .catch((err) =>
+            this.logger.warn(
+              `Periodic legal corpus sync error: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }, intervalMs);
+    }
+
+    this.logger.log('CYRIS Worker runtime initialized: Outbox archival, scenario scheduling, exercise observation and legal corpus sync active.');
   }
 
   private async runScenarioTick(){
@@ -148,11 +180,13 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       this.scenarioTimer = null;
     }
     if(this.observerTimer){clearInterval(this.observerTimer);this.observerTimer=null;}
+    if(this.legalCorpusTimer){clearInterval(this.legalCorpusTimer);this.legalCorpusTimer=null;}
     // Stop admission synchronously and drain every producer before closing DB/Redis.
     await Promise.all([
       this.outboxWork.close(),
       this.scenarioWork.close(),
       this.exerciseObserver.stop(),
+      this.legalCorpusSync.stop(),
       ...this.activeWorkers.map((w) => w.close()),
     ]);
     if (this.redisClient) {
