@@ -131,7 +131,7 @@ describe(
             async create() { return { name: 'cyris_legal_corpus_v1' }; },
             documents() {
               return {
-                async import() { return []; },
+                async import(docs) { return docs.map(()=>({success:true})); },
                 async delete() { return { num_deleted: 0 }; },
                 async search() { return { found: 0, hits: [] }; },
               };
