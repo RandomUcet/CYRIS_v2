@@ -11,10 +11,15 @@ export const AUTOMATIC_ACT_LIMIT=50;
 export const AUTOMATIC_NEW_ACTS_PER_WAVE=5;
 export type OfficialCatalog={acts:readonly string[];sha256:string;rawRecords:number};
 export async function fetchOfficialActCatalog(options?:{fetchImpl?:typeof fetch;signal?:AbortSignal}):Promise<OfficialCatalog>{
+ const fetchImpl:typeof fetch=async(input,init)=>{
+  const signal=options?.signal;
+  if(signal?.aborted)throw Error('Catalog import interrupted');
+  return (options?.fetchImpl??globalThis.fetch)(input,{...init,signal:signal&&init?.signal?AbortSignal.any([signal,init.signal]):signal??init?.signal});
+ };
  const result=await fetchOfficialResourceBounded(OFFICIAL_ACT_CATALOG_URL,{
   allowedHosts:OFFICIAL_ESBIRKA_OPENDATA_HOSTS,timeoutMs:60_000,maxBytes:MAX_CATALOG_BYTES,maxRetries:1,
   expectedContentTypes:['application/gzip','application/x-gzip','application/octet-stream'],
-  fetchImpl:options?.fetchImpl,
+  fetchImpl,
  });
  if(options?.signal?.aborted)throw Error('Catalog import interrupted');
  const acts=new Set<string>();
