@@ -27,8 +27,16 @@ const FIXTURE_PATH = path.resolve(
   '../../../../apps/api/src/modules/legal-corpus/fixtures/esbirka-sparql-real-samples.json',
 );
 
-const TEST_DB_URL =
-  process.env['CYRIS_TEST_DATABASE_URL'] ?? process.env['DATABASE_URL'] ?? '';
+// These suites delete global corpus tables. Never fall back to a normal runtime DATABASE_URL.
+function verifiedIsolatedTestUrl(): string {
+  const url=process.env['CYRIS_TEST_DATABASE_URL'];
+  if (!url || process.env['CYRIS_TEST_DATABASE_ISOLATED'] !== 'true') return '';
+  try {
+    const parsed=new URL(url);
+    return ['localhost','127.0.0.1','[::1]','::1'].includes(parsed.hostname) ? url : '';
+  } catch { return ''; }
+}
+const TEST_DB_URL=verifiedIsolatedTestUrl();
 
 async function loadRealProvisions(): Promise<readonly NormalizedLegalProvision[]> {
   const raw = JSON.parse(await readFile(FIXTURE_PATH, 'utf8')) as {
@@ -41,7 +49,7 @@ async function loadRealProvisions(): Promise<readonly NormalizedLegalProvision[]
 
 describe(
   'Worker Automatic Legal Corpus Sync — Restart Recovery, Concurrency Lease, Pause/Resume & Outage Resilience',
-  { skip: !TEST_DB_URL },
+  { skip: TEST_DB_URL ? false : 'NOT RUN: explicit isolated disposable local database required' },
   () => {
     const db = getDbClient({ url: TEST_DB_URL });
     const repo = new PostgresLegalCorpusRepository(db);
