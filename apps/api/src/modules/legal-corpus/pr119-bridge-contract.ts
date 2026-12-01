@@ -63,7 +63,7 @@ export interface CombinedLegalRetrievalResult {
  * 4. Fails closed when neither global official law nor event-private excerpts match `decisionDate`.
  */
 export async function resolveCombinedLegalSourcesForOperation(input: {
-  readonly searchService: HybridLegalCorpusSearchService;
+  readonly searchService: Pick<HybridLegalCorpusSearchService, 'search'>;
   readonly question: string;
   readonly decisionDate: string;
   readonly eventPrivateExcerpts?: readonly EventPrivateLegalExcerpt[];
@@ -88,7 +88,20 @@ export async function resolveCombinedLegalSourcesForOperation(input: {
   const seenKeys = new Set<string>();
   let totalChars = 0;
 
-  // 1. Include event-private curated overrides first (clearly tagged as EXERCISE_CURATED_OVERRIDE)
+  // 1. Official legislation has precedence; private excerpts are not authoritative.
+  for (const prov of globalRes.provisions) {
+    if (combined.length >= maxSources) break;
+    if (!globalRes.snapshotId || !isEffectiveOnDecisionDate(prov, input.decisionDate)) continue;
+    if (totalChars + prov.text.length > maxContextChars) continue;
+    const key = `${prov.act}|${prov.provision}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    combined.push(mapGlobalToResolved(prov, globalRes.snapshotId));
+    totalChars += prov.text.length;
+  }
+
+
+  // 2. Supplement with event-private material; never shadow an official provision.
   for (const priv of input.eventPrivateExcerpts ?? []) {
     if (combined.length >= maxSources) break;
     if (
@@ -105,7 +118,7 @@ export async function resolveCombinedLegalSourcesForOperation(input: {
       continue;
     }
     if (totalChars + priv.text.length > maxContextChars) continue;
-    const key = `${priv.act}|${priv.provision}|${priv.effectiveFrom}`;
+    const key = `${priv.act}|${priv.provision}`;
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     combined.push({
@@ -114,17 +127,6 @@ export async function resolveCombinedLegalSourcesForOperation(input: {
       snapshotId: null,
     });
     totalChars += priv.text.length;
-  }
-
-  // 2. Fill remaining budget from shared official global Czech legal corpus
-  for (const prov of globalRes.provisions) {
-    if (combined.length >= maxSources) break;
-    if (totalChars + prov.text.length > maxContextChars) continue;
-    const key = `${prov.act}|${prov.provision}|${prov.effectiveFrom}`;
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    combined.push(mapGlobalToResolved(prov, globalRes.snapshotId));
-    totalChars += prov.text.length;
   }
 
   return {
