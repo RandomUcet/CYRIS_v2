@@ -423,7 +423,7 @@ export class LaboratoryService {
 
   private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect){
     // Mandatory, transactionally persisted in-app lifecycle receipt. No draft content or findings.
-    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId,type:'LAB_STATUS',severity:row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO',templateKey:'lab.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${eventId}/lab/${row.id}`,sourceEventId:generateId()});
+    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId,type:'LAB_STATUS',severity:row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO',templateKey:'lab.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${eventId}/lab/${row.id}`,sourceEventId:`lab-status-${row.id}-${row.updatedAt.getTime()}`}).onConflictDoNothing();
   }
 
   async getAnalysisDetail(eventId: string, analysisId: string, user: AuthenticatedUser): Promise<LabAnalysisDetail> {
