@@ -455,6 +455,55 @@ describe(
       assert.ok(failedSync.error?.includes('failed document'));
       assert.equal(deleteCalledOnFailedImport, false);
 
+      // A newer indexing run for the same snapshot wins even if the old
+      // external HTTP import returns late. No run may broadly delete documents.
+      let lateDelete=false;
+      let newerReady=false;
+      const lateClient:TypesenseLegalCorpusClient={
+        health:{async retrieve(){return {ok:true};}},
+        collections(){return {
+          async retrieve(){return {name:'fixture'};},
+          documents(){return {
+            async import(){
+              if(!newerReady){
+                newerReady=true;
+                const newer=await indexer.syncActiveSnapshot('CZ_STATUTE');
+                assert.equal(newer.indexed,true);
+              }
+              return JSON.stringify({success:false,error:'late old response'});
+            },
+            async delete(){lateDelete=true;return {};},
+            async search(){return {found:0,hits:[]};},
+          };},
+        };},
+      };
+      const late=await new LegalCorpusTypesenseIndexer(repo,lateClient).syncActiveSnapshot('CZ_STATUTE');
+      assert.equal(late.indexed,false);
+      assert.equal(lateDelete,false);
+      assert.equal((await repo.getSearchReadiness('CZ_STATUTE')).searchIndexStatus,'READY');
+      assert.equal((await repo.getSearchReadiness('CZ_STATUTE')).activeSnapshotId,p2.snapshotId);
+
+      // Lease loss during a network call must also prevent READY publication.
+      const owner='index-fence-fixture';
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE',owner)).acquired,true);
+      const lostLeaseClient:TypesenseLegalCorpusClient={
+        health:{async retrieve(){return {ok:true};}},
+        collections(){return {
+          async retrieve(){return {name:'fixture'};},
+          documents(){return {
+            async import(){await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));return [];},
+            async delete(){lateDelete=true;return {};},
+            async search(){return {found:0,hits:[]};},
+          };},
+        };},
+      };
+      try{
+        const lost=await new LegalCorpusTypesenseIndexer(repo,lostLeaseClient).syncActiveSnapshot('CZ_STATUTE',{leaseOwner:owner});
+        assert.equal(lost.indexed,false);
+        assert.equal((await repo.getSearchReadiness('CZ_STATUTE')).searchIndexStatus,'REINDEXING');
+        assert.equal(lateDelete,false);
+      }finally{await repo.releaseSyncLease('CZ_STATUTE',owner);}
+
       // 9. Safe atomic rollback from v2 back to v1
       const rb = await repo.rollbackActiveSnapshot('CZ_STATUTE');
       assert.equal(rb.rolledBackFrom, p2.snapshotId);
