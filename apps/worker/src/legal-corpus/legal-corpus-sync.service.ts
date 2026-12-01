@@ -505,8 +505,10 @@ export class LegalCorpusSyncWorkerService {
           sampleHeap();
           if(!batch.provisions.length||batch.provisions.some(p=>p.act!==act||p.collection!==collection))throw Error('Missing or mismatched official act content');
 
+          if(this.stopping||controller.signal.aborted)throw new LegalCorpusPromotionFenceError('PAUSED');
           await repo.saveStagedActBatch({
             jobId: job.id,
+            fence:{collection,leaseOwner:this.workerId},
             act,
             batchIndex: 0,
             rawSha256: batch.rawSha256,
@@ -519,6 +521,12 @@ export class LegalCorpusSyncWorkerService {
           completed.add(act);
           delete failedActs[act];
         } catch (err) {
+          // A late fetch must not write failure/checkpoint state belonging to a newer worker.
+          if(err instanceof LegalCorpusPromotionFenceError||this.stopping||controller.signal.aborted||!await repo.renewSyncLease(collection,this.workerId,this.leaseMs)||await repo.isSyncPaused(collection)){
+            const status=err instanceof LegalCorpusPromotionFenceError?err.reason:(this.stopping||controller.signal.aborted||await repo.isSyncPaused(collection)?'PAUSED':'LEASE_LOST');
+            lastError=status==='PAUSED'?'Sync paused before staging commit':'Sync lease lost before staging commit';
+            return {status,jobId:job.id,resumed,mode,promotion:null,typesenseSync:null,completedActs:[...completed],failedActs,durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:lastError};
+          }
           const errMsg = err instanceof Error ? err.message : String(err);
           failedActs[act] = errMsg;
           await repo.recordFailedAct(job.id, act, errMsg);
