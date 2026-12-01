@@ -199,8 +199,8 @@ export class LegalCorpusSyncWorkerService {
       }
       // An interrupted expansion must resume its exact persisted request, even if the catalog changes.
       const pending=await repo.getPendingExpansionActs('CZ_STATUTE');
-      if(pending&&pending.length<=AUTOMATIC_ACT_LIMIT&&existing.every(act=>pending.includes(act))){
-        return this.executeSync({mode:'FULL_CORPUS',acts:pending});
+      if(pending&&pending.length<=5&&pending.every(act=>!existing.includes(act))&&existing.length+pending.length<=AUTOMATIC_ACT_LIMIT){
+        return this.executeSync({mode:'FULL_CORPUS',acts:pending,appendToActive:true});
       }
       if(diag.activeSnapshot&&(!diag.searchIndex.inSyncWithActive||diag.searchIndex.status!=='READY')){
         const lease=await repo.acquireSyncLease('CZ_STATUTE',this.workerId,this.leaseMs);
@@ -228,7 +228,7 @@ export class LegalCorpusSyncWorkerService {
           const plan=planAutomaticExpansion(this.coreActs,covered,catalog.acts);
           const progress={supportedActs:catalog.acts.length,rawRecords:catalog.rawRecords,sha256:catalog.sha256};
           if(plan.newActs.length){
-            const result=await this.executeSync({mode:'FULL_CORPUS',acts:plan.acts});
+            const result=await this.executeSync({mode:'FULL_CORPUS',acts:plan.newActs,appendToActive:true});
             await repo.recordAutomaticCatalogProgress({...progress,state:result.status==='PROMOTED'||result.status==='UNCHANGED'?'PARTIAL':'IMPORT_PENDING'});
             return result;
           }
@@ -337,6 +337,7 @@ export class LegalCorpusSyncWorkerService {
     readonly acts?: readonly string[];
     readonly versionDates?: readonly string[];
     readonly forceNewJob?: boolean;
+    readonly appendToActive?:boolean;
   }): Promise<LegalCorpusSyncRunResult> {
     const startedAt = Date.now();
     const collection: LegalCollectionKind = input?.collection ?? 'CZ_STATUTE';
@@ -381,6 +382,12 @@ export class LegalCorpusSyncWorkerService {
     let preservePromotionMetrics = false;
 
     try {
+      const appendBase=input?.appendToActive?await repo.getActiveSnapshot(collection):null;
+      if(input?.appendToActive&&!appendBase)throw Error('Delta import requires an active base snapshot');
+      if(appendBase){
+        const covered=await repo.getCoveredActs(collection);
+        if(requestedActs.some(act=>covered.includes(act))||covered.length+requestedActs.length>AUTOMATIC_ACT_LIMIT)throw Error('Delta request no longer fits active corpus coverage');
+      }
       // 1. Official source availability check BEFORE mutating anything
       const sourceStatus = await provider.checkAvailability();
       await repo.recordSourceStatuses(
@@ -566,6 +573,7 @@ export class LegalCorpusSyncWorkerService {
         jobId: job.id,
         collection,
         leaseOwner:this.workerId,
+        appendToSnapshotId:appendBase?.id,
         channel: provider.channel,
         sourceEndpoint: provider.allowedHosts[0]
           ? `https://${provider.allowedHosts[0]}`

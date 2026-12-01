@@ -237,10 +237,11 @@ describe(
       const core=['2/1993'];
       const catalogActs=['2/1993','273/2008','40/2009'];
       let catalogCalls=0,sourceDown=false;
+      const fetched:string[]=[];
       const provider:LegalCorpusSourceProvider={
         channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',allowedHosts:OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
         async checkAvailability(){return {channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',available:true,checkedAt:new Date().toISOString(),latencyMs:1,endpoint:'https://opendata.eselpoint.gov.cz/sparql',message:'Fixture'};},
-        async fetchNormalizedBatch(req){return {channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',fetchedAt:new Date().toISOString(),endpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'a'.repeat(64),rawByteLength:100,provisions:allReal.filter(p=>p.act===req.acts[0]),warnings:[]};},
+        async fetchNormalizedBatch(req){fetched.push(req.acts[0]!);return {channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',fetchedAt:new Date().toISOString(),endpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'a'.repeat(64),rawByteLength:100,provisions:allReal.filter(p=>p.act===req.acts[0]),warnings:[]};},
       };
       const worker=new LegalCorpusSyncWorkerService({db,provider,coreActs:core,typesenseClient:null,pacingDelayMs:0,catalogLoader:async()=>{
         catalogCalls++;
@@ -252,8 +253,12 @@ describe(
         assert.equal(catalogCalls,0);
         assert.equal((await worker.tick())?.status,'PROMOTED','fresh core must not block expansion');
         assert.equal(catalogCalls,1);
+        assert.deepEqual(fetched,['2/1993','273/2008','40/2009'],'expansion must not refetch the already verified core');
         assert.deepEqual(await repo.getCoveredActs('CZ_STATUTE'),[...catalogActs].sort());
         const expanded=(await repo.getActiveSnapshot('CZ_STATUTE'))!.id;
+        const previous=await repo.getActiveSnapshot('CZ_STATUTE');
+        assert.equal(previous?.parentSnapshotId!==null,true);
+        assert.equal(previous?.provisionCount,allReal.filter(p=>catalogActs.includes(p.act)).length);
         sourceDown=true;
         await worker.tick();
         assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,expanded);
