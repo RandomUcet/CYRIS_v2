@@ -666,14 +666,20 @@ export class PostgresLegalCorpusRepository {
     }
 
     if(base){
+      const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
       const incomingActs=new Set(provisions.map(p=>p.act));
+      const requested=new Set(job?.requestedActsJson??[]);
+      const completed=new Set(job?.completedActsJson??[]);
+      if(!job||job.collection!==input.collection||job.channel!==input.channel||job.mode!=='FULL_CORPUS'||
+         !requested.size||requested.size!==incomingActs.size||[...requested].some(act=>!incomingActs.has(act)||!completed.has(act)))
+        throw Error('Delta import checkpoint is incomplete or inconsistent');
       const prior=await this.db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id));
       const previous=prior.map(mapProvisionRow);
       const integrity=validateCorpusProvisions(previous);
       if(!integrity.valid||integrity.normalizedSha256!==base.normalizedSha256)throw Error('Active corpus failed integrity verification before delta import');
       if(previous.some(p=>incomingActs.has(p.act)))throw Error('Delta import may not replace already-covered acts');
       if(!provisions.length)throw Error('Empty delta import');
-      provisions.push(...previous);
+      for(const row of previous)provisions.push(row);
       rawHashes.push(base.rawSha256);
     }
     const rawSha256 = createHash('sha256')
