@@ -6,17 +6,19 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../schema/index.js';
 import {
   legalCorpusSnapshots,
+  legalCorpusProvisions,
   legalCorpusSyncJobs,
   legalCorpusSyncState,
 } from '../schema/legal-corpus.js';
 import {
   HybridLegalCorpusSearchService,
+  canonicalProvisionRecord,
   LegalCorpusTypesenseIndexer,
   LegalCorpusPromotionFenceError,
   OfficialSourcePolicyError,
@@ -456,6 +458,46 @@ describe(
       assert.equal(rb.rolledBackFrom, p2.snapshotId);
       assert.equal(rb.activeSnapshotId, p1.snapshotId);
       assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id, p1.snapshotId);
+    });
+
+    it('verifies a multi-page rollback target using the unchanged canonical digest and rejects late-page corruption',async()=>{
+      const [seed]=await loadRealProvisions();
+      assert.ok(seed);
+      const rows:NormalizedLegalProvision[]=Array.from({length:405},(_,i)=>({
+        ...seed,id:'22222222-2222-5222-8222-'+(i+1).toString(16).padStart(12,'0'),
+        provision:'§ '+(i+1),heading:'Synthetic bounded verification fixture '+(i+1),
+      }));
+      const base={collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'8'.repeat(64)};
+      const parent=await repo.promoteProvisionsSnapshot({...base,provisions:rows});
+      createdSnapshotIds.push(parent.snapshotId);
+      assert.equal(parent.status,'PROMOTED');
+      const next=await repo.promoteProvisionsSnapshot({...base,provisions:rows.slice(0,200)});
+      createdSnapshotIds.push(next.snapshotId);
+      assert.equal(next.status,'PROMOTED');
+      const last=rows[404]!;
+      const filter=and(eq(legalCorpusProvisions.snapshotId,parent.snapshotId),eq(legalCorpusProvisions.id,last.id));
+      await db.update(legalCorpusProvisions).set({text:last.text+' corrupted fixture'}).where(filter);
+      await assert.rejects(repo.rollbackActiveSnapshot('CZ_STATUTE'),/integrity mismatch/);
+      assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,next.snapshotId);
+      await db.update(legalCorpusProvisions).set({text:last.text}).where(filter);
+      // A maliciously recomputed digest must not hide overlapping validity windows.
+      const first=rows[0]!;
+      const overlap={...last,provision:first.provision,effectiveFrom:'2020-01-01',effectiveTo:null,sourceInclusiveEffectiveTo:null};
+      const firstOpen={...first,effectiveFrom:'2019-01-01',effectiveTo:null,sourceInclusiveEffectiveTo:null};
+      const firstFilter=and(eq(legalCorpusProvisions.snapshotId,parent.snapshotId),eq(legalCorpusProvisions.id,first.id));
+      await db.update(legalCorpusProvisions).set({effectiveFrom:firstOpen.effectiveFrom,effectiveTo:null,sourceInclusiveEffectiveTo:null}).where(firstFilter);
+      await db.update(legalCorpusProvisions).set({provision:overlap.provision,effectiveFrom:overlap.effectiveFrom,effectiveTo:null,sourceInclusiveEffectiveTo:null}).where(filter);
+      const altered=[firstOpen,...rows.slice(1,404),overlap];
+      const forgedDigest=createHash('sha256').update(JSON.stringify(altered.map(canonicalProvisionRecord))).digest('hex');
+      await db.update(legalCorpusSnapshots).set({normalizedSha256:forgedDigest}).where(eq(legalCorpusSnapshots.id,parent.snapshotId));
+      await assert.rejects(repo.rollbackActiveSnapshot('CZ_STATUTE'),/effective intervals overlap/);
+      assert.equal((await repo.getActiveSnapshot('CZ_STATUTE'))?.id,next.snapshotId);
+      await db.update(legalCorpusProvisions).set({provision:last.provision,effectiveFrom:last.effectiveFrom,effectiveTo:last.effectiveTo,sourceInclusiveEffectiveTo:last.sourceInclusiveEffectiveTo}).where(filter);
+      await db.update(legalCorpusProvisions).set({effectiveFrom:first.effectiveFrom,effectiveTo:first.effectiveTo,sourceInclusiveEffectiveTo:first.sourceInclusiveEffectiveTo}).where(firstFilter);
+      await db.update(legalCorpusSnapshots).set({normalizedSha256:parent.normalizedSha256}).where(eq(legalCorpusSnapshots.id,parent.snapshotId));
+      const restored=await repo.rollbackActiveSnapshot('CZ_STATUTE');
+      assert.equal(restored.activeSnapshotId,parent.snapshotId);
+      assert.equal(restored.provisionCount,405);
     });
   },
 );

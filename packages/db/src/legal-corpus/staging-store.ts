@@ -33,24 +33,17 @@ interface ActivePointerFile {
   readonly updatedAt: string;
 }
 
-function canonicalProvisionDigest(
-  provisions: readonly NormalizedLegalProvision[],
-): string {
-  const canonical = [...provisions]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((p) => ({
-      id: p.id,
-      collection: p.collection,
-      act: p.act,
-      provision: p.provision,
-      heading: p.heading,
-      effectiveFrom: p.effectiveFrom,
-      effectiveTo: p.effectiveTo,
-      sourceUrl: p.sourceUrl,
-      repealed: p.repealed,
-      repealDate: p.repealDate,
-      sha256: p.sha256,
-    }));
+/** Exact canonical serialization shared by the batch and bounded database verifier. */
+export function canonicalProvisionRecord(p:NormalizedLegalProvision){
+  return {
+    id:p.id,collection:p.collection,act:p.act,provision:p.provision,heading:p.heading,
+    effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,sourceUrl:p.sourceUrl,
+    repealed:p.repealed,repealDate:p.repealDate,sha256:p.sha256,
+  };
+}
+
+function canonicalProvisionDigest(provisions:readonly NormalizedLegalProvision[]):string {
+  const canonical=[...provisions].sort((a,b)=>a.id.localeCompare(b.id)).map(canonicalProvisionRecord);
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
