@@ -388,11 +388,13 @@ export class HybridLegalCorpusSearchService {
             filter_by: filters.join(' && '),
             drop_tokens_threshold: 5,
             per_page: Math.min(20, maxResults * 3),
+            include_fields: 'provision_id',
           });
 
-          const hitIds = (tsResult.hits ?? [])
+          // Untrusted index results: bound, validate and deduplicate IDs before the SQL read.
+          const hitIds = [...new Set((tsResult.hits ?? []).slice(0,20)
             .map((h) => h.document?.['provision_id'])
-            .filter((id): id is string => typeof id === 'string');
+            .filter((id): id is string => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))];
 
           if (hitIds.length > 0) {
             // Re-read authoritative text + SHA-256 directly from PostgreSQL by PK in Typesense rank order
@@ -428,13 +430,14 @@ export class HybridLegalCorpusSearchService {
             }
           }
         }
-      } catch (err) {
-        const reason =
-          err instanceof Error ? err.message : 'Typesense search request failed';
-        await this.repository.updateSearchIndexState(collection, {
-          status: 'DEGRADED',
-          lastError: reason.slice(0, 1000),
-        });
+      } catch {
+        // Client errors can contain the query URL, case terms or credentials. Never persist them.
+        try {
+          await this.repository.updateSearchIndexState(collection, {
+            status: 'DEGRADED',
+            lastError: 'Legal corpus index query failed',
+          });
+        } catch { /* diagnostic write must not block authoritative fallback */ }
         const fallback = await this.repository.queryEffectiveProvisions({
           ...input,
           decisionDate,
@@ -445,7 +448,7 @@ export class HybridLegalCorpusSearchService {
         return {
           ...fallback,
           engine: 'POSTGRES_FALLBACK',
-          degradedReason: `Typesense unavailable (${reason}); served from authoritative PostgreSQL fallback`,
+          degradedReason: 'Typesense unavailable; served from authoritative PostgreSQL fallback',
           latencyMs: Date.now() - startedAt,
         };
       }
