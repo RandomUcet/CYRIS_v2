@@ -37,31 +37,19 @@ function assertSafeFilterSnapshotId(snapshotId: string): string {
   return snapshotId;
 }
 
-function parseTypesenseImportFailures(result: unknown): string[] {
-  const failures: string[] = [];
-  if (typeof result === 'string') {
-    for (const line of result.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed) as { success?: unknown; error?: unknown };
-        if (parsed.success === false) {
-          failures.push(String(parsed.error ?? 'Unknown Typesense import error'));
-        }
-      } catch {
-        failures.push(`Malformed JSONL import response line: ${trimmed.slice(0, 120)}`);
-      }
-    }
-    return failures;
-  }
-  if (Array.isArray(result)) {
-    for (const item of result) {
-      if (item && typeof item === 'object' && (item as { success?: unknown }).success === false) {
-        failures.push(String((item as { error?: unknown }).error ?? 'Unknown Typesense import error'));
-      }
-    }
-  }
-  return failures;
+/** READY requires one affirmative acknowledgement per submitted document. */
+function verifyTypesenseImportAcknowledgements(result:unknown,expected:number):void{
+  let receipts:unknown[];
+  if(typeof result==='string'){
+    try{receipts=result.split('\n').map(line=>line.trim()).filter(Boolean).map(line=>JSON.parse(line) as unknown);}
+    catch{throw Error('Typesense batch import returned malformed acknowledgement');}
+  }else if(Array.isArray(result)){receipts=result;}
+  else{throw Error('Typesense batch import returned no valid acknowledgements');}
+  // Never expose arbitrary upstream response bodies, which may contain legal text.
+  if(receipts.some(item=>!item||typeof item!=='object'||Array.isArray(item)||(item as {success?:unknown}).success!==true))
+    throw Error('Typesense batch import reported failed document or invalid acknowledgement');
+  if(receipts.length!==expected)
+    throw Error('Typesense batch import acknowledgement count differs from submitted documents');
 }
 
 /**
@@ -240,12 +228,7 @@ export class LegalCorpusTypesenseIndexer {
             toTypesenseLegalDocument(row, safeSnapshotId),
           );
           const importResult = await docsHandle.import(docs, { action: 'upsert' });
-          const failures = parseTypesenseImportFailures(importResult);
-          if (failures.length > 0) {
-            throw new Error(
-              `Typesense batch import reported ${failures.length} failed document(s): ${failures[0]}`,
-            );
-          }
+          verifyTypesenseImportAcknowledgements(importResult,docs.length);
           totalIndexed += docs.length;
           batches += 1;
         },
