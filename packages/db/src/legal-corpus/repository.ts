@@ -1044,6 +1044,19 @@ export class PostgresLegalCorpusRepository {
     return ordered;
   }
 
+  /** A delayed query failure must not downgrade an index already repaired for another snapshot. */
+  async markSearchQueryDegraded(collection:LegalCollectionKind, snapshotId:string):Promise<void>{
+    await this.db.update(legalCorpusSyncState).set({
+      searchIndexStatus:'DEGRADED',
+      searchIndexLastError:'Legal corpus index query failed',
+      updatedAt:new Date(),
+    }).where(and(
+      eq(legalCorpusSyncState.collection,collection),
+      eq(legalCorpusSyncState.searchIndexStatus,'READY'),
+      eq(legalCorpusSyncState.searchIndexSyncedSnapshotId,snapshotId),
+    ));
+  }
+
   /**
    * Lightweight read-only lookup for hot-path hybrid search routing.
    * Performs ZERO DB writes, ZERO table-size scans, and ZERO full-snapshot counts.
