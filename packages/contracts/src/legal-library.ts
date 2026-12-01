@@ -13,4 +13,4 @@ export type LegalResearchInput=z.infer<typeof LegalResearchInputSchema>;
 export const LegalResearchDraftSchema=z.object({points:z.array(z.object({analysis:z.string().min(1).max(1600),sourceIds:z.array(z.string().uuid()).min(1).max(5)}).strict()).min(1).max(8),missingFacts:z.array(z.string().max(600)).max(8),limitations:z.array(z.string().max(600)).min(1).max(8)}).strict();
 // Global citations are immutable snapshot references, not event-private library records.
 export type LegalResearchSource=(LegalSource&{origin:'EXERCISE_CURATED_OVERRIDE';snapshotId:null})|(Omit<LegalSource,'eventId'|'createdAt'>&{origin:'OFFICIAL_GLOBAL_CORPUS';snapshotId:string;eventId:null});
-export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];asOf:string;runId:string;model:string;durationMs:number};
+export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];retrieval?:{engine:'TYPESENSE'|'POSTGRES_FALLBACK';snapshotId:string|null;degraded:boolean};asOf:string;runId:string;model:string;durationMs:number};
