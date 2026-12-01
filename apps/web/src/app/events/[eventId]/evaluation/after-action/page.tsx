@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -15,6 +16,7 @@ import {
   FileText,
   Globe,
   CheckCircle,
+  Printer,
 } from 'lucide-react';
 import type { AfterActionReviewResponse } from '@cyris/contracts';
 
@@ -32,9 +34,13 @@ export default function AfterActionPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [publishing, setPublishing] = useState(false);
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
 
   const canPublish = !viewAs&&hasPermission('evaluation.publish',eventId);
+  useDialogAccessibility(confirmPublishOpen, () => {
+    if (!publishing) setConfirmPublishOpen(false);
+  });
 
   const fetchAar = async () => {
     setLoading(true);
@@ -60,13 +66,14 @@ export default function AfterActionPage() {
   }, [eventId]);
 
   const handlePublish = async () => {
-    if (!canPublish||publishing||!aar||!confirm(tr('Zveřejnit závěrečné vyhodnocení?','Publish the final review?','Abschlussbericht veröffentlichen?','Opublikować ocenę końcową?'))) return;
+    if (!canPublish||publishing||!aar) return;
     setPublishing(true);
     try {
       const res = await apiClient.publishEvaluation(eventId, {
         notes: 'Official After Action Review concluded.',
       });
       if (res.ok) {
+        setConfirmPublishOpen(false);
         setPublishMessage(tr('Vyhodnocení zveřejněno.','Review published.','Bericht veröffentlicht.','Ocena opublikowana.'));
         fetchAar();
       }else setError(res.error||tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));
@@ -100,9 +107,20 @@ export default function AfterActionPage() {
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             {t('action.refresh')}
           </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={loading || !aar}
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
+          >
+            <Printer size={13} />
+            {tr('Tisknout A4', 'Print A4', 'A4 drucken', 'Drukuj A4')}
+          </button>
           {canPublish && (
             <button
-              onClick={handlePublish}
+              type="button"
+              onClick={() => setConfirmPublishOpen(true)}
               disabled={publishing||loading||!aar}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
@@ -327,6 +345,38 @@ export default function AfterActionPage() {
           </div>
         )}
       </div>
+
+      {confirmPublishOpen && canPublish && (
+        <div className="dialog-overlay" role="presentation">
+          <div
+            className="dialog-surface"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="aar-publish-confirm-title"
+            style={{ maxWidth: 440, padding: 20, background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-strong)', borderRadius: 'var(--radius-md)' }}
+          >
+            <h3 id="aar-publish-confirm-title" style={{ margin: '0 0 8px', fontSize: 15, color: 'var(--color-text-main)' }}>
+              {tr('Zveřejnit závěrečné vyhodnocení?', 'Publish the final review?', 'Abschlussbericht veröffentlichen?', 'Opublikować ocenę końcową?')}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--color-text-secondary)' }}>
+              {tr(
+                'Po zveřejnění budou schválená zjištění a vyhodnocení dostupná oprávněným rolím v rámci této operace.',
+                'Once published, the after-action findings will be visible to authorized roles in this operation.',
+                'Nach der Veröffentlichung sind die Ergebnisse für berechtigte Rollen sichtbar.',
+                'Po opublikowaniu wyniki będą widoczne dla uprawnionych ról w tej operacji.'
+              )}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmPublishOpen(false)} disabled={publishing}>
+                {tr('Zrušit', 'Cancel', 'Abbrechen', 'Anuluj')}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void handlePublish()} disabled={publishing}>
+                {publishing ? tr('Zveřejňuji…', 'Publishing…', 'Wird veröffentlicht…', 'Publikowanie…') : tr('Potvrdit zveřejnění', 'Confirm publish', 'Veröffentlichung bestätigen', 'Potwierdź publikację')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
