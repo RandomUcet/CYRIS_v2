@@ -514,14 +514,18 @@ export class PostgresLegalCorpusRepository {
     readonly mode: SyncJobMode;
     readonly requestedActs: readonly string[];
     readonly forceNew?: boolean;
+    readonly leaseOwner?:string;
   }): Promise<{
     readonly job: typeof legalCorpusSyncJobs.$inferSelect;
     readonly resumed: boolean;
   }> {
     const sortedActs = [...new Set(input.requestedActs)].sort();
+    await this.ensureSyncState(input.collection);
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
 
     if (!input.forceNew) {
-      const candidates = await this.db
+      const candidates = await tx
         .select()
         .from(legalCorpusSyncJobs)
         .where(
@@ -545,22 +549,23 @@ export class PostgresLegalCorpusRepository {
           JSON.stringify(sortedActs),
       );
       if (match) {
-        const [resumedRow] = await this.db
+        const [resumedRow] = await tx
           .update(legalCorpusSyncJobs)
           .set({ status: 'RUNNING', updatedAt: new Date() })
           .where(eq(legalCorpusSyncJobs.id, match.id))
           .returning();
-        await this.db
+        await tx
           .update(legalCorpusSyncState)
           .set({ activeJobId: match.id, updatedAt: new Date() })
           .where(eq(legalCorpusSyncState.collection, input.collection));
+        await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
         return { job: resumedRow ?? match, resumed: true };
       }
     }
 
     const jobId = randomUUID();
     const now = new Date();
-    const [created] = await this.db
+    const [created] = await tx
       .insert(legalCorpusSyncJobs)
       .values({
         id: jobId,
@@ -580,12 +585,14 @@ export class PostgresLegalCorpusRepository {
       })
       .returning();
 
-    await this.db
+    await tx
       .update(legalCorpusSyncState)
       .set({ activeJobId: jobId, updatedAt: now })
       .where(eq(legalCorpusSyncState.collection, input.collection));
 
+    await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
     return { job: created!, resumed: false };
+    });
   }
 
   /**
