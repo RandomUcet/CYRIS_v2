@@ -6,9 +6,10 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 import type { DatabaseService } from '../database/database.service.js';
 import type { AuthorizationService } from '../authorization/authorization.service.js';
 import type { ResourceAccessService } from '../resources/resource-access.service.js';
+import { canRespondToUnit } from './court-recipient-policy.js';
 
 /** Same event-level legal-request grant as the canonical court requests API.
- * A queue is a navigation aid, never an alternative authority to read the matter. */
+ * Targeted responders receive the request only, not the underlying matter. */
 export async function listCourtWork(
   db:DatabaseService['client'],auth:AuthorizationService,access:ResourceAccessService,
   eventId:string,user:AuthenticatedUser,view:MyWorkView
@@ -23,8 +24,10 @@ export async function listCourtWork(
       .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
       .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),
         eq(eventMemberships.status,MembershipStatus.ACTIVE),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt)));
-    if(!membership.length)return [];
-    targetFilter=and(inArray(courtRequests.requestedFromUnitId,membership.map(m=>m.unitId)),inArray(courtRequests.status,['OPEN','IN_PROGRESS']));
+    const eligible:string[]=[];
+    for(const {unitId} of membership)if(await canRespondToUnit(auth,user,eventId,unitId))eligible.push(unitId);
+    if(!eligible.length)return [];
+    targetFilter=and(inArray(courtRequests.requestedFromUnitId,eligible),inArray(courtRequests.status,['OPEN','IN_PROGRESS']));
   }else{
     targetFilter=eq(courtRequests.requestedByUserId,user.id);
   }
@@ -35,10 +38,11 @@ export async function listCourtWork(
       eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),targetFilter));
   const result:MyWorkItem[]=[];
   for(const {row,number} of rows){
-    if(!await access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ))continue;
-    result.push({id:row.id,eventId,kind:'COURT_REQUEST',identifier:number,title:row.subject,
+    const canOpenCase=await access.canAccessResource(user,row.courtCaseId,Permissions.COURT_READ);
+    if(view==='requested'&&!canOpenCase)continue;
+    result.push({id:row.id,eventId,kind:'COURT_REQUEST',identifier:canOpenCase?number:'—',title:row.subject,
       status:row.status,assignedToUserId:null,assignedUnitId:row.requestedFromUnitId,
-      updatedAt:row.updatedAt.toISOString(),href:`/events/${eventId}/court/${row.courtCaseId}?tab=requests`});
+      updatedAt:row.updatedAt.toISOString(),href:view==='personal'?`/events/${eventId}/legal-requests`:`/events/${eventId}/court/${row.courtCaseId}?tab=requests`});
   }
   return result;
 }

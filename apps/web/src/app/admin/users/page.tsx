@@ -13,6 +13,7 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { filterRoster, rosterCounts, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
+import { roleDisplayName } from '@/lib/role-catalog';
 import { saveViewAs } from '@/lib/view-as';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
@@ -224,9 +225,9 @@ export default function AdminUsersPage() {
   }
 
   const columns: Column<MembershipResponse>[] = [
-    { header: cs ? 'Účastník' : 'Participant', accessor: (member) => <div className="roster-identity"><strong>{member.user?.displayName || member.user?.email || member.userId}</strong><span>{member.user?.email}</span></div> },
+    { header: cs ? 'Účastník' : 'Participant', accessor: (member) => <div className="roster-identity"><strong>{member.user?.displayName || member.user?.email || tr('Účet bez jména','Unnamed account')}</strong>{member.user?.email?.endsWith('@test.cyris.invalid')?<details><summary>{tr('Lokální dočasný účet','Local temporary account')}</summary><code style={{overflowWrap:'anywhere'}}>{member.user.email}</code></details>:<span>{member.user?.email}</span>}</div> },
     { header: cs ? 'Týmy' : 'Teams', accessor: (member) => member.units.length ? <div className="roster-tags">{member.units.map((unit) => <span key={unit.id}>{unit.name}</span>)}</div> : <span className="roster-muted">{cs ? 'Bez týmu' : 'No team'}</span> },
-    { header: cs ? 'Role ve cvičení' : 'Exercise roles', accessor: (member) => <div>{member.roles.length ? <div className="roster-tags">{member.roles.map((role) => <span key={`${role.id}:${role.unitId ?? ''}`}>{role.name}{role.unitId ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? (cs ? 'neaktivní tým' : 'inactive team')}` : ''}</span>)}</div> : <span className="roster-muted">{cs ? 'Bez přidělené role' : 'No assigned role'}</span>}{canManageRoles&&<button type="button" className="btn btn-secondary" disabled={mutationBusy||!rosterReady} onClick={()=>openRoleManager(member)}>{tr('Spravovat role','Manage roles')}</button>}{commandControl(member)}</div> },
+    { header: cs ? 'Role v operaci' : 'Operation roles', accessor: (member) => <div>{member.roles.length ? <div className="roster-tags">{member.roles.map((role) => <span key={`${role.id}:${role.unitId ?? ''}`}>{role.name}{role.unitId ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? (cs ? 'neaktivní tým' : 'inactive team')}` : ''}</span>)}</div> : <span className="roster-muted">{cs ? 'Bez přidělené role' : 'No assigned role'}</span>}{canManageRoles&&<button type="button" className="btn btn-secondary" disabled={mutationBusy||!rosterReady} onClick={()=>openRoleManager(member)}>{tr('Spravovat role','Manage roles')}</button>}{commandControl(member)}</div> },
     ...(isPlatformAdmin ? [{ header: cs ? 'Role platformy' : 'Platform roles', accessor: (member: MembershipResponse) => member.platformRoles.map(role => role.name).join(', ') || '—' }] : []),
     { header: cs ? 'Stav' : 'Status', accessor: member => <div>
       <span className={`roster-status ${rosterStatus(member) === 'ACTIVE' ? 'is-active' : ''}`}>{rosterStatus(member) === 'ACCOUNT_UNAVAILABLE' ? tr('Účet nedostupný', 'Account unavailable') : rosterStatus(member) === 'ACTIVE' ? tr('Aktivní', 'Active') : tr('Neaktivní členství', 'Inactive membership')}</span>
@@ -317,7 +318,7 @@ export default function AdminUsersPage() {
         <h3>{tr('Přidat roli','Add a role')}</h3>
         {roleCatalogLoading&&<p role="status">{tr('Načítám role…','Loading roles…')}</p>}
         {roleCatalogError&&<p role="alert">{roleCatalogError}</p>}
-        <label className="form-label">{tr('Role','Role')}<select className="input-field" style={{width:'100%'}} required value={roleSelection} disabled={mutationBusy||roleCatalogLoading} onChange={e=>setRoleSelection(e.target.value)}><option value="">{tr('Vyberte roli','Select role')}</option>{roleCatalog.map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+        <label className="form-label">{tr('Role','Role')}<select className="input-field" style={{width:'100%'}} required value={roleSelection} disabled={mutationBusy||roleCatalogLoading} onChange={e=>setRoleSelection(e.target.value)}><option value="">{tr('Vyberte roli','Select role')}</option>{roleCatalog.map(role=><option key={role.id} value={role.id}>{roleDisplayName(locale,role.slug,role.name)}</option>)}</select></label>
         <label className="form-label">{tr('Vazba na tým','Team binding')}<select className="input-field" style={{width:'100%'}} value={roleUnit} disabled={mutationBusy} onChange={e=>setRoleUnit(e.target.value)}><option value="">{tr('Bez vazby na tým','No team binding')}</option>{roleTarget.units.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label>
         <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{tr('Vazba na tým zaniká při odebrání členství v týmu. Rozsah jednotlivých oprávnění určuje samotná role: například EVENT platí v celém cvičení.','Team-bound grants become ineffective when the team membership ends. Individual permission scopes are defined by the role; EVENT applies throughout the exercise.')}</p>
         {selectedRole&&<details><summary>{selectedRole.permissions.length} {tr('oprávnění v roli','permissions in role')}</summary><ul style={{maxHeight:160,overflowY:'auto'}}>{selectedRole.permissions.map(grant=><li key={grant.permissionKey+':'+grant.scope}><code>{grant.permissionKey}</code> · {grant.scope}</li>)}</ul></details>}

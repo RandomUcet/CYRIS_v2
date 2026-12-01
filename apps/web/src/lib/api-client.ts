@@ -1230,6 +1230,7 @@ export class CyrisApiClient {
   listLegalRequests(eventId: string,signal?:AbortSignal) {
     return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests',signal);
   }
+  replyAssignedLegalRequest(eventId:string,requestId:string,input:ReplyCourtRequest){return this.postJson<CourtRequestItem>('/events/'+encodeURIComponent(eventId)+'/legal-requests/'+encodeURIComponent(requestId)+'/reply',input);}
   listCourtRequests(eventId: string, courtCaseId: string) {
     return this.fetchJson<CourtRequestItem[]>(
       '/events/' + encodeURIComponent(eventId) + '/court/' + encodeURIComponent(courtCaseId) + '/requests',
