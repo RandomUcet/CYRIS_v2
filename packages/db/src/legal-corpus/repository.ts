@@ -633,11 +633,15 @@ export class PostgresLegalCorpusRepository {
     readonly sourceEndpoint: string;
     readonly metrics?: Record<string, unknown>;
     readonly leaseOwner?:string;
+    readonly appendToSnapshotId?:string;
   }): Promise<PersistentPromotionResult> {
     // The existing validator materializes all staged rows; enforce a conservative
     // serialized payload cap before allocating that memory.
     const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
-    if(Number(size?.bytes??0)>64*1024*1024)throw Error('Staged corpus exceeds bounded promotion memory budget');
+    const base=input.appendToSnapshotId?await this.getActiveSnapshot(input.collection):null;
+    if(input.appendToSnapshotId&&base?.id!==input.appendToSnapshotId)throw Error('Active corpus changed before delta preparation');
+    const [baseSize]=base?await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(to_jsonb(${legalCorpusProvisions})::text)),0)::text`}).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id)):[{bytes:'0'}];
+    if(Number(size?.bytes??0)+Number(baseSize?.bytes??0)>64*1024*1024)throw Error('Combined corpus exceeds bounded promotion memory budget');
     const batches = await this.db
       .select()
       .from(legalCorpusStagedBatches)
@@ -661,6 +665,17 @@ export class PostgresLegalCorpusRepository {
       }
     }
 
+    if(base){
+      const incomingActs=new Set(provisions.map(p=>p.act));
+      const prior=await this.db.select().from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,base.id));
+      const previous=prior.map(mapProvisionRow);
+      const integrity=validateCorpusProvisions(previous);
+      if(!integrity.valid||integrity.normalizedSha256!==base.normalizedSha256)throw Error('Active corpus failed integrity verification before delta import');
+      if(previous.some(p=>incomingActs.has(p.act)))throw Error('Delta import may not replace already-covered acts');
+      if(!provisions.length)throw Error('Empty delta import');
+      provisions.push(...previous);
+      rawHashes.push(base.rawSha256);
+    }
     const rawSha256 = createHash('sha256')
       .update(rawHashes.sort().join('|') || input.jobId)
       .digest('hex');
@@ -675,6 +690,7 @@ export class PostgresLegalCorpusRepository {
       metrics: input.metrics,
       preserveExistingActs:true,
       leaseOwner:input.leaseOwner,
+      expectedActiveSnapshotId:input.appendToSnapshotId,
     });
 
     await this.markJobStatus(
@@ -707,6 +723,7 @@ export class PostgresLegalCorpusRepository {
     readonly insertBatchSize?: number;
     readonly preserveExistingActs?:boolean;
     readonly leaseOwner?:string;
+    readonly expectedActiveSnapshotId?:string;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -738,6 +755,7 @@ export class PostgresLegalCorpusRepository {
           )
           .limit(1);
         previousActiveId = active?.id ?? null;
+        if(input.expectedActiveSnapshotId&&previousActiveId!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
 
         await tx.insert(legalCorpusSnapshots).values({
           id: snapshotId,
@@ -800,6 +818,8 @@ export class PostgresLegalCorpusRepository {
           ),
         )
         .limit(1);
+
+      if(input.expectedActiveSnapshotId&&active?.id!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
 
       // Worker refreshes must not shrink coverage, including when another replica
       // promoted a larger snapshot between planning and acquiring the lease.
