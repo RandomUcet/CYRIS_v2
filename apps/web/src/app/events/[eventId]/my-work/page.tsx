@@ -327,22 +327,8 @@ function WorkQueue({ eventId }: { eventId: string }) {
                     : undefined
                 }
               />
-              {!kind && (
+              {!kind && (canReadBriefings || shortcuts.length > 0) && (
                 <nav className={styles.emptyActions} aria-label={copy.nextActionsAria}>
-                  {view !== 'unit' && availableViews.includes('unit') && (
-                    <button type="button" className="btn btn-secondary" onClick={() => selectView('unit')}>
-                      {copy.teamWorkBtn}
-                    </button>
-                  )}
-                  {view !== 'requested' && availableViews.includes('requested') && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => selectView('requested')}
-                    >
-                      {copy.myRequestsBtn}
-                    </button>
-                  )}
                   {canReadBriefings && (
                     <Link className="btn btn-secondary" href={`/events/${eventId}/briefings`}>
                       {copy.briefingsLink}
