@@ -321,7 +321,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
           {!collapsed && <CyrisWordmark />}
           <button type="button" className="nav-toggle" aria-controls="workspace-nav" aria-expanded={!collapsed}
             onClick={onToggleCollapse}
-            aria-label={mobile ? (locale === 'cs' ? 'Zavřít navigaci' : 'Close navigation') : workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}
+            aria-label={mobile ? (locale === 'cs' ? 'Zavřít navigaci' : locale === 'de' ? 'Navigation schließen' : locale === 'pl' ? 'Zamknij nawigację' : 'Close navigation') : workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}
             title={workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}>
             {collapsed ? <><CyrisWordmark compact /><ChevronRight className="nav-expand-hint" aria-hidden size={19} /></> : <ChevronLeft size={17} />}
           </button>
@@ -329,13 +329,17 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
 
         {/* Dynamic Navigation Sections from Resolver */}
         <div className={`workspace-nav-tools ${styles.tools}`}>
-          {!collapsed && <div className={styles.modeLabel}>{locale==='cs'?(adminMode?'SPRÁVA PLATFORMY':'OPERAČNÍ PRACOVIŠTĚ'):(adminMode?'PLATFORM ADMINISTRATION':'OPERATIONS WORKSPACE')}</div>}
+          {!collapsed && <div className={styles.modeLabel}>
+            {adminMode
+              ? (locale === 'cs' ? 'SPRÁVA PLATFORMY' : locale === 'de' ? 'PLATTFORMVERWALTUNG' : locale === 'pl' ? 'ADMINISTRACJA PLATFORMY' : 'PLATFORM ADMINISTRATION')
+              : (locale === 'cs' ? 'OPERAČNÍ PRACOVIŠTĚ' : locale === 'de' ? 'EINSATZBEREICH' : locale === 'pl' ? 'STANOWISKO OPERACYJNE' : 'OPERATIONS WORKSPACE')}
+          </div>}
           {canOpenAdministration && <div className="workspace-mode-switch"><Link prefetch={false} href={adminMode ? (selectedEventId ? `/events/${selectedEventId}/my-work` : '/') : isPlatformAdmin ? '/admin' : (baseSections.flatMap((section) => section.items).find((item) => item.href.startsWith('/admin'))?.href ?? '/admin/events')} title={workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}><ShieldAlert size={15}/>{!collapsed && workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}</Link></div>}
-          {!collapsed&&<div className="workspace-module-filter"><input aria-label={locale==='cs'?'Filtrovat moduly':'Filter modules'} placeholder={locale==='cs'?'Najít modul…':'Find a module…'} value={moduleQuery} onChange={e=>setModuleQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setModuleQuery('');}}/>{moduleQuery&&<button type="button" aria-label={locale==='cs'?'Zrušit filtr':'Clear filter'} onClick={()=>setModuleQuery('')}>×</button>}</div>}
+          {!collapsed&&<div className="workspace-module-filter"><input aria-label={locale==='cs'?'Filtrovat moduly':locale==='de'?'Module filtern':locale==='pl'?'Filtruj moduły':'Filter modules'} placeholder={locale==='cs'?'Najít modul…':locale==='de'?'Modul suchen…':locale==='pl'?'Znajdź moduł…':'Find a module…'} value={moduleQuery} onChange={e=>setModuleQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setModuleQuery('');}}/>{moduleQuery&&<button type="button" aria-label={locale==='cs'?'Zrušit filtr':locale==='de'?'Filter zurücksetzen':locale==='pl'?'Wyczyść filtr':'Clear filter'} onClick={()=>setModuleQuery('')}>×</button>}</div>}
         </div>
         <div className="workspace-nav-scroll">
           {(collapsed?orderedSections:visibleSections).map((section) => renderSection(section))}
-          {!collapsed&&needle&&!visibleSections.length&&<p className="workspace-module-empty" role="status">{locale==='cs'?'Žádný odpovídající modul.':'No matching modules.'}</p>}
+          {!collapsed&&needle&&!visibleSections.length&&<p className="workspace-module-empty" role="status">{locale==='cs'?'Žádný odpovídající modul.':locale==='de'?'Kein passendes Modul.':locale==='pl'?'Brak pasujących modułów.':'No matching modules.'}</p>}
 
           {!selectedEventId && !isPlatformAdmin && !collapsed && (
             <div style={{ padding: '16px 14px', fontSize: '11px', color: 'var(--text-dim)' }}>
