@@ -77,7 +77,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <p>{tr('Důkazy, posudky, zprávy a dokumenty napříč soudními spisy.',
           'Evidence, expert opinions, reports and documents across judicial cases.')}</p>
         </div>
-        <div className="legal-inbox-actions">{hasPermission('court.request.create',eventId)&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>}
+        <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>}
         {mayCreate&&<button type="button" className="btn btn-primary" aria-expanded={composer} onClick={()=>{setComposer(v=>!v);setCaseId('');}}><Plus size={15}/>{composer?tr('Zavřít formulář','Close form'):tr('Nová žádost','New request')}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
