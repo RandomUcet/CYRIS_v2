@@ -124,6 +124,47 @@ try{
     await page.screenshot({path:join(output,'data-preparation-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
   }
+  // Admin operation list: compact action disclosure and safe archive confirmation.
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base+'/admin/events');
+  {
+    const trigger=page.locator('[id="event-actions-'+fixture.event+'"]');
+    const panel=page.locator('[id="event-actions-'+fixture.event+'-panel"]');
+    const archivedTrigger=page.locator('[id="event-actions-'+fixture.archived+'"]');
+    const archivedPanel=page.locator('[id="event-actions-'+fixture.archived+'-panel"]');
+    const archiveName=/^(Archive operation|Archivovat operaci|Einsatz archivieren|Archiwizuj operację)$/;
+    await trigger.waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+    assert.equal(await panel.isVisible(),false);
+    await trigger.click();
+    await panel.waitFor();
+    assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+    await archivedTrigger.click();
+    assert.equal(await panel.isVisible(),false);
+    await archivedPanel.waitFor();
+    assert.equal(await archivedPanel.getByRole('button',{name:archiveName}).count(),0);
+    await trigger.click();
+    await panel.getByRole('button',{name:archiveName}).focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+    assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
+    await trigger.click();
+    await panel.getByRole('button',{name:archiveName}).click();
+    const dialog=page.getByRole('dialog',{name:archiveName});
+    await dialog.waitFor();
+    await page.screenshot({path:join(output,'admin-event-archive-confirmation.png'),fullPage:true});
+    await dialog.getByRole('button',{name:/^(Cancel|Zrušit|Abbrechen|Anuluj)$/}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+    assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
+    await page.screenshot({path:join(output,'admin-events-compact-desktop.png'),fullPage:true});
+    await page.setViewportSize({width:390,height:844});
+    await trigger.click();
+    await panel.waitFor();
+    await page.screenshot({path:join(output,'admin-events-actions-mobile.png'),fullPage:true});
+    await trigger.click();
+    await page.setViewportSize({width:1440,height:1000});
+  }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
   await page.getByText('Browser archived exercise',{exact:false}).first().waitFor();
