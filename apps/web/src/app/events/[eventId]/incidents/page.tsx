@@ -2,7 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -32,8 +32,9 @@ interface IncidentItem {
 export default function IncidentsListPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
   const { formatTime, t, locale } = usePreferences();
   const copy = getIncidentsCopy(locale);
 
@@ -42,9 +43,23 @@ export default function IncidentsListPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
+    if (priorityFilter) next.set('priority', priorityFilter);
+    else next.delete('priority');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/incidents?${nextQuery}` : `/events/${eventId}/incidents`, { scroll: false });
+    }
+  }, [search, statusFilter, priorityFilter, eventId, router, searchParams]);
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -60,7 +75,7 @@ export default function IncidentsListPage() {
     occurredAt: '',
   });
 
-  const canCreate = hasPermission('incident.create');
+  const canCreate = !viewAs && hasPermission('incident.create', eventId);
 
   const fetchIncidents = async () => {
     setLoading(true);
@@ -324,6 +339,8 @@ export default function IncidentsListPage() {
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/incidents/${item.id}`)}
               emptyMessage={copy.emptyFiltered}
+              pageSize={50}
+              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
             />
           </div>
         )}

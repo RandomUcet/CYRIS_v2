@@ -196,6 +196,25 @@
   background: var(--bg-surface-hover);
 }
 
+.rowLink {
+  color: inherit;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.rowLink:hover {
+  color: var(--accent-primary);
+  text-decoration: underline;
+}
+
+.cardFooter {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  display: flex;
+  justify-content: center;
+}
+
 .codeCell {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

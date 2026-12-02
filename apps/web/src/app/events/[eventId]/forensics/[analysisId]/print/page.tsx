@@ -76,9 +76,9 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
 
   const at = (value: string | null | undefined) => (value ? formatTime(value) : '—');
   const statusLabel = (status: string) => {
-    const key = `status.${status.toLowerCase()}`;
+    const key = `status.${status.toLowerCase().replace(/_([a-z])/g, (_, g: string) => g.toUpperCase())}`;
     const translated = t(key);
-    return translated === key ? status : translated;
+    return translated === key ? status.replace(/_/g, ' ') : translated;
   };
   const priorityLabel = (priority: string) => {
     const key = `priority.${priority.toLowerCase()}`;

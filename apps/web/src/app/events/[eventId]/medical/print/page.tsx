@@ -105,9 +105,9 @@ export default function PrintableMedicalRunSheet() {
   };
 
   const statusLabel = (status: string) => {
-    const key = `status.${status.toLowerCase()}`;
+    const key = `status.${status.toLowerCase().replace(/_([a-z])/g, (_, g: string) => g.toUpperCase())}`;
     const translated = t(key);
-    return translated === key ? status : translated;
+    return translated === key ? status.replace(/_/g, ' ') : translated;
   };
 
   const opName =

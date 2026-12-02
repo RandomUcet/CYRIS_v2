@@ -980,6 +980,32 @@ export interface RegistryCopy {
   next: string;
   modalAria: string;
   modalTitle: (tabLabel: string) => string;
+  cols: {
+    identifier: string;
+    fullName: string;
+    contactEmail: string;
+    dateOfBirth: string;
+    aliasesNotes: string;
+    orgName: string;
+    regNumber: string;
+    entityType: string;
+    notes: string;
+    category: string;
+    makeModel: string;
+    serial: string;
+    status: string;
+    licensePlate: string;
+    color: string;
+    vin: string;
+    deviceType: string;
+    hardwareSpecs: string;
+    serialNumber: string;
+    ipMac: string;
+    locationName: string;
+    streetAddress: string;
+    city: string;
+    coordinates: string;
+  };
 }
 
 const REGISTRY_COPY: Record<InvestigationLocale, RegistryCopy> = {
@@ -1008,6 +1034,32 @@ const REGISTRY_COPY: Record<InvestigationLocale, RegistryCopy> = {
     next: 'Další',
     modalAria: 'Registrovat subjekt v registru',
     modalTitle: (tab) => `Nový záznam — ${tab}`,
+    cols: {
+      identifier: 'Identifikátor',
+      fullName: 'Celé jméno',
+      contactEmail: 'Kontakt / e-mail',
+      dateOfBirth: 'Datum narození',
+      aliasesNotes: 'Aliasy / poznámky',
+      orgName: 'Název organizace',
+      regNumber: 'IČO / registrační číslo',
+      entityType: 'Typ subjektu',
+      notes: 'Poznámky',
+      category: 'Kategorie',
+      makeModel: 'Výrobce / model',
+      serial: 'Sériové číslo',
+      status: 'Stav',
+      licensePlate: 'Registrační značka (SPZ)',
+      color: 'Barva',
+      vin: 'VIN',
+      deviceType: 'Typ zařízení',
+      hardwareSpecs: 'Výrobce a model',
+      serialNumber: 'Sériové číslo',
+      ipMac: 'IP / MAC adresa',
+      locationName: 'Název místa',
+      streetAddress: 'Adresa',
+      city: 'Město',
+      coordinates: 'Souřadnice',
+    },
   },
   en: {
     breadcrumbSection: 'Intelligence',
@@ -1034,6 +1086,32 @@ const REGISTRY_COPY: Record<InvestigationLocale, RegistryCopy> = {
     next: 'Next',
     modalAria: 'Register intelligence entity',
     modalTitle: (tab) => `New record — ${tab}`,
+    cols: {
+      identifier: 'Identifier',
+      fullName: 'Full name',
+      contactEmail: 'Contact / email',
+      dateOfBirth: 'Date of birth',
+      aliasesNotes: 'Aliases / notes',
+      orgName: 'Organisation name',
+      regNumber: 'Reg. number / ID',
+      entityType: 'Entity type',
+      notes: 'Notes',
+      category: 'Category',
+      makeModel: 'Make & model',
+      serial: 'Serial',
+      status: 'Status',
+      licensePlate: 'Registration plate',
+      color: 'Color',
+      vin: 'VIN',
+      deviceType: 'Device type',
+      hardwareSpecs: 'Hardware specs',
+      serialNumber: 'Serial number',
+      ipMac: 'IP / MAC address',
+      locationName: 'Location name',
+      streetAddress: 'Street address',
+      city: 'City',
+      coordinates: 'Coordinates',
+    },
   },
   de: {
     breadcrumbSection: 'Aufklärung',
@@ -1060,6 +1138,32 @@ const REGISTRY_COPY: Record<InvestigationLocale, RegistryCopy> = {
     next: 'Weiter',
     modalAria: 'Registereintrag anlegen',
     modalTitle: (tab) => `Neuer Eintrag — ${tab}`,
+    cols: {
+      identifier: 'Kennung',
+      fullName: 'Vollständiger Name',
+      contactEmail: 'Kontakt / E-Mail',
+      dateOfBirth: 'Geburtsdatum',
+      aliasesNotes: 'Aliase / Hinweise',
+      orgName: 'Organisationsname',
+      regNumber: 'Registernummer',
+      entityType: 'Einheitstyp',
+      notes: 'Hinweise',
+      category: 'Kategorie',
+      makeModel: 'Hersteller / Modell',
+      serial: 'Seriennummer',
+      status: 'Status',
+      licensePlate: 'Kennzeichen',
+      color: 'Farbe',
+      vin: 'FIN / VIN',
+      deviceType: 'Gerätetyp',
+      hardwareSpecs: 'Hardware',
+      serialNumber: 'Seriennummer',
+      ipMac: 'IP- / MAC-Adresse',
+      locationName: 'Ortsbezeichnung',
+      streetAddress: 'Anschrift',
+      city: 'Ort',
+      coordinates: 'Koordinaten',
+    },
   },
   pl: {
     breadcrumbSection: 'Rozpoznanie',
@@ -1086,6 +1190,32 @@ const REGISTRY_COPY: Record<InvestigationLocale, RegistryCopy> = {
     next: 'Następna',
     modalAria: 'Dodaj wpis do rejestru',
     modalTitle: (tab) => `Nowy rekord — ${tab}`,
+    cols: {
+      identifier: 'Identyfikator',
+      fullName: 'Imię i nazwisko',
+      contactEmail: 'Kontakt / e-mail',
+      dateOfBirth: 'Data urodzenia',
+      aliasesNotes: 'Aliasy / uwagi',
+      orgName: 'Nazwa organizacji',
+      regNumber: 'Numer rejestrowy',
+      entityType: 'Typ podmiotu',
+      notes: 'Uwagi',
+      category: 'Kategoria',
+      makeModel: 'Producent / model',
+      serial: 'Numer seryjny',
+      status: 'Status',
+      licensePlate: 'Numer rejestracyjny',
+      color: 'Kolor',
+      vin: 'VIN',
+      deviceType: 'Typ urządzenia',
+      hardwareSpecs: 'Sprzęt',
+      serialNumber: 'Numer seryjny',
+      ipMac: 'Adres IP / MAC',
+      locationName: 'Nazwa lokalizacji',
+      streetAddress: 'Adres',
+      city: 'Miasto',
+      coordinates: 'Współrzędne',
+    },
   },
 };
 
