@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canonicalTeamRoleProfiles,canonicalUnits} from './event-templates.js';
-import {canonicalTeamRoleSlugs} from '@cyris/contracts';
+import {canonicalTeamRoleProfiles,canonicalUnits,legalRequestResponderProfile} from './event-templates.js';
+import {canonicalTeamRoleSlugs,reviewedTeamRoleSlugs,canAssignReviewedTeamRole,legalRequestResponderRoleSlug} from '@cyris/contracts';
 import {Permissions as P} from '@cyris/shared';
 const bySlug=new Map(canonicalTeamRoleProfiles.map(p=>[p.slug,p]));
 const has=(slug:string,key:string,scope:string)=>bySlug.get(slug)?.permissions.some(p=>p.key===key&&p.scope===scope);
@@ -30,4 +30,14 @@ test('field collection, lab, cyber, medical and judicial privileges are separate
  }
  assert.ok(!has('team-cyber-forensic-operator',P.LAB_WORK,'ASSIGNED'));
  assert.ok(!has('team-chemical-forensic-operator',P.FORENSICS_WORK,'ASSIGNED'));
+});
+
+test('addressed legal request responder is explicit, limited and not a judicial grant',()=>{
+ assert.deepEqual(legalRequestResponderProfile.permissions.map(p=>p.key).sort(),[P.COURT_REQUEST_READ,P.COURT_REQUEST_RESPOND].sort());
+ assert.ok(legalRequestResponderProfile.permissions.every(p=>p.scope==='EVENT'));
+ for(const unit of ['kyberneticky-forenzni-tym','chemicky-forenzni-tym','zachranna-a-zdravotni-sluzba','bezpecnostne-pravni-sluzby']){
+  assert.ok(reviewedTeamRoleSlugs(unit).includes(legalRequestResponderRoleSlug));assert.ok(canAssignReviewedTeamRole(unit,legalRequestResponderRoleSlug));
+ }
+ for(const unit of ['soudni-senat','juniorsky-krizovy-stab','custom','toString'])assert.equal(canAssignReviewedTeamRole(unit,legalRequestResponderRoleSlug),false);
+ assert.equal(canAssignReviewedTeamRole('kyberneticky-forenzni-tym','team-digital-forensic-lead'),false);
 });

@@ -11,6 +11,8 @@ import { FilterBar } from '@/components/common/FilterBar';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import { getLicenceDictionary } from '@/components/registry/licence-i18n';
+import { getRegistryCopy } from '@/lib/investigation-copy';
 import type { RegistryListQueryInput, RegistryProvenance } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -25,6 +27,7 @@ import {
   RefreshCw,
   X,
   ArrowRight,
+  Share2,
 } from 'lucide-react';
 
 type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locations' | 'weapons' | 'licences';
@@ -37,8 +40,9 @@ export default function RegistryPage() {
   const { hasPermission, viewAs,currentUser } = useAuth();
   const { formatDate, t, locale } = usePreferences();
   const cs=locale==='cs';
-  const names:Record<RegistryTab,[string,string]>={persons:['Osoby','Persons'],organisations:['Organizace','Organisations'],vehicles:['Vozidla','Vehicles'],devices:['Zařízení','Devices'],locations:['Místa','Locations'],weapons:['Zbraně','Weapons'],licences:['Oprávnění a licence','Licences & permits']};
-  const name=names;
+  const licenceDict=getLicenceDictionary(locale);
+  const regCopy = getRegistryCopy(locale);
+  const tabLabel = (tab: RegistryTab): string => (tab === 'licences' ? licenceDict.tabLabel : regCopy.tabs[tab]);
   const tr=(cz:string,en:string)=>cs?cz:en;
 
   const [activeTab, setActiveTab] = useState<RegistryTab>('persons');
@@ -328,14 +332,14 @@ export default function RegistryPage() {
 
     if (activeTab === 'licences') {
       return [
-        {header:'Identifier',accessor:item=><RecordIdentifier id={item.identifier || item.id} />,width:'130px'},
-        {header:'Licence / permit',accessor:item=><span style={{fontWeight:600}}>{item.title}</span>},
-        {header:'Category',accessor:item=>item.category},
-        {header:'Number',accessor:item=>item.licenceNumber || '—'},
-        {header:'Valid from',accessor:item=>item.validFrom},
-        {header:'Valid until',accessor:item=>item.validUntil || '—'},
-        {header:'Exercise validity',accessor:item=><span title={item.asOfDate||''}>{item.effectiveStatus??'—'}</span>},
-        {header:'Status',accessor:item=>item.status},
+        {header:licenceDict.tableColIdentifier,accessor:item=><RecordIdentifier id={item.identifier || item.id} />,width:'130px'},
+        {header:licenceDict.tableColTitle,accessor:item=><span style={{fontWeight:600}}>{item.title}</span>},
+        {header:licenceDict.tableColCategory,accessor:item=>licenceDict.categories[item.category] ?? item.category},
+        {header:licenceDict.tableColNumber,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.licenceNumber || '—'}</span>},
+        {header:licenceDict.tableColValidFrom,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validFrom}</span>},
+        {header:licenceDict.tableColValidUntil,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validUntil || '—'}</span>},
+        {header:licenceDict.tableColEffective,accessor:item=><span className="badge badge-neutral" title={item.asOfDate||''}>{item.effectiveStatus ? (licenceDict.effectiveStatuses[item.effectiveStatus] ?? item.effectiveStatus) : '—'}</span>},
+        {header:licenceDict.tableColStatus,accessor:item=>licenceDict.statuses[item.status] ?? item.status},
       ];
     }
     if (activeTab === 'weapons') {
@@ -467,11 +471,13 @@ export default function RegistryPage() {
     ];
   };
 
+  const activeTabLabel = tabLabel(activeTab);
+
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Intelligence' },
-        { label: 'Registry' },
+        { label: regCopy.breadcrumbSection },
+        { label: regCopy.breadcrumbPage },
       ]}
     >
       <div className={styles.page}>
@@ -479,9 +485,18 @@ export default function RegistryPage() {
           <div><h1>{t('page.registry.title')}</h1><p>{t('page.registry.subtitle')}</p></div>
           <div className={styles.actions}>
             <button
+              type="button"
+              onClick={() => router.push(`/events/${eventId}/relationships`)}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Share2 size={14} />
+              {regCopy.openGraph}
+            </button>
+            <button
+              type="button"
               onClick={() => void fetchData()}
               className="btn btn-secondary"
-              title="Refresh register"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
@@ -489,6 +504,7 @@ export default function RegistryPage() {
             </button>
             {canManage && (
               <button
+                type="button"
                 onClick={() => {
                   setFormData({});
                   setShowCreateModal(true);
@@ -497,26 +513,27 @@ export default function RegistryPage() {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                {tr('Nový záznam','New record')}
+                {regCopy.newRecord}
               </button>
             )}
           </div>
         </header>
 
-        <nav className={styles.tabs} aria-label={tr('Kategorie registru','Registry categories')}>
+        <nav className={styles.tabs} aria-label={regCopy.categoriesAria}>
           {[
-            { id: 'persons', label: 'Persons', icon: <Users size={14} /> },
-            { id: 'organisations', label: 'Organisations', icon: <Building2 size={14} /> },
-            { id: 'vehicles', label: 'Vehicles', icon: <Car size={14} /> },
-            { id: 'devices', label: 'Devices', icon: <Cpu size={14} /> },
-            { id: 'locations', label: 'Locations', icon: <MapPin size={14} /> },
-            { id: 'weapons', label: 'Weapons', icon: <Database size={14} /> },
-            { id: 'licences', label: 'Licences & permits', icon: <Database size={14} /> },
+            { id: 'persons', icon: <Users size={14} /> },
+            { id: 'organisations', icon: <Building2 size={14} /> },
+            { id: 'vehicles', icon: <Car size={14} /> },
+            { id: 'devices', icon: <Cpu size={14} /> },
+            { id: 'locations', icon: <MapPin size={14} /> },
+            { id: 'weapons', icon: <Database size={14} /> },
+            { id: 'licences', icon: <Database size={14} /> },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => {
                   setActiveTab(tab.id as RegistryTab);
                   setSearch('');
@@ -535,20 +552,38 @@ export default function RegistryPage() {
                 }}
               >
                 {tab.icon}
-                {name[tab.id as RegistryTab][cs?0:1]}
+                {tabLabel(tab.id as RegistryTab)}
               </button>
             );
           })}
         </nav>
 
-        {/* Filter Bar */}
+        {/* Filter Bar (including Source/Provenance filter) */}
         <FilterBar
           searchValue={search}
           onSearchChange={(val) => {
             setSearch(val);
             setOffset(0);
           }}
-          searchPlaceholder={tr('Hledat název, identifikátor nebo údaj…','Search name, identifier or attribute…')}
+          searchPlaceholder={regCopy.searchPlaceholder}
+          filters={[
+            {
+              key: 'provenance',
+              label: regCopy.provenanceLabel,
+              value: provenanceFilter,
+              options: [
+                { label: regCopy.provenanceAll, value: '' },
+                { label: regCopy.provenanceManual, value: 'MANUAL' },
+                { label: regCopy.provenanceInitial, value: 'SYNTHETIC' },
+                { label: regCopy.provenanceImported, value: 'IMPORTED' },
+                { label: regCopy.provenanceSystem, value: 'SYSTEM' },
+              ],
+              onChange: (val) => {
+                setProvenanceFilter(val);
+                setOffset(0);
+              },
+            },
+          ]}
           onReset={() => {
             setSearch('');
             setDebouncedSearch('');
@@ -557,52 +592,32 @@ export default function RegistryPage() {
           }}
           totalResults={totalCount}
         />
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: '0 0 18px', fontSize: 12, color: 'var(--text-secondary)' }}>
-          Provenance
-          <select
-            value={provenanceFilter}
-            onChange={(event) => {
-              setProvenanceFilter(event.target.value);
-              setOffset(0);
-            }}
-            style={{ padding: '6px 8px' }}
-          >
-            <option value="">All sources</option>
-            <option value="MANUAL">Manual</option>
-            <option value="SYNTHETIC">Synthetic</option>
-            <option value="IMPORTED">Imported</option>
-            <option value="SYSTEM">System</option>
-          </select>
-        </label>
 
         {/* Content */}
         {loading ? (
-          <LoadingState message={`Querying ${activeTab} directory...`} />
+          <LoadingState message={regCopy.loading(activeTabLabel)} />
         ) : error ? (
           <ErrorState message={error} onRetry={() => void fetchData()} />
         ) : totalCount === 0 && !hasActiveFilters ? (
           <EmptyState
-            title={`No ${activeTab} registered`}
-            description={`The ${activeTab} directory is currently empty for this exercise event.`}
-            actionLabel={canManage ? `Register First ${activeTab.slice(0, -1)}` : undefined}
+            title={regCopy.emptyTitle(activeTabLabel)}
+            description={regCopy.emptyDesc(activeTabLabel)}
+            actionLabel={canManage ? regCopy.emptyAction(activeTabLabel) : undefined}
             onAction={canManage ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
             <DataTable
               columns={getColumns()}
               data={visibleData}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/registry/${activeTab}/${item.id}`)}
-              emptyMessage={`No ${activeTab} match your active filter.`}
+              emptyMessage={regCopy.emptyFiltered(activeTabLabel)}
             />
             {totalCount > 0 && (
-              <nav className="data-table-pagination" aria-label={tr('Stránkování registru', 'Registry pagination')}>
+              <nav className="data-table-pagination" aria-label={regCopy.paginationAria}>
                 <span role="status">
-                  {tr(
-                    `Zobrazeno ${rangeStart}–${rangeEnd} z ${totalCount}`,
-                    `Showing ${rangeStart}–${rangeEnd} of ${totalCount}`
-                  )}
+                  {regCopy.showingRange(rangeStart, rangeEnd, totalCount)}
                 </span>
                 <button
                   type="button"
@@ -610,7 +625,7 @@ export default function RegistryPage() {
                   disabled={offset === 0 || loading}
                   onClick={() => setOffset(Math.max(0, offset - REGISTRY_PAGE_SIZE))}
                 >
-                  {tr('Předchozí', 'Previous')}
+                  {regCopy.previous}
                 </button>
                 <span>
                   {currentPage} / {totalPages}
@@ -623,7 +638,7 @@ export default function RegistryPage() {
                     if (nextOffset !== null) setOffset(nextOffset);
                   }}
                 >
-                  {tr('Další', 'Next')}
+                  {regCopy.next}
                 </button>
               </nav>
             )}
@@ -633,21 +648,21 @@ export default function RegistryPage() {
         {/* Modal: Register Entity */}
         {showCreateModal && canManage && (
           <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Register Intelligence Entity" style={{ maxWidth: '500px' }}>
+            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={regCopy.modalAria} style={{ maxWidth: '500px' }}>
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Database size={16} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Register {activeTab.slice(0, -1).toUpperCase()} in Intelligence Directory
+                  <Database size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {regCopy.modalTitle(activeTabLabel)}
                   </span>
                 </div>
                 <button
@@ -1077,15 +1092,16 @@ export default function RegistryPage() {
 
                 {activeTab === 'licences' && (
                   <div style={{display:'grid',gap:12,marginBottom:16}}>
-                    <label className="form-label">Licence title<input required maxLength={200} className="input-field" style={{width:'100%'}} value={formData.title || ''} onChange={e=>setFormData({...formData,title:e.target.value})}/></label>
-                    <label className="form-label">Category<select className="input-field" style={{width:'100%'}} value={formData.category || 'OTHER'} onChange={e=>setFormData({...formData,category:e.target.value})}>{['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER'].map(v=><option key={v}>{v}</option>)}</select></label>
-                    <ResourcePicker eventId={eventId} label="Holder" types="person,organisation" required disabled={submitting} value={formData.holderId||''} onChange={id=>setFormData(old=>({...old,holderId:id,issuerId:old.issuerId===id?'':old.issuerId}))}/>
-                    <ResourcePicker eventId={eventId} label="Issuing authority" types="organisation" required disabled={submitting} value={formData.issuerId||''} onChange={id=>setFormData(old=>({...old,issuerId:id}))}/>
-                    <label className="form-label">Licence number<input maxLength={100} className="input-field" style={{width:'100%'}} value={formData.licenceNumber || ''} onChange={e=>setFormData({...formData,licenceNumber:e.target.value})}/></label>
-                    <label className="form-label">Valid from<input required type="date" className="input-field" style={{width:'100%'}} value={formData.validFrom || ''} onChange={e=>setFormData({...formData,validFrom:e.target.value})}/></label>
-                    <label className="form-label">Valid until (optional)<input type="date" min={formData.validFrom || undefined} className="input-field" style={{width:'100%'}} value={formData.validUntil || ''} onChange={e=>setFormData({...formData,validUntil:e.target.value})}/></label>
-                    <label className="form-label">Status<select className="input-field" style={{width:'100%'}} value={formData.status || 'ISSUED'} onChange={e=>setFormData({...formData,status:e.target.value})}>{['ISSUED','SUSPENDED','REVOKED','ARCHIVED'].map(v=><option key={v}>{v}</option>)}</select></label>
-                    <label className="form-label">Notes<textarea rows={3} className="input-field" style={{width:'100%'}} value={formData.notes || ''} onChange={e=>setFormData({...formData,notes:e.target.value})}/></label>
+                    <p style={{fontSize:11,color:'var(--color-text-dim)',margin:0}}>{licenceDict.ownershipDistinctBody}</p>
+                    <label className="form-label">{licenceDict.tableColTitle}<input required maxLength={200} className="input-field" style={{width:'100%'}} value={formData.title || ''} onChange={e=>setFormData({...formData,title:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.categoryLabel}<select className="input-field" style={{width:'100%'}} value={formData.category || 'OTHER'} onChange={e=>setFormData({...formData,category:e.target.value})}>{['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER'].map(v=><option key={v} value={v}>{licenceDict.categories[v] ?? v}</option>)}</select></label>
+                    <ResourcePicker eventId={eventId} label={licenceDict.holderLabel} types="person,organisation" required disabled={submitting} value={formData.holderId||''} onChange={id=>setFormData(old=>({...old,holderId:id,issuerId:old.issuerId===id?'':old.issuerId}))}/>
+                    <ResourcePicker eventId={eventId} label={licenceDict.issuerLabel} types="organisation" required disabled={submitting} value={formData.issuerId||''} onChange={id=>setFormData(old=>({...old,issuerId:id}))}/>
+                    <label className="form-label">{licenceDict.licenceNumberLabel}<input maxLength={100} className="input-field" style={{width:'100%'}} value={formData.licenceNumber || ''} onChange={e=>setFormData({...formData,licenceNumber:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.validFromLabel}<input required type="date" className="input-field" style={{width:'100%'}} value={formData.validFrom || ''} onChange={e=>setFormData({...formData,validFrom:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.validUntilLabel}<input type="date" min={formData.validFrom || undefined} className="input-field" style={{width:'100%'}} value={formData.validUntil || ''} onChange={e=>setFormData({...formData,validUntil:e.target.value})}/></label>
+                    <label className="form-label">{licenceDict.storedStatusLabel}<select className="input-field" style={{width:'100%'}} value={formData.status || 'ISSUED'} onChange={e=>setFormData({...formData,status:e.target.value})}>{['ISSUED','SUSPENDED','REVOKED','ARCHIVED'].map(v=><option key={v} value={v}>{licenceDict.statuses[v] ?? v}</option>)}</select></label>
+                    <label className="form-label">{licenceDict.descriptionLabel}<textarea rows={3} className="input-field" style={{width:'100%'}} value={formData.notes || ''} onChange={e=>setFormData({...formData,notes:e.target.value})}/></label>
                   </div>
                 )}
                 {activeTab === 'weapons' && (

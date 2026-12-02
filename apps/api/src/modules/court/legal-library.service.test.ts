@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {LegalSourceInputSchema,LegalDateSchema,LegalResearchInputSchema} from '@cyris/contracts';
-import {validateLegalDraft,LegalLibraryService} from './legal-library.service.js';
+import {LegalSourceInputSchema,LegalDateSchema,LegalResearchInputSchema,LegalBulkImportSchema} from '@cyris/contracts';
+import {validateLegalDraft,LegalLibraryService,legalQueryTerms,selectLegalBudget} from './legal-library.service.js';
 import {ForbiddenException} from '@nestjs/common';
 const id='12345678-1234-4123-8123-123456789abc';
 test('source requires real date, official host and explicit provenance attestation',()=>{
@@ -21,4 +21,14 @@ test('unauthorized reader cannot query the database or model',async()=>{
  const service=new LegalLibraryService({} as any,{authorize:async()=>false} as any,{} as any,{} as any);
  await assert.rejects(service.search(id,{id} as any,'','2026-01-01'),ForbiddenException);
  await assert.rejects(service.research(id,{id} as any,{} as any),ForbiddenException);
+});
+
+test('automatic research is opt-in and does not mix manual ids',()=>{
+ const input={question:'Jaké znaky má § 209 podle 40/2009?',asOf:'2026-01-01',sourceIds:[]};
+ assert.ok(!LegalResearchInputSchema.safeParse(input).success);
+ assert.ok(LegalResearchInputSchema.safeParse({...input,autoSources:true}).success);
+ assert.ok(!LegalResearchInputSchema.safeParse({...input,sourceIds:[id],autoSources:true}).success);
+ assert.deepEqual(legalQueryTerms(input.question).slice(0,2),['§ 209','40/2009']);
+ assert.equal(selectLegalBudget([{text:'x'.repeat(12000)},{text:'y'.repeat(12000)},{text:'z'.repeat(12000)}]).length,2);
+ assert.ok(!LegalBulkImportSchema.safeParse({sources:[]}).success);
 });

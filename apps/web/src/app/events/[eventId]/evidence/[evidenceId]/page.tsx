@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {EvidenceForensicRequests} from './EvidenceForensicRequests';
 import { EvidenceLabRequests } from './EvidenceLabRequests';
 import { CustodyRecipientPicker } from './CustodyRecipientPicker';
@@ -56,7 +57,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const router = useRouter();
   const { hasPermission, user,viewAs } = useAuth();
   const { currentEvent } = useEvent();
-  const { formatTime, locale } = usePreferences();
+  const { formatTime, locale,t } = usePreferences();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'custody' | 'timeline' | 'relations' | 'lab' | 'forensics'>('overview');
   const [loading, setLoading] = useState(true);
@@ -85,8 +86,19 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [targetResourceId, setTargetResourceId] = useState('');
   const [relType, setRelType] = useState('RELATED_TO');
   const [addingRel, setAddingRel] = useState(false);
+  const [relError, setRelError] = useState<string | null>(null);
 
   const canTransfer = !viewAs&&hasPermission('evidence.transfer', eventId);
+  const canLink = !viewAs&&hasPermission('registry.relationship.manage', eventId);
+
+  useDialogAccessibility(showTransferModal || showRelModal || showPrintModal, () => {
+    if (!transferring && !addingRel) {
+      setShowTransferModal(false);
+      setShowRelModal(false);
+      setShowPrintModal(false);
+      setRelError(null);
+    }
+  });
 
   const fetchEvidenceDetails = async () => {
     setLoading(true);
@@ -179,8 +191,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
   const handleAddRelationship = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetResourceId.trim()||targetResourceId===evidenceId||addingRel) return;
+    if (!canLink||!targetResourceId.trim()||targetResourceId===evidenceId||addingRel) return;
     setAddingRel(true);
+    setRelError(null);
     try {
       const res = await apiClient.createRelationship(evidenceId, {
         targetResourceId: targetResourceId.trim(),
@@ -189,12 +202,13 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
       if (res.ok) {
         setShowRelModal(false);
         setTargetResourceId('');
+        setRelError(null);
         fetchEvidenceDetails();
       } else {
-        alert(res.error || 'Failed to create relationship');
+        setRelError(res.error || (cs ? 'Vazbu se nepodařilo vytvořit.' : 'Failed to create relationship.'));
       }
     } catch (err: any) {
-      alert(err.message);
+      setRelError(err.message || (cs ? 'Chyba sítě.' : 'Network error.'));
     } finally {
       setAddingRel(false);
     }
@@ -366,11 +380,11 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
 
                 <section style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:16}}>
-                  <h3 style={{fontSize:15}}>{locale==='cs'?'Záznam kontroly zajištění':'Collection checklist receipt'}</h3>
-                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.version} · {evidenceData.collectionChecklist.recordedAt} · {locale==='cs'?'Neměnný záznam při založení':'Immutable registration receipt'}</p>
+                  <h3 style={{fontSize:15}}>{t('evidence.collection.receipt')}</h3>
+                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.version} · {formatTime(evidenceData.collectionChecklist.recordedAt)} · {t('evidence.collection.immutable')}</p>
                     {evidenceData.collectionChecklist.answers.map((answer:import('@cyris/contracts').EvidenceChecklistReceipt['answers'][number])=><div key={answer.id} style={{padding:'8px 0',borderTop:'1px solid var(--color-border-subtle)'}}>
-                      <strong>{locale==='cs'?answer.cs:answer.en}</strong><div style={{fontSize:13}}>{locale==='cs'?({DONE:'Splněno',NOT_DONE:'Nesplněno',NOT_APPLICABLE:'Nevztahuje se'}[answer.state]):({DONE:'Done',NOT_DONE:'Not done',NOT_APPLICABLE:'Not applicable'}[answer.state])}{answer.note?' · '+answer.note:''}</div>
-                    </div>)}</>:<p style={{fontSize:13}}>{locale==='cs'?'Při založení nebyl uložen checklist. Nejde o potvrzení správnosti odběru.':'No checklist was recorded at registration. This does not certify collection quality.'}</p>}
+                      <strong>{answer[locale]??answer.en}</strong><div style={{fontSize:13}}>{answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' · '+answer.note:''}</div>
+                    </div>)}</>:<p style={{fontSize:13}}>{t('evidence.collection.missing')}</p>}
                 </section>
                 {/* Storage & Holder Card */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
@@ -573,6 +587,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 </div>
 
                 <RelationshipGraph
+                  eventId={eventId}
                   centerResourceId={evidenceId}
                   relationships={relationships}
                   currentResourceTitle={evidence.title}
@@ -813,6 +828,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Propojit důkaz se záznamem' : 'Connect Evidence to Resource'}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -848,6 +866,11 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               </div>
 
               <form onSubmit={handleAddRelationship} style={{ padding: '18px' }}>
+                {relError && (
+                  <div role="alert" style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                    {relError}
+                  </div>
+                )}
                 <div style={{ marginBottom: '14px' }}>
                   <ResourcePicker eventId={eventId} label="Related record" required disabled={addingRel} value={targetResourceId} onChange={setTargetResourceId} placeholder="Search by name, title or identifier…"/>
                 </div>

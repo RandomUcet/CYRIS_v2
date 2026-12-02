@@ -155,3 +155,10 @@
 .excon-optimized .intel-present-top .intel-actions :is(a,button){min-height:44px;display:inline-flex;align-items:center}
 @media(max-width:1000px){.excon-optimized .wall-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.excon-optimized .wall-summary{grid-template-columns:minmax(0,1fr)}.excon-optimized .wall-summary>div{border-inline-end:0;border-bottom:1px solid var(--border-default)}}
+
+/* Canonical shared buttons used by operational control and communication workspaces. */
+:is(.excon-optimized,.broadcast-optimized) .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 12px;border:1px solid var(--border-default);border-radius:var(--radius-sm);font:inherit;font-size:13px;white-space:normal;text-decoration:none}
+:is(.excon-optimized,.broadcast-optimized) .btn-secondary{background:var(--bg-surface);color:var(--text-primary)}
+:is(.excon-optimized,.broadcast-optimized) .btn-secondary:hover:not(:disabled){background:var(--bg-surface-hover)}
+:is(.excon-optimized,.broadcast-optimized) .btn:focus-visible{outline:2px solid var(--border-focus);outline-offset:2px}
+@media(max-width:700px){:is(.excon-optimized,.broadcast-optimized) .btn{min-height:44px}}

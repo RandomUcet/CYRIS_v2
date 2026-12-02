@@ -3,6 +3,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import styles from './TasksWorkspace.module.css';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
@@ -12,20 +14,68 @@ import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
-import {
-  CheckSquare,
-  Plus,
-  RefreshCw,
-  X,
-  AlertTriangle,
-  Search,
-  Filter,
-  User,
-} from 'lucide-react';
-import type {
-  OperationalTaskItem,
-  TaskPriority,
-} from '@cyris/contracts';
+import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
+import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
+
+const TASK_COPY: Record<
+  string,
+  {
+    titleRequired: string;
+    createFailed: string;
+    creating: string;
+    createSubmit: string;
+    sourceHint: string;
+    sourceDirect: string;
+    close: string;
+    modalAria: string;
+    medicalLabel: string;
+  }
+> = {
+  cs: {
+    titleRequired: 'Název úkolu je povinný.',
+    createFailed: 'Úkol se nepodařilo vytvořit.',
+    creating: 'Vytvářím…',
+    createSubmit: 'Vytvořit úkol',
+    sourceHint: 'Pro vazbu s identifikátorem založte úkol přímo z detailu případu nebo incidentu.',
+    sourceDirect: 'Zdrojový pokyn',
+    close: 'Zavřít',
+    modalAria: 'Vytvořit operační úkol',
+    medicalLabel: 'Zdravotnický',
+  },
+  en: {
+    titleRequired: 'Task title is required.',
+    createFailed: 'Failed to create task.',
+    creating: 'Creating…',
+    createSubmit: 'Create task',
+    sourceHint: 'Create from a Case or Incident to preserve its human identifier.',
+    sourceDirect: 'Operational Brief',
+    close: 'Close',
+    modalAria: 'Create Operational Task',
+    medicalLabel: 'Medical',
+  },
+  de: {
+    titleRequired: 'Aufgabentitel ist erforderlich.',
+    createFailed: 'Aufgabe konnte nicht erstellt werden.',
+    creating: 'Wird erstellt…',
+    createSubmit: 'Aufgabe erstellen',
+    sourceHint: 'Direkt aus einem Fall oder Vorfall erstellen, um die Kennung zu übernehmen.',
+    sourceDirect: 'Einsatzlage',
+    close: 'Schließen',
+    modalAria: 'Operative Aufgabe erstellen',
+    medicalLabel: 'Medizinisch',
+  },
+  pl: {
+    titleRequired: 'Tytuł zadania jest wymagany.',
+    createFailed: 'Nie udało się utworzyć zadania.',
+    creating: 'Tworzenie…',
+    createSubmit: 'Utwórz zadanie',
+    sourceHint: 'Utwórz ze sprawy lub incydentu, aby zachować identyfikator.',
+    sourceDirect: 'Zlecenie operacyjne',
+    close: 'Zamknij',
+    modalAria: 'Utwórz zadanie operacyjne',
+    medicalLabel: 'Medyczny',
+  },
+};
 
 export default function TasksPage() {
   const router = useRouter();
@@ -33,8 +83,9 @@ export default function TasksPage() {
   const searchParams = useSearchParams();
   const eventId = params.eventId as string;
   const { user, hasPermission, viewAs } = useAuth();
-  const { formatTime, formatDate, t, locale } = usePreferences();
+  const { formatTime, t, locale } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
+  const tc = TASK_COPY[locale] ?? TASK_COPY.en!;
 
   const [tasks, setTasks] = useState<OperationalTaskItem[]>([]);
   const [units, setUnits] = useState<Array<{ id: string; name: string; kind?: string; parentUnitId?: string | null }>>([]);
@@ -43,15 +94,15 @@ export default function TasksPage() {
   const [error, setError] = useState<string | null>(null);
   const readOnly = useServiceReadOnly('tasks');
 
-  // Filter state
   const [quickFilter, setQuickFilter] = useState<'ALL' | 'MINE' | 'MY_TEAM' | 'MY_SUBTEAM' | 'UNASSIGNED' | 'OPEN' | 'BLOCKED' | 'COMPLETED'>('ALL');
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
 
-  // Modal: Create Task
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!createSubmitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!createSubmitting) setShowCreateModal(false);
+  });
   const [createError, setCreateError] = useState<string | null>(null);
   const [sourceContext, setSourceContext] = useState<string | null>(null);
   const [createForm, setCreateForm] = useState<{
@@ -71,6 +122,7 @@ export default function TasksPage() {
   });
 
   const canCreate = !readOnly && !viewAs && hasPermission('task.create', eventId);
+
   const fetchTasks = async () => {
     setLoading(true);
     setError(null);
@@ -116,43 +168,41 @@ export default function TasksPage() {
   }, [searchParams, canCreate, eventId]);
 
   const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      // Search text
+    return tasks.filter((item) => {
       if (search) {
         const q = search.toLowerCase();
         const matches =
-          t.taskNumber.toLowerCase().includes(q) ||
-          t.title.toLowerCase().includes(q) ||
-          (t.assignedUnitName && t.assignedUnitName.toLowerCase().includes(q)) ||
-          (t.owningUnitName && t.owningUnitName.toLowerCase().includes(q));
+          item.taskNumber.toLowerCase().includes(q) ||
+          item.title.toLowerCase().includes(q) ||
+          (item.assignedUnitName && item.assignedUnitName.toLowerCase().includes(q)) ||
+          (item.owningUnitName && item.owningUnitName.toLowerCase().includes(q));
         if (!matches) return false;
       }
 
-      // Priority
-      if (priorityFilter && t.priority !== priorityFilter) return false;
+      if (priorityFilter && item.priority !== priorityFilter) return false;
 
-      // Quick tab filters
       if (quickFilter === 'MINE') {
-        return t.assignedUserId === user?.user?.id;
+        return item.assignedUserId === user?.user?.id;
       }
       if (quickFilter === 'MY_TEAM' || quickFilter === 'MY_SUBTEAM') {
         const myUnitIds = user?.memberships.flatMap((m) => m.unitIds) || [];
-        const eligibleIds = quickFilter === 'MY_SUBTEAM'
-          ? myUnitIds.filter((id) => units.find((unit) => unit.id === id)?.parentUnitId)
-          : myUnitIds.filter((id) => !units.find((unit) => unit.id === id)?.parentUnitId);
-        return Boolean(t.assignedUnitId && eligibleIds.includes(t.assignedUnitId));
+        const eligibleIds =
+          quickFilter === 'MY_SUBTEAM'
+            ? myUnitIds.filter((id) => units.find((unit) => unit.id === id)?.parentUnitId)
+            : myUnitIds.filter((id) => !units.find((unit) => unit.id === id)?.parentUnitId);
+        return Boolean(item.assignedUnitId && eligibleIds.includes(item.assignedUnitId));
       }
       if (quickFilter === 'UNASSIGNED') {
-        return !t.assignedUnitId && !t.assignedUserId;
+        return !item.assignedUnitId && !item.assignedUserId;
       }
       if (quickFilter === 'OPEN') {
-        return ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS'].includes(t.status);
+        return ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS'].includes(item.status);
       }
       if (quickFilter === 'BLOCKED') {
-        return t.status === 'BLOCKED';
+        return item.status === 'BLOCKED';
       }
       if (quickFilter === 'COMPLETED') {
-        return t.status === 'COMPLETED';
+        return item.status === 'COMPLETED';
       }
 
       return true;
@@ -162,7 +212,7 @@ export default function TasksPage() {
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createForm.title.trim()) {
-      setCreateError('Task title is required');
+      setCreateError(tc.titleRequired);
       return;
     }
     setCreateSubmitting(true);
@@ -175,7 +225,7 @@ export default function TasksPage() {
         visibility: 'EVENT',
         owningUnitId: createForm.owningUnitId || undefined,
         assignedUnitId: createForm.assignedUnitId || undefined,
-          assignedUserId: createForm.assignedUserId || undefined,
+        assignedUserId: createForm.assignedUserId || undefined,
         sourceType: createForm.sourceType || 'MANUAL',
         sourceResourceId: createForm.sourceResourceId || undefined,
         dueAt: createForm.dueAt ? new Date(createForm.dueAt).toISOString() : undefined,
@@ -186,7 +236,7 @@ export default function TasksPage() {
         setCreateForm({ title: '', description: '', priority: 'NORMAL' });
         router.push(`/events/${eventId}/tasks/${res.data.id}`);
       } else {
-        setCreateError(res.error || 'Failed to create task');
+        setCreateError(res.error || tc.createFailed);
       }
     } catch (err: any) {
       setCreateError(err.message);
@@ -197,138 +247,97 @@ export default function TasksPage() {
 
   return (
     <AppShell
-      title="Operational Tasking"
-      breadcrumbs={[{ label: 'Tasks', href: `/events/${eventId}/tasks` }]}
+      title={t('nav.tasks')}
+      breadcrumbs={[{ label: t('nav.tasks'), href: `/events/${eventId}/tasks` }]}
       actions={
-        <div className="flex items-center gap-2">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
+            type="button"
             onClick={fetchTasks}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition"
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
             {t('action.refresh')}
           </button>
           {canCreate && (
             <button
+              type="button"
               onClick={() => setShowCreateModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded transition shadow-sm"
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Plus size={14} />
-              {tr("New Task")}
+              {tr('New Task')}
             </button>
           )}
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className={workStyles.page} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {/* Quick Filter Bar & Search */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
-          {/* Run-sheet filter tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto text-xs">
-            <button
-              onClick={() => setQuickFilter('ALL')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'ALL'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
+        <div className={styles.toolbar}>
+          <div className={styles.tabs} role="group" aria-label={t('nav.tasks')}>
+            <button type="button" onClick={() => setQuickFilter('ALL')} className={styles.tab} aria-pressed={quickFilter === 'ALL'}>
               {t('tasks.all')} ({tasks.length})
             </button>
-            <button
-              onClick={() => setQuickFilter('MINE')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'MINE'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              {tr("Assigned to me")}
+            <button type="button" onClick={() => setQuickFilter('MINE')} className={styles.tab} aria-pressed={quickFilter === 'MINE'}>
+              {tr('Assigned to me')}
             </button>
-            <button
-              onClick={() => setQuickFilter('MY_TEAM')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'MY_TEAM'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              {tr("My Team")}
+            <button type="button" onClick={() => setQuickFilter('MY_TEAM')} className={styles.tab} aria-pressed={quickFilter === 'MY_TEAM'}>
+              {tr('My Team')}
             </button>
-            <button
-              onClick={() => setQuickFilter('MY_SUBTEAM')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'MY_SUBTEAM'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              {tr("My Subteam")}
+            <button type="button" onClick={() => setQuickFilter('MY_SUBTEAM')} className={styles.tab} aria-pressed={quickFilter === 'MY_SUBTEAM'}>
+              {tr('My Subteam')}
             </button>
-            <button
-              onClick={() => setQuickFilter('UNASSIGNED')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'UNASSIGNED'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              {tr("Unassigned")}
+            <button type="button" onClick={() => setQuickFilter('UNASSIGNED')} className={styles.tab} aria-pressed={quickFilter === 'UNASSIGNED'}>
+              {tr('Unassigned')}
             </button>
-            <button
-              onClick={() => setQuickFilter('OPEN')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'OPEN'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-            >
+            <button type="button" onClick={() => setQuickFilter('OPEN')} className={styles.tab} aria-pressed={quickFilter === 'OPEN'}>
               {t('tasks.open')}
             </button>
             <button
+              type="button"
               onClick={() => setQuickFilter('BLOCKED')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'BLOCKED'
-                  ? 'bg-amber-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={`${styles.tab} ${styles.tabBlocked}`}
+              aria-pressed={quickFilter === 'BLOCKED'}
             >
               {t('status.blocked')}
             </button>
             <button
+              type="button"
               onClick={() => setQuickFilter('COMPLETED')}
-              className={`px-3 py-1.5 rounded font-medium transition ${
-                quickFilter === 'COMPLETED'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+              className={`${styles.tab} ${styles.tabDone}`}
+              aria-pressed={quickFilter === 'COMPLETED'}
             >
               {t('status.completed')}
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search size={13} className="absolute left-2.5 top-2.5 text-slate-500" />
+          <div className={styles.filters}>
+            <div className={styles.searchWrap}>
+              <Search size={13} className={styles.searchIcon} aria-hidden="true" />
               <input
-                type="text"
+                type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label={t('tasks.searchPlaceholder')}
                 placeholder={t('tasks.searchPlaceholder')}
-                className="pl-8 pr-3 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-48"
+                className={styles.searchInput}
               />
             </div>
             <select
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value)}
-              className="px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-blue-500"
+              aria-label={tr('Priority')}
+              className={styles.selectControl}
             >
               <option value="">{t('tasks.allPriorities')}</option>
-              <option value="LOW">{tr("Low")}</option>
-              <option value="NORMAL">{tr("Normal")}</option>
-              <option value="HIGH">{tr("High")}</option>
-              <option value="CRITICAL">{tr("Critical")}</option>
-              <option value="URGENT">{tr("Urgent")}</option>
+              <option value="LOW">{tr('Low')}</option>
+              <option value="NORMAL">{tr('Normal')}</option>
+              <option value="HIGH">{tr('High')}</option>
+              <option value="CRITICAL">{tr('Critical')}</option>
+              <option value="URGENT">{tr('Urgent')}</option>
             </select>
           </div>
         </div>
@@ -339,74 +348,64 @@ export default function TasksPage() {
         ) : error ? (
           <ErrorState message={error} onRetry={fetchTasks} />
         ) : filteredTasks.length === 0 ? (
-          <EmptyState
-            title={t('empty.tasks')}
-            description={t('empty.tasks.desc')}
-          />
+          <EmptyState title={t('empty.tasks')} description={t('empty.tasks.desc')} />
         ) : (
-          /* Operational Tasking Run-Sheet Table (No task cards!) */
-          <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden shadow">
-            <table className="w-full text-left text-xs border-collapse">
+          <div className={styles.tableWrap} role="region" aria-label={t('nav.tasks')} tabIndex={0}>
+            <table className={styles.table}>
               <thead>
-                <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase font-mono tracking-wider text-[11px]">
-                  <th className="py-2.5 px-3 w-28">{tr("Identifier")}</th>
-                  <th className="py-2.5 px-3">{tr("Title & Summary")}</th>
-                  <th className="py-2.5 px-3 w-32">{tr("Source")}</th>
-                  <th className="py-2.5 px-3 w-24">{tr("Priority")}</th>
-                  <th className="py-2.5 px-3 w-32">{tr("Status")}</th>
-                  <th className="py-2.5 px-3 w-40">{tr("Assigned Unit")}</th>
-                  <th className="py-2.5 px-3 w-36">{tr("Assigned User")}</th>
-                  <th className="py-2.5 px-3 w-36">{tr("Owning Unit")}</th>
-                  <th className="py-2.5 px-3 w-32">{tr("Due")}</th>
+                <tr>
+                  <th style={{ width: '115px' }}>{tr('Identifier')}</th>
+                  <th>{tr('Title & Summary')}</th>
+                  <th style={{ width: '125px' }}>{tr('Source')}</th>
+                  <th style={{ width: '95px' }}>{tr('Priority')}</th>
+                  <th style={{ width: '120px' }}>{tr('Status')}</th>
+                  <th style={{ width: '150px' }}>{tr('Assigned Unit')}</th>
+                  <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
+                  <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
+                  <th style={{ width: '120px' }}>{tr('Due')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-sans">
-                {filteredTasks.map((t) => {
-                  const href = `/events/${eventId}/tasks/${t.id}`;
-                  const isBlocked = t.status === 'BLOCKED';
+              <tbody>
+                {filteredTasks.map((item) => {
+                  const href = `/events/${eventId}/tasks/${item.id}`;
+                  const isBlocked = item.status === 'BLOCKED';
                   return (
                     <tr
-                      key={t.id}
+                      key={item.id}
                       onClick={() => router.push(href)}
-                      className={`cursor-pointer transition-colors ${
-                        isBlocked
-                          ? 'bg-amber-950/10 hover:bg-amber-950/20'
-                          : 'hover:bg-slate-800/40'
-                      }`}
+                      className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
                     >
-                      <td className="py-2.5 px-3 font-mono font-medium text-slate-300">
-                        <RecordIdentifier code={t.taskNumber} />
+                      <td>
+                        <RecordIdentifier code={item.taskNumber} />
                       </td>
-                      <td className="py-2.5 px-3 font-medium text-slate-200">
-                        <Link href={href} onClick={e => e.stopPropagation()}>{t.title}</Link>
-                        {t.blockedReason && (
-                          <div className="text-[11px] text-amber-400 font-normal mt-0.5 flex items-center gap-1">
+                      <td>
+                        <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
+                          {item.title}
+                        </Link>
+                        {item.blockedReason && (
+                          <div className={styles.blockedNote}>
                             <AlertTriangle size={11} />
-                            {t.blockedReason}
+                            {item.blockedReason}
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
-                        {t.sourceIdentifier || t.sourceType || '—'}
+                      <td className={styles.monoMeta}>{item.sourceIdentifier || item.sourceType || '—'}</td>
+                      <td>
+                        <PriorityBadge priority={item.priority} />
                       </td>
-                      <td className="py-2.5 px-3">
-                        <PriorityBadge priority={t.priority} />
+                      <td>
+                        <StatusBadge status={item.status} />
                       </td>
-                      <td className="py-2.5 px-3">
-                        <StatusBadge status={t.status} />
+                      <td className={styles.monoMeta}>
+                        {item.assignedUnitName || <span className={styles.muted}>—</span>}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-300 font-mono text-[11px]">
-                        {t.assignedUnitName || <span className="text-slate-600">—</span>}
+                      <td style={{ fontSize: '12px' }}>
+                        {item.assignedUserDisplayName || <span className={styles.muted}>—</span>}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-300 text-[11px]">
-                        {t.assignedUserDisplayName || <span className="text-slate-600">—</span>}
+                      <td className={styles.monoMeta}>
+                        {item.owningUnitName || <span className={styles.muted}>—</span>}
                       </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
-                        {t.owningUnitName || <span className="text-slate-600">—</span>}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
-                        {t.dueAt ? formatTime(t.dueAt) : '—'}
-                      </td>
+                      <td className={styles.monoMeta}>{item.dueAt ? formatTime(item.dueAt) : '—'}</td>
                     </tr>
                   );
                 })}
@@ -418,144 +417,149 @@ export default function TasksPage() {
 
       {/* New Task Modal */}
       {canCreate && showCreateModal && (
-        <div className="dialog-overlay dialog-overlay-top" role="presentation">
+        <div
+          className="dialog-overlay dialog-overlay-top"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !createSubmitting) setShowCreateModal(false);
+          }}
+        >
           <form
             onSubmit={handleCreateTask}
-            className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Create Operational Task"
+            className="dialog-surface form-dialog-surface"
+            role="dialog"
+            aria-modal="true"
+            aria-label={tc.modalAria}
           >
             <div className="dialog-header">
-              <h3 className="font-semibold text-slate-100 text-sm flex items-center gap-2">
-                <CheckSquare size={16} className="text-blue-400" />
-                {tr("Create Operational Task")}
+              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <CheckSquare size={16} color="var(--accent-primary)" />
+                {tr('Create Operational Task')}
               </h3>
               <button
                 type="button"
+                aria-label={tc.close}
+                disabled={createSubmitting}
                 onClick={() => setShowCreateModal(false)}
-                className="text-slate-400 hover:text-white"
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
               >
                 <X size={16} />
               </button>
             </div>
 
             {createError && (
-              <div className="p-2.5 bg-red-950/50 border border-red-800 rounded text-red-300 text-xs">
+              <div role="alert" className={styles.alertError}>
                 {createError}
               </div>
             )}
 
             <div className="dialog-body form-dialog-body">
               <div>
-                <label className="block font-medium text-slate-300 mb-1">
-                  {tr("Title")} <span className="text-rose-400">*</span>
-                </label>
+                <label className={styles.fieldLabel}>{tr('Title')} *</label>
                 <input
                   type="text"
                   value={createForm.title}
                   onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
-                  placeholder={tr("e.g. Secure digital media from workstation")}
-                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-blue-500"
+                  placeholder={tr('e.g. Secure digital media from workstation')}
+                  className={styles.fieldControl}
                   required
                 />
               </div>
 
               <div>
-                <label className="block font-medium text-slate-300 mb-1">{tr("Description / Brief")}</label>
+                <label className={styles.fieldLabel}>{tr('Description / Brief')}</label>
                 <textarea
                   value={createForm.description}
                   onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
                   rows={3}
-                  placeholder={tr("Operational context, expected output, safety notes...")}
-                  className="w-full p-2 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-blue-500"
+                  placeholder={tr('Operational context, expected output, safety notes...')}
+                  className={styles.fieldControl}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={styles.modalGrid}>
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Priority")}</label>
+                  <label className={styles.fieldLabel}>{tr('Priority')}</label>
                   <select
                     value={createForm.priority}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, priority: e.target.value as TaskPriority })
-                    }
-                    className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-blue-500"
+                    onChange={(e) => setCreateForm({ ...createForm, priority: e.target.value as TaskPriority })}
+                    className={styles.fieldControl}
                   >
-                    <option value="LOW">{tr("LOW")}</option>
-                    <option value="NORMAL">{tr("NORMAL")}</option>
-                    <option value="HIGH">{tr("HIGH")}</option>
-                    <option value="CRITICAL">{tr("CRITICAL")}</option>
-                    <option value="URGENT">{tr("URGENT")}</option>
+                    <option value="LOW">{tr('Low')}</option>
+                    <option value="NORMAL">{tr('Normal')}</option>
+                    <option value="HIGH">{tr('High')}</option>
+                    <option value="CRITICAL">{tr('Critical')}</option>
+                    <option value="URGENT">{tr('Urgent')}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Due At (Optional)")}</label>
+                  <label className={styles.fieldLabel}>{tr('Due At (Optional)')}</label>
                   <input
                     type="datetime-local"
                     value={createForm.dueAt || ''}
                     onChange={(e) => setCreateForm({ ...createForm, dueAt: e.target.value })}
-                    className="w-full px-2 py-1 bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-blue-500"
+                    className={styles.fieldControl}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={styles.modalGrid}>
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Assigned to Team / Subteam")}</label>
+                  <label className={styles.fieldLabel}>{tr('Assigned to Team / Subteam')}</label>
                   <select
                     value={createForm.assignedUnitId || ''}
                     onChange={(e) => setCreateForm({ ...createForm, assignedUnitId: e.target.value || undefined })}
-                    className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-blue-500"
+                    className={styles.fieldControl}
                   >
-                    <option value="">{tr("Unassigned")}</option>
+                    <option value="">{tr('Unassigned')}</option>
                     {units.map((unit) => (
                       <option key={unit.id} value={unit.id}>
-                        {unit.parentUnitId ? `${units.find((parent) => parent.id === unit.parentUnitId)?.name ?? 'Team'} → ${unit.name}` : unit.name}
+                        {unit.parentUnitId
+                          ? `${units.find((parent) => parent.id === unit.parentUnitId)?.name ?? 'Team'} → ${unit.name}`
+                          : unit.name}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Assigned to User")}</label>
+                  <label className={styles.fieldLabel}>{tr('Assigned to User')}</label>
                   <select
                     value={createForm.assignedUserId || ''}
                     onChange={(e) => setCreateForm({ ...createForm, assignedUserId: e.target.value || undefined })}
-                    className="w-full px-2 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-300 focus:outline-none focus:border-blue-500"
+                    className={styles.fieldControl}
                   >
-                    <option value="">{tr("No individual assignee")}</option>
-                    {memberships.filter((membership) => membership.user).map((membership) => (
-                      <option key={membership.userId} value={membership.userId}>{membership.user?.displayName}</option>
-                    ))}
+                    <option value="">{tr('No individual assignee')}</option>
+                    {memberships
+                      .filter((membership) => membership.user)
+                      .map((membership) => (
+                        <option key={membership.userId} value={membership.userId}>
+                          {membership.user?.displayName}
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={styles.modalGrid}>
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Source Type")}</label>
+                  <label className={styles.fieldLabel}>{tr('Source Type')}</label>
                   <select
                     value={createForm.sourceType || 'MANUAL'}
                     onChange={(e) => setCreateForm({ ...createForm, sourceType: e.target.value as any })}
-                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-blue-500"
+                    className={styles.fieldControl}
                   >
-                    <option value="MANUAL">{tr("Manual")}</option>
-                    <option value="INCIDENT">{tr("Incident")}</option>
-                    <option value="CASE">{tr("Case")}</option>
-                    <option value="INJECT">{tr("Scenario Inject")}</option>
-                    <option value="COURT_CASE">{tr("Court Case")}</option>
-                    <option value="MEDICAL">Medical</option>
+                    <option value="MANUAL">{tr('Manual')}</option>
+                    <option value="INCIDENT">{tr('Incident')}</option>
+                    <option value="CASE">{tr('Case')}</option>
+                    <option value="INJECT">{tc.sourceDirect}</option>
+                    <option value="COURT_CASE">{tr('Court Case')}</option>
+                    <option value="MEDICAL">{tc.medicalLabel}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-300 mb-1">{tr("Source Resource")}</label>
-                  {sourceContext ? (
-                    <div className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded text-slate-200">
-                      {sourceContext}
-                    </div>
-                  ) : (
-                    <div className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded text-slate-500">
-                      Create from a Case or Incident to preserve its human identifier.
-                    </div>
-                  )}
+                  <label className={styles.fieldLabel}>{tr('Source Resource')}</label>
+                  <div className={styles.sourceBox}>{sourceContext || tc.sourceHint}</div>
                 </div>
               </div>
             </div>
@@ -563,17 +567,14 @@ export default function TasksPage() {
             <div className="dialog-footer">
               <button
                 type="button"
+                disabled={createSubmitting}
                 onClick={() => setShowCreateModal(false)}
                 className="btn btn-secondary"
               >
-                {tr("Cancel")}
+                {tr('Cancel')}
               </button>
-              <button
-                type="submit"
-                disabled={createSubmitting}
-                className="btn btn-primary"
-              >
-                {createSubmitting ? 'Creating...' : 'Create Task'}
+              <button type="submit" disabled={createSubmitting} className="btn btn-primary">
+                {createSubmitting ? tc.creating : tc.createSubmit}
               </button>
             </div>
           </form>

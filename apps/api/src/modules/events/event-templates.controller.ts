@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
-import { addMissingEventTemplates, canonicalTeamRoleProfiles, events, organizationalUnits, membershipUnitAssignments, eventMemberships, roles, roleAssignments, rolePermissions, users } from '@cyris/db';
+import { addMissingEventTemplates, canonicalTeamRoleProfiles, legalRequestResponderProfile, events, organizationalUnits, membershipUnitAssignments, eventMemberships, roles, roleAssignments, rolePermissions, users } from '@cyris/db';
 import { and, eq, gt, inArray, isNull, or, asc } from 'drizzle-orm';
-import { canonicalTeamRoleSlugs, AssignTeamOperatorProfileSchema, type TeamRoleReviewItem } from '@cyris/contracts';
+import { canonicalTeamRoleSlugs, reviewedTeamRoleSlugs, canAssignReviewedTeamRole, AssignTeamOperatorProfileSchema, type TeamRoleReviewItem } from '@cyris/contracts';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { Permissions, PermissionScopes } from '@cyris/shared';
 import { AuditService } from '../audit/audit.service.js';
@@ -40,22 +40,22 @@ export class EventTemplatesController {
     const result:TeamRoleReviewItem[]=[];
     for(const unit of units){
       const teamMembers=new Set(members.filter(m=>m.unitId===unit.id).map(m=>m.membershipId));
-      for(const slug of canonicalTeamRoleSlugs[unit.slug]??[]){
-        const profile=canonicalTeamRoleProfiles.find(p=>p.slug===slug);
+      for(const slug of reviewedTeamRoleSlugs(unit.slug)){
+        const profile=[...canonicalTeamRoleProfiles,legalRequestResponderProfile].find(p=>p.slug===slug);
         if(!profile)continue; // existing specialist roles are not rewritten here
         const role=definitions.find(r=>r.slug===slug);
         const expected=new Set(profile.permissions.map(p=>p.key+':'+p.scope));
         const actual=new Set(grants.filter(g=>g.roleId===role?.id).map(g=>g.key+':'+g.scope));
         const assigned=new Set(bindings.filter(b=>b.roleId===role?.id&&b.unitId===unit.id&&b.membershipId&&teamMembers.has(b.membershipId)).map(b=>b.membershipId));
         result.push({unitId:unit.id,unitSlug:unit.slug,unitName:unit.name,roleSlug:slug,roleName:profile.name,rolePresent:!!role,
-          memberCount:teamMembers.size,unitBoundCount:assigned.size,primary:canonicalTeamRoleSlugs[unit.slug]?.[0]===slug,
+          memberCount:teamMembers.size,unitBoundCount:assigned.size,primary:canonicalTeamRoleSlugs[unit.slug]?.[0]===slug,assignable:canAssignReviewedTeamRole(unit.slug,slug),
           eligibleMembers:members.filter(m=>m.unitId===unit.id&&!assigned.has(m.membershipId)).map(({membershipId,displayName})=>({membershipId,displayName})).sort((a,b)=>a.displayName.localeCompare(b.displayName)||a.membershipId.localeCompare(b.membershipId)),missing:[...expected].filter(g=>!actual.has(g)).sort(),additional:[...actual].filter(g=>!expected.has(g)).sort()});
       }
     }
     return result.sort((a,b)=>a.unitName.localeCompare(b.unitName)||a.roleName.localeCompare(b.roleName));
   }
 
-  /** Explicit, additive repair only for exact canonical operator roles. No leader or
+  /** Explicit, additive repair for exact canonical operator or addressed-request roles. No leader or
    * custom grants, no inferred account memberships, no automatic changes to old roles. */
   @Post('assign-operators')
   @HttpCode(200)
@@ -74,8 +74,8 @@ export class EventTemplatesController {
       const role=matching[0]!;
       const [unit]=await tx.select({slug:organizationalUnits.slug}).from(organizationalUnits).where(and(eq(organizationalUnits.eventId,eventId),eq(organizationalUnits.id,unitId),isNull(organizationalUnits.archivedAt))).for('update').limit(1);
       if(!unit)throw new BadRequestException('Team is unavailable in this exercise');
-      if(canonicalTeamRoleSlugs[unit.slug]?.[0]!==roleSlug)throw new BadRequestException('Only the primary operator profile of this team can be assigned here');
-      const profile=canonicalTeamRoleProfiles.find(p=>p.slug===roleSlug);
+      if(!canAssignReviewedTeamRole(unit.slug,roleSlug))throw new BadRequestException('Only reviewed operator or legal request responder profiles can be assigned here');
+      const profile=[...canonicalTeamRoleProfiles,legalRequestResponderProfile].find(p=>p.slug===roleSlug);
       if(!profile)throw new BadRequestException('Unknown operator profile');
       const grants=await tx.select({key:rolePermissions.permissionKey,scope:rolePermissions.scope}).from(rolePermissions).where(eq(rolePermissions.roleId,role.id));
       const expected=new Set(profile.permissions.map(p=>p.key+':'+p.scope));

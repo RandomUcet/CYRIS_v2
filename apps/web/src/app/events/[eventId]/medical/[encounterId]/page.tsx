@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
+import styles from './MedicalDetail.module.css';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
@@ -94,6 +96,8 @@ export default function MedicalDetailPage() {
   const { user, hasPermission, viewAs } = useAuth();
   const {formatTime, locale, t} = usePreferences();
   const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value : value;
+  const tr = (csText: string, enText: string, deText: string, plText: string): string =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
 
   const [encounter, setEncounter] = useState<MedicalEncounterDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -407,28 +411,33 @@ export default function MedicalDetailPage() {
 
   return (
     <AppShell
-      title={encounter ? `${encounter.medicalNumber} — Casualty Encounter` : 'Medical Encounter'}
+      title={encounter ? `${encounter.medicalNumber} — ${tr('Zdravotnický záznam', 'Casualty Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}` : tr('Zdravotnický záznam', 'Medical Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}
       breadcrumbs={[
-        { label: 'Medical', href: `/events/${eventId}/medical` },
-        { label: encounter?.medicalNumber || encounterId, href: `/events/${eventId}/medical/${encounterId}` },
+        { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: `/events/${eventId}/medical` },
+        { label: encounter?.medicalNumber || tr('Detail', 'Detail', 'Detail', 'Szczegóły'), href: `/events/${eventId}/medical/${encounterId}` },
       ]}
       actions={
-        <div className="flex items-center gap-2">
+        <div className={styles.actionsBar}>
+          <Link href={`/events/${eventId}/medical`} className="btn btn-ghost">
+            {tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
+          </Link>
           <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
             target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
-            <FileText size={14}/> Vytisknout zdravotnickou zprávu
+            <FileText size={14}/> {tr('Vytisknout zdravotnickou zprávu', 'Print medical report', 'Sanitätsbericht drucken', 'Drukuj raport medyczny')}
           </a>
           <button
+            type="button"
             onClick={fetchEncounter}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition"
+            className="btn btn-secondary"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            Refresh
+            {tr('Obnovit', 'Refresh', 'Aktualisieren', 'Odśwież')}
           </button>
           {canTriage && encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
             <button
+              type="button"
               onClick={() => {setNewTriage(encounter.triageCategory);setTriageNote('');setActionError(null);setShowTriageModal(true);}}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded transition"
+              className="btn btn-primary"
             >
               <Tag size={13} />
               {trDialog('Set Triage')}
@@ -436,80 +445,99 @@ export default function MedicalDetailPage() {
           )}
           {canIntervene && encounter?.status === 'TRANSFERRED' && (
             <button
+              type="button"
               onClick={handleReceive}
               disabled={actionPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded transition"
+              className="btn btn-primary"
             >
               <CheckCircle size={13} />
-              {actionPending ? (locale === 'cs' ? 'Přebírám…' : 'Receiving…') : (locale === 'cs' ? 'Převzít pacienta' : 'Receive Patient')}
+              {actionPending
+                ? tr('Přebírám…', 'Receiving…', 'Übernahme…', 'Przyjmowanie…')
+                : tr('Převzít pacienta', 'Receive Patient', 'Patient übernehmen', 'Przyjmij pacjenta')}
             </button>
           )}
           {canIntervene && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE'].includes(encounter.status) && (
             <button
+              type="button"
               onClick={handleStabilize}
               disabled={actionPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded transition"
+              className="btn btn-secondary"
             >
               <Activity size={13} />
-              Mark Stabilized
+              {tr('Označit jako stabilizovaného', 'Mark Stabilized', 'Als stabilisiert markieren', 'Oznacz jako ustabilizowanego')}
             </button>
           )}
           {canTransfer && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
+              type="button"
               onClick={()=>{setTransferForm(prev=>({...prev,locationId:undefined,receivingUnitId:undefined}));setTransferLocationSearch('');changeDestinationPage(0,'');setShowTransferModal(true);}}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded transition"
+              className="btn btn-primary"
             >
               <Truck size={13} />
-              Transfer
+              {tr('Předat pacienta', 'Transfer', 'Übergabe', 'Przekaż')}
             </button>
           )}
           {canClose && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
+              type="button"
               onClick={handleClose}
               disabled={actionPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition"
+              className="btn btn-secondary"
             >
               <CheckCircle size={13} />
-              Close Record
+              {tr('Uzavřít záznam', 'Close Record', 'Fall abschließen', 'Zamknij kartę')}
             </button>
           )}
         </div>
       }
     >
-      <div className="medical-workspace space-y-6 max-w-6xl mx-auto">
+      <div className={styles.workspace}>
         {loading ? (
-          <LoadingState message="Loading casualty medical record..." />
+          <LoadingState message={tr('Načítám zdravotnický záznam…', 'Loading casualty medical record...', 'Sanitätsakte wird geladen…', 'Wczytywanie karty medycznej…')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchEncounter} />
         ) : !encounter ? (
-          <EmptyState title="Encounter not found" description="The medical encounter record could not be loaded." />
+          <EmptyState
+            title={tr('Záznam nenalezen', 'Encounter not found', 'Fall nicht gefunden', 'Nie znaleziono karty')}
+            description={tr('Zdravotnický záznam nebylo možné načíst.', 'The medical encounter record could not be loaded.', 'Die Sanitätsakte konnte nicht geladen werden.', 'Nie udało się wczytać karty medycznej.')}
+          />
         ) : (
           <>
-            {/* Header Banner: MED-0012 | Unknown casualty | IMMEDIATE · UNDER CARE */}
-            <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 shadow">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-3">
+            {/* Header Banner */}
+            <div className={styles.card}>
+              <div className={styles.headerRow}>
+                <div className={styles.headerIdentity}>
+                  <div className={styles.titleLine}>
                     <RecordIdentifier code={encounter.medicalNumber} />
-                    <span className="text-slate-600">·</span>
-                    <h2 className="text-base font-bold text-slate-100">
-                      {encounter.personDisplayName || <span className="text-slate-400 italic">Unknown casualty</span>}
+                    <span aria-hidden="true">·</span>
+                    <h2 className={styles.patientTitle}>
+                      {encounter.personDisplayName || (
+                        <span className={styles.patientUnknown}>
+                          {tr('Neidentifikovaná osoba', 'Unknown casualty', 'Unbekannte Person', 'Osoba niezidentyfikowana')}
+                        </span>
+                      )}
                     </h2>
                   </div>
-                  <div className="text-xs text-slate-400 flex items-center gap-3 pt-1">
-                    <span>Opened: {formatTime(encounter.openedAt)}</span>
-                    <span>·</span>
-                    <span>Disposition: <strong className="text-slate-300 font-mono">{encounter.disposition || 'Scene'}</strong></span>
+                  <div className={styles.metaRow}>
+                    <span>{tr('Založeno', 'Opened', 'Eröffnet', 'Otwarto')}: {formatTime(encounter.openedAt)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {tr('Dispozice', 'Disposition', 'Verbleib', 'Dyspozycja')}:{' '}
+                      <strong className={styles.metaStrong}>{encounter.disposition || tr('Místo zásahu', 'Scene', 'Einsatzort', 'Miejsce zdarzenia')}</strong>
+                    </span>
                     {encounter.assignedUnitName && (
                       <>
-                        <span>·</span>
-                        <span>Unit: <strong className="text-slate-300 font-mono">{encounter.assignedUnitName}</strong></span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {tr('Zasahující tým', 'Unit', 'Einheit', 'Zespół')}:{' '}
+                          <strong className={styles.metaStrong}>{encounter.assignedUnitName}</strong>
+                        </span>
                       </>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className={styles.badgesRow}>
                   <TriageBadge category={encounter.triageCategory} />
                   <StatusBadge status={encounter.status} />
                 </div>
@@ -517,91 +545,90 @@ export default function MedicalDetailPage() {
             </div>
 
             {encounter.status === 'TRANSFERRED' && (
-              <p role="status" className="rounded border border-blue-700/50 bg-blue-950/30 px-4 py-3 text-sm text-blue-100">
-                {locale === 'cs'
-                  ? 'Pacient byl předán. Přijímající zdravotnický tým musí potvrdit převzetí před pokračováním v péči.'
-                  : 'Patient transferred. The receiving medical team must acknowledge the handoff before care continues.'}
+              <p role="status" className={styles.infoBanner}>
+                {tr(
+                  'Pacient byl předán. Přijímající zdravotnický tým musí potvrdit převzetí před pokračováním v péči.',
+                  'Patient transferred. The receiving medical team must acknowledge the handoff before care continues.',
+                  'Patient wurde übergeben. Das aufnehmende Sanitätsteam muss die Übernahme bestätigen, bevor die Versorgung fortgesetzt wird.',
+                  'Pacjent został przekazany. Przyjmujący zespół medyczny musi potwierdzić przejęcie przed kontynuacją opieki.'
+                )}
               </p>
             )}
-            {receiveSuccess && <p role="status" className="rounded border border-emerald-700/50 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-100">{receiveSuccess}</p>}
+            {receiveSuccess && <p role="status" className={styles.successBanner}>{receiveSuccess}</p>}
             {actionError && (
-              <div className="p-3 bg-red-950/50 border border-red-800 rounded text-red-300 text-xs font-mono">
+              <div role="alert" className={styles.errorBanner}>
                 {actionError}
               </div>
             )}
 
-            {/* Navigation Tabs (Overview, Observations, Interventions, Transfers) */}
-            <div className="border-b border-slate-800 flex items-center gap-6 text-xs font-medium">
+            {/* Navigation Tabs */}
+            <div className={styles.tabs} role="tablist" aria-label={tr('Sekce zdravotnického záznamu', 'Medical encounter sections', 'Bereiche der Sanitätsakte', 'Sekcje karty medycznej')}>
               <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'OVERVIEW'}
                 onClick={() => setActiveTab('OVERVIEW')}
-                className={`pb-2.5 transition border-b-2 ${
-                  activeTab === 'OVERVIEW'
-                    ? 'border-rose-500 text-rose-400 font-semibold'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
+                className={`${styles.tabBtn} ${activeTab === 'OVERVIEW' ? styles.tabBtnActive : ''}`}
               >
-                Overview
+                {tr('Přehled', 'Overview', 'Übersicht', 'Przegląd')}
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'OBSERVATIONS'}
                 onClick={() => setActiveTab('OBSERVATIONS')}
-                className={`pb-2.5 transition border-b-2 flex items-center gap-1.5 ${
-                  activeTab === 'OBSERVATIONS'
-                    ? 'border-rose-500 text-rose-400 font-semibold'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
+                className={`${styles.tabBtn} ${activeTab === 'OBSERVATIONS' ? styles.tabBtnActive : ''}`}
               >
-                Observations ({encounter.observations.length})
+                {tr('Vitální funkce', 'Observations', 'Vitalwerte', 'Parametry życiowe')} ({encounter.observations.length})
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'INTERVENTIONS'}
                 onClick={() => setActiveTab('INTERVENTIONS')}
-                className={`pb-2.5 transition border-b-2 flex items-center gap-1.5 ${
-                  activeTab === 'INTERVENTIONS'
-                    ? 'border-rose-500 text-rose-400 font-semibold'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
+                className={`${styles.tabBtn} ${activeTab === 'INTERVENTIONS' ? styles.tabBtnActive : ''}`}
               >
-                Interventions ({encounter.interventions.length})
+                {tr('Zákroky', 'Interventions', 'Maßnahmen', 'Interwencje')} ({encounter.interventions.length})
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'TRANSFERS'}
                 onClick={() => setActiveTab('TRANSFERS')}
-                className={`pb-2.5 transition border-b-2 ${
-                  activeTab === 'TRANSFERS'
-                    ? 'border-rose-500 text-rose-400 font-semibold'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
+                className={`${styles.tabBtn} ${activeTab === 'TRANSFERS' ? styles.tabBtnActive : ''}`}
               >
-                Transfers & Log
+                {tr('Předání a log', 'Transfers & Log', 'Übergaben & Verlauf', 'Przekazania i dziennik')}
               </button>
             </div>
 
             {/* TAB CONTENT */}
             {activeTab === 'OVERVIEW' && (
-              <div className="space-y-4">
-                <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4 text-xs">
+              <div className={styles.sectionStack}>
+                <div className={`${styles.card} ${styles.fieldGrid}`}>
                   <div>
-                    <h4 className="font-mono text-slate-400 uppercase tracking-wider text-[11px]">
-                      Chief Complaint
+                    <h4 className={styles.fieldLabel}>
+                      {tr('Hlavní potíže', 'Chief Complaint', 'Hauptbeschwerde', 'Główna dolegliwość')}
                     </h4>
-                    <p className="mt-1 text-slate-200 text-sm font-medium">
-                      {encounter.chiefComplaint || 'No chief complaint recorded'}
+                    <p className={styles.fieldPrimary}>
+                      {encounter.chiefComplaint || tr('Hlavní potíže nejsou zaznamenány.', 'No chief complaint recorded', 'Keine Hauptbeschwerde dokumentiert', 'Brak zapisanej głównej dolegliwości')}
                     </p>
                   </div>
 
                   <div>
-                    <h4 className="font-mono text-slate-400 uppercase tracking-wider text-[11px]">
-                      Mechanism of Injury
+                    <h4 className={styles.fieldLabel}>
+                      {tr('Mechanismus zranění', 'Mechanism of Injury', 'Verletzungsmechanismus', 'Mechanizm urazu')}
                     </h4>
-                    <p className="mt-1 text-slate-300">
-                      {encounter.mechanismOfInjury || 'No mechanism specified'}
+                    <p className={styles.fieldText}>
+                      {encounter.mechanismOfInjury || tr('Neuvedeno', 'No mechanism specified', 'Nicht angegeben', 'Nie określono')}
                     </p>
                   </div>
 
                   <div>
-                    <h4 className="font-mono text-slate-400 uppercase tracking-wider text-[11px]">
-                      Clinical Assessment Summary
+                    <h4 className={styles.fieldLabel}>
+                      {tr('Klinické zhodnocení', 'Clinical Assessment Summary', 'Klinische Beurteilung', 'Ocena kliniczna')}
                     </h4>
-                    <p className="mt-1 text-slate-300 whitespace-pre-wrap leading-relaxed">
-                      {encounter.assessmentSummary || 'No clinical assessment summary recorded.'}
+                    <p className={styles.fieldText}>
+                      {encounter.assessmentSummary || tr('Zatím bez klinického zhodnocení.', 'No clinical assessment summary recorded.', 'Keine klinische Beurteilung vorhanden.', 'Brak oceny klinicznej.')}
                     </p>
                   </div>
                 </div>
@@ -609,50 +636,51 @@ export default function MedicalDetailPage() {
             )}
 
             {activeTab === 'OBSERVATIONS' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold font-mono uppercase text-slate-300">
-                    Structured Observations & Vitals
+              <div className={styles.sectionStack}>
+                <div className={styles.sectionHeader}>
+                  <h3 className={styles.sectionHeading}>
+                    {tr('Strukturovaná pozorování a vitální funkce', 'Structured Observations & Vitals', 'Beobachtungen & Vitalwerte', 'Obserwacje i parametry życiowe')}
                   </h3>
                   {canObserve && (
                     <button
+                      type="button"
                       onClick={() => { setActionError(null); setShowObservationModal(true); }}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded transition flex items-center gap-1.5"
+                      className="btn btn-primary"
                     >
                       <Plus size={13} />
-                      Record Observation
+                      {tr('Zaznamenat měření', 'Record Observation', 'Messwert erfassen', 'Zapisz pomiar')}
                     </button>
                   )}
                 </div>
 
                 {encounter.observations.length === 0 ? (
-                  <div className="bg-slate-900 border border-slate-800 rounded-lg p-8 text-center text-xs text-slate-500 font-mono">
-                    No vitals or observations recorded yet.
+                  <div className={styles.emptyCard}>
+                    {tr('Zatím nejsou zaznamenány žádné vitální funkce.', 'No vitals or observations recorded yet.', 'Noch keine Vitalwerte dokumentiert.', 'Nie zapisano jeszcze parametrów życiowych.')}
                   </div>
                 ) : (
-                  <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden shadow">
-                    <table className="w-full text-left text-xs border-collapse font-mono">
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
                       <thead>
-                        <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase text-[11px]">
-                          <th className="py-2.5 px-3 w-40">Time</th>
-                          <th className="py-2.5 px-3 w-44">Observation Type</th>
-                          <th className="py-2.5 px-3 w-36">Value</th>
-                          <th className="py-2.5 px-3">Notes</th>
+                        <tr>
+                          <th>{tr('Čas', 'Time', 'Zeit', 'Czas')}</th>
+                          <th>{tr('Typ pozorování', 'Observation Type', 'Art', 'Typ pomiaru')}</th>
+                          <th>{tr('Hodnota', 'Value', 'Wert', 'Wartość')}</th>
+                          <th>{tr('Poznámka', 'Notes', 'Hinweis', 'Uwagi')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60 font-sans">
+                      <tbody>
                         {encounter.observations.map((obs) => (
-                          <tr key={obs.id} className="hover:bg-slate-800/30">
-                            <td className="py-2.5 px-3 font-mono text-slate-400">
+                          <tr key={obs.id}>
+                            <td className={`${styles.mono} ${styles.mutedCell}`}>
                               {formatTime(obs.observedAt)}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-medium text-slate-200">
+                            <td className={styles.mono}>
                               {obs.observationType}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-bold text-rose-300">
-                              {obs.value} {obs.unit && <span className="text-slate-400 font-normal">{obs.unit}</span>}
+                            <td className={styles.vitalValue}>
+                              {obs.value} {obs.unit && <span className={styles.mutedCell}>{obs.unit}</span>}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-300">
+                            <td className={styles.mutedCell}>
                               {obs.note || '—'}
                             </td>
                           </tr>
@@ -665,50 +693,51 @@ export default function MedicalDetailPage() {
             )}
 
             {activeTab === 'INTERVENTIONS' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold font-mono uppercase text-slate-300">
-                    Medical Procedures & Interventions
+              <div className={styles.sectionStack}>
+                <div className={styles.sectionHeader}>
+                  <h3 className={styles.sectionHeading}>
+                    {tr('Zdravotnické výkony a zákroky', 'Medical Procedures & Interventions', 'Medizinische Maßnahmen', 'Procedury i interwencje medyczne')}
                   </h3>
                   {canIntervene && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
                     <button
+                      type="button"
                       onClick={() => setShowInterventionModal(true)}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded transition flex items-center gap-1.5"
+                      className="btn btn-primary"
                     >
                       <Plus size={13} />
-                      Record Intervention
+                      {tr('Zaznamenat zákrok', 'Record Intervention', 'Maßnahme erfassen', 'Zapisz interwencję')}
                     </button>
                   )}
                 </div>
 
                 {encounter.interventions.length === 0 ? (
-                  <div className="bg-slate-900 border border-slate-800 rounded-lg p-8 text-center text-xs text-slate-500 font-mono">
-                    No medical interventions recorded yet.
+                  <div className={styles.emptyCard}>
+                    {tr('Zatím nejsou zaznamenány žádné zákroky.', 'No medical interventions recorded yet.', 'Noch keine Maßnahmen dokumentiert.', 'Nie zapisano jeszcze żadnych interwencji.')}
                   </div>
                 ) : (
-                  <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden shadow">
-                    <table className="w-full text-left text-xs border-collapse font-mono">
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
                       <thead>
-                        <tr className="bg-slate-950/70 border-b border-slate-800 text-slate-400 uppercase text-[11px]">
-                          <th className="py-2.5 px-3 w-40">Time</th>
-                          <th className="py-2.5 px-3 w-48">Type</th>
-                          <th className="py-2.5 px-3">Description</th>
-                          <th className="py-2.5 px-3 w-36">Outcome</th>
+                        <tr>
+                          <th>{tr('Čas', 'Time', 'Zeit', 'Czas')}</th>
+                          <th>{tr('Typ', 'Type', 'Art', 'Typ')}</th>
+                          <th>{tr('Popis', 'Description', 'Beschreibung', 'Opis')}</th>
+                          <th>{tr('Výsledek', 'Outcome', 'Ergebnis', 'Wynik')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60 font-sans">
+                      <tbody>
                         {encounter.interventions.map((intItem) => (
-                          <tr key={intItem.id} className="hover:bg-slate-800/30">
-                            <td className="py-2.5 px-3 font-mono text-slate-400">
+                          <tr key={intItem.id}>
+                            <td className={`${styles.mono} ${styles.mutedCell}`}>
                               {formatTime(intItem.performedAt)}
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-medium text-slate-200">
+                            <td className={styles.mono}>
                               {intItem.interventionType}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-200">
+                            <td>
                               {intItem.description}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-emerald-400 font-semibold">
+                            <td className={styles.outcomeCell}>
                               {intItem.outcome || '—'}
                             </td>
                           </tr>
@@ -721,42 +750,44 @@ export default function MedicalDetailPage() {
             )}
 
             {activeTab === 'TRANSFERS' && (
-              <div className="space-y-4">
-                <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4 text-xs font-mono">
-                  <h3 className="font-bold uppercase text-slate-200 tracking-wider">
-                    Operational Transfer & Disposition
+              <div className={styles.sectionStack}>
+                <div className={styles.card}>
+                  <h3 className={styles.sectionHeading}>
+                    {tr('Předání a dispozice pacienta', 'Operational Transfer & Disposition', 'Übergabe & Verbleib', 'Przekazanie i dyspozycja')}
                   </h3>
 
-                  <div className="space-y-2 text-slate-300">
-                    <div>Current Disposition: <strong className="text-white">{encounter.disposition || 'Scene'}</strong></div>
+                  <div className={styles.dispositionList}>
+                    <div>{tr('Aktuální dispozice', 'Current Disposition', 'Aktueller Verbleib', 'Aktualna dyspozycja')}: <strong>{encounter.disposition || tr('Místo zásahu', 'Scene', 'Einsatzort', 'Miejsce zdarzenia')}</strong></div>
                     {encounter.transferredAt && (
-                      <div>Transferred At: {formatTime(encounter.transferredAt)}</div>
+                      <div>{tr('Předáno', 'Transferred At', 'Übergeben am', 'Przekazano')}: {formatTime(encounter.transferredAt)}</div>
                     )}
                     {encounter.stabilizedAt && (
-                      <div>Stabilized At: {formatTime(encounter.stabilizedAt)}</div>
+                      <div>{tr('Stabilizováno', 'Stabilized At', 'Stabilisiert am', 'Ustabilizowano')}: {formatTime(encounter.stabilizedAt)}</div>
                     )}
                     {encounter.closedAt && (
-                      <div>Closed At: {formatTime(encounter.closedAt)}</div>
+                      <div>{tr('Uzavřeno', 'Closed At', 'Abgeschlossen am', 'Zamknięto')}: {formatTime(encounter.closedAt)}</div>
                     )}
                   </div>
                 </div>
-                <section aria-label={locale === 'cs' ? 'Historie předání pacienta' : 'Patient handoff history'} className="rounded-lg border border-slate-800 bg-slate-900 p-5">
-                  <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-300">
-                    {locale === 'cs' ? 'Historie předání a převzetí' : 'Handoff and receipt history'}
+                <section aria-label={tr('Historie předání pacienta', 'Patient handoff history', 'Übergabeverlauf', 'Historia przekazań pacjenta')} className={styles.card}>
+                  <h4 className={styles.sectionHeading}>
+                    {tr('Historie předání a převzetí', 'Handoff and receipt history', 'Übergabe- und Übernahmeverlauf', 'Historia przekazań i przyjęć')}
                   </h4>
                   {encounter.timeline.filter(entry => ['medical.transferred', 'medical.transfer.received'].includes(entry.activityType)).length === 0 ? (
-                    <p className="text-sm text-slate-500">{locale === 'cs' ? 'Zatím není evidováno žádné předání.' : 'No recorded handoffs yet.'}</p>
+                    <p className={styles.mutedCell} style={{ marginTop: 10, fontSize: 13 }}>
+                      {tr('Zatím není evidováno žádné předání.', 'No recorded handoffs yet.', 'Noch keine Übergaben dokumentiert.', 'Brak zarejestrowanych przekazań.')}
+                    </p>
                   ) : (
-                    <ol className="space-y-3">
+                    <ol className={styles.handoffList}>
                       {encounter.timeline
                         .filter(entry => ['medical.transferred', 'medical.transfer.received'].includes(entry.activityType))
                         .map(entry => (
-                          <li key={entry.id} className="flex flex-wrap items-start gap-3 border-l-2 border-slate-700 pl-3 text-sm">
-                            <time className="shrink-0 text-xs text-slate-400">{formatTime(entry.occurredAt)}</time>
-                            <span className="text-slate-200">
+                          <li key={entry.id} className={styles.handoffItem}>
+                            <time className={styles.handoffTime}>{formatTime(entry.occurredAt)}</time>
+                            <span>
                               {entry.activityType === 'medical.transfer.received'
-                                ? (locale === 'cs' ? 'Pacient převzat do aktivní péče' : 'Patient received into active care')
-                                : (locale === 'cs' ? 'Pacient předán' : 'Patient transferred')}
+                                ? tr('Pacient převzat do aktivní péče', 'Patient received into active care', 'Patient in aktive Versorgung übernommen', 'Pacjent przejęty do aktywnej opieki')
+                                : tr('Pacient předán', 'Patient transferred', 'Patient übergeben', 'Pacjent przekazany')}
                             </span>
                           </li>
                         ))}
@@ -900,7 +931,7 @@ export default function MedicalDetailPage() {
                     value={obsForm.value}
                     onChange={(e) => setObsForm({ ...obsForm, value: e.target.value })}
                     placeholder={trDialog("e.g. 115")}
-                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-rose-500 font-mono"
+                    className="medical-dialog-control"
                     required
                   />
                 </div>
@@ -912,7 +943,7 @@ export default function MedicalDetailPage() {
                     value={obsForm.unit || ''}
                     onChange={(e) => setObsForm({ ...obsForm, unit: e.target.value })}
                     placeholder={trDialog("e.g. bpm")}
-                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-rose-500 font-mono"
+                    className="medical-dialog-control"
                   />
                 </div>
               </div>
@@ -1029,7 +1060,7 @@ export default function MedicalDetailPage() {
       )}
 
       {/* Transfer Casualty Modal */}
-      {handoffSuccess && <div role="status" className="mb-3 rounded border border-emerald-600/40 bg-emerald-950/40 p-3 text-sm text-emerald-200">{handoffSuccess}</div>}
+      {handoffSuccess && <div role="status" className={styles.successBanner}>{handoffSuccess}</div>}
       {showTransferModal && (
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
