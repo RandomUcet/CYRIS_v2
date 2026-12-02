@@ -48,32 +48,35 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
     const before=await client`SELECT to_jsonb(e) AS event,to_jsonb(a) AS audit,to_jsonb(d) AS document FROM events e JOIN audit_events a ON a.event_id=e.id JOIN documents d ON d.event_id=e.id WHERE e.id=${a}`;
     const membershipBefore=await client`SELECT to_jsonb(m) AS membership FROM event_memberships m WHERE user_id=${user} ORDER BY id`;
     // Populate actual pre-0047 schema before running the final migration.
-    let legacy: {ids:string[]; target:string; acl:string; before:unknown} | undefined;
+    let legacy: {ids:string[]; target:string; absent:string; acl:string; before:unknown} | undefined;
     if(baseline.version==='2.5.2' && journal.entries.at(-1)?.tag==='0047_court_disclosures'){
       const prefix=journal.entries.slice(0,-1);
       await writeFile(join(temp,'meta','_journal.json'),JSON.stringify({...journal,entries:prefix}));
       for(const entry of prefix.slice(baseline.count))await copyFile(join(folder,entry.tag+'.sql'),join(temp,entry.tag+'.sql'));
       await migrate(db,{migrationsFolder:temp});
       assert.equal((await client`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`)[0]?.n,prefix.length);
-      const proceeding=randomUUID(),target=randomUUID(),acl=randomUUID(),ids=[randomUUID(),randomUUID(),randomUUID()];
-      await client`INSERT INTO resources(id,event_id,resource_type,visibility) VALUES(${proceeding},${b},'court_case','EVENT'),(${target},${b},'document','RESTRICTED')`;
+      const proceeding=randomUUID(),target=randomUUID(),absent=randomUUID(),acl=randomUUID(),ids=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+      await client`INSERT INTO resources(id,event_id,resource_type,visibility) VALUES(${proceeding},${b},'court_case','EVENT'),(${target},${b},'document','RESTRICTED'),(${absent},${b},'document','RESTRICTED')`;
       await client`INSERT INTO court_cases(id,event_id,court_case_number,title) VALUES(${proceeding},${b},'MIG-0047','Legacy proceeding')`;
       await client`INSERT INTO resource_access_control(id,resource_id,principal_type,principal_id) VALUES(${acl},${target},'USER',${user})`;
       for(let i=0;i<ids.length;i++){
-        const metadata={targetResourceId:target,targetResourceType:'document',targetIdentifier:'MIG-DOC',targetTitle:'Legacy document',principalType:i===2?'UNKNOWN':'USER',principalId:user,reason:'Historical disclosure'};
-        await client`INSERT INTO audit_events(id,event_id,actor_type,action,category,resource_type,resource_id,metadata) VALUES(${ids[i]},${b},'SYSTEM','court.resource.disclosed','court','court_case',${proceeding},${client.json(metadata)})`;
+        const metadata={targetResourceId:i===3?target:absent,targetResourceType:'document',targetIdentifier:'MIG-DOC',targetTitle:'Legacy document',principalType:i===2?'UNKNOWN':'USER',principalId:user,reason:'Historical disclosure'};
+        await client`INSERT INTO audit_events(id,event_id,actor_type,action,category,resource_type,resource_id,metadata) VALUES(${ids[i]},${b},'SYSTEM','court.resource.disclosed','court','court_case',${proceeding},${JSON.stringify(metadata)}::jsonb)`;
       }
       const history=await client`SELECT to_jsonb(a) AS row FROM audit_events a WHERE id IN ${client(ids)} ORDER BY id`;
-      legacy={ids,target,acl,before:history};
+      legacy={ids,target,absent,acl,before:history};
     }
     await migrate(db,{migrationsFolder:folder});
     await migrate(db,{migrationsFolder:folder});
     if(legacy){
       const imported=await client`SELECT id,history_only,revoked_at FROM court_disclosures WHERE id IN ${client(legacy.ids)} ORDER BY id`;
-      assert.deepEqual(imported.map(r=>r.id).sort(),legacy.ids.slice(0,2).sort());
+      assert.deepEqual(imported.map(r=>r.id).sort(),[legacy.ids[0],legacy.ids[1],legacy.ids[3]].sort());
       assert.ok(imported.every(r=>r.history_only===true&&r.revoked_at===null));
       assert.equal((await client`SELECT id FROM resource_access_control WHERE resource_id=${legacy.target}`)[0]?.id,legacy.acl);
-      assert.equal((await client`SELECT id FROM court_disclosures WHERE target_resource_id=${legacy.target} AND NOT history_only AND revoked_at IS NULL`).length,0);
+      assert.equal((await client`SELECT id FROM resource_access_control WHERE resource_id=${legacy.absent}`).length,0);
+      assert.equal((await client`SELECT id FROM court_disclosures WHERE target_resource_id IN (${legacy.target},${legacy.absent}) AND NOT history_only AND revoked_at IS NULL`).length,0);
+      await client`DELETE FROM resource_access_control WHERE id=${legacy.acl}`;
+      assert.equal((await client`SELECT id FROM resource_access_control WHERE resource_id IN (${legacy.target},${legacy.absent})`).length,0);
       assert.deepEqual(await client`SELECT to_jsonb(a) AS row FROM audit_events a WHERE id IN ${client(legacy.ids)} ORDER BY id`,legacy.before);
     }
     assert.equal((await client`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`)[0]?.n,journal.entries.length);
