@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import type { MembershipResponse, OperationalTaskDetail, TaskAction } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState, ErrorState } from '@/components/common/StateViews';
-import { StatusBadge, PriorityBadge } from '@/components/common/Badges';
+import { StatusBadge, PriorityBadge, RecordIdentifier } from '@/components/common/Badges';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -23,8 +23,16 @@ const labels: Record<TaskAction, [string, string]> = {
 };
 
 const resourceRoutes: Record<string, string> = {
-  case: 'cases', incident: 'incidents', evidence: 'evidence', lab_analysis: 'lab',
-  forensic_analysis: 'forensics', operational_task: 'tasks',
+  case: 'cases',
+  incident: 'incidents',
+  evidence: 'evidence',
+  lab_analysis: 'lab',
+  forensic_analysis: 'forensics',
+  operational_task: 'tasks',
+  medical_encounter: 'medical',
+  court_case: 'court',
+  person: 'registry/persons',
+  organisation: 'registry/organisations',
 };
 
 export default function TaskPage() {
@@ -112,11 +120,14 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   }
   const allowed = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
   const source = task?.sourceResource;
-  return <AppShell title={task?.taskNumber || (cs ? 'Úkol' : 'Task')} breadcrumbs={[{ label: cs ? 'Moje práce' : 'My work', href: root + '/my-work' }]}>
+  return <AppShell breadcrumbs={[{ label: cs ? 'Úkoly' : 'Tasks', href: root + '/tasks' }, { label: task?.taskNumber || (cs ? 'Úkol' : 'Task') }]}>
     <article className="task-record">
-      <Link href={root + '/my-work'}>← {cs ? 'Moje práce' : 'My work'}</Link>
+      <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <Link href={root + '/tasks'}>← {cs ? 'Úkoly' : 'Tasks'}</Link>
+        <Link href={root + '/my-work'}>← {cs ? 'Moje práce' : 'My work'}</Link>
+      </div>
       {error ? <ErrorState message={error} onRetry={() => reload(n => n + 1)} /> : !task ? <LoadingState /> : <>
-        <header><div className="task-badges"><StatusBadge status={task.status} /><PriorityBadge priority={task.priority} /></div><h1>{task.title}</h1></header>
+        <header><div className="task-badges"><RecordIdentifier code={task.taskNumber} /><StatusBadge status={task.status} /><PriorityBadge priority={task.priority} /></div><h1>{task.title}</h1></header>
         {task.description && <p className="task-note">{task.description}</p>}
         <dl><dt>{cs ? 'Řešitel' : 'Assignee'}</dt><dd>{task.assignedUserDisplayName || '—'}</dd>
           <dt>{cs ? 'Přidělený tým' : 'Assigned team'}</dt><dd>{task.assignedUnitName || '—'}</dd>

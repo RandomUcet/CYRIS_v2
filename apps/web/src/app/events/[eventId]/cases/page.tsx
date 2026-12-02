@@ -2,7 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -31,8 +31,9 @@ interface CaseItem {
 export default function CasesPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getCasesCopy(locale);
 
@@ -41,9 +42,23 @@ export default function CasesPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
+    if (priorityFilter) next.set('priority', priorityFilter);
+    else next.delete('priority');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/cases?${nextQuery}` : `/events/${eventId}/cases`, { scroll: false });
+    }
+  }, [search, statusFilter, priorityFilter, eventId, router, searchParams]);
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -59,7 +74,7 @@ export default function CasesPage() {
     priority: 'MEDIUM',
   });
 
-  const canCreate = hasPermission('case.create');
+  const canCreate = !viewAs && hasPermission('case.create', eventId);
 
   const fetchCases = async () => {
     setLoading(true);
@@ -322,6 +337,8 @@ export default function CasesPage() {
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/cases/${item.id}`)}
               emptyMessage={copy.emptyFiltered}
+              pageSize={50}
+              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
             />
           </div>
         )}

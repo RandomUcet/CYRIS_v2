@@ -15,6 +15,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import {
   FlaskConical,
   CheckCircle2,
@@ -91,6 +92,15 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   const cs = locale === 'cs';
   const canReassign = !viewAs && hasPermission('lab.reassign', eventId);
   const canCorrect = !viewAs && hasPermission('lab.correct', eventId);
+  const labDraftDirty = Boolean(
+    analysisData &&
+      !viewAs &&
+      ['ACCEPTED', 'IN_PROGRESS'].includes(analysisData.status) &&
+      (method !== (analysisData.method || '') ||
+        findings !== (analysisData.findings || '') ||
+        conclusion !== (analysisData.conclusion || ''))
+  );
+  useUnsavedChangesGuard(labDraftDirty);
 
   const fetchAnalysisDetails = async (preserveDraft = false) => {
     setLoading(true);

@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
 import { RecordTabs, TabItem } from '@/components/common/RecordTabs';
@@ -131,6 +132,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const canApprove=!viewAs&&!!analysis?.actions?.approve;
   const canReassign=!viewAs&&!!analysis?.actions?.reassign;
   const reportDirty=!!analysis&&canWork&&(methodology!==(analysis.methodology??'')||findingsText!==(analysis.findings??'')||conclusion!==(analysis.conclusion??''));
+  useUnsavedChangesGuard(reportDirty);
   const handoffBlocked=reportDirty||savingOverview||actionLoading||findingSubmitting||acqSubmitting;
 
   async function openHandoff(){

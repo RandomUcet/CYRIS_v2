@@ -17,6 +17,10 @@ import { workspaceLabel } from '@/lib/workspace-navigation';
 import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
 import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
 
+const TASKS_PAGE_SIZE = 50;
+const TASK_QUICK_FILTERS = ['ALL', 'MINE', 'MY_TEAM', 'MY_SUBTEAM', 'UNASSIGNED', 'OPEN', 'BLOCKED', 'COMPLETED'] as const;
+type TaskQuickFilter = (typeof TASK_QUICK_FILTERS)[number];
+
 const TASK_COPY: Record<
   string,
   {
@@ -29,6 +33,10 @@ const TASK_COPY: Record<
     close: string;
     modalAria: string;
     medicalLabel: string;
+    paginationAria: string;
+    showingRange: (start: number, end: number, total: number) => string;
+    previous: string;
+    next: string;
   }
 > = {
   cs: {
@@ -41,6 +49,10 @@ const TASK_COPY: Record<
     close: 'Zavřít',
     modalAria: 'Vytvořit operační úkol',
     medicalLabel: 'Zdravotnický',
+    paginationAria: 'Stránkování úkolů',
+    showingRange: (s, e, total) => `Zobrazeno ${s}–${e} z ${total}`,
+    previous: 'Předchozí',
+    next: 'Další',
   },
   en: {
     titleRequired: 'Task title is required.',
@@ -52,6 +64,10 @@ const TASK_COPY: Record<
     close: 'Close',
     modalAria: 'Create Operational Task',
     medicalLabel: 'Medical',
+    paginationAria: 'Tasks pagination',
+    showingRange: (s, e, total) => `Showing ${s}–${e} of ${total}`,
+    previous: 'Previous',
+    next: 'Next',
   },
   de: {
     titleRequired: 'Aufgabentitel ist erforderlich.',
@@ -63,6 +79,10 @@ const TASK_COPY: Record<
     close: 'Schließen',
     modalAria: 'Operative Aufgabe erstellen',
     medicalLabel: 'Medizinisch',
+    paginationAria: 'Aufgaben-Seitennavigation',
+    showingRange: (s, e, total) => `${s}–${e} von ${total} angezeigt`,
+    previous: 'Zurück',
+    next: 'Weiter',
   },
   pl: {
     titleRequired: 'Tytuł zadania jest wymagany.',
@@ -74,6 +94,10 @@ const TASK_COPY: Record<
     close: 'Zamknij',
     modalAria: 'Utwórz zadanie operacyjne',
     medicalLabel: 'Medyczny',
+    paginationAria: 'Stronicowanie zadań',
+    showingRange: (s, e, total) => `Wyświetlono ${s}–${e} z ${total}`,
+    previous: 'Poprzednia',
+    next: 'Następna',
   },
 };
 
@@ -94,9 +118,35 @@ export default function TasksPage() {
   const [error, setError] = useState<string | null>(null);
   const readOnly = useServiceReadOnly('tasks');
 
-  const [quickFilter, setQuickFilter] = useState<'ALL' | 'MINE' | 'MY_TEAM' | 'MY_SUBTEAM' | 'UNASSIGNED' | 'OPEN' | 'BLOCKED' | 'COMPLETED'>('ALL');
-  const [search, setSearch] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const initialTabParam = searchParams.get('tab');
+  const initialTab: TaskQuickFilter =
+    initialTabParam && (TASK_QUICK_FILTERS as readonly string[]).includes(initialTabParam)
+      ? (initialTabParam as TaskQuickFilter)
+      : 'ALL';
+
+  const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>(initialTab);
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [quickFilter, search, priorityFilter]);
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (quickFilter !== 'ALL') next.set('tab', quickFilter);
+    else next.delete('tab');
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (priorityFilter) next.set('priority', priorityFilter);
+    else next.delete('priority');
+    const nextQuery = next.toString();
+    const currQuery = searchParams.toString();
+    if (nextQuery !== currQuery) {
+      router.replace(nextQuery ? `/events/${eventId}/tasks?${nextQuery}` : `/events/${eventId}/tasks`, { scroll: false });
+    }
+  }, [quickFilter, search, priorityFilter, eventId, router, searchParams]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -208,6 +258,15 @@ export default function TasksPage() {
       return true;
     });
   }, [tasks, search, priorityFilter, quickFilter, user, units]);
+
+  const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / TASKS_PAGE_SIZE));
+  const safeTaskPage = Math.min(page, totalTaskPages);
+  const visibleTasks = useMemo(
+    () => filteredTasks.slice((safeTaskPage - 1) * TASKS_PAGE_SIZE, safeTaskPage * TASKS_PAGE_SIZE),
+    [filteredTasks, safeTaskPage]
+  );
+  const taskRangeStart = filteredTasks.length === 0 ? 0 : (safeTaskPage - 1) * TASKS_PAGE_SIZE + 1;
+  const taskRangeEnd = Math.min(safeTaskPage * TASKS_PAGE_SIZE, filteredTasks.length);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -366,7 +425,7 @@ export default function TasksPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredTasks.map((item) => {
+                {visibleTasks.map((item) => {
                   const href = `/events/${eventId}/tasks/${item.id}`;
                   const isBlocked = item.status === 'BLOCKED';
                   return (
@@ -411,6 +470,32 @@ export default function TasksPage() {
                 })}
               </tbody>
             </table>
+            {filteredTasks.length > TASKS_PAGE_SIZE && (
+              <nav className="data-table-pagination" aria-label={tc.paginationAria}>
+                <span role="status">
+                  {tc.showingRange(taskRangeStart, taskRangeEnd, filteredTasks.length)}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={safeTaskPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {tc.previous}
+                </button>
+                <span>
+                  {safeTaskPage} / {totalTaskPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={safeTaskPage >= totalTaskPages}
+                  onClick={() => setPage((p) => Math.min(totalTaskPages, p + 1))}
+                >
+                  {tc.next}
+                </button>
+              </nav>
+            )}
           </div>
         )}
       </div>
