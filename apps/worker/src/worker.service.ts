@@ -10,6 +10,34 @@ import { ScenarioSchedulerWorkerService } from './scenario/scenario-scheduler.se
 import { ExerciseObserverWorkerService } from './scenario/exercise-observer.service.js';
 import { LegalCorpusSyncWorkerService } from './legal-corpus/legal-corpus-sync.service.js';
 
+export const DEFAULT_OUTBOX_BATCH_SIZE = 50;
+export const MAX_OUTBOX_DRAIN_ROUNDS_PER_TICK = 25;
+
+/**
+ * Drains consecutive full outbox batches within one scheduler tick without sleeping
+ * for the idle polling interval between full batches, while remaining strictly bounded
+ * and cooperative with graceful shutdown (`isStopping()`).
+ */
+export async function runBoundedOutboxDrain(
+  processBatch: (batchSize: number) => Promise<number>,
+  isStopping: () => boolean,
+  options?: { batchSize?: number; maxRounds?: number }
+): Promise<number> {
+  const batchSize = Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_OUTBOX_BATCH_SIZE));
+  const maxRounds = Math.max(1, Math.floor(options?.maxRounds ?? MAX_OUTBOX_DRAIN_ROUNDS_PER_TICK));
+  let totalProcessed = 0;
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    if (isStopping()) break;
+    const processed = await processBatch(batchSize);
+    totalProcessed += processed;
+    if (processed < batchSize || isStopping()) break;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  return totalProcessed;
+}
+
 @Injectable()
 export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('CYRIS-Worker');
@@ -140,11 +168,18 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Safe execution wrapper for outbox processing.
+   * Continues draining consecutive full batches within a bounded cap per tick
+   * so write bursts do not stall behind the idle 3-second polling interval.
    */
   async triggerOutboxProcessing(): Promise<number> {
     if(this.stopping)return 0;
     return this.outboxWork.run(async()=>{
-      try{return await this.outboxProcessor.processPendingOutbox();}
+      try{
+        return await runBoundedOutboxDrain(
+          (batchSize) => this.outboxProcessor.processPendingOutbox(batchSize),
+          () => this.stopping
+        );
+      }
       catch(err){this.logger.error(`Outbox archival processing error: ${(err as Error).message}`);return 0;}
     },0);
   }

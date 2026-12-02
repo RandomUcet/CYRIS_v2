@@ -485,10 +485,12 @@ export class TasksService {
       if (task.status !== 'BLOCKED') work.push('block');
       candidates.push([Permissions.TASK_WORK, work], [Permissions.TASK_COMPLETE, ['complete']], [Permissions.TASK_CANCEL, ['cancel']]);
     }
-    const allowed = await Promise.all(candidates.map(async ([permission, actions]) =>
-      await this.resourceAccessService.canAccessResource(user, task.id, permission) ? actions : []
-    ));
-    return allowed.flat();
+    const granted = await this.resourceAccessService.canAccessResourcePermissions(
+      user,
+      task.id,
+      candidates.map(([permission]) => permission)
+    );
+    return candidates.flatMap(([permission, actions]) => (granted.has(permission) ? actions : []));
   }
 
   /**
