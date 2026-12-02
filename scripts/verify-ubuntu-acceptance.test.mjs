@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +57,7 @@ test('clean-path preflight rejects existing and dangling symlink paths', t => {
   assert.equal(helper('assert_clean_paths', dangling).status, 1);
 });
 
-test('configuration check rejects missing, symlink and loose permissions', t => {
+test('configuration check rejects missing, symlink and loose permissions', { skip: process.platform !== 'linux' }, t => {
   const dir = fixture(t);
   const config = join(dir, 'cyris.env');
   assert.equal(helper('verify_private_config', config).status, 1);
@@ -71,6 +71,7 @@ test('configuration check rejects missing, symlink and loose permissions', t => 
   symlinkSync(config, link);
   assert.equal(helper('verify_private_config', link).status, 1);
   // CI usually runs unprivileged; root-only positive case runs in a root test environment.
-  const expected = process.getuid?.() === 0 && process.getgid?.() === 0 ? 0 : 1;
+  const { uid, gid } = statSync(config);
+  const expected = uid === 0 && gid === 0 ? 0 : 1;
   assert.equal(helper('verify_private_config', config).status, expected);
 });
