@@ -477,7 +477,7 @@ test(
         createdUserIds.push(userId);
 
         await db.insert(users).values({ id: userId, email: `doc-${userId}@test.invalid`, displayName: 'Doc Tester' });
-        await db.insert(events).values({ id: eventId, slug: `doc-${eventId.slice(0, 8)}`, name: 'Doc Event', status: 'ACTIVE' });
+        await db.insert(events).values({ id: eventId, slug: `doc-${eventId}`, name: 'Doc Event', status: 'ACTIVE' });
 
         for (const [docId, mime, key] of [
           [transientDocId, 'text/plain', 'docs/transient.txt'],
@@ -595,7 +595,7 @@ test(
         createdUserIds.push(userId);
 
         await db.insert(users).values({ id: userId, email: `search-${userId}@test.invalid`, displayName: 'Search Tester' });
-        await db.insert(events).values({ id: eventId, slug: `search-${eventId.slice(0, 8)}`, name: 'Search Event', status: 'ACTIVE' });
+        await db.insert(events).values({ id: eventId, slug: `search-${eventId}`, name: 'Search Event', status: 'ACTIVE' });
 
         const visibleTaskId = generateId();
         const hiddenTaskId = generateId();
@@ -679,9 +679,9 @@ test(
 
         await db.insert(users).values({ id: userId, email: `scen-${userId}@test.invalid`, displayName: 'Scenario Tester' });
         await db.insert(events).values([
-          { id: activeEventId, slug: `scen-act-${activeEventId.slice(0, 8)}`, name: 'Active Scenario', status: 'ACTIVE' },
-          { id: archivedEventId, slug: `scen-arc-${archivedEventId.slice(0, 8)}`, name: 'Archived Scenario', status: 'ARCHIVED' },
-          { id: heldEventId, slug: `scen-hld-${heldEventId.slice(0, 8)}`, name: 'Held Scenario', status: 'ACTIVE' },
+          { id: activeEventId, slug: `scen-act-${activeEventId}`, name: 'Active Scenario', status: 'ACTIVE' },
+          { id: archivedEventId, slug: `scen-arc-${archivedEventId}`, name: 'Archived Scenario', status: 'ARCHIVED' },
+          { id: heldEventId, slug: `scen-hld-${heldEventId}`, name: 'Held Scenario', status: 'ACTIVE' },
         ]);
 
         // Hidden person resource that will be disclosed by CHANGE_RESOURCE_VISIBILITY
@@ -787,7 +787,7 @@ test(
         createdUserIds.push(userId);
 
         await db.insert(users).values({ id: userId, email: `race-${userId}@test.invalid`, displayName: 'Race Tester' });
-        await db.insert(events).values({ id: eventId, slug: `race-${eventId.slice(0, 8)}`, name: 'Race Event', status: 'ACTIVE' });
+        await db.insert(events).values({ id: eventId, slug: `race-${eventId}`, name: 'Race Event', status: 'ACTIVE' });
 
         // Shared mutable external search store representing Typesense documents.
         const externalStore = new Map<string, Record<string, unknown>>();
@@ -1070,7 +1070,7 @@ test(
         createdUserIds.push(userId);
 
         await db.insert(users).values({ id: userId, email: `serial-${userId}@test.invalid`, displayName: 'Serial Tester' });
-        await db.insert(events).values({ id: eventId, slug: `serial-${eventId.slice(0, 8)}`, name: 'Serial Event', status: 'ACTIVE' });
+        await db.insert(events).values({ id: eventId, slug: `serial-${eventId}`, name: 'Serial Event', status: 'ACTIVE' });
         await db.insert(resources).values({
           id: taskId,
           eventId,
@@ -1195,7 +1195,7 @@ test(
         createdOutboxIds.push(abandonedId);
 
         await db.insert(users).values({ id: userId, email: `crash-${userId}@test.invalid`, displayName: 'Crash Tester' });
-        await db.insert(events).values({ id: eventId, slug: `crash-${eventId.slice(0, 8)}`, name: 'Crash Event', status: 'ACTIVE' });
+        await db.insert(events).values({ id: eventId, slug: `crash-${eventId}`, name: 'Crash Event', status: 'ACTIVE' });
         await db.insert(resources).values({
           id: personId,
           eventId,
@@ -1297,7 +1297,7 @@ test(
         await realClient.collections().create({ ...cyrisGlobalCollectionSchema, name: collectionName } as any);
         try {
           await db.insert(users).values({ id: userId, email: `realts-${userId}@test.invalid`, displayName: 'Real TS Tester' });
-          await db.insert(events).values({ id: eventId, slug: `realts-${eventId.slice(0, 8)}`, name: 'Real TS Event', status: 'ACTIVE' });
+          await db.insert(events).values({ id: eventId, slug: `realts-${eventId}`, name: 'Real TS Event', status: 'ACTIVE' });
           await db.insert(resources).values({
             id: personId,
             eventId,
