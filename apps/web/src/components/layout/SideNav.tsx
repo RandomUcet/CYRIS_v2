@@ -3,6 +3,7 @@
 import { CyrisWordmark } from './Brand';
 import styles from './SideNav.module.css';
 import React, { useState } from 'react';
+import { canOpenOperationControl, isPrivateControlShortcut } from '@/lib/operation-control-navigation';
 import { organizeWorkspaceNavigation } from '@/lib/workspace-nav-groups';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -56,7 +57,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
   const pathname = usePathname();
   const { isPlatformAdmin, currentUser, viewAs, hasPermission } = useAuth();
   const { selectedEventId, workspace, loadingWorkspace } = useEvent();
-  const { locale } = usePreferences();
+  const { locale, t } = usePreferences();
   const query = useSearchParams();
   const adminMode = pathname === '/admin' || pathname.startsWith('/admin/');
   const [moduleQuery,setModuleQuery]=useState('');
@@ -151,10 +152,12 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
       : [];
   const canOpenAdministration = !viewAs && (isPlatformAdmin || baseSections.some((section) => section.items.some((item) => item.href.startsWith('/admin'))));
   const source = adminMode && isPlatformAdmin ? [staticAdminSection] : baseSections;
+  const canControl = Boolean(selectedEventId && canOpenOperationControl(selectedEventId,{viewAs,isPlatformAdmin,hasPermission}));
   const seen = new Set<string>();
   const sectionsToRender = source.map(section => ({...section, items: section.items.filter(item => {
     if (item.href.startsWith('/admin') !== adminMode || seen.has(item.href)) return false;
     if (viewAs && item.href.startsWith('/admin')) return false;
+    if (!adminMode && canControl && selectedEventId && isPrivateControlShortcut(item.href,selectedEventId)) return false;
     if (item.href === '/admin/settings/modules' && !isPlatformAdmin) return false;
     seen.add(item.href); return true;
   })})).filter(section => section.items.length > 0);
@@ -176,11 +179,11 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
   }
   // Organizer shortcut stays available regardless of server-defined workspace sections.
   // Never expose future scenario control to ordinary members or during view-as.
-  if (!adminMode && !viewAs && selectedEventId && hasPermission('scenario.manage', selectedEventId)) {
+  if (!adminMode && selectedEventId && canControl) {
     const exconHref = '/events/' + selectedEventId + '/excon';
     if (!seen.has(exconHref)) {
       sectionsToRender.unshift({id:'excon-control',title:'EXCON',items:[
-        {id:'nav-excon-control',label:'EXCON Control Center',href:exconHref,iconKey:'activity'},
+        {id:'nav-excon-control',label:t('workspace.excon.title'),href:exconHref,iconKey:'activity'},
       ]});
       seen.add(exconHref);
     }
@@ -318,7 +321,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
           {!collapsed && <CyrisWordmark />}
           <button type="button" className="nav-toggle" aria-controls="workspace-nav" aria-expanded={!collapsed}
             onClick={onToggleCollapse}
-            aria-label={mobile ? (locale === 'cs' ? 'Zavřít navigaci' : 'Close navigation') : workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}
+            aria-label={mobile ? (locale === 'cs' ? 'Zavřít navigaci' : locale === 'de' ? 'Navigation schließen' : locale === 'pl' ? 'Zamknij nawigację' : 'Close navigation') : workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}
             title={workspaceLabel(locale, collapsed ? 'Expand Sidebar' : 'Collapse Sidebar')}>
             {collapsed ? <><CyrisWordmark compact /><ChevronRight className="nav-expand-hint" aria-hidden size={19} /></> : <ChevronLeft size={17} />}
           </button>
@@ -326,13 +329,17 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
 
         {/* Dynamic Navigation Sections from Resolver */}
         <div className={`workspace-nav-tools ${styles.tools}`}>
-          {!collapsed && <div className={styles.modeLabel}>{locale==='cs'?(adminMode?'SPRÁVA PLATFORMY':'PRACOVIŠTĚ CVIČENÍ'):(adminMode?'PLATFORM ADMINISTRATION':'EXERCISE WORKSPACE')}</div>}
+          {!collapsed && <div className={styles.modeLabel}>
+            {adminMode
+              ? (locale === 'cs' ? 'SPRÁVA PLATFORMY' : locale === 'de' ? 'PLATTFORMVERWALTUNG' : locale === 'pl' ? 'ADMINISTRACJA PLATFORMY' : 'PLATFORM ADMINISTRATION')
+              : (locale === 'cs' ? 'OPERAČNÍ PRACOVIŠTĚ' : locale === 'de' ? 'EINSATZBEREICH' : locale === 'pl' ? 'STANOWISKO OPERACYJNE' : 'OPERATIONS WORKSPACE')}
+          </div>}
           {canOpenAdministration && <div className="workspace-mode-switch"><Link prefetch={false} href={adminMode ? (selectedEventId ? `/events/${selectedEventId}/my-work` : '/') : isPlatformAdmin ? '/admin' : (baseSections.flatMap((section) => section.items).find((item) => item.href.startsWith('/admin'))?.href ?? '/admin/events')} title={workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}><ShieldAlert size={15}/>{!collapsed && workspaceLabel(locale, adminMode ? 'Exercise workspace' : 'Platform Administration')}</Link></div>}
-          {!collapsed&&<div className="workspace-module-filter"><input aria-label={locale==='cs'?'Filtrovat moduly':'Filter modules'} placeholder={locale==='cs'?'Najít modul…':'Find a module…'} value={moduleQuery} onChange={e=>setModuleQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setModuleQuery('');}}/>{moduleQuery&&<button type="button" aria-label={locale==='cs'?'Zrušit filtr':'Clear filter'} onClick={()=>setModuleQuery('')}>×</button>}</div>}
+          {!collapsed&&<div className="workspace-module-filter"><input aria-label={locale==='cs'?'Filtrovat moduly':locale==='de'?'Module filtern':locale==='pl'?'Filtruj moduły':'Filter modules'} placeholder={locale==='cs'?'Najít modul…':locale==='de'?'Modul suchen…':locale==='pl'?'Znajdź moduł…':'Find a module…'} value={moduleQuery} onChange={e=>setModuleQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setModuleQuery('');}}/>{moduleQuery&&<button type="button" aria-label={locale==='cs'?'Zrušit filtr':locale==='de'?'Filter zurücksetzen':locale==='pl'?'Wyczyść filtr':'Clear filter'} onClick={()=>setModuleQuery('')}>×</button>}</div>}
         </div>
         <div className="workspace-nav-scroll">
           {(collapsed?orderedSections:visibleSections).map((section) => renderSection(section))}
-          {!collapsed&&needle&&!visibleSections.length&&<p className="workspace-module-empty" role="status">{locale==='cs'?'Žádný odpovídající modul.':'No matching modules.'}</p>}
+          {!collapsed&&needle&&!visibleSections.length&&<p className="workspace-module-empty" role="status">{locale==='cs'?'Žádný odpovídající modul.':locale==='de'?'Kein passendes Modul.':locale==='pl'?'Brak pasujących modułów.':'No matching modules.'}</p>}
 
           {!selectedEventId && !isPlatformAdmin && !collapsed && (
             <div style={{ padding: '16px 14px', fontSize: '11px', color: 'var(--text-dim)' }}>

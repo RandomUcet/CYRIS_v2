@@ -107,3 +107,15 @@
 .othersBody{padding:12px 0 0}
 .page button{min-height:36px}
 @media(max-width:700px){.page button{min-height:44px}.switchRow,.checkRow{align-items:flex-start}.card{padding:12px}.groupHeader{align-items:flex-start}.title{min-width:0}.title h2{overflow-wrap:anywhere}}
+
+.corpusMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;padding:12px 0;margin:0;border-bottom:1px solid var(--border-subtle)}
+.corpusMetrics dt,.corpusDetails strong,.corpusControl label{font-size:.78rem;color:var(--text-secondary);font-weight:600}
+.corpusMetrics dd{font-size:1.1rem;font-weight:650;font-variant-numeric:tabular-nums;margin:3px 0 0;overflow-wrap:anywhere}
+.corpusDetails{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px 20px;padding:12px 0}
+.corpusDetails>div{display:grid;gap:4px;font-size:.84rem;min-width:0}
+.corpusJob{padding:10px 0;border-top:1px solid var(--border-subtle);font-size:.83rem}
+.corpusJob progress{width:100%;height:8px;accent-color:var(--accent-primary)}
+.corpusControl{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:12px 0 6px}
+.corpusControl label{display:grid;gap:4px;flex:1;min-width:min(100%,220px);max-width:480px}
+.corpusControl input{width:100%;min-height:36px;padding:6px 9px;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--bg-canvas);color:var(--text-primary)}
+@media(max-width:600px){.corpusControl label,.corpusControl button{width:100%;max-width:none}.corpusControl input{min-height:44px}}

@@ -368,6 +368,8 @@ describe('AG-PERF-03 Overload & SQL Read-Cancel Guard Unit Tests', () => {
     assert.equal(a4.status, 'shed');
     assert.equal(a4.reason, 'queue_full');
     assert.equal(a4.retryAfterSeconds, 2);
+    assert.equal(controller.getMetrics().shedQueueFullTotal, 1);
+    assert.equal(controller.getMetrics().shedQueueTimeoutTotal, 0);
 
     // Abort waiter 2 while queued -> immediately dequeued
     s2.abort();
@@ -392,7 +394,17 @@ describe('AG-PERF-03 Overload & SQL Read-Cancel Guard Unit Tests', () => {
     assert.equal(finalMetrics.queued, 0);
     assert.equal(finalMetrics.abortedInQueueTotal, 1);
     assert.equal(finalMetrics.shedOverloadTotal, 2);
+    assert.equal(finalMetrics.shedQueueFullTotal, 1);
+    assert.equal(finalMetrics.shedQueueTimeoutTotal, 1);
     assert.equal(finalMetrics.completedTotal, 2);
+
+    controller.resetCounters();
+    const resetMetrics = controller.getMetrics();
+    assert.equal(resetMetrics.shedOverloadTotal, 0);
+    assert.equal(resetMetrics.shedQueueFullTotal, 0);
+    assert.equal(resetMetrics.shedQueueTimeoutTotal, 0);
+    assert.equal(resetMetrics.abortedInQueueTotal, 0);
+    assert.equal(resetMetrics.completedTotal, 0);
   });
 });
 

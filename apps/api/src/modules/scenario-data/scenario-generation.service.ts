@@ -8,6 +8,7 @@ import {AuthorizationService} from '../authorization/authorization.service.js';
 import type {AuthenticatedUser} from '../auth/session.service.js';
 import {ScenarioDataService} from './scenario-data.service.js';
 import {queuedGeneration,finishGenerationPage,failGenerationPage,expireGeneration,isLive,type GenerationJob} from './scenario-generation-state.js';
+import {mergeMetrics,readScenarioTuning,type ScenarioGenerationMetrics} from './scenario-generation-planner.js';
 type Tx=Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
 type Row=typeof scenarioDataBatches.$inferSelect;
 type Config={brief?:string;prepared?:number;persons:number;organisations:number;locations:number;vehicles:number;devices:number;weapons:number;generationJob?:GenerationJob};
@@ -20,10 +21,29 @@ const draft=eq(scenarioDataBatches.status,'DRAFT');
 @Injectable()
 export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
  private readonly logger=new Logger(ScenarioGenerationService.name);
- private timer:NodeJS.Timeout|null=null;private running=false;private stopping=false;
+ private timer:NodeJS.Timeout|null=null;private nextTickTimer:NodeJS.Timeout|null=null;private started=false;private running=false;private stopping=false;
  constructor(private readonly db:DatabaseService,private readonly auth:AuthorizationService,private readonly data:ScenarioDataService){}
- onModuleInit(){this.timer=setInterval(()=>void this.tick(),3000);this.timer.unref();}
- onModuleDestroy(){this.stopping=true;if(this.timer)clearInterval(this.timer);}
+ onModuleInit(){this.started=true;this.stopping=false;this.timer=setInterval(()=>void this.tick(),3000);this.timer.unref();}
+ onModuleDestroy(){
+  this.started=false;
+  this.stopping=true;
+  if(this.timer){clearInterval(this.timer);this.timer=null;}
+  if(this.nextTickTimer){clearTimeout(this.nextTickTimer);this.nextTickTimer=null;}
+ }
+ /**
+  * Schedules an immediate follow-up wave without waiting for the 3-second
+  * heartbeat interval. Keeps the 3s timer strictly as a crash/multi-replica fallback.
+  * Only fires when the service lifecycle has been started via onModuleInit().
+  */
+ scheduleImmediateTick(delayMs?:number){
+  if(!this.started||this.stopping||this.nextTickTimer)return;
+  const wait=delayMs??readScenarioTuning().interWaveDelayMs;
+  this.nextTickTimer=setTimeout(()=>{
+   this.nextTickTimer=null;
+   void this.tick();
+  },wait);
+  this.nextTickTimer.unref();
+ }
  private authorize(eventId:string,user:AuthenticatedUser){return this.auth.assertAuthorized({user,permission:Permissions.SCENARIO_MANAGE,context:{eventId}});}
  private lock(tx:Tx){return tx.execute(sql`select pg_advisory_xact_lock(hashtext('exercise-job-dispatch-v1'))`);}
  private async write(tx:Tx,row:Row,job:GenerationJob){
@@ -35,6 +55,7 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
  }
  async enqueue(eventId:string,id:string,user:AuthenticatedUser){
   await this.authorize(eventId,user);
+  let queued=false;
   await this.db.client.transaction(async tx=>{
    await this.lock(tx);const row=await this.getLocked(tx,eventId,id);const c=config(row);
    if(isLive(c.generationJob)||c.prepared===total(c))return;
@@ -42,8 +63,16 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
    if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new ConflictException('Exercise is read-only');
    const [count]=await tx.select({n:sql<number>`count(*)::int`}).from(scenarioDataBatches).where(and(draft,sql`${state} in ('QUEUED','RUNNING')`));
    if((count?.n??0)>=32)throw new ConflictException('Dataset queue capacity reached');
-   await this.write(tx,row,queuedGeneration(user.id,Date.now()));
-  });return this.data.get(eventId,id,user);
+   const existingJob=c.generationJob;
+   await this.write(tx,row,{
+    ...queuedGeneration(user.id,Date.now()),
+    ...(existingJob?.adaptivePageSize!==undefined&&{adaptivePageSize:existingJob.adaptivePageSize}),
+    ...(existingJob?.metrics&&{metrics:existingJob.metrics}),
+   });
+   queued=true;
+  });
+  if(queued)this.scheduleImmediateTick(0);
+  return this.data.get(eventId,id,user);
  }
  async pause(eventId:string,id:string,user:AuthenticatedUser){
   await this.authorize(eventId,user);
@@ -63,22 +92,33 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
    if(active||advice)return null;
    const [row]=await tx.select().from(scenarioDataBatches).where(and(draft,sql`${state}='QUEUED'`,sql`${available}<=${now}`)).orderBy(asc(available),asc(scenarioDataBatches.createdAt)).limit(1).for('update',{skipLocked:true});
    if(!row)return null;
-   const previous=config(row).generationJob!,job:GenerationJob={...previous,state:'RUNNING',attempts:previous.attempts+1,token:generateId(),leaseUntil:now+180000,updatedAt:now,pauseRequested:false};
-   await this.write(tx,row,job);return {row,job};
+   const previous=config(row).generationJob!;
+   const queueWaitMs=Math.max(0,now-(previous.availableAt||previous.updatedAt||now));
+   const job:GenerationJob={...previous,state:'RUNNING',attempts:previous.attempts+1,token:generateId(),leaseUntil:now+180000,updatedAt:now,pauseRequested:false};
+   await this.write(tx,row,job);return {row,job,queueWaitMs};
   });
  }
- async tick(){
+ async tick(options?:{autoContinue?:boolean}){
   if(this.running||this.stopping)return;this.running=true;
+  let shouldContinue=false;
   try{
    const claim=await this.claim();if(!claim)return;
-   const {row,job}=claim;let error:string|undefined;
+   const {row,job,queueWaitMs}=claim;let error:string|undefined;
+   let waveMetrics:Partial<ScenarioGenerationMetrics>={queueWaitMs};
+   let nextAdaptivePageSize:number|undefined=job.adaptivePageSize;
    try{
     const [actor]=await this.db.client.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt,preview:previewTeamAccounts.userId}).from(users).leftJoin(previewTeamAccounts,eq(users.id,previewTeamAccounts.userId)).where(eq(users.id,job.actorId)).limit(1);
     if(!actor||actor.status!=='ACTIVE'||actor.preview||(actor.testExpiresAt!=null&&actor.testExpiresAt.getTime()<=Date.now()))throw new ForbiddenException();
     await this.authorize(row.eventId,actor);
     const [event]=await this.db.client.select({status:events.status}).from(events).where(eq(events.id,row.eventId)).limit(1);
     if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new ConflictException('Exercise is read-only');
-    await this.data.advance(row.eventId,row.id,config(row).prepared??0,actor,job.token);
+    if(typeof this.data.advanceWave==='function'){
+     const wave=await this.data.advanceWave(row.eventId,row.id,config(row).prepared??0,actor,job.token!,{adaptivePageSize:job.adaptivePageSize});
+     waveMetrics={...wave.metrics,queueWaitMs};
+     nextAdaptivePageSize=wave.adaptivePageSize;
+    }else{
+     await this.data.advance(row.eventId,row.id,config(row).prepared??0,actor,job.token);
+    }
    }catch(e){
     const code=e instanceof HttpException?e.getStatus():0;
     error=e instanceof InferenceError?e.category:code===429?'CAPACITY':code===401||code===403?'ACCESS_REVOKED':code===409?'CONTEXT_CHANGED':code===502?'INVALID_OUTPUT':code===503?'SPARK_UNAVAILABLE':'GENERATION_FAILED';
@@ -88,10 +128,22 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
     if(!current)return;const c=config(current),live=c.generationJob;
     if(live?.state!=='RUNNING'||live.token!==job.token)return;
     const now=Date.now();
-    if((live.leaseUntil??0)<=now){await this.write(tx,current,expireGeneration(live,now));return;}
+    const enrichedLive:GenerationJob={
+     ...live,
+     ...(nextAdaptivePageSize!==undefined&&{adaptivePageSize:nextAdaptivePageSize}),
+     metrics:mergeMetrics(live.metrics,waveMetrics),
+    };
+    if((live.leaseUntil??0)<=now){await this.write(tx,current,expireGeneration(enrichedLive,now));return;}
     if(!error&&(c.prepared??0)<=(config(row).prepared??0)&&c.prepared!==total(c))error='NO_PROGRESS';
-    await this.write(tx,current,error?failGenerationPage(live,error,now):finishGenerationPage(live,c.prepared===total(c),now));
+    const nextJob=error?failGenerationPage(enrichedLive,error,now):finishGenerationPage(enrichedLive,c.prepared===total(c),now);
+    await this.write(tx,current,nextJob);
+    if(nextJob.state==='QUEUED'&&nextJob.availableAt<=now){shouldContinue=true;}
    });
-  }catch{this.logger.warn('Dataset dispatch unavailable; persisted claims recover after expiration');}finally{this.running=false;}
+  }catch{this.logger.warn('Dataset dispatch unavailable; persisted claims recover after expiration');}finally{
+   this.running=false;
+   if(shouldContinue&&!this.stopping&&(options?.autoContinue??true)){
+    this.scheduleImmediateTick();
+   }
+  }
  }
 }

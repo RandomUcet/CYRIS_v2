@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
@@ -41,8 +42,9 @@ export default function CaseDetailPage() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const caseId = params.caseId as string;
-  const { hasPermission } = useAuth();
-  const { formatTime } = usePreferences();
+  const { hasPermission, viewAs } = useAuth();
+  const { formatTime, locale } = usePreferences();
+  const cs = locale === 'cs';
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'evidence' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -62,12 +64,16 @@ export default function CaseDetailPage() {
   const [editPriority, setEditPriority] = useState('MEDIUM');
   const [editDescription, setEditDescription] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
   const [targetResourceId, setTargetResourceId] = useState('');
   const [relType, setRelType] = useState('RELATED_TO');
   const [addingRel, setAddingRel] = useState(false);
+  const [relError, setRelError] = useState<string | null>(null);
+  const [unitNames, setUnitNames] = useState<Record<string, string>>({});
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [relSourceKind, setRelSourceKind] = useState<'registry' | 'operational'>('registry');
   const [registrySearchQuery, setRegistrySearchQuery] = useState('');
   const [registrySearchResults, setRegistrySearchResults] = useState<Array<{ id: string; label: string; type: string; identifier: string | null }>>([]);
@@ -80,7 +86,45 @@ export default function CaseDetailPage() {
   const [showSummarizeModal, setShowSummarizeModal] = useState(false);
   const [showWritingAssistModal, setShowWritingAssistModal] = useState(false);
 
-  const canUpdate = hasPermission('case.update');
+  const canUpdate = !viewAs && hasPermission('case.update', eventId);
+  const canLink = !viewAs && hasPermission('registry.relationship.manage', eventId);
+
+  useDialogAccessibility(showEditModal || showRelModal, () => {
+    if (!savingEdit && !addingRel) {
+      setShowEditModal(false);
+      setShowRelModal(false);
+      setEditError(null);
+      setRelError(null);
+    }
+  });
+
+  useEffect(() => {
+    if (!eventId) return;
+    let active = true;
+    void Promise.all([
+      apiClient.getUnits(eventId).catch(() => null),
+      apiClient.getMemberships(eventId).catch(() => null),
+    ]).then(([unitsRes, membersRes]) => {
+      if (!active) return;
+      if (unitsRes?.ok && Array.isArray(unitsRes.data)) {
+        const map: Record<string, string> = {};
+        for (const u of unitsRes.data as any[]) {
+          if (u?.id && u?.name) map[u.id] = u.name;
+        }
+        setUnitNames(map);
+      }
+      if (membersRes?.ok && Array.isArray(membersRes.data)) {
+        const map: Record<string, string> = {};
+        for (const m of membersRes.data as any[]) {
+          const uid = m?.userId || m?.user?.id;
+          const label = m?.user?.displayName || m?.displayName || m?.user?.email;
+          if (uid && label) map[uid] = label;
+        }
+        setMemberNames(map);
+      }
+    });
+    return () => { active = false; };
+  }, [eventId]);
 
   const fetchCaseDetails = async () => {
     setLoading(true);
@@ -220,7 +264,9 @@ export default function CaseDetailPage() {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUpdate || savingEdit) return;
     setSavingEdit(true);
+    setEditError(null);
     try {
       const res = await apiClient.updateCase(eventId, caseId, {
         status: editStatus,
@@ -229,12 +275,13 @@ export default function CaseDetailPage() {
       });
       if (res.ok) {
         setShowEditModal(false);
+        setEditError(null);
         fetchCaseDetails();
       } else {
-        setError(res.error || 'Update failed');
+        setEditError(res.error || (cs ? 'Úpravu případu se nepodařilo uložit.' : 'Update failed.'));
       }
     } catch (err: any) {
-      setError(err.message || 'Update failed');
+      setEditError(err.message || (cs ? 'Chyba sítě.' : 'Update failed.'));
     } finally {
       setSavingEdit(false);
     }
@@ -242,8 +289,9 @@ export default function CaseDetailPage() {
 
   const handleAddRelationship = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetResourceId.trim()) return;
+    if (!canLink || !targetResourceId.trim() || addingRel) return;
     setAddingRel(true);
+    setRelError(null);
     try {
       const res = await apiClient.createRelationship(caseId, {
         targetResourceId: targetResourceId.trim(),
@@ -255,12 +303,13 @@ export default function CaseDetailPage() {
         setRegistrySearchQuery('');
         setRegistrySearchResults([]);
         setSelectedRegistryLabel('');
+        setRelError(null);
         fetchCaseDetails();
       } else {
-        setError(res.error || 'Failed to create relationship');
+        setRelError(res.error || (cs ? 'Vazbu se nepodařilo vytvořit.' : 'Failed to create relationship.'));
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to create relationship');
+      setRelError(err.message || (cs ? 'Chyba sítě.' : 'Failed to create relationship.'));
     } finally {
       setAddingRel(false);
     }
@@ -301,6 +350,14 @@ export default function CaseDetailPage() {
   const linkedIncident = caseData.incident;
   const linkedEvidence = caseData.evidence || [];
   const relationships = caseData.relationships || [];
+  const owningUnitLabel =
+    caseData.owningUnitName ||
+    (caseData.owningUnitId ? unitNames[caseData.owningUnitId] : undefined) ||
+    (cs ? 'Vyšetřovací tým' : 'Investigation unit');
+  const leadUserLabel =
+    caseData.leadUserDisplayName ||
+    (caseData.leadUserId ? memberNames[caseData.leadUserId] : undefined) ||
+    (cs ? 'Nepřiděleno' : 'Unassigned');
 
   const evidenceColumns: Column<any>[] = [
     {
@@ -359,8 +416,8 @@ export default function CaseDetailPage() {
           title={caseData.title}
           status={<StatusBadge status={caseData.status} />}
           priority={<PriorityBadge priority={caseData.priority} />}
-          owningUnit={caseData.owningUnitId ? `Unit: ${caseData.owningUnitId.slice(0, 8)}` : undefined}
-          lead={caseData.leadUserId ? `Lead: ${caseData.leadUserId.slice(0, 8)}` : 'Unassigned'}
+          owningUnit={owningUnitLabel}
+          lead={leadUserLabel}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
               <Link href={`/events/${eventId}/cases`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
@@ -463,27 +520,30 @@ export default function CaseDetailPage() {
                   >
                     <div>
                       <div style={{ color: 'var(--text-muted)', marginBottom: '2px', fontSize: '11px' }}>
-                        Investigative Lead
+                        {cs ? 'Vedoucí vyšetřování' : 'Investigative Lead'}
                       </div>
                       <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {caseData.leadUserId ? `Operator (${caseData.leadUserId.slice(0, 8)})` : 'Unassigned'}
+                        {leadUserLabel}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: 'var(--text-muted)', marginBottom: '2px', fontSize: '11px' }}>
-                        Owning Unit
+                        {cs ? 'Odpovědná jednotka' : 'Owning Unit'}
                       </div>
                       <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {caseData.owningUnitId ? `Unit (${caseData.owningUnitId.slice(0, 8)})` : 'Investigation'}
+                        {owningUnitLabel}
                       </div>
                     </div>
-                    <div>
-                      <div style={{ color: 'var(--text-muted)', marginBottom: '2px', fontSize: '11px' }}>
-                        Classification
+                    {caseData.classification && (
+                      <div>
+                        <div style={{ color: 'var(--text-muted)', marginBottom: '2px', fontSize: '11px' }}>
+                          {cs ? 'Klasifikace' : 'Classification'}
+                        </div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {caseData.classification}
+                        </div>
                       </div>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -748,24 +808,24 @@ export default function CaseDetailPage() {
                   <div style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>
                     Resource topology and relationship graph centered on this case.
                   </div>
-                  <button
-                    onClick={() => setShowRelModal(true)}
-                    className="btn btn-primary"
-                    style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                  >
-                    <Plus size={14} /> Add Relationship
-                  </button>
+                  {canLink && (
+                    <button
+                      onClick={() => { setRelError(null); setShowRelModal(true); }}
+                      className="btn btn-primary"
+                      style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      <Plus size={14} /> Add Relationship
+                    </button>
+                  )}
                 </div>
 
                 <RelationshipGraph
+                  eventId={eventId}
                   centerResourceId={caseId}
                   relationships={relationships}
                   currentResourceTitle={caseData.title}
                   currentResourceType="CASE"
                   height="540px"
-                  onNodeSelect={(node) => {
-                    console.log('Selected node in graph:', node);
-                  }}
                 />
               </div>
             )}
@@ -773,37 +833,38 @@ export default function CaseDetailPage() {
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Case Context & Controls"
+            title={cs ? 'Detail případu' : 'Case Context & Controls'}
             isOpen={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
             rows={[
-              { label: 'Case Identifier', value: caseData.caseNumber || caseData.id, copyable: true },
-              { label: 'Canonical Resource ID', value: caseData.id, copyable: true },
-              { label: 'Current Status', value: <StatusBadge status={caseData.status} /> },
-              { label: 'Priority Level', value: <PriorityBadge priority={caseData.priority} /> },
-              { label: 'Owning Unit', value: caseData.owningUnitId || 'Investigation Unit' },
-              { label: 'Lead Investigator', value: caseData.leadUserId || 'None specified' },
-              { label: 'Opened At', value: formatTime(caseData.createdAt) },
-              { label: 'Last Modified', value: formatTime(caseData.updatedAt || caseData.createdAt) },
+              { label: cs ? 'Číslo případu' : 'Case Identifier', value: caseData.caseNumber || caseData.id, copyable: true },
+              { label: cs ? 'Aktuální stav' : 'Current Status', value: <StatusBadge status={caseData.status} /> },
+              { label: cs ? 'Priorita' : 'Priority Level', value: <PriorityBadge priority={caseData.priority} /> },
+              { label: cs ? 'Odpovědná jednotka' : 'Owning Unit', value: owningUnitLabel },
+              { label: cs ? 'Vedoucí vyšetřování' : 'Lead Investigator', value: leadUserLabel },
+              { label: cs ? 'Založeno' : 'Opened At', value: formatTime(caseData.createdAt) },
+              { label: cs ? 'Poslední úprava' : 'Last Modified', value: formatTime(caseData.updatedAt || caseData.createdAt) },
             ]}
             actions={
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {canUpdate && (
                   <button
-                    onClick={() => setShowEditModal(true)}
+                    onClick={() => { setEditError(null); setShowEditModal(true); }}
                     className="btn btn-secondary"
                     style={{ width: '100%', justifyContent: 'center' }}
                   >
-                    Edit Case Metadata
+                    {cs ? 'Upravit údaje případu' : 'Edit Case Metadata'}
                   </button>
                 )}
-                <button
-                  onClick={() => setShowRelModal(true)}
-                  className="btn btn-secondary"
-                  style={{ width: '100%', justifyContent: 'center' }}
-                >
-                  Link Another Resource
-                </button>
+                {canLink && (
+                  <button
+                    onClick={() => { setRelError(null); setShowRelModal(true); }}
+                    className="btn btn-secondary"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                  >
+                    {cs ? 'Propojit další záznam' : 'Link Another Resource'}
+                  </button>
+                )}
               </div>
             }
           />
@@ -827,6 +888,9 @@ export default function CaseDetailPage() {
           >
             <div
               className="dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Upravit případ' : 'Modify Case'}
               style={{
                 width: '100%',
                 maxWidth: '480px',
@@ -862,6 +926,11 @@ export default function CaseDetailPage() {
               </div>
 
               <form onSubmit={handleSaveEdit} className="dialog-body" style={{ padding: '18px' }}>
+                {editError && (
+                  <div role="alert" style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                    {editError}
+                  </div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
@@ -943,7 +1012,7 @@ export default function CaseDetailPage() {
         )}
 
         {/* Modal: Add Relationship */}
-        {showRelModal && (
+        {showRelModal && canLink && (
           <div
             style={{
               position: 'fixed',
@@ -958,6 +1027,9 @@ export default function CaseDetailPage() {
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Propojit záznam' : 'Establish Graph Link'}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -993,6 +1065,11 @@ export default function CaseDetailPage() {
               </div>
 
               <form onSubmit={handleAddRelationship} style={{ padding: '18px' }}>
+                {relError && (
+                  <div role="alert" style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: 4, border: '1px solid var(--status-danger)', background: 'var(--status-danger-bg)', color: 'var(--status-danger)', fontSize: 12 }}>
+                    {relError}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                   <button
                     type="button"

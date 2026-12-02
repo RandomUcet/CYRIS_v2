@@ -2,7 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -12,7 +12,8 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { Briefcase, Plus, Filter, RefreshCw, X, Sparkles } from 'lucide-react';
+import { getCasesCopy } from '@/lib/investigation-copy';
+import { Briefcase, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
 import { WritingAssistModal } from '@/components/intelligence/WritingAssistModal';
 
 interface CaseItem {
@@ -30,24 +31,42 @@ interface CaseItem {
 export default function CasesPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
-  const { formatDate } = usePreferences();
+  const { hasPermission, viewAs } = useAuth();
+  const { formatDate, locale } = usePreferences();
+  const copy = getCasesCopy(locale);
 
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
+    if (priorityFilter) next.set('priority', priorityFilter);
+    else next.delete('priority');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/cases?${nextQuery}` : `/events/${eventId}/cases`, { scroll: false });
+    }
+  }, [search, statusFilter, priorityFilter, eventId, router, searchParams]);
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showWritingAssist, setShowWritingAssist] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!submitting) setShowCreateModal(false);
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
@@ -55,7 +74,7 @@ export default function CasesPage() {
     priority: 'MEDIUM',
   });
 
-  const canCreate = hasPermission('case.create');
+  const canCreate = !viewAs && hasPermission('case.create', eventId);
 
   const fetchCases = async () => {
     setLoading(true);
@@ -65,10 +84,10 @@ export default function CasesPage() {
       if (res.ok && res.data) {
         setCases(res.data);
       } else {
-        setError(res.error || 'Failed to load cases');
+        setError(res.error || copy.loadError);
       }
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      setError(err.message || copy.networkError);
     } finally {
       setLoading(false);
     }
@@ -80,13 +99,20 @@ export default function CasesPage() {
     }
   }, [eventId]);
 
+  const statusCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const c of cases) map[c.status] = (map[c.status] ?? 0) + 1;
+    return map;
+  }, [cases]);
+
   const filteredCases = useMemo(() => {
     return cases.filter((c) => {
+      const q = search.trim().toLowerCase();
       const matchSearch =
-        !search ||
-        c.caseNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        c.title?.toLowerCase().includes(search.toLowerCase()) ||
-        c.summary?.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        c.caseNumber?.toLowerCase().includes(q) ||
+        c.title?.toLowerCase().includes(q) ||
+        c.summary?.toLowerCase().includes(q);
 
       const matchStatus = !statusFilter || c.status === statusFilter;
       const matchPriority = !priorityFilter || c.priority === priorityFilter;
@@ -98,7 +124,7 @@ export default function CasesPage() {
   const handleCreateCase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title.trim()) {
-      setFormError('Title is required');
+      setFormError(copy.titleRequired);
       return;
     }
 
@@ -116,10 +142,10 @@ export default function CasesPage() {
         setFormData({ title: '', summary: '', priority: 'MEDIUM' });
         router.push(`/events/${eventId}/cases/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to create case');
+        setFormError(res.error || copy.createError);
       }
     } catch (err: any) {
-      setFormError(err.message || 'Error creating case');
+      setFormError(err.message || copy.createError);
     } finally {
       setSubmitting(false);
     }
@@ -127,25 +153,25 @@ export default function CasesPage() {
 
   const columns: Column<CaseItem>[] = [
     {
-      header: 'Identifier',
-      accessor: (item) => <RecordIdentifier id={item.caseNumber || item.id} prefix="" />,
+      header: copy.colIdentifier,
+      accessor: (item) => <RecordIdentifier id={item.caseNumber || '—'} prefix="" />,
       sortKey: 'caseNumber',
       width: '130px',
     },
     {
-      header: 'Title & Summary',
+      header: copy.colTitleSummary,
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</div>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
           {item.summary && (
             <div
               style={{
-                fontSize: '11px',
-                color: 'var(--color-text-dim)',
+                fontSize: '11.5px',
+                color: 'var(--text-secondary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: '400px',
+                maxWidth: '460px',
               }}
             >
               {item.summary}
@@ -156,92 +182,123 @@ export default function CasesPage() {
       sortKey: 'title',
     },
     {
-      header: 'Status',
+      header: copy.colStatus,
       accessor: (item) => <StatusBadge status={item.status} />,
       sortKey: 'status',
-      width: '110px',
+      width: '120px',
     },
     {
-      header: 'Priority',
+      header: copy.colPriority,
       accessor: (item) => <PriorityBadge priority={item.priority} />,
       sortKey: 'priority',
       width: '110px',
     },
     {
-      header: 'Opened',
+      header: copy.colOpened,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-          {formatDate(item.createdAt)}
-        </span>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{formatDate(item.createdAt)}</span>
       ),
       sortKey: 'createdAt',
-      width: '100px',
+      width: '110px',
     },
   ];
 
   return (
-    <AppShell
-      breadcrumbs={[
-        { label: 'Operations' },
-        { label: 'Cases' },
-      ]}
-    >
+    <AppShell breadcrumbs={[{ label: copy.breadcrumbSection }, { label: copy.breadcrumbPage }]}>
       <div className={workStyles.page}>
-        {/* Page Title & Operational Action */}
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>Operational cases</h1><p>Active and archived investigation records, assignments and cross-domain work.</p></div>
+          <div className={workStyles.heading}>
+            <h1>{copy.title}</h1>
+            <p>{copy.subtitle}</p>
+          </div>
           <div className={workStyles.actions}>
             <button
+              type="button"
+              onClick={() => router.push(`/events/${eventId}/relationships`)}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Share2 size={14} />
+              {copy.openGraph}
+            </button>
+            <button
+              type="button"
               onClick={fetchCases}
               className="btn btn-secondary"
-              title="Refresh case register"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
-              Refresh
+              {copy.refresh}
             </button>
             {canCreate && (
               <button
+                type="button"
                 onClick={() => setShowCreateModal(true)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                New Case
+                {copy.newCase}
               </button>
             )}
           </div>
         </header>
 
-        {/* Filter Bar */}
+        {/* Compact Status Quick-Pills */}
+        {cases.length > 0 && (
+          <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
+            <button
+              type="button"
+              className={workStyles.view}
+              aria-pressed={statusFilter === ''}
+              onClick={() => setStatusFilter('')}
+            >
+              {copy.allStatuses} ({cases.length})
+            </button>
+            {(['OPEN', 'INVESTIGATING', 'PENDING', 'REFERRED', 'CLOSED'] as const)
+              .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
+              .map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={workStyles.view}
+                  aria-pressed={statusFilter === st}
+                  onClick={() => setStatusFilter(statusFilter === st ? '' : st)}
+                >
+                  {copy.statuses[st] || st} ({statusCounts[st] ?? 0})
+                </button>
+              ))}
+          </div>
+        )}
+
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search case identifier, title or summary..."
+          searchPlaceholder={copy.searchPlaceholder}
           filters={[
             {
-              label: 'Status',
+              label: copy.statusLabel,
               value: statusFilter,
               options: [
-                { label: 'All Statuses', value: '' },
-                { label: 'Open', value: 'OPEN' },
-                { label: 'Investigating', value: 'INVESTIGATING' },
-                { label: 'Pending', value: 'PENDING' },
-                { label: 'Referred', value: 'REFERRED' },
-                { label: 'Closed', value: 'CLOSED' },
-                { label: 'Archived', value: 'ARCHIVED' },
+                { label: copy.allStatuses, value: '' },
+                { label: copy.statuses.OPEN, value: 'OPEN' },
+                { label: copy.statuses.INVESTIGATING, value: 'INVESTIGATING' },
+                { label: copy.statuses.PENDING, value: 'PENDING' },
+                { label: copy.statuses.REFERRED, value: 'REFERRED' },
+                { label: copy.statuses.CLOSED, value: 'CLOSED' },
+                { label: copy.statuses.ARCHIVED, value: 'ARCHIVED' },
               ],
               onChange: setStatusFilter,
             },
             {
-              label: 'Priority',
+              label: copy.priorityLabel,
               value: priorityFilter,
               options: [
-                { label: 'All Priorities', value: '' },
-                { label: 'Critical', value: 'CRITICAL' },
-                { label: 'High', value: 'HIGH' },
-                { label: 'Medium', value: 'MEDIUM' },
-                { label: 'Low', value: 'LOW' },
+                { label: copy.allPriorities, value: '' },
+                { label: copy.priorities.CRITICAL, value: 'CRITICAL' },
+                { label: copy.priorities.HIGH, value: 'HIGH' },
+                { label: copy.priorities.MEDIUM, value: 'MEDIUM' },
+                { label: copy.priorities.LOW, value: 'LOW' },
               ],
               onChange: setPriorityFilter,
             },
@@ -254,31 +311,38 @@ export default function CasesPage() {
           totalResults={filteredCases.length}
         />
 
-        {/* Content Table / State */}
         {loading ? (
-          <LoadingState message="Loading operational cases register..." />
+          <LoadingState message={copy.loading} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchCases} />
         ) : cases.length === 0 ? (
           <EmptyState
-            title="No cases registered"
-            description="There are currently no active or archived cases in this exercise event."
-            actionLabel={canCreate ? 'Open First Case' : undefined}
+            title={copy.emptyTitle}
+            description={copy.emptyDesc}
+            actionLabel={canCreate ? copy.emptyAction : undefined}
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          <div
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)',
+              overflow: 'hidden',
+            }}
+          >
             <DataTable
               columns={columns}
               data={filteredCases}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/cases/${item.id}`)}
-              emptyMessage="No cases match your active filter criteria."
+              emptyMessage={copy.emptyFiltered}
+              pageSize={50}
+              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
             />
           </div>
         )}
 
-        {/* Modal: Create Case */}
         {showCreateModal && (
           <div
             className="dialog-overlay"
@@ -288,7 +352,11 @@ export default function CasesPage() {
             }}
           >
             <div
-              className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Create Case" style={{ maxWidth: '540px' }}
+              className="dialog-surface form-dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={copy.modalAria}
+              style={{ maxWidth: '540px' }}
             >
               <div
                 style={{
@@ -296,22 +364,23 @@ export default function CasesPage() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Briefcase size={16} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Open New Operational Case
+                  <Briefcase size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {copy.modalTitle}
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowCreateModal(false)}
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: 'var(--color-text-dim)',
+                    color: 'var(--text-muted)',
                     cursor: 'pointer',
                     padding: '4px',
                   }}
@@ -323,14 +392,15 @@ export default function CasesPage() {
               <form onSubmit={handleCreateCase} style={{ padding: '18px' }}>
                 {formError && (
                   <div
+                    role="alert"
                     style={{
                       padding: '8px 12px',
                       marginBottom: '14px',
                       background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid var(--color-danger)',
+                      border: '1px solid var(--status-danger)',
                       borderRadius: 'var(--radius-sm)',
                       fontSize: '12px',
-                      color: 'var(--color-danger)',
+                      color: 'var(--status-danger)',
                     }}
                   >
                     {formError}
@@ -341,20 +411,18 @@ export default function CasesPage() {
                   <label
                     style={{
                       display: 'block',
-                      fontSize: '11px',
+                      fontSize: '11.5px',
                       fontWeight: 600,
-                      textTransform: 'uppercase',
-                      color: 'var(--color-text-dim)',
+                      color: 'var(--text-secondary)',
                       marginBottom: '6px',
-                      letterSpacing: '0.05em',
                     }}
                   >
-                    Case Title *
+                    {copy.fieldTitle}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Operation Trident - Grid Infiltration"
+                    placeholder={copy.fieldTitlePlaceholder}
                     value={formData.title}
                     onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                     className="input-field"
@@ -364,20 +432,16 @@ export default function CasesPage() {
                 </div>
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label
-                    style={{
-                      display: 'block',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      textTransform: 'uppercase',
-                      color: 'var(--color-text-dim)',
-                      marginBottom: '6px',
-                      letterSpacing: '0.05em',
-                    }}
-                  >
-                    Operational Summary / Scope
-                  </label>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '5px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <label
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {copy.fieldSummary}
+                    </label>
                     <button
                       type="button"
                       className="btn btn-secondary"
@@ -386,12 +450,12 @@ export default function CasesPage() {
                       style={{ fontSize: '11px', padding: '3px 8px' }}
                     >
                       <Sparkles size={11} />
-                      Assist Writing
+                      {copy.writingAssist}
                     </button>
                   </div>
                   <textarea
                     rows={3}
-                    placeholder="Initial context, affected infrastructure, investigative objectives..."
+                    placeholder={copy.fieldSummaryPlaceholder}
                     value={formData.summary}
                     onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                     className="input-field"
@@ -404,15 +468,13 @@ export default function CasesPage() {
                     <label
                       style={{
                         display: 'block',
-                        fontSize: '11px',
+                        fontSize: '11.5px',
                         fontWeight: 600,
-                        textTransform: 'uppercase',
-                        color: 'var(--color-text-dim)',
+                        color: 'var(--text-secondary)',
                         marginBottom: '6px',
-                        letterSpacing: '0.05em',
                       }}
                     >
-                      Priority
+                      {copy.fieldPriority}
                     </label>
                     <select
                       value={formData.priority}
@@ -420,13 +482,12 @@ export default function CasesPage() {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      <option value="LOW">Low</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="HIGH">High</option>
-                      <option value="CRITICAL">Critical</option>
+                      <option value="LOW">{copy.priorities.LOW}</option>
+                      <option value="MEDIUM">{copy.priorities.MEDIUM}</option>
+                      <option value="HIGH">{copy.priorities.HIGH}</option>
+                      <option value="CRITICAL">{copy.priorities.CRITICAL}</option>
                     </select>
                   </div>
-
                 </div>
 
                 <div
@@ -434,7 +495,7 @@ export default function CasesPage() {
                     display: 'flex',
                     justifyContent: 'flex-end',
                     gap: '8px',
-                    borderTop: '1px solid var(--color-border-subtle)',
+                    borderTop: '1px solid var(--border-subtle)',
                     paddingTop: '14px',
                   }}
                 >
@@ -444,14 +505,10 @@ export default function CasesPage() {
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {copy.cancel}
                   </button>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={submitting}
-                  >
-                    {submitting ? 'Registering...' : 'Open Case'}
+                  <button type="submit" className="btn btn-primary" disabled={submitting}>
+                    {submitting ? copy.creating : copy.createSubmit}
                   </button>
                 </div>
               </form>
@@ -462,7 +519,7 @@ export default function CasesPage() {
           isOpen={showWritingAssist}
           onClose={() => setShowWritingAssist(false)}
           initialText={formData.summary}
-          fieldLabel="Operational Summary / Scope"
+          fieldLabel={copy.fieldSummary}
           context="case_scope"
           onApply={(summary) => {
             setFormData((current) => ({ ...current, summary }));

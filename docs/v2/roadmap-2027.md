@@ -11,9 +11,11 @@ Published baseline on 28 November 2026 was [v2.5.2](https://github.com/RandomUce
 | UX-01 | P1 | Entire sidebar, singleton groups, locale consistency, spacing, accessibility, desktop/mobile/light/dark, CYRIS/CYLAB/version branding. Search/filter added; acceptance pending. |
 | UX-02 | P1 | UUID-free operational references: audit names and record labels, pickers for all medical/legal/court/evidence/forensic/task/simulation/admin forms, clear technical details only. Review old embedded panels too. |
 | UX-03 | P1 | EXCON and presentation rework, compact meaningful status, no Zabbix-style visual clutter, role-specific workspaces, module availability, notification center, broken form/layout and unsaved-record handling. Actual browser screenshots required. |
+| UX-05 | P1 | 17 operator screenshots from deployed v2.5.5: functional request lifecycle P0, locale consistency, width/density, permissions and empty states. [Acceptance backlog](operator-screenshot-acceptance-2.5.5.md) |
 | UX-04 | P2 | Multitasking: reusable inspectors, preserving form drafts, cross-record navigation, graph and timeline with actionable relationships. |
 | AI-01 | P1 | Verify real DGX Spark inference, timeout, JSON mode, admission, throughput, FAST/DETAILED quality and scenario publication separately; no silent fallback. Fix long-running/minimum data generation with evidence. |
 | AI-02 | P1 | Contextual Architect: blueprint to coherent people/orgs/locations/assets, media/photos, relations, permits and documents; reviewed phased injects/teams implemented, improve actual context and preparation workflows. |
+| AI-04 | P1 | DGX Spark legal RAG: official e-Sbirka ingestion, versioned reusable corpus, automated source retrieval and citation verification; bulk import and local lexical retrieval first. Production data connector acceptance and actual Spark inference pending. [Legal corpus plan](legal-corpus-ingestion.md) |
 | AI-03 | P2 | Proactive Observer, role-aware participant assistant, legal context and bounded hints; retain privacy, no auto-disclosure, review proposed interventions. |
 | OPS-01 | P1 | CLI diagnostic summary and Spark analysis, admin health panel, storage snapshot, allowlisted checks implemented; real host acceptance, scheduled host collector, scoped credentials, persistent history, cooldown alerts and Spark analysis without interactive login pending. |
 | OPS-02 | P1 | Deterministic dependency monitor independent of Spark: opt-in API polling, confirmed failures, admin-only in-app dedup; host/storage/complete API outages need external collector. |
@@ -47,3 +49,7 @@ Release-blocking regressions take priority. Schedule larger scenario and infrast
 
 ### DOM-02 clarification — 26 November 2026
 Physical evidence collection by security/legal field teams and chemistry-forensics laboratory analysis are distinct capabilities. Implement evidence/sample custody, linked transfer and lab intake (accept/reject/request clarification), assignment, approved report delivery to original requester and authorized team, and immutable history. Add instructor-configurable versioned contextual checklists by team and evidence type, with required steps, justified exceptions and recorded completion snapshots. Synthetic training content is not a universal forensic SOP. Extend existing modules; retain event/team authorization and distinct digital forensics. Acceptance details: [issue #56](https://github.com/RandomUcet/CYRIS_v2/issues/56).
+
+## Proposed release train
+
+See [3.0.0 milestone plan](release-train-3.0.md) for a proposed allocation of every existing backlog ID to future releases and explicit acceptance criteria. The master backlog remains authoritative; no item is closed by this planning document.

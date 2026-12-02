@@ -1,0 +1,261 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(10, 15, 24, 0.78);
+  overflow-y: auto;
+  padding: 20px 16px;
+}
+
+.sheet {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  background: #ffffff;
+  color: #141c27;
+  border: 1px solid #c9d2dc;
+  font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #d7dfe7;
+}
+
+.toolbar button {
+  cursor: pointer;
+  border: 1px solid #6b7c93;
+  border-radius: 4px;
+  background: #f4f6f8;
+  color: #141c27;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toolbar .primaryPrintBtn {
+  background: #1a2d42;
+  border-color: #1a2d42;
+  color: #ffffff;
+}
+
+.header {
+  border-bottom: 2px solid #1a2d42;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+.banner {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #8b391e;
+}
+
+.docType {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #465568;
+}
+
+.titleRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.titleRow h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 750;
+  color: #111923;
+}
+
+.identifier {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1a2d42;
+}
+
+.metaLine {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: #526072;
+}
+
+.authorityBanner {
+  border: 1px solid #96a4b5;
+  border-left: 4px solid #1a2d42;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  background: #f8f9fb;
+}
+
+.authorityActive {
+  border-left-color: #0e6f4c;
+}
+
+.authorityInactive {
+  border-left-color: #9f1d24;
+}
+
+.authorityBanner strong {
+  display: block;
+  font-size: 13px;
+  color: #111923;
+}
+
+.authorityBanner p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: #324152;
+}
+
+.section {
+  margin: 16px 0;
+  break-inside: avoid-page;
+}
+
+.section h2 {
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #eef2f6;
+  border-left: 3px solid #2b4562;
+  color: #1a2d42;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 18px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(125px, 38%) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 5px 2px;
+  border-bottom: 1px solid #e2e7ed;
+}
+
+.field dt {
+  font-weight: 700;
+  color: #465568;
+  font-size: 12px;
+}
+
+.field dd {
+  margin: 0;
+  color: #141c27;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  font-size: 12px;
+  color: #202c3a;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 5px 7px;
+  border-bottom: 1px solid #d9e0e8;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 700;
+  color: #364556;
+  background: #f5f7f9;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.empty {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #5a697b;
+}
+
+.footer {
+  margin-top: 22px;
+  padding-top: 10px;
+  border-top: 1px solid #c5cfd9;
+  font-size: 10.5px;
+  color: #586678;
+}
+
+@page {
+  size: A4;
+  margin: 14mm;
+}
+
+@media print {
+  .overlay {
+    position: static;
+    background: transparent;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .sheet {
+    max-width: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .toolbar {
+    display: none !important;
+  }
+
+  .section {
+    break-inside: auto;
+  }
+
+  .table thead {
+    display: table-header-group;
+  }
+
+  .table tr {
+    break-inside: avoid-page;
+  }
+}
+
+@media (max-width: 680px) {
+  .sheet {
+    padding: 16px;
+  }
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}

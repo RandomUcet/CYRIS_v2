@@ -1,0 +1,6 @@
+.nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;padding:0 20px;border-bottom:1px solid var(--border-default);background:var(--bg-canvas);flex-shrink:0;min-width:0}
+.nav a{min-height:38px;display:inline-flex;align-items:center;padding:5px 2px;color:var(--text-secondary);font-size:13px;font-weight:550;border-bottom:2px solid transparent;text-decoration:none;overflow-wrap:anywhere;max-width:100%}
+.nav a:hover{color:var(--text-primary)}
+.nav a[aria-current=page]{color:var(--text-primary);border-bottom-color:var(--accent-active);font-weight:650}
+.nav a:focus-visible{outline:2px solid var(--border-focus);outline-offset:-2px}
+@media(max-width:700px){.nav{padding:0 10px;gap:0 10px}.nav a{min-height:44px}}

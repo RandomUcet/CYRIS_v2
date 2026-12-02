@@ -10,12 +10,13 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { ProviderCard } from './ProviderCard';
 import { ProviderEditor } from './ProviderEditor';
+import { LegalCorpusPanel } from './LegalCorpusPanel';
 import styles from './providers.module.css';
 
 type Operation = { id: string; kind: 'toggle' | 'test' | 'delete' | 'inference' };
 
 export default function AdminAIIntegrationsPage() {
-  const { isPlatformAdmin, loading: authLoading } = useAuth();
+  const { isPlatformAdmin, loading: authLoading, viewAs, currentUser } = useAuth();
   const { t } = usePreferences();
   const [providers, setProviders] = useState<AIProviderResponse[] | null>(null);
   const [fetchError, setFetchError] = useState('');
@@ -156,6 +157,7 @@ export default function AdminAIIntegrationsPage() {
           <div className={styles.othersBody}>{others.length ? others.map(card) : <p className={styles.help}>{t('ai.settings.empty')}</p>}</div>
         </section>
       </>}
+      {!viewAs&&!currentUser?.viewAs&&<LegalCorpusPanel key={currentUser?.user.id}/>}
       {editor && <ProviderEditor key={editor === 'new' ? 'new' : editor.id}
         provider={editor === 'new' ? null : editor} onClose={() => setEditor(null)}
         onSaved={provider => { acceptProvider(provider); setTest(null); setActionError(null); setEditor(null); }} />}

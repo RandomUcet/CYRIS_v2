@@ -14,6 +14,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { usePathname } from 'next/navigation';
 import { ViewAsBanner } from './ViewAsBanner';
+import { OperationControlNav } from './OperationControlNav';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -118,21 +119,57 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
     return <div className="preview-unavailable"><ViewAsBanner /></div>;
   }
 
+  const trShell = (csText: string, enText: string, deText: string, plText: string) =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
+
   if (loading || !currentUser) {
     return (
       <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <LoadingState message={!currentUser ? 'Session required. Redirecting to login...' : 'Authenticating CYRIS operator session...'} />
+        <LoadingState
+          message={
+            !currentUser
+              ? trShell(
+                  'Vyžadováno přihlášení. Přesměrovávám…',
+                  'Session required. Redirecting to login...',
+                  'Anmeldung erforderlich. Weiterleitung…',
+                  'Wymagane logowanie. Przekierowywanie…'
+                )
+              : trShell(
+                  'Ověřuji uživatelskou relaci CYRIS…',
+                  'Authenticating CYRIS operator session...',
+                  'CYRIS-Sitzung wird überprüft…',
+                  'Weryfikacja sesji CYRIS…'
+                )
+          }
+        />
       </div>
     );
   }
 
   return (
     <div className={`workspace-shell${drawer && mobile ? ' drawer-open' : ''}`}>
+      <a
+        className="workspace-skip-link"
+        href="#workspace-main"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('workspace-main')?.focus();
+        }}
+      >
+        {trShell('Přejít na hlavní obsah', 'Skip to main content', 'Zum Hauptinhalt springen', 'Przejdź do głównej treści')}
+      </a>
       <React.Suspense fallback={<div className="workspace-nav-placeholder" />}><SideNav collapsed={!mobile && collapsed} mobile={mobile} onToggleCollapse={toggleSidebar} onNavigate={() => { if (mobile) closeDrawer(); }} /></React.Suspense>
 
-      {mobile && drawer && <button type="button" className="nav-scrim" tabIndex={-1} aria-label={locale === 'cs' ? 'Zavřít navigaci' : 'Close navigation'} onClick={closeDrawer} />}
+      {mobile && drawer && (
+        <button
+          type="button"
+          className="nav-scrim"
+          tabIndex={-1}
+          aria-label={trShell('Zavřít navigaci', 'Close navigation', 'Navigation schließen', 'Zamknij nawigację')}
+          onClick={closeDrawer}
+        />
+      )}
       <div ref={mainColumn} className="workspace-main-column">
-        <a className="workspace-skip-link" href="#workspace-main" onClick={event=>{event.preventDefault();document.getElementById('workspace-main')?.focus();}}>{locale==='cs'?'Přejít na hlavní obsah':'Skip to main content'}</a>
         <ViewAsBanner />
         <TopBar menuOpen={mobile && drawer} menuButton={menuButton} onOpenMenu={() => setDrawer(true)} onOpenSearch={() => setIsSearchOpen(true)} breadcrumbs={localBreadcrumbs} />
         <main id="workspace-main" tabIndex={-1} style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', background: 'var(--bg-canvas)' }}>
@@ -150,9 +187,17 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
           )}
           {readOnly && services && <div className={availabilityStyles.notice} role="status">
             <strong>{t('serviceStatus.impact.read_only')}</strong>
-            <span>{locale === 'cs' ? 'Záznamy můžete prohlížet. Ukládání změn je dočasně nedostupné.' : 'You can view records. Saving changes is temporarily unavailable.'}</span>
+            <span>
+              {trShell(
+                'Záznamy můžete prohlížet. Ukládání změn je dočasně nedostupné.',
+                'You can view records. Saving changes is temporarily unavailable.',
+                'Einträge können angesehen werden. Speichern ist vorübergehend nicht verfügbar.',
+                'Możesz przeglądać zapisy. Zapisywanie zmian jest tymczasowo niedostępne.'
+              )}
+            </span>
             <Link href={`/events/${services.eventId}/service-status`}>{t('serviceStatus.title')}</Link>
           </div>}
+          <OperationControlNav />
           {(title || actions) && <div className="workspace-page-header"><div className="workspace-page-title">{title && <h1>{typeof title === 'string' ? workspaceLabel(locale, title) : title}</h1>}</div>{actions && <div className="workspace-page-actions">{actions}</div>}</div>}
           <div className={paddedRoute ? 'workspace-content workspace-content-padded' : 'workspace-content'}>{children}</div>
         </main>

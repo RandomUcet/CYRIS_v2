@@ -17,6 +17,8 @@ export interface HttpAdmissionMetrics {
   queued: number;
   peakQueued: number;
   shedOverloadTotal: number;
+  shedQueueFullTotal: number;
+  shedQueueTimeoutTotal: number;
   abortedInQueueTotal: number;
   disconnectedInFlightTotal: number;
   completedTotal: number;
@@ -103,7 +105,8 @@ export class HttpAdmissionController {
   private inFlightMutations = 0;
   private peakInFlight = 0;
   private peakQueued = 0;
-  private shedOverloadTotal = 0;
+  private shedQueueFullTotal = 0;
+  private shedQueueTimeoutTotal = 0;
   private abortedInQueueTotal = 0;
   private disconnectedInFlightTotal = 0;
   private completedTotal = 0;
@@ -138,7 +141,7 @@ export class HttpAdmissionController {
     }
 
     if (this.queue.length >= this.config.maxQueued) {
-      this.shedOverloadTotal += 1;
+      this.shedQueueFullTotal += 1;
       return {
         status: 'shed',
         reason: 'queue_full',
@@ -171,7 +174,7 @@ export class HttpAdmissionController {
           waiter.settled = true;
           this.removeWaiter(waiter);
           signal.removeEventListener('abort', waiter.onAbort);
-          this.shedOverloadTotal += 1;
+          this.shedQueueTimeoutTotal += 1;
           resolve({
             status: 'shed',
             reason: 'queue_timeout',
@@ -208,7 +211,9 @@ export class HttpAdmissionController {
       peakInFlight: this.peakInFlight,
       queued: this.queue.length,
       peakQueued: this.peakQueued,
-      shedOverloadTotal: this.shedOverloadTotal,
+      shedOverloadTotal: this.shedQueueFullTotal + this.shedQueueTimeoutTotal,
+      shedQueueFullTotal: this.shedQueueFullTotal,
+      shedQueueTimeoutTotal: this.shedQueueTimeoutTotal,
       abortedInQueueTotal: this.abortedInQueueTotal,
       disconnectedInFlightTotal: this.disconnectedInFlightTotal,
       completedTotal: this.completedTotal,
@@ -221,7 +226,8 @@ export class HttpAdmissionController {
   resetCounters(): void {
     this.peakInFlight = this.inFlightTotal;
     this.peakQueued = this.queue.length;
-    this.shedOverloadTotal = 0;
+    this.shedQueueFullTotal = 0;
+    this.shedQueueTimeoutTotal = 0;
     this.abortedInQueueTotal = 0;
     this.disconnectedInFlightTotal = 0;
     this.completedTotal = 0;

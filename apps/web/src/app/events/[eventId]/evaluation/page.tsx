@@ -30,7 +30,7 @@ export default function EvaluationPage() {
   const router = useRouter();
   const pathname = usePathname();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
 
@@ -65,8 +65,8 @@ export default function EvaluationPage() {
 
   const [locking, setLocking] = useState(false);
 
-  const canManage = hasPermission('evaluation.manage');
-  const canLock = hasPermission('evaluation.lock');
+  const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
+  const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
 
   const fetchData = async () => {
     setLoading(true);

@@ -13,21 +13,33 @@ import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { FlaskConical, Plus, RefreshCw, X, ArrowRight } from 'lucide-react';
+import { getLabDomainCopy } from '@/lib/domain-workspaces-copy';
+import { FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
 
-type LabItem=import('@cyris/contracts').LabAnalysisResponse;
+type LabItem = import('@cyris/contracts').LabAnalysisResponse;
 
 export default function LabListPage() {
-  const {eventId}=useParams<{eventId:string}>();
-  const {currentUser,viewAs,loading}=useAuth();
-  if(loading)return <AppShell><LoadingState/></AppShell>;
-  return <LabWorkspace key={JSON.stringify([eventId,currentUser?.user.id,viewAs?.id,currentUser?.memberships.find(m=>m.eventId===eventId)?.permissions])} eventId={eventId}/>;
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  return (
+    <LabWorkspace
+      key={JSON.stringify([
+        eventId,
+        currentUser?.user.id,
+        viewAs?.id,
+        currentUser?.memberships.find((m) => m.eventId === eventId)?.permissions,
+      ])}
+      eventId={eventId}
+    />
+  );
 }
-function LabWorkspace({eventId}:{eventId:string}){
-  const router=useRouter();
-  const { hasPermission, user,viewAs } = useAuth();
+
+function LabWorkspace({ eventId }: { eventId: string }) {
+  const router = useRouter();
+  const { hasPermission, user, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
-  const cs = locale === 'cs';
+  const copy = getLabDomainCopy(locale);
   const sourceEvidence = useSearchParams().get('fromEvidence');
   const [evidenceLabel, setEvidenceLabel] = useState('');
 
@@ -45,7 +57,9 @@ function LabWorkspace({eventId}:{eventId:string}){
   // Request form
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!submitting) setShowCreateModal(false);
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     analysisType: '',
@@ -54,25 +68,27 @@ function LabWorkspace({eventId}:{eventId:string}){
     assignedUnitId: '',
   });
 
-  const canRequest = !viewAs&&hasPermission('lab.request', eventId);
+  const canRequest = !viewAs && hasPermission('lab.request', eventId);
 
   useEffect(() => {
     if (!sourceEvidence || !canRequest) return;
     let active = true;
-    apiClient.getEvidenceItem(eventId, encodeURIComponent(sourceEvidence)).then(response => {
+    apiClient.getEvidenceItem(eventId, encodeURIComponent(sourceEvidence)).then((response) => {
       if (!active) return;
       setShowCreateModal(true);
       const record = response.data?.evidence ?? response.data;
       if (response.ok && record?.id === sourceEvidence) {
-        setFormData(current => ({ ...current, evidenceId: record.id }));
+        setFormData((current) => ({ ...current, evidenceId: record.id }));
         setEvidenceLabel(`${record.evidenceNumber} · ${record.title}`);
       } else {
-        setFormError(locale === 'cs' ? 'Vzorek se nepodařilo načíst.' : 'Unable to access the evidence.');
+        setFormError(copy.evidenceLoadError);
       }
       router.replace(`/events/${eventId}/lab`, { scroll: false });
     });
-    return () => { active = false; };
-  }, [sourceEvidence, canRequest, eventId, locale, router]);
+    return () => {
+      active = false;
+    };
+  }, [sourceEvidence, canRequest, eventId, router]);
 
   const fetchAnalyses = async () => {
     setLoading(true);
@@ -82,12 +98,12 @@ function LabWorkspace({eventId}:{eventId:string}){
       if (res.ok && res.data) {
         setAnalyses(res.data);
       } else {
-        setError(res.error || 'Failed to load laboratory queue');
+        setError(res.error || copy.loadError);
       }
       const units = await apiClient.getLabUnits(eventId);
       if (units.ok && units.data) setLabUnits(units.data);
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      setError(err.message || copy.networkError);
     } finally {
       setLoading(false);
     }
@@ -99,6 +115,18 @@ function LabWorkspace({eventId}:{eventId:string}){
     }
   }, [eventId]);
 
+  const viewCounts = useMemo(() => {
+    const uid = user?.user.id;
+    return {
+      all: analyses.length,
+      mine: analyses.filter((a) => a.assignedToUserId === uid).length,
+      requested: analyses.filter((a) => a.requestedByUserId === uid).length,
+      unassigned: analyses.filter((a) => !a.assignedToUserId).length,
+      unit: analyses.filter((a) => Boolean(a.assignedUnitId)).length,
+      completed: analyses.filter((a) => ['COMPLETED', 'APPROVED'].includes(a.status)).length,
+    };
+  }, [analyses, user?.user.id]);
+
   const filteredAnalyses = useMemo(() => {
     return analyses.filter((a) => {
       const workspaceMatch =
@@ -108,11 +136,12 @@ function LabWorkspace({eventId}:{eventId:string}){
         (workspace === 'unassigned' && !a.assignedToUserId) ||
         (workspace === 'unit' && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
         (workspace === 'completed' && ['COMPLETED', 'APPROVED'].includes(a.status));
+      const q = search.trim().toLowerCase();
       const matchSearch =
-        !search ||
-        a.analysisNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        a.analysisType?.toLowerCase().includes(search.toLowerCase()) ||
-        a.purpose?.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        a.analysisNumber?.toLowerCase().includes(q) ||
+        a.analysisType?.toLowerCase().includes(q) ||
+        a.purpose?.toLowerCase().includes(q);
 
       const matchStatus = !statusFilter || a.status === statusFilter;
       return workspaceMatch && matchSearch && matchStatus;
@@ -121,13 +150,13 @@ function LabWorkspace({eventId}:{eventId:string}){
 
   const handleCreateAnalysis = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!canRequest||submitting)return;
+    if (!canRequest || submitting) return;
     if (!formData.analysisType.trim()) {
-      setFormError('Analysis type is required');
+      setFormError(copy.typeRequired);
       return;
     }
     if (!formData.evidenceId.trim()) {
-      setFormError('Select at least one evidence item');
+      setFormError(copy.evidenceRequired);
       return;
     }
 
@@ -138,7 +167,7 @@ function LabWorkspace({eventId}:{eventId:string}){
         analysisType: formData.analysisType.trim(),
         purpose: formData.purpose.trim() || undefined,
         evidenceIds: [formData.evidenceId.trim()],
-        assignedUnitId: formData.assignedUnitId || (labUnits.length===1?labUnits[0]?.id:undefined),
+        assignedUnitId: formData.assignedUnitId || (labUnits.length === 1 ? labUnits[0]?.id : undefined),
       });
 
       if (res.ok && res.data) {
@@ -147,10 +176,10 @@ function LabWorkspace({eventId}:{eventId:string}){
         setFormData({ analysisType: '', purpose: '', evidenceId: '', assignedUnitId: '' });
         router.push(`/events/${eventId}/lab/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to request analysis');
+        setFormError(res.error || copy.createError);
       }
     } catch (err: any) {
-      setFormError(err.message || 'Error submitting analysis request');
+      setFormError(err.message || copy.createError);
     } finally {
       setSubmitting(false);
     }
@@ -158,27 +187,27 @@ function LabWorkspace({eventId}:{eventId:string}){
 
   const columns: Column<LabItem>[] = [
     {
-      header: 'Identifier',
-      accessor: (item) => <RecordIdentifier id={item.analysisNumber || item.id} prefix="" />,
+      header: copy.colIdentifier,
+      accessor: (item) => <RecordIdentifier id={item.analysisNumber || '—'} prefix="" />,
       sortKey: 'analysisNumber',
-      width: '120px',
+      width: '125px',
     },
     {
-      header: 'Title & Objective',
+      header: copy.colTitleObjective,
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>
-            {item.analysisType} · {item.analysisNumber}
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+            {item.analysisType}
           </div>
           {item.purpose && (
             <div
               style={{
-                fontSize: '11px',
-                color: 'var(--color-text-dim)',
+                fontSize: '11.5px',
+                color: 'var(--text-secondary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: '400px',
+                maxWidth: '420px',
               }}
             >
               {item.purpose}
@@ -189,81 +218,107 @@ function LabWorkspace({eventId}:{eventId:string}){
       sortKey: 'title',
     },
     {
-      header: 'Workflow Stage',
+      header: copy.colStage,
       accessor: (item) => <StatusBadge status={item.status} />,
       sortKey: 'status',
       width: '130px',
     },
     {
-      header: 'Analyst',
+      header: copy.colAnalyst,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-          {item.assignedToUserId ? 'Assigned analyst' : 'Unassigned'}
+        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+          {item.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst}
         </span>
       ),
-      width: '140px',
+      width: '150px',
     },
     {
-      header: 'Requested',
+      header: copy.colRequested,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
-          {formatDate(item.createdAt)}
-        </span>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{formatDate(item.createdAt)}</span>
       ),
       sortKey: 'createdAt',
-      width: '100px',
+      width: '110px',
     },
   ];
 
   return (
-    <AppShell
-      breadcrumbs={[
-        { label: 'Operations Support' },
-        { label: 'Laboratory' },
-      ]}
-    >
+    <AppShell breadcrumbs={[{ label: copy.breadcrumbSection }, { label: copy.breadcrumbPage }]}>
       <div className={workStyles.page}>
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>{cs?'Laboratorní požadavky':'Laboratory requests'}</h1><p>{cs?'Zadání rozborů, přidělené vzorky a výsledky.':'Requests, assigned samples and results.'}</p></div>
+          <div className={workStyles.heading}>
+            <h1>{copy.title}</h1>
+            <p>{copy.subtitle}</p>
+          </div>
           <div className={workStyles.actions}>
             <button
+              type="button"
               onClick={fetchAnalyses}
               className="btn btn-secondary"
-              title="Refresh laboratory queue"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
-              {cs?'Obnovit':'Refresh'}
+              {copy.refresh}
             </button>
             {canRequest && (
               <button
+                type="button"
                 onClick={() => setShowCreateModal(true)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                {cs ? 'Zadat rozbor' : 'Request analysis'}
+                {copy.requestBtn}
               </button>
             )}
           </div>
         </header>
 
-        {/* Filter Bar */}
+        {/* Queue Work Views with live counters */}
+        <div className={workStyles.views} role="group" aria-label={copy.workViewAria}>
+          {(['all', 'mine', 'requested', 'unassigned', 'unit', 'completed'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setWorkspace(value)}
+              className={workStyles.view}
+              aria-pressed={workspace === value}
+            >
+              {copy.views[value]} ({viewCounts[value]})
+            </button>
+          ))}
+          {workspace === 'unit' && (
+            <select
+              aria-label={copy.labUnitAria}
+              value={selectedUnitId}
+              onChange={(e) => setSelectedUnitId(e.target.value)}
+              className="input-field"
+            >
+              <option value="">{copy.allUnits}</option>
+              {labUnits.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder={cs?'Hledat identifikátor, název nebo účel…':'Search identifier, title or objective…'}
+          searchPlaceholder={copy.searchPlaceholder}
           filters={[
             {
-              label: 'Workflow Stage',
+              label: copy.stageLabel,
               value: statusFilter,
               options: [
-                { label: 'All Stages', value: '' },
-                { label: 'Requested', value: 'REQUESTED' },
-                { label: 'Accepted', value: 'ACCEPTED' },
-                { label: 'In Progress', value: 'IN_PROGRESS' },
-                { label: 'Completed', value: 'COMPLETED' },
-                { label: 'Approved', value: 'APPROVED' },
+                { label: copy.allStages, value: '' },
+                { label: copy.stages.REQUESTED, value: 'REQUESTED' },
+                { label: copy.stages.ACCEPTED, value: 'ACCEPTED' },
+                { label: copy.stages.IN_PROGRESS, value: 'IN_PROGRESS' },
+                { label: copy.stages.COMPLETED, value: 'COMPLETED' },
+                { label: copy.stages.APPROVED, value: 'APPROVED' },
               ],
               onChange: setStatusFilter,
             },
@@ -274,75 +329,73 @@ function LabWorkspace({eventId}:{eventId:string}){
           }}
           totalResults={filteredAnalyses.length}
         />
-        <div className={workStyles.views} role="group" aria-label={cs?'Pracovní pohled':'Work view'}>
-          {([
-            ['all', cs?'Vše dostupné':'All accessible'],
-            ['mine', cs?'Moje práce':'My work'],
-            ['requested',cs?'Moje žádanky':'My requests'],
-            ['unassigned', cs?'Nepřevzaté':'Unassigned'],
-            ['unit', cs?'Práce týmu':'Unit work'],
-            ['completed', cs?'Dokončené':'Completed'],
-          ] as const).map(([value, label]) => (
-            <button key={value} type="button" onClick={() => setWorkspace(value)}
-              className={workStyles.view} aria-pressed={workspace===value}>
-              {label}
-            </button>
-          ))}
-          {workspace === 'unit' && (
-            <select aria-label={cs?'Laboratorní tým':'Laboratory unit'} value={selectedUnitId} onChange={(e) => setSelectedUnitId(e.target.value)} className="input-field">
-              <option value="">All laboratory units</option>
-              {labUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
-            </select>
-          )}
-        </div>
 
-        {/* Content */}
         {loading ? (
-          <LoadingState message="Connecting to laboratory workbench..." />
+          <LoadingState message={copy.loading} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchAnalyses} />
         ) : analyses.length === 0 ? (
           <EmptyState
-            title="No laboratory analyses requested"
-            description="Forensic queues and laboratory taskings are currently clear."
-            actionLabel={canRequest ? 'Request First Analysis' : undefined}
+            title={copy.emptyTitle}
+            description={copy.emptyDesc}
+            actionLabel={canRequest ? copy.emptyAction : undefined}
             onAction={canRequest ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          <div
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)',
+              overflow: 'hidden',
+            }}
+          >
             <DataTable
               columns={columns}
               data={filteredAnalyses}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/lab/${item.id}`)}
-              emptyMessage="No laboratory analyses match your active filter."
+              emptyMessage={copy.emptyFiltered}
             />
           </div>
         )}
 
         {/* Modal: Request Analysis */}
         {showCreateModal && (
-          <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label={cs ? 'Nový laboratorní požadavek' : 'New laboratory request'}>
+          <div
+            className="dialog-overlay dialog-overlay-top"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !submitting) setShowCreateModal(false);
+            }}
+          >
+            <div
+              className="dialog-surface form-dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={copy.modalTitle}
+            >
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FlaskConical size={16} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    {cs ? 'Nový laboratorní požadavek' : 'New laboratory request'}
+                  <FlaskConical size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {copy.modalTitle}
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowCreateModal(false)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
+                  disabled={submitting}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
                   <X size={16} />
                 </button>
@@ -351,14 +404,15 @@ function LabWorkspace({eventId}:{eventId:string}){
               <form onSubmit={handleCreateAnalysis} className="form-dialog-body" style={{ padding: '18px' }}>
                 {formError && (
                   <div
+                    role="alert"
                     style={{
                       padding: '8px 12px',
                       marginBottom: '14px',
                       background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid var(--color-danger)',
+                      border: '1px solid var(--status-danger)',
                       borderRadius: 'var(--radius-sm)',
                       fontSize: '12px',
-                      color: 'var(--color-danger)',
+                      color: 'var(--status-danger)',
                     }}
                   >
                     {formError}
@@ -366,8 +420,8 @@ function LabWorkspace({eventId}:{eventId:string}){
                 )}
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Odpovědná laboratoř' : 'Responsible laboratory'}
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {copy.responsibleLab}
                   </label>
                   <select
                     required={labUnits.length > 1}
@@ -376,19 +430,26 @@ function LabWorkspace({eventId}:{eventId:string}){
                     className="input-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="">{labUnits.length > 1 ? (cs ? 'Vyberte laboratoř' : 'Select a laboratory') : (labUnits[0]?.name ?? (cs ? 'Automaticky' : 'Automatic assignment'))}</option>
-                    {labUnits.length > 1 && labUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+                    <option value="">
+                      {labUnits.length > 1 ? copy.selectLab : labUnits[0]?.name ?? copy.autoAssign}
+                    </option>
+                    {labUnits.length > 1 &&
+                      labUnits.map((unit) => (
+                        <option key={unit.id} value={unit.id}>
+                          {unit.name}
+                        </option>
+                      ))}
                   </select>
                 </div>
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Typ rozboru *' : 'Analysis type *'}
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {copy.analysisTypeLabel}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder={cs?'Např. daktyloskopie, DNA, toxikologie…':'E.g. fingerprints, DNA, toxicology…'}
+                    placeholder={copy.analysisTypePlaceholder}
                     maxLength={64}
                     list="laboratory-analysis-types"
                     value={formData.analysisType}
@@ -399,32 +460,45 @@ function LabWorkspace({eventId}:{eventId:string}){
                   />
                 </div>
 
-                <datalist id="laboratory-analysis-types">{(cs?['Daktyloskopie','DNA analýza','Toxikologie','Chemický rozbor','Biologický rozbor','Balistický rozbor','Analýza stop']:['Fingerprint comparison','DNA analysis','Toxicology','Chemical analysis','Biological analysis','Ballistics','Trace evidence analysis']).map(type=><option key={type} value={type}/>)}</datalist>
+                <datalist id="laboratory-analysis-types">
+                  {copy.presets.map((type) => (
+                    <option key={type} value={type} />
+                  ))}
+                </datalist>
+
                 <div style={{ marginBottom: '14px' }}>
                   {evidenceLabel ? (
-                    <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <strong>{evidenceLabel}</strong>
-                      <button type="button" className="btn-ghost" onClick={() => {
-                        setEvidenceLabel('');
-                        setFormData(current => ({ ...current, evidenceId: '' }));
-                      }}>{locale === 'cs' ? 'Změnit vzorek' : 'Change evidence'}</button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          setEvidenceLabel('');
+                          setFormData((current) => ({ ...current, evidenceId: '' }));
+                        }}
+                      >
+                        {copy.changeEvidence}
+                      </button>
                     </div>
-                  ) : <ResourcePicker
-                    eventId={eventId}
-                    value={formData.evidenceId}
-                    onChange={(value) => setFormData({ ...formData, evidenceId: value })}
-                    label={cs ? 'Vzorek' : 'Evidence'}
-                    types="evidence"
-                  />}
+                  ) : (
+                    <ResourcePicker
+                      eventId={eventId}
+                      value={formData.evidenceId}
+                      onChange={(value) => setFormData({ ...formData, evidenceId: value })}
+                      label={copy.evidenceLabel}
+                      types="evidence"
+                    />
+                  )}
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Co má laboratoř zjistit?' : 'What should the laboratory determine?'}
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {copy.purposeLabel}
                   </label>
                   <textarea
                     rows={4}
-                    placeholder={cs?'Např. porovnat otisky ze vzorku s referenčním vzorkem.':'E.g. compare the submitted prints with a reference sample.'}
+                    placeholder={copy.purposePlaceholder}
                     maxLength={10000}
                     value={formData.purpose}
                     onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
@@ -440,10 +514,10 @@ function LabWorkspace({eventId}:{eventId:string}){
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    {cs ? 'Zrušit' : 'Cancel'}
+                    {copy.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? '…' : cs ? 'Odeslat požadavek' : 'Submit request'}
+                    {submitting ? '…' : copy.submit}
                   </button>
                 </div>
               </form>
