@@ -1,12 +1,14 @@
 import { activeUnitGrant } from '../authorization/active-unit-grants.js';
 import { Injectable, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { eq, and, isNull, ne, inArray } from 'drizzle-orm';
+import { unionAll } from 'drizzle-orm/pg-core';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   resources,
   resourceAccessControl,
+  courtDisclosures,
   resourceAssignments,
   eventMemberships,
   membershipUnitAssignments,
@@ -200,6 +202,7 @@ export class ResourceAccessService {
     if (this.requiresExplicitAccessGrant(ctx, user.id, resource, isAssigned, canCorrectLaboratory)) {
       const userHasExplicitGrant = await this.hasExplicitAccessGrant(
         db,
+        resource.eventId,
         resource.id,
         user.id,
         ctx.activeUnits
@@ -452,7 +455,7 @@ export class ResourceAccessService {
     // Round 3: batch load explicit ACL grants and any required lab/forensic request metadata
     const [explicitGrantRows, labMetaRows, forensicMetaRows] = await Promise.all([
       needsExplicitGrantIds.length > 0
-        ? this.fetchExplicitGrantsBatch(db, needsExplicitGrantIds)
+        ? this.fetchExplicitGrantsBatch(db, eventId, needsExplicitGrantIds)
         : Promise.resolve([]),
       labMetaIds.size > 0
         ? this.fetchLabMetaBatch(db, Array.from(labMetaIds))
@@ -876,17 +879,33 @@ export class ResourceAccessService {
   private async hasExplicitAccessGrant(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     db: any,
+    eventId: string,
     resourceId: string,
     userId: string,
     activeUnits: ReadonlySet<string>
   ): Promise<boolean> {
-    const explicitGrants: Array<{ principalType: string; principalId: string }> = await db
-      .select({
-        principalType: resourceAccessControl.principalType,
-        principalId: resourceAccessControl.principalId,
-      })
-      .from(resourceAccessControl)
-      .where(eq(resourceAccessControl.resourceId, resourceId));
+    const explicitGrants = (await unionAll(
+      db
+        .select({
+          principalType: resourceAccessControl.principalType,
+          principalId: resourceAccessControl.principalId,
+        })
+        .from(resourceAccessControl)
+        .where(eq(resourceAccessControl.resourceId, resourceId)),
+      db
+        .select({
+          principalType: courtDisclosures.principalType,
+          principalId: courtDisclosures.principalId,
+        })
+        .from(courtDisclosures)
+        .where(
+          and(
+            eq(courtDisclosures.eventId, eventId),
+            eq(courtDisclosures.targetResourceId, resourceId),
+            isNull(courtDisclosures.revokedAt)
+          )
+        )
+    )) as Array<{ principalType: string; principalId: string }>;
 
     return explicitGrants.some(
       (g) =>
@@ -984,18 +1003,35 @@ export class ResourceAccessService {
   private async fetchExplicitGrantsBatch(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     db: any,
+    eventId: string,
     ids: string[]
   ): Promise<Array<{ resourceId: string; principalType: string; principalId: string }>> {
     const results: Array<{ resourceId: string; principalType: string; principalId: string }> = [];
     for (const chunk of chunkIds(ids)) {
-      const rows = await db
-        .select({
-          resourceId: resourceAccessControl.resourceId,
-          principalType: resourceAccessControl.principalType,
-          principalId: resourceAccessControl.principalId,
-        })
-        .from(resourceAccessControl)
-        .where(inArray(resourceAccessControl.resourceId, chunk));
+      const rows = (await unionAll(
+        db
+          .select({
+            resourceId: resourceAccessControl.resourceId,
+            principalType: resourceAccessControl.principalType,
+            principalId: resourceAccessControl.principalId,
+          })
+          .from(resourceAccessControl)
+          .where(inArray(resourceAccessControl.resourceId, chunk)),
+        db
+          .select({
+            resourceId: courtDisclosures.targetResourceId,
+            principalType: courtDisclosures.principalType,
+            principalId: courtDisclosures.principalId,
+          })
+          .from(courtDisclosures)
+          .where(
+            and(
+              eq(courtDisclosures.eventId, eventId),
+              inArray(courtDisclosures.targetResourceId, chunk),
+              isNull(courtDisclosures.revokedAt)
+            )
+          )
+      )) as Array<{ resourceId: string; principalType: string; principalId: string }>;
       results.push(...rows);
     }
     return results;

@@ -22,6 +22,7 @@ import {
   courtHearings,
   courtFilings,
   courtDecisions,
+  courtDisclosures,
   courtRequests,
   resources,
   resourceAccessControl,
@@ -83,6 +84,7 @@ import {
   type CourtDisclosureItem,
   type CourtPrintableReport,
   type CreateCourtDisclosureRequest,
+  type RevokeCourtDisclosureRequest,
   type DisclosableResourceType,
 } from './court-disclosure.schemas.js';
 
@@ -1711,27 +1713,10 @@ export class CourtService {
     ]);
 
     const now = new Date();
-    const auditId = await this.db.transaction(async (tx) => {
-      // Strictly scope explicit ACL grant to this single resourceId & principal — never widen visibility.
-      await tx
-        .insert(resourceAccessControl)
-        .values({
-          id: generateId(),
-          resourceId: dto.resourceId,
-          principalType: dto.principalType,
-          principalId: dto.principalId,
-          grantedByUserId: user.id,
-          grantedAt: now,
-        })
-        .onConflictDoNothing({
-          target: [
-            resourceAccessControl.resourceId,
-            resourceAccessControl.principalType,
-            resourceAccessControl.principalId,
-          ],
-        });
+    const actorDisplayName = user.displayName || user.email || 'Authorized Participant';
 
-      return this.auditService.record({
+    const disclosureId = await this.db.transaction(async (tx) => {
+      const grantAuditEventId = await this.auditService.record({
         txClient: tx,
         action: 'court.resource.disclosed',
         category: 'court',
@@ -1753,10 +1738,35 @@ export class CourtService {
           reason: dto.reason,
         },
       });
+
+      // Strictly scope explicit court disclosure grant to a first-class provenance record
+      // orthogonal to independent resource_access_control grants — never widen visibility
+      // and never overwrite independent access grants.
+      await tx.insert(courtDisclosures).values({
+        id: grantAuditEventId,
+        eventId,
+        courtCaseId,
+        targetResourceId: dto.resourceId,
+        targetResourceType: disclosableType,
+        targetIdentifier: targetInfo.identifier,
+        targetTitle: targetInfo.title,
+        principalType: dto.principalType,
+        principalId: dto.principalId,
+        principalLabel,
+        reason: dto.reason,
+        disclosedByUserId: user.id,
+        actorDisplayName,
+        actorRoles: provenance.roles,
+        actorUnits: provenance.units,
+        disclosedAt: now,
+        grantAuditEventId,
+      });
+
+      return grantAuditEventId;
     });
 
     return {
-      id: auditId,
+      id: disclosureId,
       courtCaseId,
       courtCaseNumber: courtCase.courtCaseNumber,
       targetResourceId: dto.resourceId,
@@ -1769,11 +1779,283 @@ export class CourtService {
       principalLabel,
       reason: dto.reason,
       actorUserId: user.id,
-      actorDisplayName: user.displayName || user.email,
+      actorDisplayName,
       actorRoles: provenance.roles,
       actorUnits: provenance.units,
       disclosedAt: now.toISOString(),
+      status: 'ACTIVE',
       active: true,
+      canRevoke: true,
+      revokedAt: null,
+      revokedByUserId: null,
+      revokedByDisplayName: null,
+      revokedActorRoles: [],
+      revokedActorUnits: [],
+      revocationReason: null,
+    };
+  }
+
+  /**
+   * Explicitly revokes a single individual controlled disclosure record with mandatory
+   * reason and immutable audit provenance. Preserves independent resource_access_control
+   * grants and any other active court disclosures.
+   */
+  async revokeDisclosure(
+    eventId: string,
+    courtCaseId: string,
+    disclosureId: string,
+    dto: RevokeCourtDisclosureRequest,
+    user: AuthenticatedUser
+  ): Promise<CourtDisclosureItem> {
+    await this.assertCaseInEvent(eventId, courtCaseId);
+    await this.resourceAccessService.assertCanAccessResource(user, courtCaseId, Permissions.COURT_READ);
+
+    const canRevokeInCourt = await this.canAccessAny(user, courtCaseId, [
+      Permissions.COURT_EXHIBIT_SUBMIT,
+      Permissions.COURT_EXHIBIT_DECIDE,
+      Permissions.COURT_UPDATE,
+      Permissions.COURT_REQUEST_RESPOND,
+    ]);
+    if (!canRevokeInCourt) {
+      throw new ForbiddenException('Missing court authority to revoke controlled disclosure');
+    }
+
+    const [courtCase] = await this.db
+      .select({
+        id: courtCases.id,
+        courtCaseNumber: courtCases.courtCaseNumber,
+        status: courtCases.status,
+      })
+      .from(courtCases)
+      .where(and(eq(courtCases.id, courtCaseId), eq(courtCases.eventId, eventId)))
+      .limit(1);
+
+    if (!courtCase) {
+      throw new NotFoundException('Court case not found in this exercise');
+    }
+
+    const [disclosure] = await this.db
+      .select()
+      .from(courtDisclosures)
+      .where(
+        and(
+          eq(courtDisclosures.id, disclosureId),
+          eq(courtDisclosures.eventId, eventId),
+          eq(courtDisclosures.courtCaseId, courtCaseId)
+        )
+      )
+      .limit(1);
+
+    if (!disclosure) {
+      throw new NotFoundException('Controlled disclosure not found in this court case');
+    }
+
+    const [source] = await this.db
+      .select({
+        id: resources.id,
+        resourceType: resources.resourceType,
+        visibility: resources.visibility,
+        owningUnitId: resources.owningUnitId,
+        ownerUserId: resources.ownerUserId,
+      })
+      .from(resources)
+      .where(and(eq(resources.id, disclosure.targetResourceId), eq(resources.eventId, eventId)))
+      .limit(1);
+
+    const readPerm =
+      source && Object.hasOwn(DISCLOSABLE_RESOURCE_PERMISSIONS, source.resourceType)
+        ? DISCLOSABLE_RESOURCE_PERMISSIONS[source.resourceType as DisclosableResourceType]
+        : undefined;
+    const canReadSource =
+      source && readPerm
+        ? await this.resourceAccessService.canAccessResource(user, source.id, readPerm)
+        : false;
+
+    // Eliminate existence/visibility/identifier oracles: return identical 404 when caller
+    // cannot read the underlying target resource.
+    if (!source || !canReadSource) {
+      throw new NotFoundException('Controlled disclosure not found in this court case');
+    }
+
+    if (source.visibility === ResourceVisibility.RESTRICTED || source.visibility === ResourceVisibility.UNIT) {
+      const isOwner = source.ownerUserId === user.id;
+      const isOriginalDiscloser = disclosure.disclosedByUserId === user.id;
+      const isJudicialOrder = await this.resourceAccessService.canAccessResource(
+        user,
+        courtCaseId,
+        Permissions.COURT_EXHIBIT_DECIDE
+      );
+      const isPlatformAdmin = await this.resourceAccessService.canAccessResource(
+        user,
+        courtCaseId,
+        Permissions.PLATFORM_MANAGE
+      );
+      let isOwningUnitMember = false;
+      if (
+        source.visibility === ResourceVisibility.UNIT &&
+        source.owningUnitId &&
+        !isOwner &&
+        !isOriginalDiscloser &&
+        !isJudicialOrder &&
+        !isPlatformAdmin
+      ) {
+        const [unitMember] = await this.db
+          .select({ id: membershipUnitAssignments.id })
+          .from(eventMemberships)
+          .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+          .innerJoin(organizationalUnits, eq(organizationalUnits.id, membershipUnitAssignments.unitId))
+          .where(
+            and(
+              eq(eventMemberships.eventId, eventId),
+              eq(eventMemberships.userId, user.id),
+              eq(eventMemberships.status, MembershipStatus.ACTIVE),
+              eq(membershipUnitAssignments.unitId, source.owningUnitId),
+              eq(organizationalUnits.eventId, eventId),
+              isNull(organizationalUnits.archivedAt)
+            )
+          )
+          .limit(1);
+        isOwningUnitMember = Boolean(unitMember);
+      }
+      if (!isOwner && !isOriginalDiscloser && !isOwningUnitMember && !isJudicialOrder && !isPlatformAdmin) {
+        throw new ForbiddenException(
+          'Only the original discloser, resource owner, owning unit (for unit-scoped records), or judicial authority can revoke this disclosure'
+        );
+      }
+    }
+
+    if (courtCase.status === 'CLOSED') {
+      throw new ConflictException('Closed legal matters cannot revoke disclosures');
+    }
+    if (disclosure.revokedAt) {
+      throw new ConflictException('Controlled disclosure has already been revoked');
+    }
+
+    const provenance = await this.loadActorProvenance(eventId, user.id);
+    const now = new Date();
+    const actorDisplayName = user.displayName || user.email || 'Authorized Participant';
+
+    const revoked = await this.db.transaction(async (tx) => {
+      const [updatedRow] = await tx
+        .update(courtDisclosures)
+        .set({
+          revokedAt: now,
+          revokedByUserId: user.id,
+          revokedByDisplayName: actorDisplayName,
+          revokedActorRoles: provenance.roles,
+          revokedActorUnits: provenance.units,
+          revocationReason: dto.reason,
+        })
+        .where(
+          and(
+            eq(courtDisclosures.id, disclosureId),
+            eq(courtDisclosures.eventId, eventId),
+            eq(courtDisclosures.courtCaseId, courtCaseId),
+            isNull(courtDisclosures.revokedAt)
+          )
+        )
+        .returning();
+
+      if (!updatedRow) {
+        throw new ConflictException('Controlled disclosure has already been revoked');
+      }
+
+      const [otherActiveDisclosures, independentDirectGrants] = await Promise.all([
+        tx
+          .select({ id: courtDisclosures.id })
+          .from(courtDisclosures)
+          .where(
+            and(
+              eq(courtDisclosures.eventId, eventId),
+              eq(courtDisclosures.targetResourceId, updatedRow.targetResourceId),
+              eq(courtDisclosures.principalType, updatedRow.principalType),
+              eq(courtDisclosures.principalId, updatedRow.principalId),
+              isNull(courtDisclosures.revokedAt)
+            )
+          )
+          .limit(1),
+        tx
+          .select({ id: resourceAccessControl.id })
+          .from(resourceAccessControl)
+          .where(
+            and(
+              eq(resourceAccessControl.resourceId, updatedRow.targetResourceId),
+              eq(resourceAccessControl.principalType, updatedRow.principalType),
+              eq(resourceAccessControl.principalId, updatedRow.principalId)
+            )
+          )
+          .limit(1),
+      ]);
+
+      const accessRetainedByOtherSource =
+        otherActiveDisclosures.length > 0 && independentDirectGrants.length > 0
+          ? 'BOTH'
+          : otherActiveDisclosures.length > 0
+          ? 'OTHER_ACTIVE_DISCLOSURE'
+          : independentDirectGrants.length > 0
+          ? 'INDEPENDENT_GRANT'
+          : 'NONE';
+
+      const revokeAuditEventId = await this.auditService.record({
+        txClient: tx,
+        action: 'court.resource.disclosure_revoked',
+        category: 'court',
+        eventId,
+        resourceType: 'court_case',
+        resourceId: courtCaseId,
+        actorUserId: user.id,
+        metadata: {
+          disclosureId: updatedRow.id,
+          courtCaseNumber: courtCase.courtCaseNumber,
+          targetResourceId: updatedRow.targetResourceId,
+          targetResourceType: updatedRow.targetResourceType,
+          targetIdentifier: updatedRow.targetIdentifier,
+          targetTitle: updatedRow.targetTitle,
+          principalType: updatedRow.principalType,
+          principalId: updatedRow.principalId,
+          principalLabel: updatedRow.principalLabel,
+          actorRoles: provenance.roles,
+          actorUnits: provenance.units,
+          reason: dto.reason,
+          accessRetainedByOtherSource,
+        },
+      });
+
+      await tx
+        .update(courtDisclosures)
+        .set({ revokeAuditEventId })
+        .where(eq(courtDisclosures.id, updatedRow.id));
+
+      return updatedRow;
+    });
+
+    return {
+      id: revoked.id,
+      courtCaseId: revoked.courtCaseId,
+      courtCaseNumber: courtCase.courtCaseNumber,
+      targetResourceId: revoked.targetResourceId,
+      targetResourceType: revoked.targetResourceType,
+      targetIdentifier: revoked.targetIdentifier,
+      targetTitle: revoked.targetTitle,
+      targetHref: buildCourtResourceHref(eventId, revoked.targetResourceType, revoked.targetResourceId),
+      principalType: revoked.principalType === 'UNIT' ? 'UNIT' : 'USER',
+      principalId: revoked.principalId,
+      principalLabel: revoked.principalLabel,
+      reason: revoked.reason,
+      actorUserId: revoked.disclosedByUserId,
+      actorDisplayName: revoked.actorDisplayName,
+      actorRoles: Array.isArray(revoked.actorRoles) ? revoked.actorRoles : [],
+      actorUnits: Array.isArray(revoked.actorUnits) ? revoked.actorUnits : [],
+      disclosedAt: revoked.disclosedAt.toISOString(),
+      status: 'REVOKED',
+      active: false,
+      canRevoke: false,
+      revokedAt: revoked.revokedAt ? revoked.revokedAt.toISOString() : now.toISOString(),
+      revokedByUserId: revoked.revokedByUserId,
+      revokedByDisplayName: revoked.revokedByDisplayName || actorDisplayName,
+      revokedActorRoles: Array.isArray(revoked.revokedActorRoles) ? revoked.revokedActorRoles : provenance.roles,
+      revokedActorUnits: Array.isArray(revoked.revokedActorUnits) ? revoked.revokedActorUnits : provenance.units,
+      revocationReason: revoked.revocationReason || dto.reason,
     };
   }
 
@@ -1789,43 +2071,47 @@ export class CourtService {
     await this.assertCaseInEvent(eventId, courtCaseId);
     await this.resourceAccessService.assertCanAccessResource(user, courtCaseId, Permissions.COURT_READ);
 
-    const rows = await this.db
-      .select({
-        audit: auditEvents,
-        actorName: users.displayName,
-      })
-      .from(auditEvents)
-      .leftJoin(users, eq(users.id, auditEvents.actorUserId))
-      .where(
-        and(
-          eq(auditEvents.eventId, eventId),
-          eq(auditEvents.category, 'court'),
-          eq(auditEvents.action, 'court.resource.disclosed'),
-          eq(auditEvents.resourceType, 'court_case'),
-          eq(auditEvents.resourceId, courtCaseId)
+    const [courtCaseRows, rows] = await Promise.all([
+      this.db
+        .select({ courtCaseNumber: courtCases.courtCaseNumber, status: courtCases.status })
+        .from(courtCases)
+        .where(and(eq(courtCases.id, courtCaseId), eq(courtCases.eventId, eventId)))
+        .limit(1),
+      this.db
+        .select({
+          disclosure: courtDisclosures,
+          sourceVisibility: resources.visibility,
+          sourceOwnerUserId: resources.ownerUserId,
+          sourceOwningUnitId: resources.owningUnitId,
+        })
+        .from(courtDisclosures)
+        .innerJoin(resources, eq(resources.id, courtDisclosures.targetResourceId))
+        .where(
+          and(
+            eq(courtDisclosures.eventId, eventId),
+            eq(courtDisclosures.courtCaseId, courtCaseId),
+            eq(resources.eventId, eventId)
+          )
         )
-      )
-      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
-      .limit(200);
+        .orderBy(desc(courtDisclosures.disclosedAt), desc(courtDisclosures.id))
+        .limit(200),
+    ]);
 
-    if (rows.length === 0) return [];
+    const courtCase = courtCaseRows[0];
+    if (!courtCase || rows.length === 0) return [];
 
     // Group target resources by disclosable type for batched ACL verification
     const targetsByType = new Map<DisclosableResourceType, string[]>();
-    const allTargetIds: string[] = [];
     for (const row of rows) {
-      const meta = (row.audit.metadata || {}) as Record<string, unknown>;
-      const targetId = typeof meta.targetResourceId === 'string' ? meta.targetResourceId : null;
-      const targetType = typeof meta.targetResourceType === 'string' ? meta.targetResourceType : null;
-      if (!targetId || !targetType || !Object.hasOwn(DISCLOSABLE_RESOURCE_PERMISSIONS, targetType)) continue;
+      const targetType = row.disclosure.targetResourceType;
+      if (!Object.hasOwn(DISCLOSABLE_RESOURCE_PERMISSIONS, targetType)) continue;
       const dt = targetType as DisclosableResourceType;
       const list = targetsByType.get(dt) ?? [];
-      list.push(targetId);
+      list.push(row.disclosure.targetResourceId);
       targetsByType.set(dt, list);
-      allTargetIds.push(targetId);
     }
 
-    const [aclEntries, activeGrants] = await Promise.all([
+    const [aclEntries, canRevokeInCourt, isJudicialOrder, isPlatformAdmin, callerUnits] = await Promise.all([
       Promise.all(
         Array.from(targetsByType.entries()).map(async ([type, ids]) => {
           const allowed = await this.resourceAccessService.filterAccessibleResourceIds(
@@ -1837,15 +2123,35 @@ export class CourtService {
           return [type, allowed] as const;
         })
       ),
-      allTargetIds.length > 0
+      courtCase.status !== 'CLOSED'
+        ? this.canAccessAny(user, courtCaseId, [
+            Permissions.COURT_EXHIBIT_SUBMIT,
+            Permissions.COURT_EXHIBIT_DECIDE,
+            Permissions.COURT_UPDATE,
+            Permissions.COURT_REQUEST_RESPOND,
+          ])
+        : Promise.resolve(false),
+      courtCase.status !== 'CLOSED'
+        ? this.resourceAccessService.canAccessResource(user, courtCaseId, Permissions.COURT_EXHIBIT_DECIDE)
+        : Promise.resolve(false),
+      courtCase.status !== 'CLOSED'
+        ? this.resourceAccessService.canAccessResource(user, courtCaseId, Permissions.PLATFORM_MANAGE)
+        : Promise.resolve(false),
+      courtCase.status !== 'CLOSED'
         ? this.db
-            .select({
-              resourceId: resourceAccessControl.resourceId,
-              principalType: resourceAccessControl.principalType,
-              principalId: resourceAccessControl.principalId,
-            })
-            .from(resourceAccessControl)
-            .where(inArray(resourceAccessControl.resourceId, Array.from(new Set(allTargetIds))))
+            .select({ unitId: membershipUnitAssignments.unitId })
+            .from(eventMemberships)
+            .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+            .innerJoin(organizationalUnits, eq(organizationalUnits.id, membershipUnitAssignments.unitId))
+            .where(
+              and(
+                eq(eventMemberships.eventId, eventId),
+                eq(eventMemberships.userId, user.id),
+                eq(eventMemberships.status, MembershipStatus.ACTIVE),
+                eq(organizationalUnits.eventId, eventId),
+                isNull(organizationalUnits.archivedAt)
+              )
+            )
         : Promise.resolve([]),
     ]);
 
@@ -1853,38 +2159,54 @@ export class CourtService {
     for (const [, allowed] of aclEntries) {
       for (const id of allowed) visibleTargets.add(id);
     }
-    const activeGrantKeys = new Set(
-      activeGrants.map((g) => `${g.resourceId}:${g.principalType}:${g.principalId}`)
-    );
+    const callerUnitSet = new Set(callerUnits.map((u) => u.unitId));
 
     const items: CourtDisclosureItem[] = [];
-    for (const row of rows) {
-      const meta = (row.audit.metadata || {}) as Record<string, unknown>;
-      const targetId = typeof meta.targetResourceId === 'string' ? meta.targetResourceId : '';
-      const targetType = typeof meta.targetResourceType === 'string' ? meta.targetResourceType : '';
-      const principalType = meta.principalType === 'UNIT' ? 'UNIT' : 'USER';
-      const principalId = typeof meta.principalId === 'string' ? meta.principalId : '';
-      if (!targetId || !visibleTargets.has(targetId)) continue;
+    for (const { disclosure, sourceVisibility, sourceOwnerUserId, sourceOwningUnitId } of rows) {
+      if (!visibleTargets.has(disclosure.targetResourceId)) continue;
+
+      const isActive = disclosure.revokedAt === null;
+      let canRevoke = false;
+      if (isActive && canRevokeInCourt && courtCase.status !== 'CLOSED') {
+        if (sourceVisibility === ResourceVisibility.RESTRICTED || sourceVisibility === ResourceVisibility.UNIT) {
+          const isOwner = sourceOwnerUserId === user.id;
+          const isOriginalDiscloser = disclosure.disclosedByUserId === user.id;
+          const isOwningUnitMember =
+            sourceVisibility === ResourceVisibility.UNIT &&
+            Boolean(sourceOwningUnitId && callerUnitSet.has(sourceOwningUnitId));
+          canRevoke = isOwner || isOriginalDiscloser || isOwningUnitMember || isJudicialOrder || isPlatformAdmin;
+        } else {
+          canRevoke = true;
+        }
+      }
 
       items.push({
-        id: row.audit.id,
+        id: disclosure.id,
         courtCaseId,
-        courtCaseNumber: typeof meta.courtCaseNumber === 'string' ? meta.courtCaseNumber : '',
-        targetResourceId: targetId,
-        targetResourceType: targetType,
-        targetIdentifier: typeof meta.targetIdentifier === 'string' ? meta.targetIdentifier : targetType.toUpperCase(),
-        targetTitle: typeof meta.targetTitle === 'string' ? meta.targetTitle : '',
-        targetHref: buildCourtResourceHref(eventId, targetType, targetId),
-        principalType,
-        principalId,
-        principalLabel: typeof meta.principalLabel === 'string' ? meta.principalLabel : principalType,
-        reason: typeof meta.reason === 'string' ? meta.reason : '',
-        actorUserId: row.audit.actorUserId,
-        actorDisplayName: row.actorName || 'System',
-        actorRoles: Array.isArray(meta.actorRoles) ? meta.actorRoles.filter((x): x is string => typeof x === 'string') : [],
-        actorUnits: Array.isArray(meta.actorUnits) ? meta.actorUnits.filter((x): x is string => typeof x === 'string') : [],
-        disclosedAt: row.audit.occurredAt.toISOString(),
-        active: activeGrantKeys.has(`${targetId}:${principalType}:${principalId}`),
+        courtCaseNumber: courtCase.courtCaseNumber,
+        targetResourceId: disclosure.targetResourceId,
+        targetResourceType: disclosure.targetResourceType,
+        targetIdentifier: disclosure.targetIdentifier,
+        targetTitle: disclosure.targetTitle,
+        targetHref: buildCourtResourceHref(eventId, disclosure.targetResourceType, disclosure.targetResourceId),
+        principalType: disclosure.principalType === 'UNIT' ? 'UNIT' : 'USER',
+        principalId: disclosure.principalId,
+        principalLabel: disclosure.principalLabel,
+        reason: disclosure.reason,
+        actorUserId: disclosure.disclosedByUserId,
+        actorDisplayName: disclosure.actorDisplayName || 'System',
+        actorRoles: Array.isArray(disclosure.actorRoles) ? disclosure.actorRoles : [],
+        actorUnits: Array.isArray(disclosure.actorUnits) ? disclosure.actorUnits : [],
+        disclosedAt: disclosure.disclosedAt.toISOString(),
+        status: isActive ? 'ACTIVE' : 'REVOKED',
+        active: isActive,
+        canRevoke,
+        revokedAt: disclosure.revokedAt ? disclosure.revokedAt.toISOString() : null,
+        revokedByUserId: disclosure.revokedByUserId,
+        revokedByDisplayName: disclosure.revokedByDisplayName,
+        revokedActorRoles: Array.isArray(disclosure.revokedActorRoles) ? disclosure.revokedActorRoles : [],
+        revokedActorUnits: Array.isArray(disclosure.revokedActorUnits) ? disclosure.revokedActorUnits : [],
+        revocationReason: disclosure.revocationReason,
       });
     }
     return items;
@@ -2026,10 +2348,11 @@ export class CourtService {
       .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id))
       .limit(200);
 
-    // Check disclosure targets in batch so restricted undisclosed records never appear in audit history
+    // Check disclosure targets in batch so restricted undisclosed or revoked records never appear in audit history
+    const disclosureAuditActions = new Set(['court.resource.disclosed', 'court.resource.disclosure_revoked']);
     const disclosureTargetsByType = new Map<DisclosableResourceType, string[]>();
     for (const row of rows) {
-      if (row.audit.action !== 'court.resource.disclosed') continue;
+      if (!disclosureAuditActions.has(row.audit.action)) continue;
       const meta = (row.audit.metadata || {}) as Record<string, unknown>;
       const targetId = typeof meta.targetResourceId === 'string' ? meta.targetResourceId : null;
       const targetType = typeof meta.targetResourceType === 'string' ? meta.targetResourceType : null;
@@ -2061,7 +2384,7 @@ export class CourtService {
     for (const { audit, actorName } of rows) {
       const meta = (audit.metadata || {}) as Record<string, unknown>;
 
-      if (audit.action === 'court.resource.disclosed') {
+      if (disclosureAuditActions.has(audit.action)) {
         const targetId = typeof meta.targetResourceId === 'string' ? meta.targetResourceId : '';
         if (!targetId || !visibleDisclosureTargets.has(targetId)) continue;
       }
@@ -2583,6 +2906,15 @@ function formatSafeAuditSummary(
       return {
         targetLabel: target,
         summary: `Controlled disclosure of ${target || 'record'} to ${principal}`,
+        reason: str('reason'),
+      };
+    }
+    case 'court.resource.disclosure_revoked': {
+      const target = [str('targetIdentifier'), str('targetTitle')].filter(Boolean).join(' · ') || null;
+      const principal = str('principalLabel') || str('principalType') || 'Recipient';
+      return {
+        targetLabel: target,
+        summary: `Revoked controlled disclosure of ${target || 'record'} for ${principal}`,
         reason: str('reason'),
       };
     }

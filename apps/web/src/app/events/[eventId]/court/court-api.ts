@@ -82,6 +82,23 @@ export const courtApi = {
       }
     );
   },
+  revokeDisclosure(
+    eventId: string,
+    courtCaseId: string,
+    disclosureId: string,
+    payload: {
+      reason: string;
+    }
+  ) {
+    return courtRequest<CourtDisclosureView>(
+      `/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(courtCaseId)}/disclosures/${encodeURIComponent(disclosureId)}/revoke`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
   updateChargeStatus(
     eventId: string,
     courtCaseId: string,

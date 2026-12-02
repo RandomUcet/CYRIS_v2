@@ -42,6 +42,7 @@ import {
 } from '@cyris/contracts';
 import {
   parseCreateCourtDisclosure,
+  parseRevokeCourtDisclosure,
   type CourtAuditEntry,
   type CourtDisclosureItem,
   type CourtPrintableReport,
@@ -233,6 +234,22 @@ export class CourtController {
       throw new BadRequestException(parsed.error);
     }
     return this.courtService.discloseResource(eventId, courtCaseId, parsed.data, user);
+  }
+
+  @Post(':courtCaseId/disclosures/:disclosureId/revoke')
+  async revokeDisclosure(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('courtCaseId', ParseUUIDPipe) courtCaseId: string,
+    @Param('disclosureId', ParseUUIDPipe) disclosureId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<CourtDisclosureItem> {
+    await this.courtService.assertCaseInEvent(eventId, courtCaseId);
+    const parsed = parseRevokeCourtDisclosure(body);
+    if (!parsed.ok) {
+      throw new BadRequestException(parsed.error);
+    }
+    return this.courtService.revokeDisclosure(eventId, courtCaseId, disclosureId, parsed.data, user);
   }
 
   @Get(':courtCaseId/audit')

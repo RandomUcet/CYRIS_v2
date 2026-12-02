@@ -235,8 +235,19 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
           {report.disclosures.map((d) => (
             <PrintField
               key={d.id}
-              label={`${d.targetIdentifier} → ${d.principalLabel}`}
-              value={[d.targetTitle, d.reason, `${d.actorDisplayName} · ${at(d.disclosedAt)}`]
+              label={`${d.targetIdentifier} → ${d.principalLabel} · ${
+                d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')
+              }`}
+              value={[
+                d.targetTitle,
+                d.reason,
+                `${d.actorDisplayName} · ${at(d.disclosedAt)}`,
+                !d.active && (d.revokedByDisplayName || d.revokedAt || d.revocationReason)
+                  ? `${tr('disclosures.revokedBy')}: ${d.revokedByDisplayName || '—'}${
+                      d.revokedAt ? ` · ${at(d.revokedAt)}` : ''
+                    }${d.revocationReason ? ` — ${d.revocationReason}` : ''}`
+                  : null,
+              ]
                 .filter(Boolean)
                 .join('\n')}
             />

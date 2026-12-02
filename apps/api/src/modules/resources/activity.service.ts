@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
-import { eq, and, desc, or, sql, gte, lte, inArray, getTableColumns, type SQL } from 'drizzle-orm';
+import { eq, and, desc, or, sql, gte, lte, inArray, isNull, getTableColumns, type SQL } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
-import { activityEvents, ActivityVisibility, type ActivityVisibilityValue, resources, resourceAccessControl, resourceAssignments, eventMemberships, membershipUnitAssignments, organizationalUnits } from '@cyris/db';
+import { activityEvents, ActivityVisibility, type ActivityVisibilityValue, resources, resourceAccessControl, courtDisclosures, resourceAssignments, eventMemberships, membershipUnitAssignments, organizationalUnits } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
 import type { ActivityEventItem, TimelineResponse, TimelineQueryFilters } from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
@@ -137,11 +137,15 @@ export class ActivityService {
           const [resource] = await db.select().from(resources)
             .where(and(eq(resources.id, id), eq(resources.eventId, eventId))).limit(1);
           if (!resource) return null;
-          const [grants, assignments] = await Promise.all([
+          const [grants, activeDisclosures, assignments] = await Promise.all([
             db.select().from(resourceAccessControl).where(eq(resourceAccessControl.resourceId, id)),
+            db.select({ principalType: courtDisclosures.principalType, principalId: courtDisclosures.principalId })
+              .from(courtDisclosures)
+              .where(and(eq(courtDisclosures.eventId, eventId), eq(courtDisclosures.targetResourceId, id), isNull(courtDisclosures.revokedAt))),
             db.select().from(resourceAssignments).where(and(eq(resourceAssignments.resourceId, id), eq(resourceAssignments.eventId, eventId))),
           ]);
-          const explicitlyGranted = grants.some((grant) =>
+          const allGrants = [...grants, ...activeDisclosures];
+          const explicitlyGranted = allGrants.some((grant) =>
             (grant.principalType === 'USER' && grant.principalId === user.id) ||
             (grant.principalType === 'UNIT' && unitIds.includes(grant.principalId))) ||
             assignments.some((assignment) => assignment.userId ? assignment.userId === user.id : Boolean(assignment.unitId && unitIds.includes(assignment.unitId)));

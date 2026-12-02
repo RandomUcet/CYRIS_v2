@@ -238,7 +238,36 @@ describe('court-workspace-model role separation & UI boundaries', () => {
           },
         ],
       },
-      disclosures: [],
+      disclosures: [
+        {
+          id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+          courtCaseId: '11111111-1111-4111-8111-111111111111',
+          courtCaseNumber: 'CRT-0007',
+          targetResourceId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+          targetResourceType: 'evidence',
+          targetIdentifier: 'E-001',
+          targetTitle: 'Seized Ledger',
+          targetHref: '/events/ev/evidence/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+          principalType: 'USER',
+          principalId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+          principalLabel: 'Defence Counsel Dvorak',
+          reason: 'Initial pre-trial disclosure',
+          actorUserId: actorUuid,
+          actorDisplayName: 'Prosecutor Novak',
+          actorRoles: ['Státní zástupce'],
+          actorUnits: ['Prosecution Office'],
+          disclosedAt: '2026-11-30T10:26:00.000Z',
+          status: 'REVOKED',
+          active: false,
+          canRevoke: false,
+          revokedAt: '2026-11-30T10:40:00.000Z',
+          revokedByUserId: actorUuid,
+          revokedByDisplayName: 'Judge Svobodova',
+          revokedActorRoles: ['Soudce'],
+          revokedActorUnits: ['Soudní senát'],
+          revocationReason: 'Protective order revoked access to exhibit E-001',
+        },
+      ],
       requests: [],
       auditHistory: [
         {
@@ -262,6 +291,12 @@ describe('court-workspace-model role separation & UI boundaries', () => {
     assert.equal(sanitized.docket.courtCaseNumber, 'CRT-0007');
     assert.equal(sanitized.docket.originatingCaseNumber, 'CASE-0003');
     assert.ok(!json.includes(actorUuid), 'Sanitized JSON export must not expose internal user UUIDs');
+    assert.ok(!json.includes('dddddddd-dddd-4ddd-8ddd-dddddddddddd'), 'Sanitized export must not expose disclosure UUID');
+    assert.ok(!json.includes('ffffffff-ffff-4fff-8fff-ffffffffffff'), 'Sanitized export must not expose recipient UUID');
+    assert.equal(sanitized.disclosures[0]?.status, 'REVOKED');
+    assert.equal(sanitized.disclosures[0]?.active, false);
+    assert.equal(sanitized.disclosures[0]?.revokedBy, 'Judge Svobodova');
+    assert.equal(sanitized.disclosures[0]?.revocationReason, 'Protective order revoked access to exhibit E-001');
     assert.ok(json.includes('Judge Svobodova'));
     assert.ok(json.includes('EX-01'));
     assert.ok(json.includes('DOC-001'));

@@ -152,7 +152,15 @@ export interface CourtDisclosureView {
   actorRoles: string[];
   actorUnits: string[];
   disclosedAt: string;
+  status: 'ACTIVE' | 'REVOKED';
   active: boolean;
+  canRevoke: boolean;
+  revokedAt: string | null;
+  revokedByUserId: string | null;
+  revokedByDisplayName: string | null;
+  revokedActorRoles: string[];
+  revokedActorUnits: string[];
+  revocationReason: string | null;
 }
 
 export interface CourtAuditEntryView {
@@ -288,7 +296,12 @@ export function buildSanitizedCourtExport(report: CourtPrintableReportView) {
       disclosedBy: dis.actorDisplayName,
       actorRoles: dis.actorRoles,
       disclosedAt: dis.disclosedAt,
+      status: dis.status,
       active: dis.active,
+      revokedAt: dis.revokedAt,
+      revokedBy: dis.revokedByDisplayName,
+      revokedActorRoles: dis.revokedActorRoles,
+      revocationReason: dis.revocationReason,
     })),
     requestsIncluded: report.requestsIncluded,
     requests: report.requests.map((r) => ({

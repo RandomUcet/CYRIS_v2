@@ -162,6 +162,10 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
     reason: '',
   });
 
+  const [revokeDisclosureTarget, setRevokeDisclosureTarget] = useState<CourtDisclosureView | null>(null);
+  const [revokeDisclosureReason, setRevokeDisclosureReason] = useState('');
+  const [revokeDisclosureError, setRevokeDisclosureError] = useState('');
+
   const [modalSubmitting, setModalSubmitting] = useState(false);
   const anyModalOpen =
     showPartyModal ||
@@ -171,7 +175,8 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
     showHearingModal ||
     showFilingModal ||
     showDecisionModal ||
-    showDisclosureModal;
+    showDisclosureModal ||
+    Boolean(revokeDisclosureTarget);
 
   useDialogAccessibility(anyModalOpen, () => {
     if (!modalSubmitting) {
@@ -183,6 +188,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
       setShowFilingModal(false);
       setShowDecisionModal(false);
       setShowDisclosureModal(false);
+      setRevokeDisclosureTarget(null);
+      setRevokeDisclosureReason('');
+      setRevokeDisclosureError('');
     }
   });
 
@@ -542,6 +550,36 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
       }
     } catch (err: unknown) {
       setDisclosureError(err instanceof Error ? err.message : 'Disclosure failed');
+    } finally {
+      setModalSubmitting(false);
+    }
+  };
+
+  const handleRevokeDisclosure = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revokeDisclosureTarget || modalSubmitting) return;
+    const trimmedReason = revokeDisclosureReason.trim();
+    if (trimmedReason.length < 5 || trimmedReason.length > 1000) {
+      setRevokeDisclosureError(tr('disclosures.revokeReasonValidation'));
+      return;
+    }
+    setRevokeDisclosureError('');
+    setModalSubmitting(true);
+    try {
+      const res = await courtApi.revokeDisclosure(eventId, courtCaseId, revokeDisclosureTarget.id, {
+        reason: trimmedReason,
+      });
+      if (res.ok) {
+        setRevokeDisclosureTarget(null);
+        setRevokeDisclosureReason('');
+        setRevokeDisclosureError('');
+        setBannerNotice(tr('disclosures.revoked'));
+        void fetchCourtCaseDetails();
+      } else {
+        setRevokeDisclosureError(res.error || 'Revocation failed');
+      }
+    } catch (err: unknown) {
+      setRevokeDisclosureError(err instanceof Error ? err.message : 'Revocation failed');
     } finally {
       setModalSubmitting(false);
     }
@@ -1197,21 +1235,75 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {disclosures.map((d) => (
                     <div key={d.id} className="card" style={{ padding: '14px 16px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        <div>
-                          <div style={{ fontWeight: 600, color: 'var(--color-text-bright)' }}>
-                            <RecordIdentifier value={d.targetIdentifier} /> {d.targetTitle} → {d.principalLabel}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                        <div style={{ flex: '1 1 320px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontWeight: 600, color: 'var(--color-text-bright)' }}>
+                            <RecordIdentifier value={d.targetIdentifier} />
+                            <span>{d.targetTitle} → {d.principalLabel}</span>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                border: `1px solid ${d.active ? 'var(--status-success)' : 'var(--color-border)'}`,
+                                color: d.active ? 'var(--status-success)' : 'var(--color-text-dim)',
+                              }}
+                            >
+                              {d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')}
+                            </span>
                           </div>
                           <div style={{ fontSize: '12px', color: 'var(--color-text-dim)', marginTop: '4px' }}>
                             {d.actorDisplayName}
                             {d.actorRoles.length > 0 ? ` (${d.actorRoles.join(', ')})` : ''} · {formatTime(d.disclosedAt)}
                           </div>
                           <div style={{ fontSize: '13px', marginTop: '6px' }}>{d.reason}</div>
+                          {!d.active && (d.revokedAt || d.revocationReason) && (
+                            <div
+                              style={{
+                                marginTop: '8px',
+                                paddingTop: '8px',
+                                borderTop: '1px solid var(--color-border-subtle)',
+                                fontSize: '12px',
+                                color: 'var(--color-text-dim)',
+                              }}
+                            >
+                              <div>
+                                <strong>{tr('disclosures.revokedBy')}:</strong>{' '}
+                                {d.revokedByDisplayName || '—'}
+                                {d.revokedActorRoles.length > 0 ? ` (${d.revokedActorRoles.join(', ')})` : ''}
+                                {d.revokedAt ? ` · ${formatTime(d.revokedAt)}` : ''}
+                              </div>
+                              {d.revocationReason && (
+                                <div style={{ marginTop: '4px', color: 'var(--color-text)' }}>
+                                  <strong>{tr('disclosures.revokeReason')}:</strong> {d.revocationReason}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <Link href={d.targetHref} className="btn btn-secondary btn-sm">
-                          <ExternalLink size={12} style={{ marginRight: '4px' }} />
-                          {tr('action.openRecord')}
-                        </Link>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <Link href={d.targetHref} className="btn btn-secondary btn-sm">
+                            <ExternalLink size={12} style={{ marginRight: '4px' }} />
+                            {tr('action.openRecord')}
+                          </Link>
+                          {d.active && d.canRevoke && !isClosed && !viewAs && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                setRevokeDisclosureTarget(d);
+                                setRevokeDisclosureReason('');
+                                setRevokeDisclosureError('');
+                              }}
+                            >
+                              <Ban size={12} style={{ marginRight: '4px' }} />
+                              {tr('disclosures.revoke')}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1710,6 +1802,109 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={modalSubmitting}>
                     {modalSubmitting ? tr('action.saving') : tr('disclosures.grant')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Revoke Individual Controlled Disclosure */}
+        {revokeDisclosureTarget && !viewAs && (
+          <div className="modal-backdrop" role="presentation">
+            <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={tr('disclosures.revokeConfirmTitle')} aria-describedby="revoke-disclosure-desc" style={{ maxWidth: '520px' }}>
+              <div className="modal-header">
+                <h3 id="revoke-disclosure-title" className="modal-title">
+                  {tr('disclosures.revokeConfirmTitle')}
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={tr('action.cancel')}
+                  disabled={modalSubmitting}
+                  onClick={() => {
+                    setRevokeDisclosureTarget(null);
+                    setRevokeDisclosureReason('');
+                    setRevokeDisclosureError('');
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <form onSubmit={handleRevokeDisclosure} aria-busy={modalSubmitting}>
+                <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
+                  <p id="revoke-disclosure-desc" style={{ fontSize: '13px', color: 'var(--color-text-dim)', margin: 0 }}>
+                    {tr('disclosures.revokeConfirmDescription')}
+                  </p>
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '6px',
+                      background: 'var(--color-surface-elevated)',
+                      border: '1px solid var(--color-border-subtle)',
+                      fontSize: '13px',
+                      display: 'grid',
+                      gap: '4px',
+                    }}
+                  >
+                    <div>
+                      <strong>{tr('disclosures.revokeTarget')}:</strong>{' '}
+                      <RecordIdentifier value={revokeDisclosureTarget.targetIdentifier} /> {revokeDisclosureTarget.targetTitle}
+                    </div>
+                    <div>
+                      <strong>{tr('disclosures.revokeRecipient')}:</strong> {revokeDisclosureTarget.principalLabel}
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="revoke-disclosure-reason" className="field-label">
+                      {tr('disclosures.revokeReason')} *
+                    </label>
+                    <textarea
+                      id="revoke-disclosure-reason"
+                      className="field-input"
+                      rows={3}
+                      minLength={5}
+                      maxLength={1000}
+                      value={revokeDisclosureReason}
+                      onChange={(e) => setRevokeDisclosureReason(e.target.value)}
+                      aria-describedby="revoke-disclosure-reason-hint"
+                      required
+                    />
+                    <div
+                      id="revoke-disclosure-reason-hint"
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '11px',
+                        color: 'var(--color-text-dim)',
+                        marginTop: '4px',
+                      }}
+                    >
+                      <span>{tr('disclosures.revokeReasonHint')}</span>
+                      <span>{revokeDisclosureReason.trim().length}/1000</span>
+                    </div>
+                  </div>
+                  {revokeDisclosureError && (
+                    <p role="alert" style={{ color: 'var(--status-danger)', margin: 0, fontSize: '13px' }}>
+                      {revokeDisclosureError}
+                    </p>
+                  )}
+                </div>
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={modalSubmitting}
+                    onClick={() => {
+                      setRevokeDisclosureTarget(null);
+                      setRevokeDisclosureReason('');
+                      setRevokeDisclosureError('');
+                    }}
+                  >
+                    {tr('action.cancel')}
+                  </button>
+                  <button type="submit" className="btn btn-danger" disabled={modalSubmitting}>
+                    {modalSubmitting ? tr('action.saving') : tr('disclosures.revokeConfirmAction')}
                   </button>
                 </div>
               </form>

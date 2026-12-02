@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import {
   BadRequestException,
   ConflictException,
@@ -20,6 +20,8 @@ import {
   rolePermissions,
   roleAssignments,
   resources,
+  resourceAccessControl,
+  courtDisclosures,
   evidence,
   documents,
   forensicAnalyses,
@@ -919,6 +921,380 @@ test(
         );
       });
 
+      // 5b. AG-JUSTICE06 / AG-QA06: Individual controlled disclosure revocation, provenance safety,
+      // independent grant preservation, multi-disclosure overlap, stale/concurrent revocation & redaction
+      await t.test('5b. Individual controlled disclosure revocation enforces provenance, preserves independent/overlapping grants, and redacts immediately without removing defence role', async () => {
+        // 1. Create a fresh RESTRICTED evidence + approved RESTRICTED document + a second court case
+        const evRevokeTarget = generateId();
+        await db.insert(resources).values({
+          id: evRevokeTarget,
+          eventId: eventA,
+          resourceType: 'evidence',
+          visibility: ResourceVisibility.RESTRICTED,
+          ownerUserId: prosecutor.id,
+          owningUnitId: unitProsecutionA,
+        });
+        await db.insert(evidence).values({
+          id: evRevokeTarget,
+          evidenceNumber: 'E-REVOKE-01',
+          title: 'Sensitive Wiretap Transcript',
+          description: 'Restricted wiretap excerpt subject to protective order',
+          evidenceType: 'digital',
+          currentHolderId: prosecutor.id,
+        });
+        await courtController.submitExhibit(
+          eventA,
+          courtCaseId,
+          { evidenceId: evRevokeTarget, exhibitNumber: 'EX-REV-01' },
+          prosecutor
+        );
+
+        const docIndepGrant = generateId();
+        await db.insert(resources).values({
+          id: docIndepGrant,
+          eventId: eventA,
+          resourceType: 'document',
+          visibility: ResourceVisibility.RESTRICTED,
+          ownerUserId: prosecutor.id,
+          owningUnitId: unitProsecutionA,
+        });
+        await db.insert(documents).values({
+          id: docIndepGrant,
+          eventId: eventA,
+          documentNumber: 'DOC-INDEP-01',
+          title: 'Independently Granted Financial Ledger',
+          documentType: 'REPORT',
+          originalFilename: 'financial-ledger.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 2048,
+          objectKey: `test/${docIndepGrant}.pdf`,
+          sha256: 'd'.repeat(64),
+          uploadedByUserId: prosecutor.id,
+        });
+
+        const secondCase = await courtController.createCase(
+          eventA,
+          {
+            title: 'Parallel Proceedings for Overlap Test',
+            visibility: 'EVENT',
+          },
+          prosecutor
+        );
+
+        // Defence Counsel has NO initial access to evRevokeTarget or docIndepGrant
+        assert.equal(await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ), false);
+        assert.equal(await access.canAccessResource(defence, docIndepGrant, Permissions.DOCUMENT_READ), false);
+
+        // Prosecutor grants disclosure D1 of evRevokeTarget to Defence Counsel
+        const d1 = await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: evRevokeTarget,
+            principalType: 'USER',
+            principalId: defence.id,
+            reason: 'Initial pre-trial disclosure of sensitive wiretap excerpt.',
+          },
+          prosecutor
+        );
+        assert.equal(d1.status, 'ACTIVE');
+        assert.equal(d1.active, true);
+        assert.equal(d1.canRevoke, true);
+
+        // Link evRevokeTarget into a fulfilled court request so we can verify historical request redaction after revoke
+        const evReq = await courtRequestsService.create(
+          eventA,
+          courtCaseId,
+          {
+            kind: 'EVIDENCE',
+            subject: 'Wiretap transcript delivery',
+            details: 'Deliver wiretap transcript reference.',
+            requestedFromUnitId: unitForensicsA,
+          },
+          prosecutor
+        );
+        // Grant specialist temporary disclosure to fulfill request, then also verify Defence sees it while D1 active
+        const dSpec = await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: evRevokeTarget,
+            principalType: 'USER',
+            principalId: specialist.id,
+            reason: 'Allow specialist to link wiretap transcript in request reply.',
+          },
+          prosecutor
+        );
+        await courtRequestsService.reply(
+          eventA,
+          courtCaseId,
+          evReq.id,
+          {
+            expectedRevision: 1,
+            status: 'FULFILLED',
+            response: 'Linked wiretap transcript.',
+            linkedResourceId: evRevokeTarget,
+          },
+          specialist
+        );
+
+        // While D1 is active: Defence has access to evRevokeTarget, sees exhibit, request link, and disclosure entry (with canRevoke=false!)
+        assert.equal(await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ), true);
+        const defDisclosuresBefore = await courtController.listDisclosures(eventA, courtCaseId, defence);
+        const defD1 = defDisclosuresBefore.find((x) => x.id === d1.id);
+        assert.ok(defD1, 'Defence should see active disclosure for accessible target');
+        assert.equal(defD1?.canRevoke, false, 'UI authority flag must be false for Defence Counsel');
+        assert.equal(
+          (await courtRequestsService.list(eventA, courtCaseId, defence)).find((r) => r.id === evReq.id)?.linkedResourceId,
+          evRevokeTarget
+        );
+
+        // Negative authorization checks on revocation:
+        // a) Invalid / too-short reason rejected with 400
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'no' }, prosecutor),
+          BadRequestException
+        );
+        // b) Defence Counsel denied (403)
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'Defence cannot revoke disclosures' }, defence),
+          ForbiddenException
+        );
+        // c) Non-legal user denied (403)
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'Non-legal cannot revoke' }, nonLegal),
+          ForbiddenException
+        );
+        // d) Foreign-event Judge denied with 404 (cross-event isolation)
+        await assert.rejects(
+          courtController.revokeDisclosure(eventB, courtCaseId, d1.id, { reason: 'Cross-event revoke attempt' }, foreignJudge),
+          NotFoundException
+        );
+        // e) Non-owner teammate in owningUnitId (prosecutorTeammate) gets 404 oracle-safe denial when unreadable,
+        //    and 403 ForbiddenException when they can read the RESTRICTED target (like evRestrictedA) but are neither owner/discloser/judge!
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'Probing unreadable disclosure ID' }, prosecutorTeammate),
+          (err: unknown) => err instanceof NotFoundException && err.message === 'Controlled disclosure not found in this court case'
+        );
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, generateId(), { reason: 'Probing nonexistent disclosure ID' }, prosecutorTeammate),
+          (err: unknown) => err instanceof NotFoundException && err.message === 'Controlled disclosure not found in this court case'
+        );
+        // Specialist (can read evRevokeTarget via dSpec, has COURT_REQUEST_RESPOND, NOT owner/discloser/judge) -> 403!
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'Specialist cannot revoke prosecutor disclosure' }, specialist),
+          ForbiddenException
+        );
+
+        // 2. Concurrent revocation race test on D1: grant Judge read access to evRevokeTarget first,
+        //    then race Judge vs Prosecutor simultaneously — PostgreSQL row lock must allow EXACTLY ONE
+        //    to succeed and reject the other with 409 ConflictException, writing ONE revocation audit row!
+        const dJudge = await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: evRevokeTarget,
+            principalType: 'USER',
+            principalId: judge.id,
+            reason: 'In-camera judicial review of restricted wiretap transcript.',
+          },
+          prosecutor
+        );
+        const [r1, r2] = await Promise.allSettled([
+          courtController.revokeDisclosure(
+            eventA,
+            courtCaseId,
+            d1.id,
+            { reason: 'Protective order issued: revoking wiretap disclosure D1 (attempt 1).' },
+            judge
+          ),
+          courtController.revokeDisclosure(
+            eventA,
+            courtCaseId,
+            d1.id,
+            { reason: 'Protective order issued: revoking wiretap disclosure D1 (attempt 2).' },
+            prosecutor
+          ),
+        ]);
+        const fulfilledRevokes = [r1, r2].filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled');
+        const rejectedRevokes = [r1, r2].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+        assert.equal(fulfilledRevokes.length, 1, 'Exactly one concurrent revocation must succeed');
+        assert.equal(rejectedRevokes.length, 1, 'Second concurrent revocation must fail cleanly');
+        assert.ok(
+          rejectedRevokes[0]!.reason instanceof ConflictException,
+          `Expected ConflictException, got: ${String(rejectedRevokes[0]!.reason)}`
+        );
+        assert.equal(fulfilledRevokes[0]!.value.status, 'REVOKED');
+        assert.equal(fulfilledRevokes[0]!.value.active, false);
+        assert.equal(fulfilledRevokes[0]!.value.canRevoke, false);
+        // Clean up dJudge disclosure at end (keep Judge able to view judgeReport below!)
+        assert.equal(dJudge.active, true);
+
+        // Verify Defence immediately lost access to evRevokeTarget WITHOUT losing defence role!
+        assert.equal(await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ), false);
+        const defenceDetailAfterRevoke = await courtController.getDetail(eventA, courtCaseId, defence);
+        assert.equal(defenceDetailAfterRevoke.id, courtCaseId, 'Defence role & court case access must remain intact');
+        assert.ok(
+          !defenceDetailAfterRevoke.exhibits.some((e) => e.evidenceId === evRevokeTarget),
+          'Revoked exhibit must immediately disappear from Defence case detail'
+        );
+        // Historical court request link & printable report & audit history must NOT leak E-REVOKE-01 to Defence!
+        const defenceReqAfterRevoke = (await courtRequestsService.list(eventA, courtCaseId, defence)).find(
+          (r) => r.id === evReq.id
+        );
+        assert.equal(defenceReqAfterRevoke?.linkedResourceId, null, 'Revoked linked evidence must be redacted from court requests');
+        assert.equal(defenceReqAfterRevoke?.linkedResource, null);
+        const defenceReportAfterRevoke = await courtController.getPrintableReport(eventA, courtCaseId, defence);
+        const defReportText = JSON.stringify(defenceReportAfterRevoke);
+        assert.ok(!defReportText.includes('E-REVOKE-01'), 'Revoked evidence identifier must not leak in Defence report');
+        assert.ok(!defReportText.includes('Sensitive Wiretap Transcript'), 'Revoked evidence title must not leak in Defence report');
+        assert.ok(
+          !defenceReportAfterRevoke.disclosures.some((d) => d.id === d1.id),
+          'Revoked disclosure must not appear in Defence disclosures list'
+        );
+
+        // Authorized Prosecutor/Judge see BOTH original grant audit AND revocation audit (immutable history!)
+        const judgeReport = await courtController.getPrintableReport(eventA, courtCaseId, judge);
+        const revokedLedgerRow = judgeReport.disclosures.find((d) => d.id === d1.id);
+        assert.ok(revokedLedgerRow, 'Judge sees revoked disclosure in ledger');
+        assert.equal(revokedLedgerRow?.status, 'REVOKED');
+        assert.equal(revokedLedgerRow?.active, false);
+        assert.equal(revokedLedgerRow?.canRevoke, false);
+        assert.ok(revokedLedgerRow?.revokedAt);
+        assert.ok(revokedLedgerRow?.revocationReason?.includes('Protective order issued'));
+        const originalGrantAudits = await db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.id, d1.id));
+        assert.equal(originalGrantAudits.length, 1, 'Original grant audit event must remain immutable');
+        assert.equal(originalGrantAudits[0]?.action, 'court.resource.disclosed');
+        const revokeAuditsForD1 = (
+          await db
+            .select()
+            .from(auditEvents)
+            .where(and(eq(auditEvents.eventId, eventA), eq(auditEvents.action, 'court.resource.disclosure_revoked')))
+        ).filter((a) => (a.metadata as Record<string, unknown> | null)?.disclosureId === d1.id);
+        assert.equal(revokeAuditsForD1.length, 1, 'Exactly one revocation audit row must be recorded for D1');
+
+        // 3. Re-granting after revocation (D2) + stale revocation on D1 MUST NOT touch D2!
+        const d2 = await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: evRevokeTarget,
+            principalType: 'USER',
+            principalId: defence.id,
+            reason: 'Re-granted wiretap transcript after redaction review.',
+          },
+          prosecutor
+        );
+        assert.notEqual(d2.id, d1.id);
+        assert.equal(await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ), true);
+        // Stale repeated revoke of D1 fails with 409 and leaves D2 active!
+        await assert.rejects(
+          courtController.revokeDisclosure(eventA, courtCaseId, d1.id, { reason: 'Stale retry of D1 revoke' }, prosecutor),
+          ConflictException
+        );
+        assert.equal(
+          await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ),
+          true,
+          'Stale revocation of D1 must NEVER revoke newer grant D2'
+        );
+
+        // 4. Overlapping multiple disclosures across two cases (D2 in courtCaseId + D3 in secondCase):
+        //    revoking D2 preserves access through D3; revoking D3 finally removes access!
+        const d3 = await courtController.discloseResource(
+          eventA,
+          secondCase.id,
+          {
+            resourceId: evRevokeTarget,
+            principalType: 'USER',
+            principalId: defence.id,
+            reason: 'Parallel proceedings disclosure of same wiretap transcript.',
+          },
+          prosecutor
+        );
+        await courtController.revokeDisclosure(
+          eventA,
+          courtCaseId,
+          d2.id,
+          { reason: 'Closing disclosure in first case while parallel case continues.' },
+          prosecutor
+        );
+        assert.equal(
+          await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ),
+          true,
+          'Revoking D2 must NOT remove access justified by active disclosure D3 in secondCase'
+        );
+        await courtController.revokeDisclosure(
+          eventA,
+          secondCase.id,
+          d3.id,
+          { reason: 'Revoking final remaining disclosure D3 in parallel case.' },
+          prosecutor
+        );
+        assert.equal(
+          await access.canAccessResource(defence, evRevokeTarget, Permissions.EVIDENCE_READ),
+          false,
+          'Once all active disclosures are revoked, access must immediately end'
+        );
+
+        // 5. Independent resource_access_control grant SURVIVES court disclosure revocation!
+        await db.insert(resourceAccessControl).values({
+          id: generateId(),
+          resourceId: docIndepGrant,
+          principalType: 'USER',
+          principalId: defence.id,
+          grantedByUserId: prosecutor.id,
+        });
+        assert.equal(await access.canAccessResource(defence, docIndepGrant, Permissions.DOCUMENT_READ), true);
+
+        const dIndep = await courtController.discloseResource(
+          eventA,
+          courtCaseId,
+          {
+            resourceId: docIndepGrant,
+            principalType: 'USER',
+            principalId: defence.id,
+            reason: 'Formal court ledger disclosure overlapping independent ACL grant.',
+          },
+          prosecutor
+        );
+        await courtController.revokeDisclosure(
+          eventA,
+          courtCaseId,
+          dIndep.id,
+          { reason: 'Revoking court disclosure while independent grant remains valid.' },
+          prosecutor
+        );
+        assert.equal(
+          await access.canAccessResource(defence, docIndepGrant, Permissions.DOCUMENT_READ),
+          true,
+          'Separate independently justified resource_access_control grant MUST survive court disclosure revocation'
+        );
+        const indepRevokeAudit = (
+          await db
+            .select()
+            .from(auditEvents)
+            .where(and(eq(auditEvents.eventId, eventA), eq(auditEvents.action, 'court.resource.disclosure_revoked')))
+        ).find((a) => (a.metadata as Record<string, unknown> | null)?.disclosureId === dIndep.id);
+        assert.equal(
+          (indepRevokeAudit?.metadata as Record<string, unknown> | null)?.accessRetainedByOtherSource,
+          'INDEPENDENT_GRANT',
+          'Audit provenance must accurately record retention by independent grant'
+        );
+
+        // Clean up specialist helper disclosure so subsequent tests stay deterministic
+        await courtController.revokeDisclosure(
+          eventA,
+          courtCaseId,
+          dSpec.id,
+          { reason: 'Closing temporary specialist linking grant after fulfillment.' },
+          prosecutor
+        );
+        assert.equal(await access.canAccessResource(specialist, evRevokeTarget, Permissions.EVIDENCE_READ), false);
+      });
+
       // 6. Non-legal denial, foreign-event isolation on EVERY route & immediate membership revocation
       await t.test('6. Non-legal denial, foreign-event isolation on all routes, and immediate membership revocation mid-flow', async () => {
         // Non-legal participant denied everywhere
@@ -1090,6 +1466,19 @@ test(
             courtCaseId,
             { documentId: docDefenceBrief, filingType: 'DEFENCE_BRIEF' },
             defence
+          ),
+          ConflictException
+        );
+        const activeOnCase = (await courtController.listDisclosures(eventA, courtCaseId, prosecutor)).find((d) => d.active);
+        assert.ok(activeOnCase, 'Expected an active disclosure to verify closed-case revoke block');
+        assert.equal(activeOnCase.canRevoke, false, 'Closed case must advertise canRevoke=false');
+        await assert.rejects(
+          courtController.revokeDisclosure(
+            eventA,
+            courtCaseId,
+            activeOnCase.id,
+            { reason: 'Attempting to revoke disclosure on closed legal matter' },
+            prosecutor
           ),
           ConflictException
         );

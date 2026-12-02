@@ -17,6 +17,12 @@ export interface CreateCourtDisclosureRequest {
   reason: string;
 }
 
+export interface RevokeCourtDisclosureRequest {
+  reason: string;
+}
+
+export type CourtDisclosureStatus = 'ACTIVE' | 'REVOKED';
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseCreateCourtDisclosure(
@@ -54,6 +60,23 @@ export function parseCreateCourtDisclosure(
   };
 }
 
+export function parseRevokeCourtDisclosure(
+  body: unknown
+): { ok: true; data: RevokeCourtDisclosureRequest } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: 'Invalid disclosure revocation payload' };
+  }
+  const raw = body as Record<string, unknown>;
+  const reason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
+  if (reason.length < 5 || reason.length > 1000) {
+    return { ok: false, error: 'Revocation reason must be between 5 and 1000 characters' };
+  }
+  return {
+    ok: true,
+    data: { reason },
+  };
+}
+
 export interface ResolvedLinkedResource {
   id: string;
   type: string;
@@ -80,7 +103,15 @@ export interface CourtDisclosureItem {
   actorRoles: string[];
   actorUnits: string[];
   disclosedAt: string;
+  status: CourtDisclosureStatus;
   active: boolean;
+  canRevoke: boolean;
+  revokedAt: string | null;
+  revokedByUserId: string | null;
+  revokedByDisplayName: string | null;
+  revokedActorRoles: string[];
+  revokedActorUnits: string[];
+  revocationReason: string | null;
 }
 
 export interface CourtAuditEntry {
