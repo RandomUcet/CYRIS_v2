@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
@@ -29,10 +31,11 @@ import {
 export default function IncidentDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { formatTime } = usePreferences();
+  const { formatTime, locale } = usePreferences();
+  const cs = locale === 'cs';
   const eventId = params.eventId as string;
   const incidentId = params.incidentId as string;
-  const { hasPermission } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -49,14 +52,24 @@ export default function IncidentDetailPage() {
   const [editPriority, setEditPriority] = useState('HIGH');
   const [editSummary, setEditSummary] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
   const [targetResourceId, setTargetResourceId] = useState('');
   const [relType, setRelType] = useState('AFFECTS');
   const [addingRel, setAddingRel] = useState(false);
+  const [relError, setRelError] = useState<string | null>(null);
 
-  const canUpdate = hasPermission('incident.update');
+  useDialogAccessibility(showEditModal, () => {
+    if (!savingEdit) setShowEditModal(false);
+  });
+  useDialogAccessibility(showRelModal, () => {
+    if (!addingRel) setShowRelModal(false);
+  });
+
+  const canUpdate = !viewAs && hasPermission('incident.update', eventId);
+  const canLink = !viewAs && hasPermission('registry.relationship.manage', eventId);
 
   const fetchIncidentDetails = async () => {
     setLoading(true);
@@ -106,7 +119,9 @@ export default function IncidentDetailPage() {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUpdate || savingEdit) return;
     setSavingEdit(true);
+    setEditError(null);
     try {
       const res = await apiClient.updateIncident(eventId, incidentId, {
         status: editStatus,
@@ -118,10 +133,10 @@ export default function IncidentDetailPage() {
         setShowEditModal(false);
         fetchIncidentDetails();
       } else {
-        alert(res.error || 'Update failed');
+        setEditError(res.error || (cs ? 'Úpravu se nepodařilo uložit.' : 'Update failed.'));
       }
     } catch (err: any) {
-      alert(err.message);
+      setEditError(err.message || (cs ? 'Chyba sítě.' : 'Network error.'));
     } finally {
       setSavingEdit(false);
     }
@@ -129,8 +144,13 @@ export default function IncidentDetailPage() {
 
   const handleAddRelationship = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!targetResourceId.trim()) return;
+    if (!canLink || addingRel) return;
+    if (!targetResourceId.trim()) {
+      setRelError(cs ? 'Vyberte cílový záznam ze seznamu.' : 'Select a target record from search results.');
+      return;
+    }
     setAddingRel(true);
+    setRelError(null);
     try {
       const res = await apiClient.createRelationship(incidentId, {
         targetResourceId: targetResourceId.trim(),
@@ -141,10 +161,10 @@ export default function IncidentDetailPage() {
         setTargetResourceId('');
         fetchIncidentDetails();
       } else {
-        alert(res.error || 'Failed to create relationship');
+        setRelError(res.error || (cs ? 'Vazbu se nepodařilo vytvořit.' : 'Failed to create relationship.'));
       }
     } catch (err: any) {
-      alert(err.message);
+      setRelError(err.message || (cs ? 'Chyba sítě.' : 'Network error.'));
     } finally {
       setAddingRel(false);
     }
@@ -291,7 +311,7 @@ export default function IncidentDetailPage() {
                           Escalated Investigation Case
                         </span>
                         <RecordIdentifier id={linkedCase.caseNumber || linkedCase.id} prefix="" />
-                        <StatusBadge status={linkedCase.status} />
+                        {linkedCase.status ? <StatusBadge status={linkedCase.status} /> : null}
                       </div>
                       <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-main)' }}>
                         {linkedCase.title}
@@ -361,16 +381,23 @@ export default function IncidentDetailPage() {
                   <div style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>
                     Affected infrastructure, target systems, and connected resources.
                   </div>
-                  <button
-                    onClick={() => setShowRelModal(true)}
-                    className="btn btn-primary"
-                    style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                  >
-                    <Plus size={14} /> Link Resource
-                  </button>
+                  {canLink && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRelError(null);
+                        setShowRelModal(true);
+                      }}
+                      className="btn btn-primary"
+                      style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      <Plus size={14} /> {cs ? 'Propojit záznam' : 'Link resource'}
+                    </button>
+                  )}
                 </div>
 
                 <RelationshipGraph
+                  eventId={eventId}
                   centerResourceId={incidentId}
                   relationships={relationships}
                   currentResourceTitle={incidentData.title}
@@ -383,47 +410,35 @@ export default function IncidentDetailPage() {
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Incident Triage Inspector"
+            title={cs ? 'Detail incidentu' : 'Incident Triage Inspector'}
             isOpen={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
             rows={[
-              { label: 'Incident Number', value: incidentData.incidentNumber || incidentData.id, copyable: true },
-              { label: 'Resource UUID', value: incidentData.id, copyable: true },
-              { label: 'Current Status', value: <StatusBadge status={incidentData.status} /> },
-              { label: 'Severity Level', value: <PriorityBadge priority={incidentData.priority} /> },
-              { label: 'Occurred / Detected', value: incidentData.occurredAt ? formatTime(incidentData.occurredAt) : 'Not recorded' },
-              { label: 'Assigned Lead', value: incidentData.leadUserId || 'SOC Shift Lead' },
-              { label: 'Connected Case', value: linkedCase?.caseNumber || 'Unlinked' },
-              { label: 'Created At', value: formatTime(incidentData.createdAt) },
+              { label: cs ? 'Číslo incidentu' : 'Incident Number', value: incidentData.incidentNumber || '—', copyable: Boolean(incidentData.incidentNumber) },
+              { label: cs ? 'Stav' : 'Current Status', value: <StatusBadge status={incidentData.status} /> },
+              { label: cs ? 'Závažnost' : 'Severity Level', value: <PriorityBadge priority={incidentData.priority} /> },
+              { label: cs ? 'Vznik / detekce' : 'Occurred / Detected', value: incidentData.occurredAt ? formatTime(incidentData.occurredAt) : (cs ? 'Nezaznamenáno' : 'Not recorded') },
+              { label: cs ? 'Navázaný případ' : 'Connected Case', value: linkedCase?.caseNumber || (cs ? 'Nepropojeno' : 'Unlinked') },
+              { label: cs ? 'Vytvořeno' : 'Created At', value: formatTime(incidentData.createdAt) },
             ]}
           />
         </div>
 
         {/* Modal: Update Triage */}
-        {showEditModal && (
+        {showEditModal && canUpdate && (
           <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.7)',
-              backdropFilter: 'blur(2px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1000,
-              padding: '16px',
+            className="dialog-overlay"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !savingEdit) setShowEditModal(false);
             }}
           >
             <div
-              style={{
-                width: '100%',
-                maxWidth: '480px',
-                background: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border-strong)',
-                borderRadius: 'var(--radius-md)',
-                boxShadow: 'var(--shadow-lg)',
-                overflow: 'hidden',
-              }}
+              className="dialog-surface form-dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Upravit vyhodnocení incidentu' : 'Update Incident Triage'}
+              style={{ maxWidth: '480px' }}
             >
               <div
                 style={{
@@ -450,6 +465,11 @@ export default function IncidentDetailPage() {
               </div>
 
               <form onSubmit={handleSaveEdit} style={{ padding: '18px' }}>
+                {editError && (
+                  <div role="alert" style={{ padding: '8px 12px', marginBottom: '12px', background: 'rgba(239,68,68,0.12)', border: '1px solid var(--status-danger)', borderRadius: 'var(--radius-sm)', fontSize: '12px', color: 'var(--status-danger)' }}>
+                    {editError}
+                  </div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
@@ -519,30 +539,20 @@ export default function IncidentDetailPage() {
         )}
 
         {/* Modal: Add Relationship */}
-        {showRelModal && (
+        {showRelModal && canLink && (
           <div
-            style={{
-              position: 'fixed',
-              inset: 0,
-              backgroundColor: 'rgba(0, 0, 0, 0.7)',
-              backdropFilter: 'blur(2px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 1000,
-              padding: '16px',
+            className="dialog-overlay"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !addingRel) setShowRelModal(false);
             }}
           >
             <div
-              style={{
-                width: '100%',
-                maxWidth: '460px',
-                background: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border-strong)',
-                borderRadius: 'var(--radius-md)',
-                boxShadow: 'var(--shadow-lg)',
-                overflow: 'hidden',
-              }}
+              className="dialog-surface form-dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={cs ? 'Propojit dotčený záznam' : 'Link Affected Resource'}
+              style={{ maxWidth: '480px' }}
             >
               <div
                 style={{
@@ -550,55 +560,60 @@ export default function IncidentDetailPage() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Share2 size={15} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Link Affected Resource
+                  <Share2 size={15} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {cs ? 'Propojit dotčený záznam' : 'Link Affected Resource'}
                   </span>
                 </div>
                 <button
+                  type="button"
+                  disabled={addingRel}
+                  aria-label={cs ? 'Zavřít' : 'Close'}
                   onClick={() => setShowRelModal(false)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
                   <X size={16} />
                 </button>
               </div>
 
               <form onSubmit={handleAddRelationship} style={{ padding: '18px' }}>
+                {relError && (
+                  <div role="alert" style={{ padding: '8px 12px', marginBottom: '12px', background: 'rgba(239,68,68,0.12)', border: '1px solid var(--status-danger)', borderRadius: 'var(--radius-sm)', fontSize: '12px', color: 'var(--status-danger)' }}>
+                    {relError}
+                  </div>
+                )}
+
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Resource UUID *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 0192a4b5-..."
+                  <ResourcePicker
+                    eventId={eventId}
                     value={targetResourceId}
-                    onChange={(e) => setTargetResourceId(e.target.value)}
-                    className="input-field"
-                    style={{ width: '100%' }}
-                    autoFocus
+                    onChange={(val) => setTargetResourceId(val)}
+                    label={cs ? 'Cílový záznam *' : 'Target record *'}
+                    placeholder={cs ? 'Vyhledejte osobu, organizaci, zařízení, případ nebo důkaz…' : 'Search person, organisation, device, case or evidence…'}
+                    disabled={addingRel}
                   />
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Relationship Type
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {cs ? 'Typ vazby' : 'Relationship type'}
                   </label>
                   <select
                     value={relType}
                     onChange={(e) => setRelType(e.target.value)}
                     className="select-field"
                     style={{ width: '100%' }}
+                    disabled={addingRel}
                   >
-                    <option value="AFFECTS">AFFECTS</option>
-                    <option value="TARGETS">TARGETS</option>
-                    <option value="ORIGINATED_FROM">ORIGINATED_FROM</option>
-                    <option value="RELATED_TO">RELATED_TO</option>
+                    <option value="AFFECTS">{cs ? 'Ovlivňuje' : 'Affects'}</option>
+                    <option value="TARGETS">{cs ? 'Cílí na' : 'Targets'}</option>
+                    <option value="ORIGINATED_FROM">{cs ? 'Pochází z' : 'Originated from'}</option>
+                    <option value="RELATED_TO">{cs ? 'Souvisí s' : 'Related to'}</option>
                   </select>
                 </div>
 
@@ -609,10 +624,10 @@ export default function IncidentDetailPage() {
                     className="btn btn-secondary"
                     disabled={addingRel}
                   >
-                    Cancel
+                    {cs ? 'Zrušit' : 'Cancel'}
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={addingRel}>
-                    {addingRel ? 'Linking...' : 'Connect Link'}
+                  <button type="submit" className="btn btn-primary" disabled={addingRel || !targetResourceId.trim()}>
+                    {addingRel ? (cs ? 'Propojuji…' : 'Linking…') : (cs ? 'Vytvořit vazbu' : 'Connect link')}
                   </button>
                 </div>
               </form>

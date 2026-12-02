@@ -81,12 +81,40 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
 
   const caseFile = report.courtCase;
   const at = (date: string | null | undefined) => (date ? formatTime(date) : '—');
+  const statusKey = `status.${caseFile.status}` as Parameters<typeof ct>[1];
+  const caseStatusLabel = ct(locale, statusKey) || caseFile.status;
+  const courtInstitution =
+    locale === 'cs'
+      ? 'Soudní senát / Justice'
+      : locale === 'de'
+        ? 'Gerichtssenat / Justiz'
+        : locale === 'pl'
+          ? 'Sąd / Wymiar sprawiedliwości'
+          : 'Judicial Chamber';
 
   return (
     <PrintSheet
       title="Soudní spis / Judicial case file"
       identifier={caseFile.courtCaseNumber}
       subtitle={caseFile.title}
+      institution={courtInstitution}
+      documentStatus={caseStatusLabel}
+      metadata={[
+        { label: tr('docket.colStatus'), value: caseStatusLabel },
+        { label: tr('docket.colOpened'), value: at(caseFile.openedAt) },
+        { label: tr('docket.colOrigin'), value: caseFile.originatingCaseNumber || '—' },
+        {
+          label:
+            locale === 'cs'
+              ? 'Vyhotovil'
+              : locale === 'de'
+                ? 'Erstellt von'
+                : locale === 'pl'
+                  ? 'Sporządził'
+                  : 'Prepared by',
+          value: report.generatedBy || '—',
+        },
+      ]}
     >
       <style>{'@media print { .court-print-toolbar { display: none !important; } }'}</style>
       <div className="court-print-toolbar" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -109,7 +137,7 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
       </div>
 
       <PrintSection title={tr('tab.overview')}>
-        <PrintField label={tr('docket.colStatus')} value={caseFile.status} />
+        <PrintField label={tr('docket.colStatus')} value={caseStatusLabel} />
         <PrintField label={tr('docket.colOpened')} value={at(caseFile.openedAt)} />
         <PrintField label={tr('status.CLOSED')} value={at(caseFile.closedAt)} />
         <PrintField label={tr('overview.summaryTitle')} value={caseFile.summary || '—'} />

@@ -332,7 +332,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   return (
     <AppShell
       breadcrumbs={[
-        { label: t('roles.exercise'), href: `/events/${eventId}/overview` },
+        { label: t('nav.operations'), href: `/events/${eventId}/overview` },
         { label: t('docs.title'), href: `/events/${eventId}/documents` },
       ]}
     >

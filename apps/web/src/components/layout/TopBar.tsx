@@ -36,6 +36,8 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
   const { currentUser, isPlatformAdmin, hasPermission, logout, viewAs } = useAuth();
   const { selectedEvent, events } = useEvent();
   const { locale, timezone, setLocale, setTimezone, t } = usePreferences();
+  const trBar = (csText: string, enText: string, deText: string, plText: string) =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [quickBroadcastOpen,setQuickBroadcastOpen]=useState(false);
   const canBroadcast=!viewAs && events.some(event=>
@@ -97,7 +99,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
         {/* Left: Event Banner & Breadcrumbs */}
         <div className="workspace-topbar-context">
           <button ref={menuButton} type="button" className="mobile-nav-trigger" aria-expanded={menuOpen}
-            aria-label={locale === 'cs' ? 'Otevřít navigaci' : 'Open navigation'} aria-controls="workspace-nav" onClick={onOpenMenu}><Menu size={19}/></button>
+            aria-label={trBar('Otevřít navigaci', 'Open navigation', 'Navigation öffnen', 'Otwórz nawigację')} aria-controls="workspace-nav" onClick={onOpenMenu}><Menu size={19}/></button>
           {selectedEvent ? (
             <React.Fragment>
             <button
@@ -132,7 +134,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                 href={`/events/${readiness.eventId}/command${hasPermission('command.read', readiness.eventId) ? '' : '/wallboard'}`}
                 className={`workspace-defcon-indicator ${styles.readiness}`}
                 data-stale={readinessStale || !readiness.initialized || !readiness.level}
-                title={locale === 'cs' ? 'Stupeň připravenosti cvičení' : 'Exercise readiness'}
+                title={trBar('Stupeň pohotovosti', 'Readiness level', 'Bereitschaftsstufe', 'Poziom gotowości')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -148,7 +150,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                 }}
               >
                 <span aria-hidden="true" className={styles.signal} style={{backgroundColor:readinessStale||!readiness.initialized||!readiness.level?'var(--status-warning)':DEFCON_COLORS[readiness.level]}}/>
-                {readinessStale ? (locale==='cs'?'DEFCON · neověřeno':'DEFCON · stale') : readiness.initialized ? `DEFCON ${readiness.level ?? '?'}` : 'DEFCON ?'}
+                {readinessStale ? trBar('DEFCON · neověřeno', 'DEFCON · stale', 'DEFCON · veraltet', 'DEFCON · nieaktualne') : readiness.initialized ? `DEFCON ${readiness.level ?? '?'}` : 'DEFCON ?'}
               </Link>
             )}
             </React.Fragment>
@@ -180,7 +182,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
             type="button"
             onClick={onOpenSearch}
             className={styles.search}
-            aria-label={locale==='cs'?'Vyhledat v CYRIS':'Search CYRIS'}
+            aria-label={trBar('Vyhledat v CYRIS', 'Search CYRIS', 'In CYRIS suchen', 'Szukaj w CYRIS')}
             title={t('topbar.search')}
             style={{
               display: 'flex',
@@ -197,17 +199,17 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
             }}
           >
             <Search size={12} style={{ color: 'var(--accent-active)' }} />
-            <span>{locale==='cs'?'Hledat v CYRIS':'Search CYRIS'}</span>
+            <span>{trBar('Hledat v CYRIS', 'Search CYRIS', 'In CYRIS suchen', 'Szukaj w CYRIS')}</span>
             <kbd style={{ fontSize: '9px', padding: '1px 4px' }}>⌘K</kbd>
           </button>
 
           {canBroadcast&&<button type="button" className={`topbar-broadcast-trigger ${styles.broadcast}`}
-            aria-label={locale==='cs'?'Nová zpráva účastníkům':'New exercise notice'}
-            title={locale==='cs'?'Odeslat zprávu účastníkům (⌘/Ctrl + Shift + M)':'Send exercise notice (⌘/Ctrl + Shift + M)'}
+            aria-label={trBar('Nová zpráva týmům', 'New operational notice', 'Neue Einsatzmeldung', 'Nowy komunikat operacyjny')}
+            title={trBar('Odeslat zprávu týmům (⌘/Ctrl + Shift + M)', 'Send operational notice (⌘/Ctrl + Shift + M)', 'Einsatzmeldung senden (⌘/Ctrl + Shift + M)', 'Wyślij komunikat operacyjny (⌘/Ctrl + Shift + M)')}
             aria-haspopup="dialog" aria-expanded={quickBroadcastOpen}
             onClick={()=>setQuickBroadcastOpen(true)}>
             <Send size={14} aria-hidden="true"/>
-            <span>{locale==='cs'?'Nová zpráva':'New notice'}</span>
+            <span>{trBar('Nová zpráva', 'New notice', 'Neue Meldung', 'Nowa wiadomość')}</span>
           </button>}
 
           {/* View As cannot read or change personal notifications; hide them entirely. */}
@@ -365,7 +367,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                   >
                     <LogOut size={13} /> {t('action.signOut')}
                   </button>
-                  {logoutError && <p role="alert" style={{ padding: '0 8px', fontSize: 12, color: 'var(--status-danger)' }}>{locale === 'cs' ? 'Odhlášení se nepodařilo. Zkus to znovu.' : 'Unable to sign out. Please try again.'}</p>}
+                  {logoutError && <p role="alert" style={{ padding: '0 8px', fontSize: 12, color: 'var(--status-danger)' }}>{trBar('Odhlášení se nepodařilo. Zkuste to znovu.', 'Unable to sign out. Please try again.', 'Abmeldung fehlgeschlagen. Bitte erneut versuchen.', 'Nie udało się wylogować. Spróbuj ponownie.')}</p>}
                 </div>
               )}
             </div>

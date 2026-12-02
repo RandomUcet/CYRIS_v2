@@ -369,7 +369,7 @@ describe(
                 async import(docs) {
                   if (typesenseDown) throw new Error('ECONNREFUSED');
                   indexedDocs.push(...docs);
-                  return [];
+                  return docs.map(()=>({success:true}));
                 },
                 async delete() {
                   return { num_deleted: 0 };
@@ -455,6 +455,21 @@ describe(
       assert.ok(failedSync.error?.includes('failed document'));
       assert.equal(deleteCalledOnFailedImport, false);
 
+      // Empty, truncated, malformed, missing and nonaffirmative acknowledgements
+      // must never publish READY even when the submitted row count is correct.
+      for(const response of [undefined,[],[{success:true}], [{success:1}], '{}','not-json']){
+        const incomplete:TypesenseLegalCorpusClient={
+          health:{async retrieve(){return {ok:true};}},
+          collections(){return {async retrieve(){return {name:'fixture'};},documents(){return {
+            async import(){return response;},async delete(){throw Error('Unsafe deletion');},async search(){return {found:0,hits:[]};},
+          };}};},
+        };
+        const result=await new LegalCorpusTypesenseIndexer(repo,incomplete).syncActiveSnapshot('CZ_STATUTE');
+        assert.equal(result.indexed,false);
+        assert.match(result.error??'',/acknowledgement|failed document/);
+        assert.notEqual((await repo.getSearchReadiness('CZ_STATUTE')).searchIndexStatus,'READY');
+      }
+
       // A newer indexing run for the same snapshot wins even if the old
       // external HTTP import returns late. No run may broadly delete documents.
       typesenseDown=false;
@@ -492,7 +507,7 @@ describe(
         collections(){return {
           async retrieve(){return {name:'fixture'};},
           documents(){return {
-            async import(){await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));return [];},
+            async import(docs){await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));return docs.map(()=>({success:true}));},
             async delete(){lateDelete=true;return {};},
             async search(){return {found:0,hits:[]};},
           };},
@@ -641,7 +656,7 @@ describe(
         health:{async retrieve(){return {ok:true};}},
         collections(){return {
           documents(){return {
-            async import(){return [];},
+            async import(docs){return docs.map(()=>({success:true}));},
             async delete(){return {};},
             async search(){searches++;return {found:1,hits:[{document:{provision_id:prefix.id}}]};},
           };},
