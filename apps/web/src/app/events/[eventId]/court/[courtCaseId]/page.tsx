@@ -1252,7 +1252,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                                 color: d.active ? 'var(--status-success)' : 'var(--color-text-dim)',
                               }}
                             >
-                              {d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')}
+                              {d.status === 'HISTORICAL' ? tr('disclosures.statusHistorical') : d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')}
                             </span>
                           </div>
                           <div style={{ fontSize: '12px', color: 'var(--color-text-dim)', marginTop: '4px' }}>

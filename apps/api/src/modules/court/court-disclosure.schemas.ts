@@ -21,7 +21,7 @@ export interface RevokeCourtDisclosureRequest {
   reason: string;
 }
 
-export type CourtDisclosureStatus = 'ACTIVE' | 'REVOKED';
+export type CourtDisclosureStatus = 'ACTIVE' | 'REVOKED' | 'HISTORICAL';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

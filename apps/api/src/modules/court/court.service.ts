@@ -1927,6 +1927,9 @@ export class CourtService {
     if (courtCase.status === 'CLOSED') {
       throw new ConflictException('Closed legal matters cannot revoke disclosures');
     }
+    if (disclosure.historyOnly) {
+      throw new ConflictException('Historical disclosure has no independent grant to revoke');
+    }
     if (disclosure.revokedAt) {
       throw new ConflictException('Controlled disclosure has already been revoked');
     }
@@ -1951,7 +1954,7 @@ export class CourtService {
             eq(courtDisclosures.id, disclosureId),
             eq(courtDisclosures.eventId, eventId),
             eq(courtDisclosures.courtCaseId, courtCaseId),
-            isNull(courtDisclosures.revokedAt)
+            isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
           )
         )
         .returning();
@@ -1970,7 +1973,7 @@ export class CourtService {
               eq(courtDisclosures.targetResourceId, updatedRow.targetResourceId),
               eq(courtDisclosures.principalType, updatedRow.principalType),
               eq(courtDisclosures.principalId, updatedRow.principalId),
-              isNull(courtDisclosures.revokedAt)
+              isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
             )
           )
           .limit(1),
@@ -2165,7 +2168,7 @@ export class CourtService {
     for (const { disclosure, sourceVisibility, sourceOwnerUserId, sourceOwningUnitId } of rows) {
       if (!visibleTargets.has(disclosure.targetResourceId)) continue;
 
-      const isActive = disclosure.revokedAt === null;
+      const isActive = !disclosure.historyOnly && disclosure.revokedAt === null;
       let canRevoke = false;
       if (isActive && canRevokeInCourt && courtCase.status !== 'CLOSED') {
         if (sourceVisibility === ResourceVisibility.RESTRICTED || sourceVisibility === ResourceVisibility.UNIT) {
@@ -2198,7 +2201,7 @@ export class CourtService {
         actorRoles: Array.isArray(disclosure.actorRoles) ? disclosure.actorRoles : [],
         actorUnits: Array.isArray(disclosure.actorUnits) ? disclosure.actorUnits : [],
         disclosedAt: disclosure.disclosedAt.toISOString(),
-        status: isActive ? 'ACTIVE' : 'REVOKED',
+        status: disclosure.historyOnly ? 'HISTORICAL' : isActive ? 'ACTIVE' : 'REVOKED',
         active: isActive,
         canRevoke,
         revokedAt: disclosure.revokedAt ? disclosure.revokedAt.toISOString() : null,

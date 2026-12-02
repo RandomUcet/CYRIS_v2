@@ -6,7 +6,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   getDbClient, closeDatabaseConnection, users, events, eventMemberships,
   roles, rolePermissions, roleAssignments, resources, resourceAccessControl,
-  courtCases, auditEvents, MembershipStatus, ResourceVisibility,
+  courtCases, courtDisclosures, auditEvents, MembershipStatus, ResourceVisibility,
 } from '@cyris/db';
 import { generateId, Permissions, PermissionScopes } from '@cyris/shared';
 import { AuthorizationService } from '../authorization/authorization.service.js';
@@ -84,6 +84,9 @@ test('0047 historical disclosure backfill must never create or retain access abs
       assert.ok(backfill, 'expected actual 0047 backfill; adapt this replay if migration architecture changes');
       await tx.execute(sql.raw(backfill));
       await tx.execute(sql.raw(backfill));
+      const historicalRows = await tx.select().from(courtDisclosures).where(inArray(courtDisclosures.id, auditIds));
+      assert.deepEqual(historicalRows.map(row => row.id).sort(), auditIds.slice(0, 3).sort());
+      assert.ok(historicalRows.every(row => row.historyOnly && row.revokedAt === null));
       const after = await inspect();
       const auditAfter = await snapshotAudit();
       await tx.delete(resourceAccessControl).where(and(eq(resourceAccessControl.resourceId, independent),

@@ -141,7 +141,7 @@ export class ActivityService {
             db.select().from(resourceAccessControl).where(eq(resourceAccessControl.resourceId, id)),
             db.select({ principalType: courtDisclosures.principalType, principalId: courtDisclosures.principalId })
               .from(courtDisclosures)
-              .where(and(eq(courtDisclosures.eventId, eventId), eq(courtDisclosures.targetResourceId, id), isNull(courtDisclosures.revokedAt))),
+              .where(and(eq(courtDisclosures.eventId, eventId), eq(courtDisclosures.targetResourceId, id), isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false))),
             db.select().from(resourceAssignments).where(and(eq(resourceAssignments.resourceId, id), eq(resourceAssignments.eventId, eventId))),
           ]);
           const allGrants = [...grants, ...activeDisclosures];

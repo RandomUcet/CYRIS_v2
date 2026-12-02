@@ -1,5 +1,6 @@
 import {
   pgTable,
+  boolean,
   uuid,
   varchar,
   text,
@@ -233,6 +234,7 @@ export const courtDisclosures = pgTable(
     actorUnits: jsonb('actor_units').$type<string[]>().notNull().default([]),
     disclosedAt: timestamp('disclosed_at', { withTimezone: true }).notNull().defaultNow(),
     grantAuditEventId: uuid('grant_audit_event_id').references(() => auditEvents.id, { onDelete: 'set null' }),
+    historyOnly: boolean('history_only').notNull().default(false),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     revokedByUserId: uuid('revoked_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     revokedByDisplayName: text('revoked_by_display_name'),
@@ -249,7 +251,7 @@ export const courtDisclosures = pgTable(
     ),
     activeTargetPrincipalIdx: index('court_disclosures_active_target_idx')
       .on(table.targetResourceId, table.principalType, table.principalId)
-      .where(sql`revoked_at IS NULL`),
+      .where(sql`revoked_at IS NULL AND NOT history_only`),
     eventTargetIdx: index('court_disclosures_event_target_idx').on(
       table.eventId,
       table.targetResourceId

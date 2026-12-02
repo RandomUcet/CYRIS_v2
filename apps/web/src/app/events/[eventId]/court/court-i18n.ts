@@ -220,6 +220,7 @@ export const COURT_MESSAGES = {
   'disclosures.reason': { cs: 'Právní / procesní důvod zpřístupnění', en: 'Disclosure reason', de: 'Grund der Offenlegung', pl: 'Uzasadnienie udostępnienia' },
   'disclosures.granted': { cs: 'Zpřístupnění bylo zapsáno do auditu.', en: 'Controlled disclosure recorded and audited.', de: 'Offenlegung protokolliert.', pl: 'Udostępnienie zostało zapisane w audycie.' },
   'disclosures.statusActive': { cs: 'Aktivní', en: 'Active', de: 'Aktiv', pl: 'Aktywne' },
+  'disclosures.statusHistorical': { cs: 'Historický záznam – bez vlastního oprávnění', en: 'Historical record – no independent grant', de: 'Historischer Eintrag – keine eigene Berechtigung', pl: 'Zapis historyczny – bez odrębnego uprawnienia' },
   'disclosures.statusRevoked': { cs: 'Odvoláno', en: 'Revoked', de: 'Widerrufen', pl: 'Cofnięte' },
   'disclosures.revoke': { cs: 'Odvolat zpřístupnění', en: 'Revoke disclosure', de: 'Offenlegung widerrufen', pl: 'Cofnij udostępnienie' },
   'disclosures.revokeConfirmTitle': {

@@ -152,7 +152,7 @@ export interface CourtDisclosureView {
   actorRoles: string[];
   actorUnits: string[];
   disclosedAt: string;
-  status: 'ACTIVE' | 'REVOKED';
+  status: 'ACTIVE' | 'REVOKED' | 'HISTORICAL';
   active: boolean;
   canRevoke: boolean;
   revokedAt: string | null;

@@ -902,7 +902,7 @@ export class ResourceAccessService {
           and(
             eq(courtDisclosures.eventId, eventId),
             eq(courtDisclosures.targetResourceId, resourceId),
-            isNull(courtDisclosures.revokedAt)
+            isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
           )
         )
     )) as Array<{ principalType: string; principalId: string }>;
@@ -1028,7 +1028,7 @@ export class ResourceAccessService {
             and(
               eq(courtDisclosures.eventId, eventId),
               inArray(courtDisclosures.targetResourceId, chunk),
-              isNull(courtDisclosures.revokedAt)
+              isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
             )
           )
       )) as Array<{ resourceId: string; principalType: string; principalId: string }>;

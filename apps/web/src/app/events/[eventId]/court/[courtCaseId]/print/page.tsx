@@ -236,7 +236,7 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
             <PrintField
               key={d.id}
               label={`${d.targetIdentifier} → ${d.principalLabel} · ${
-                d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')
+                d.status === 'HISTORICAL' ? tr('disclosures.statusHistorical') : d.active ? tr('disclosures.statusActive') : tr('disclosures.statusRevoked')
               }`}
               value={[
                 d.targetTitle,
