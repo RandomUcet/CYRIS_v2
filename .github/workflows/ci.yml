@@ -133,6 +133,15 @@ jobs:
           done
           curl -fsS http://127.0.0.1:18108/health >/dev/null
           CYRIS_TEST_TYPESENSE_ISOLATED=true CYRIS_TEST_TYPESENSE_ENDPOINT=http://127.0.0.1:18108 pnpm exec tsx --test apps/api/src/scripts/retention-search.test.ts
+          # Exercise real HTTP stale-write ordering against the same disposable service.
+          # The worker suite has destructive fixture cleanup and immutable audit receipts:
+          # never rerun it against the earlier regression database.
+          docker exec "${{ job.services.postgres.id }}" createdb -U cyris_test -T template0 cyris_outbox_real_search
+          export DATABASE_URL=postgresql://cyris_test:local-ci-only@127.0.0.1:5432/cyris_outbox_real_search
+          export CYRIS_TEST_DATABASE_URL="$DATABASE_URL"
+          pnpm db:migrate
+          # A required test must fail rather than skip if the dependency is unavailable.
+          CYRIS_TEST_REQUIRE_REAL_TYPESENSE=true CYRIS_TEST_TYPESENSE_ISOLATED=true TYPESENSE_HOST=127.0.0.1 TYPESENSE_PORT=18108 TYPESENSE_API_KEY=cyris-test-search-only NODE_ENV=test TSX_TSCONFIG_PATH="$PWD/tsconfig.tests.json" timeout 180s node --import tsx --test --test-concurrency=1 apps/worker/src/outbox/outbox-processor.integration.test.ts
 
       - name: Rehearse committed cross-service exercise reset and removal
         run: |
@@ -353,7 +362,7 @@ jobs:
             done
           } > "$evidence_dir/identity.txt"
           printf 'baseline\tduration_seconds\tstatus\n' > "$evidence_dir/rehearsals.tsv"
-          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4; do
+          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5; do
             started=$SECONDS
             result=0
             sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" || result=$?

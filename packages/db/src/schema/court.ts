@@ -1,12 +1,15 @@
 import {
   pgTable,
+  boolean,
   uuid,
   varchar,
   text,
   timestamp,
+  jsonb,
   index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { generateId } from '@cyris/shared';
 import { events } from './events.js';
 import { users } from './users.js';
@@ -14,6 +17,7 @@ import { resources } from './resources.js';
 import { cases } from './investigation.js';
 import { evidence } from './evidence.js';
 import { documents } from './documents.js';
+import { auditEvents } from './audit.js';
 
 export const courtCases = pgTable(
   'court_cases',
@@ -193,5 +197,64 @@ export const courtDecisions = pgTable(
   },
   (table) => ({
     courtCaseIdx: index('court_decisions_case_idx').on(table.courtCaseId),
+  })
+);
+
+/**
+ * First-class controlled disclosure grants scoped to a specific court case,
+ * target resource, and active recipient (USER or UNIT). Kept strictly orthogonal
+ * to independent resource_access_control grants so revoking an individual
+ * disclosure never removes independent grants or other active disclosures.
+ */
+export const courtDisclosures = pgTable(
+  'court_disclosures',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .$defaultFn(() => generateId()),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    courtCaseId: uuid('court_case_id')
+      .notNull()
+      .references(() => courtCases.id, { onDelete: 'cascade' }),
+    targetResourceId: uuid('target_resource_id')
+      .notNull()
+      .references(() => resources.id, { onDelete: 'cascade' }),
+    targetResourceType: varchar('target_resource_type', { length: 64 }).notNull(),
+    targetIdentifier: varchar('target_identifier', { length: 128 }).notNull(),
+    targetTitle: text('target_title').notNull(),
+    principalType: varchar('principal_type', { length: 32 }).notNull(),
+    principalId: uuid('principal_id').notNull(),
+    principalLabel: text('principal_label').notNull(),
+    reason: text('reason').notNull(),
+    disclosedByUserId: uuid('disclosed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    actorDisplayName: text('actor_display_name').notNull(),
+    actorRoles: jsonb('actor_roles').$type<string[]>().notNull().default([]),
+    actorUnits: jsonb('actor_units').$type<string[]>().notNull().default([]),
+    disclosedAt: timestamp('disclosed_at', { withTimezone: true }).notNull().defaultNow(),
+    grantAuditEventId: uuid('grant_audit_event_id').references(() => auditEvents.id, { onDelete: 'set null' }),
+    historyOnly: boolean('history_only').notNull().default(false),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedByUserId: uuid('revoked_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    revokedByDisplayName: text('revoked_by_display_name'),
+    revokedActorRoles: jsonb('revoked_actor_roles').$type<string[]>(),
+    revokedActorUnits: jsonb('revoked_actor_units').$type<string[]>(),
+    revocationReason: text('revocation_reason'),
+    revokeAuditEventId: uuid('revoke_audit_event_id').references(() => auditEvents.id, { onDelete: 'set null' }),
+  },
+  (table) => ({
+    eventCaseDisclosedIdx: index('court_disclosures_event_case_idx').on(
+      table.eventId,
+      table.courtCaseId,
+      table.disclosedAt
+    ),
+    activeTargetPrincipalIdx: index('court_disclosures_active_target_idx')
+      .on(table.targetResourceId, table.principalType, table.principalId)
+      .where(sql`revoked_at IS NULL AND NOT history_only`),
+    eventTargetIdx: index('court_disclosures_event_target_idx').on(
+      table.eventId,
+      table.targetResourceId
+    ),
   })
 );

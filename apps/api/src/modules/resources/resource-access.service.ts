@@ -1,12 +1,14 @@
 import { activeUnitGrant } from '../authorization/active-unit-grants.js';
 import { Injectable, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { eq, and, isNull, ne, inArray } from 'drizzle-orm';
+import { unionAll } from 'drizzle-orm/pg-core';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   resources,
   resourceAccessControl,
+  courtDisclosures,
   resourceAssignments,
   eventMemberships,
   membershipUnitAssignments,
@@ -119,20 +121,40 @@ export class ResourceAccessService {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     txClient?: any
   ): Promise<boolean> {
-    if (!user || user.status !== 'ACTIVE') {
-      return false;
+    const granted = await this.canAccessResourcePermissions(user, resourceId, [permission], txClient);
+    return granted.has(permission);
+  }
+
+  /**
+   * Multi-permission evaluation on a single resourceId sharing the exact canonical
+   * metadata, module-impact, membership, assignment, visibility, and explicit-ACL checks.
+   * Eliminates redundant parallel DB queries when inspecting several actions on one record
+   * (e.g. TasksService.availableActions) with zero cross-request caching and identical ACL semantics.
+   */
+  async canAccessResourcePermissions(
+    user: AuthenticatedUser,
+    resourceId: string,
+    permissions: readonly PermissionKey[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    txClient?: any
+  ): Promise<Set<PermissionKey>> {
+    const granted = new Set<PermissionKey>();
+    if (!user || user.status !== 'ACTIVE' || permissions.length === 0) {
+      return granted;
     }
 
+    const uniquePerms = Array.from(new Set(permissions));
     const db = txClient || this.databaseService.client;
     const useRequestCache = !txClient;
 
     // 1. Platform Admin universal power
     const platform = await this.loadPlatformAccess(db, user, useRequestCache);
     if (platform.isPlatformAdmin) {
-      return true;
+      for (const perm of uniquePerms) granted.add(perm);
+      return granted;
     }
 
-    // 2. Fetch resource metadata
+    // 2. Fetch resource metadata once
     const [resource] = await db
       .select({
         id: resources.id,
@@ -147,19 +169,19 @@ export class ResourceAccessService {
       .limit(1);
 
     if (!resource) {
-      return false;
+      return granted;
     }
 
-    if (privateControlTypes.includes(resource.resourceType)) return false;
+    if (privateControlTypes.includes(resource.resourceType)) return granted;
     const module = serviceModuleForResourceType(resource.resourceType);
     if (module && (await requestModuleImpacts(db, resource.eventId, user)).get(module) === 'UNAVAILABLE') {
-      return false;
+      return granted;
     }
 
-    // 3–5. Resolve active Event Membership, Unit Memberships, and Event Role Permissions
+    // 3–5. Resolve active Event Membership, Unit Memberships, and Event Role Permissions once
     const ctx = await this.loadUserEventContext(db, user, resource.eventId, useRequestCache, platform);
     if (!ctx.membershipId) {
-      return false;
+      return granted;
     }
 
     const isAssigned = await this.isResourceAssignedToUser(
@@ -176,16 +198,17 @@ export class ResourceAccessService {
       resource.resourceType === 'lab_analysis' &&
       this.authorizeInEventContext(ctx, user.id, Permissions.LAB_CORRECT, {});
 
-    // 6. Evaluate Visibility Models: SCENARIO, RESTRICTED, and UNIT
+    // 6. Evaluate Visibility Models: SCENARIO, RESTRICTED, and UNIT once
     if (this.requiresExplicitAccessGrant(ctx, user.id, resource, isAssigned, canCorrectLaboratory)) {
       const userHasExplicitGrant = await this.hasExplicitAccessGrant(
         db,
+        resource.eventId,
         resource.id,
         user.id,
         ctx.activeUnits
       );
       if (!userHasExplicitGrant) {
-        return false;
+        return granted;
       }
     }
 
@@ -197,15 +220,15 @@ export class ResourceAccessService {
         .innerJoin(resources, eq(resources.id, labAnalysisEvidence.evidenceId))
         .where(eq(labAnalysisEvidence.analysisId, resource.id));
       if (!this.labInputsPermitted(inputs, resource, user.id, isAssigned, canCorrectLaboratory, ctx.activeUnits)) {
-        return false;
+        return granted;
       }
     }
 
-    // A requester may follow their own laboratory request, not browse the lab queue.
-    // Membership, module availability and private visibility checks above still apply.
+    // Requester follow-up exceptions (loaded at most once per call)
+    let labRequesterAllowed = false;
     if (
       resource.resourceType === 'lab_analysis' &&
-      permission === Permissions.LAB_READ &&
+      uniquePerms.includes(Permissions.LAB_READ) &&
       resource.ownerUserId === user.id
     ) {
       const [request] = await db
@@ -220,13 +243,14 @@ export class ResourceAccessService {
           resourceOwnerId: user.id,
         })
       ) {
-        return true;
+        labRequesterAllowed = true;
       }
     }
 
+    let forensicRequesterAllowed = false;
     if (
       resource.resourceType === 'forensic_analysis' &&
-      permission === Permissions.FORENSICS_READ &&
+      uniquePerms.includes(Permissions.FORENSICS_READ) &&
       resource.ownerUserId === user.id
     ) {
       const [request] = await db
@@ -244,7 +268,7 @@ export class ResourceAccessService {
           resourceOwnerId: user.id,
         })
       ) {
-        return true;
+        forensicRequesterAllowed = true;
       }
     }
 
@@ -254,7 +278,7 @@ export class ResourceAccessService {
     let claimUnit: string | null = null;
     if (
       resource.resourceType === 'lab_analysis' &&
-      (permission === Permissions.LAB_READ || permission === Permissions.LAB_ACCEPT) &&
+      (uniquePerms.includes(Permissions.LAB_READ) || uniquePerms.includes(Permissions.LAB_ACCEPT)) &&
       (resource.visibility === ResourceVisibility.EVENT || resource.visibility === ResourceVisibility.UNIT) &&
       resource.owningUnitId &&
       ctx.activeUnits.has(resource.owningUnitId)
@@ -274,7 +298,23 @@ export class ResourceAccessService {
       claimUnit = pending?.unit ?? null;
     }
 
-    return this.hasEventRolePermission(ctx, user.id, permission, resource, isAssigned, claimUnit);
+    for (const permission of uniquePerms) {
+      if (permission === Permissions.LAB_READ && labRequesterAllowed) {
+        granted.add(permission);
+        continue;
+      }
+      if (permission === Permissions.FORENSICS_READ && forensicRequesterAllowed) {
+        granted.add(permission);
+        continue;
+      }
+      const effectiveClaimUnit =
+        permission === Permissions.LAB_READ || permission === Permissions.LAB_ACCEPT ? claimUnit : null;
+      if (this.hasEventRolePermission(ctx, user.id, permission, resource, isAssigned, effectiveClaimUnit)) {
+        granted.add(permission);
+      }
+    }
+
+    return granted;
   }
 
   /**
@@ -415,7 +455,7 @@ export class ResourceAccessService {
     // Round 3: batch load explicit ACL grants and any required lab/forensic request metadata
     const [explicitGrantRows, labMetaRows, forensicMetaRows] = await Promise.all([
       needsExplicitGrantIds.length > 0
-        ? this.fetchExplicitGrantsBatch(db, needsExplicitGrantIds)
+        ? this.fetchExplicitGrantsBatch(db, eventId, needsExplicitGrantIds)
         : Promise.resolve([]),
       labMetaIds.size > 0
         ? this.fetchLabMetaBatch(db, Array.from(labMetaIds))
@@ -839,17 +879,33 @@ export class ResourceAccessService {
   private async hasExplicitAccessGrant(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     db: any,
+    eventId: string,
     resourceId: string,
     userId: string,
     activeUnits: ReadonlySet<string>
   ): Promise<boolean> {
-    const explicitGrants: Array<{ principalType: string; principalId: string }> = await db
-      .select({
-        principalType: resourceAccessControl.principalType,
-        principalId: resourceAccessControl.principalId,
-      })
-      .from(resourceAccessControl)
-      .where(eq(resourceAccessControl.resourceId, resourceId));
+    const explicitGrants = (await unionAll(
+      db
+        .select({
+          principalType: resourceAccessControl.principalType,
+          principalId: resourceAccessControl.principalId,
+        })
+        .from(resourceAccessControl)
+        .where(eq(resourceAccessControl.resourceId, resourceId)),
+      db
+        .select({
+          principalType: courtDisclosures.principalType,
+          principalId: courtDisclosures.principalId,
+        })
+        .from(courtDisclosures)
+        .where(
+          and(
+            eq(courtDisclosures.eventId, eventId),
+            eq(courtDisclosures.targetResourceId, resourceId),
+            isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
+          )
+        )
+    )) as Array<{ principalType: string; principalId: string }>;
 
     return explicitGrants.some(
       (g) =>
@@ -947,18 +1003,35 @@ export class ResourceAccessService {
   private async fetchExplicitGrantsBatch(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     db: any,
+    eventId: string,
     ids: string[]
   ): Promise<Array<{ resourceId: string; principalType: string; principalId: string }>> {
     const results: Array<{ resourceId: string; principalType: string; principalId: string }> = [];
     for (const chunk of chunkIds(ids)) {
-      const rows = await db
-        .select({
-          resourceId: resourceAccessControl.resourceId,
-          principalType: resourceAccessControl.principalType,
-          principalId: resourceAccessControl.principalId,
-        })
-        .from(resourceAccessControl)
-        .where(inArray(resourceAccessControl.resourceId, chunk));
+      const rows = (await unionAll(
+        db
+          .select({
+            resourceId: resourceAccessControl.resourceId,
+            principalType: resourceAccessControl.principalType,
+            principalId: resourceAccessControl.principalId,
+          })
+          .from(resourceAccessControl)
+          .where(inArray(resourceAccessControl.resourceId, chunk)),
+        db
+          .select({
+            resourceId: courtDisclosures.targetResourceId,
+            principalType: courtDisclosures.principalType,
+            principalId: courtDisclosures.principalId,
+          })
+          .from(courtDisclosures)
+          .where(
+            and(
+              eq(courtDisclosures.eventId, eventId),
+              inArray(courtDisclosures.targetResourceId, chunk),
+              isNull(courtDisclosures.revokedAt), eq(courtDisclosures.historyOnly, false)
+            )
+          )
+      )) as Array<{ resourceId: string; principalType: string; principalId: string }>;
       results.push(...rows);
     }
     return results;

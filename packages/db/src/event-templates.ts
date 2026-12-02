@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { UnitCapabilityKeys, previewTeams } from '@cyris/contracts';
+import { UnitCapabilityKeys, previewTeams, legalRequestResponderRoleSlug } from '@cyris/contracts';
 import { Permissions, PermissionScopes, type PermissionKey, type PermissionScope } from '@cyris/shared';
 import type { CyrisDatabase } from './client.js';
 import { organizationalUnits, unitCapabilities } from './schema/events.js';
@@ -247,6 +247,12 @@ export const canonicalTeamRoleProfiles=[
     ...digitalStaff,...unitGrants(P.FORENSICS_REASSIGN,P.FORENSICS_APPROVE),
   ]},
 ];
+/** Explicit supplemental grant for addressed requests only; not a court or evidence read grant. */
+export const legalRequestResponderProfile={
+ slug:legalRequestResponderRoleSlug,name:'Vyřizování právních žádanek',
+ description:'Receives and responds to addressed legal requests without granting access to judicial cases or underlying records.',
+ permissions:eventGrants(P.COURT_REQUEST_READ,P.COURT_REQUEST_RESPOND),
+};
 const eventRoleTemplates = [
   { slug: 'team-member', name: 'Team Member', description: 'Least-privilege event access for operational team members', permissions: teamMemberPermissions },
   {
@@ -263,6 +269,7 @@ const eventRoleTemplates = [
   { slug:'forensic-requester',name:'Žadatel o digitální forenzní analýzu',description:'Requests analyses and follows own results',permissions:[{key:Permissions.FORENSICS_REQUEST,scope:PermissionScopes.EVENT},{key:Permissions.FORENSICS_READ,scope:PermissionScopes.OWN}] },
   ...legalRoleTemplates,
   ...canonicalTeamRoleProfiles,
+  legalRequestResponderProfile,
 ];
 
 /** Builds missing templates in an existing exercise; operators retain ownership of existing records. */

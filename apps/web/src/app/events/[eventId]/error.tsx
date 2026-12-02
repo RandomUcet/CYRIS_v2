@@ -6,6 +6,40 @@ import { useParams } from 'next/navigation';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { usePreferences } from '@/contexts/PreferencesContext';
 
+const ERROR_COPY: Record<
+  string,
+  { title: string; body: string; retry: string; myWork: string; home: string }
+> = {
+  cs: {
+    title: 'Chyba pracovního prostoru',
+    body: 'Tuto sekci se nepodařilo vykreslit. Zkuste ji načíst znovu nebo se vraťte do pracovního prostoru.',
+    retry: 'Zkusit znovu',
+    myWork: 'Moje práce',
+    home: 'Úvodní stránka',
+  },
+  en: {
+    title: 'Workspace error',
+    body: 'This section failed to render. Retry loading or return to your workspace.',
+    retry: 'Retry',
+    myWork: 'My work',
+    home: 'Home',
+  },
+  de: {
+    title: 'Fehler im Arbeitsbereich',
+    body: 'Dieser Bereich konnte nicht geladen werden. Bitte erneut versuchen oder zum Arbeitsbereich zurückkehren.',
+    retry: 'Erneut versuchen',
+    myWork: 'Meine Aufgaben',
+    home: 'Startseite',
+  },
+  pl: {
+    title: 'Błąd obszaru roboczego',
+    body: 'Nie udało się wyświetlić tej sekcji. Spróbuj odświeżyć lub wróć do obszaru roboczego.',
+    retry: 'Spróbuj ponownie',
+    myWork: 'Moja praca',
+    home: 'Strona główna',
+  },
+};
+
 export default function EventError({
   error,
   reset,
@@ -16,7 +50,7 @@ export default function EventError({
   const params = useParams();
   const eventId = typeof params?.eventId === 'string' ? params.eventId : '';
   const { locale } = usePreferences();
-  const cs = locale === 'cs';
+  const copy = ERROR_COPY[locale] ?? ERROR_COPY.en!;
 
   useEffect(() => {
     console.error('CYRIS event route error:', error);
@@ -52,13 +86,11 @@ export default function EventError({
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--status-danger)' }}>
           <AlertCircle size={18} aria-hidden="true" />
           <h1 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
-            {cs ? 'Chyba pracovního prostoru cvičení' : 'Exercise workspace error'}
+            {copy.title}
           </h1>
         </div>
         <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          {cs
-            ? 'Tuto sekci cvičení se nepodařilo vykreslit. Zkuste ji načíst znovu nebo se vraťte do pracovního prostoru.'
-            : 'This exercise section failed to render. Retry loading or return to your exercise workspace.'}
+          {copy.body}
         </p>
         {error.digest && (
           <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
@@ -68,15 +100,15 @@ export default function EventError({
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
           <button type="button" className="btn btn-primary" onClick={reset}>
             <RefreshCw size={14} aria-hidden="true" />
-            {cs ? 'Zkusit znovu' : 'Retry'}
+            {copy.retry}
           </button>
           {eventId && (
             <Link href={`/events/${eventId}/my-work`} className="btn btn-secondary">
-              {cs ? 'Moje práce' : 'My work'}
+              {copy.myWork}
             </Link>
           )}
           <Link href="/" className="btn btn-secondary">
-            {cs ? 'Úvodní stránka' : 'Home'}
+            {copy.home}
           </Link>
         </div>
       </section>

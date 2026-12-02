@@ -148,13 +148,13 @@ export default function EventTimelinePage() {
 
         {/* Timeline Content */}
         {loading ? (
-          <LoadingState message="Reconstructing exercise chronological spine..." />
+          <LoadingState message="Loading chronological activity log…" />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchTimeline} />
         ) : activities.length === 0 ? (
           <EmptyState
             title="Operational timeline is empty"
-            description="No actions or events have been logged yet for this exercise edition."
+            description="No actions or operational events have been logged yet."
           />
         ) : (
           <div

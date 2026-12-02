@@ -382,7 +382,7 @@ export default function OverviewPage() {
               <div className="workspace-sheet">
                 {recentActivity.length === 0 ? (
                   <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                    No operational activities logged yet for this exercise.
+                    No operational activities logged yet.
                   </div>
                 ) : (
                   recentActivity.map((act) => {

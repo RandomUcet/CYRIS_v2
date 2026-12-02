@@ -2,7 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -12,7 +12,8 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { AlertTriangle, Plus, RefreshCw, X, ArrowRight } from 'lucide-react';
+import { getIncidentsCopy } from '@/lib/investigation-copy';
+import { AlertTriangle, Plus, RefreshCw, X, Share2 } from 'lucide-react';
 
 interface IncidentItem {
   id: string;
@@ -31,23 +32,41 @@ interface IncidentItem {
 export default function IncidentsListPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
-  const { formatTime, t } = usePreferences();
+  const { hasPermission, viewAs } = useAuth();
+  const { formatTime, t, locale } = usePreferences();
+  const copy = getIncidentsCopy(locale);
 
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
+    if (priorityFilter) next.set('priority', priorityFilter);
+    else next.delete('priority');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/incidents?${nextQuery}` : `/events/${eventId}/incidents`, { scroll: false });
+    }
+  }, [search, statusFilter, priorityFilter, eventId, router, searchParams]);
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
+  useDialogAccessibility(showCreateModal, () => {
+    if (!submitting) setShowCreateModal(false);
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
@@ -56,7 +75,7 @@ export default function IncidentsListPage() {
     occurredAt: '',
   });
 
-  const canCreate = hasPermission('incident.create');
+  const canCreate = !viewAs && hasPermission('incident.create', eventId);
 
   const fetchIncidents = async () => {
     setLoading(true);
@@ -81,13 +100,20 @@ export default function IncidentsListPage() {
     }
   }, [eventId]);
 
+  const statusCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const inc of incidents) map[inc.status] = (map[inc.status] ?? 0) + 1;
+    return map;
+  }, [incidents]);
+
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
+      const q = search.trim().toLowerCase();
       const matchSearch =
-        !search ||
-        inc.incidentNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        inc.title?.toLowerCase().includes(search.toLowerCase()) ||
-        inc.summary?.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        inc.incidentNumber?.toLowerCase().includes(q) ||
+        inc.title?.toLowerCase().includes(q) ||
+        inc.summary?.toLowerCase().includes(q);
 
       const matchStatus = !statusFilter || inc.status === statusFilter;
       const matchPriority = !priorityFilter || inc.priority === priorityFilter;
@@ -99,7 +125,7 @@ export default function IncidentsListPage() {
   const handleCreateIncident = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title.trim()) {
-      setFormError('Incident title is required');
+      setFormError(copy.titleRequired);
       return;
     }
 
@@ -118,10 +144,10 @@ export default function IncidentsListPage() {
         setFormData({ title: '', summary: '', priority: 'HIGH', occurredAt: '' });
         router.push(`/events/${eventId}/incidents/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to report incident');
+        setFormError(res.error || copy.createError);
       }
     } catch (err: any) {
-      setFormError(err.message || 'Error creating incident');
+      setFormError(err.message || copy.createError);
     } finally {
       setSubmitting(false);
     }
@@ -129,25 +155,25 @@ export default function IncidentsListPage() {
 
   const columns: Column<IncidentItem>[] = [
     {
-      header: 'Identifier',
-      accessor: (item) => <RecordIdentifier id={item.incidentNumber || item.id} prefix="" />,
+      header: copy.colIdentifier,
+      accessor: (item) => <RecordIdentifier id={item.incidentNumber || '—'} prefix="" />,
       sortKey: 'incidentNumber',
-      width: '120px',
+      width: '125px',
     },
     {
-      header: 'Incident Title & Impact',
+      header: copy.colTitleImpact,
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</div>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
           {item.summary && (
             <div
               style={{
-                fontSize: '11px',
-                color: 'var(--color-text-dim)',
+                fontSize: '11.5px',
+                color: 'var(--text-secondary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: '400px',
+                maxWidth: '460px',
               }}
             >
               {item.summary}
@@ -158,21 +184,21 @@ export default function IncidentsListPage() {
       sortKey: 'title',
     },
     {
-      header: 'Status',
+      header: copy.colStatus,
       accessor: (item) => <StatusBadge status={item.status} />,
       sortKey: 'status',
-      width: '110px',
+      width: '120px',
     },
     {
-      header: 'Priority',
+      header: copy.colPriority,
       accessor: (item) => <PriorityBadge priority={item.priority} />,
       sortKey: 'priority',
       width: '110px',
     },
     {
-      header: 'Occurred / Detected',
+      header: copy.colOccurred,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
           {formatTime(item.occurredAt || item.createdAt)}
         </span>
       ),
@@ -182,21 +208,27 @@ export default function IncidentsListPage() {
   ];
 
   return (
-    <AppShell
-      breadcrumbs={[
-        { label: 'Operations' },
-        { label: 'Incidents' },
-      ]}
-    >
+    <AppShell breadcrumbs={[{ label: copy.breadcrumbSection }, { label: copy.breadcrumbPage }]}>
       <div className={workStyles.page}>
-        {/* Header */}
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>{t('page.incidents.title')}</h1><p>{t('page.incidents.subtitle')}</p></div>
+          <div className={workStyles.heading}>
+            <h1>{t('page.incidents.title')}</h1>
+            <p>{t('page.incidents.subtitle')}</p>
+          </div>
           <div className={workStyles.actions}>
             <button
+              type="button"
+              onClick={() => router.push(`/events/${eventId}/relationships`)}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Share2 size={14} />
+              {copy.openGraph}
+            </button>
+            <button
+              type="button"
               onClick={fetchIncidents}
               className="btn btn-secondary"
-              title="Refresh incident triage queue"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
@@ -204,6 +236,7 @@ export default function IncidentsListPage() {
             </button>
             {canCreate && (
               <button
+                type="button"
                 onClick={() => setShowCreateModal(true)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
@@ -215,34 +248,59 @@ export default function IncidentsListPage() {
           </div>
         </header>
 
-        {/* Filter Bar */}
+        {incidents.length > 0 && (
+          <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
+            <button
+              type="button"
+              className={workStyles.view}
+              aria-pressed={statusFilter === ''}
+              onClick={() => setStatusFilter('')}
+            >
+              {copy.allStatuses} ({incidents.length})
+            </button>
+            {(['REPORTED', 'TRIAGED', 'CONTAINED', 'RESOLVED', 'CLOSED'] as const)
+              .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
+              .map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={workStyles.view}
+                  aria-pressed={statusFilter === st}
+                  onClick={() => setStatusFilter(statusFilter === st ? '' : st)}
+                >
+                  {copy.statuses[st] || st} ({statusCounts[st] ?? 0})
+                </button>
+              ))}
+          </div>
+        )}
+
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
           searchPlaceholder={t('incidents.searchPlaceholder')}
           filters={[
             {
-              label: 'Status',
+              label: copy.statusLabel,
               value: statusFilter,
               options: [
-                { label: 'All Statuses', value: '' },
-                { label: 'Reported', value: 'REPORTED' },
-                { label: 'Triaged', value: 'TRIAGED' },
-                { label: 'Contained', value: 'CONTAINED' },
-                { label: 'Resolved', value: 'RESOLVED' },
-                { label: 'Closed', value: 'CLOSED' },
+                { label: copy.allStatuses, value: '' },
+                { label: copy.statuses.REPORTED, value: 'REPORTED' },
+                { label: copy.statuses.TRIAGED, value: 'TRIAGED' },
+                { label: copy.statuses.CONTAINED, value: 'CONTAINED' },
+                { label: copy.statuses.RESOLVED, value: 'RESOLVED' },
+                { label: copy.statuses.CLOSED, value: 'CLOSED' },
               ],
               onChange: setStatusFilter,
             },
             {
-              label: 'Priority',
+              label: copy.priorityLabel,
               value: priorityFilter,
               options: [
-                { label: 'All Priorities', value: '' },
-                { label: 'Critical', value: 'CRITICAL' },
-                { label: 'High', value: 'HIGH' },
-                { label: 'Medium', value: 'MEDIUM' },
-                { label: 'Low', value: 'LOW' },
+                { label: copy.allPriorities, value: '' },
+                { label: copy.priorities.CRITICAL, value: 'CRITICAL' },
+                { label: copy.priorities.HIGH, value: 'HIGH' },
+                { label: copy.priorities.MEDIUM, value: 'MEDIUM' },
+                { label: copy.priorities.LOW, value: 'LOW' },
               ],
               onChange: setPriorityFilter,
             },
@@ -255,7 +313,6 @@ export default function IncidentsListPage() {
           totalResults={filteredIncidents.length}
         />
 
-        {/* Content */}
         {loading ? (
           <LoadingState message={t('incidents.loading')} />
         ) : error ? (
@@ -268,40 +325,61 @@ export default function IncidentsListPage() {
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          <div
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)',
+              overflow: 'hidden',
+            }}
+          >
             <DataTable
               columns={columns}
               data={filteredIncidents}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/incidents/${item.id}`)}
-              emptyMessage={t('empty.incidents.desc')}
+              emptyMessage={copy.emptyFiltered}
+              pageSize={50}
+              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
             />
           </div>
         )}
 
-        {/* Modal: Report Incident */}
         {showCreateModal && (
-          <div className="dialog-overlay dialog-overlay-top" role="presentation">
-            <div className="dialog-surface form-dialog-surface" role="dialog" aria-modal="true" aria-label="Report Operational Incident" style={{ maxWidth: '520px' }}>
+          <div
+            className="dialog-overlay dialog-overlay-top"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !submitting) setShowCreateModal(false);
+            }}
+          >
+            <div
+              className="dialog-surface form-dialog-surface"
+              role="dialog"
+              aria-modal="true"
+              aria-label={copy.modalAria}
+              style={{ maxWidth: '520px' }}
+            >
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '14px 18px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
+                  background: 'var(--bg-inset)',
+                  borderBottom: '1px solid var(--border-subtle)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <AlertTriangle size={16} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Report Operational Incident
+                  <AlertTriangle size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {copy.modalTitle}
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowCreateModal(false)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                 >
                   <X size={16} />
                 </button>
@@ -310,14 +388,15 @@ export default function IncidentsListPage() {
               <form onSubmit={handleCreateIncident} style={{ padding: '18px' }}>
                 {formError && (
                   <div
+                    role="alert"
                     style={{
                       padding: '8px 12px',
                       marginBottom: '14px',
                       background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid var(--color-danger)',
+                      border: '1px solid var(--status-danger)',
                       borderRadius: 'var(--radius-sm)',
                       fontSize: '12px',
-                      color: 'var(--color-danger)',
+                      color: 'var(--status-danger)',
                     }}
                   >
                     {formError}
@@ -325,13 +404,13 @@ export default function IncidentsListPage() {
                 )}
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Incident Title *
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {copy.fieldTitle}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. SCADA Telemetry Loss on District Substations"
+                    placeholder={copy.fieldTitlePlaceholder}
                     value={formData.title}
                     onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                     className="input-field"
@@ -342,8 +421,8 @@ export default function IncidentsListPage() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      Priority / Severity
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      {copy.fieldPriority}
                     </label>
                     <select
                       value={formData.priority}
@@ -351,16 +430,16 @@ export default function IncidentsListPage() {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      <option value="LOW">Low</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="HIGH">High</option>
-                      <option value="CRITICAL">Critical</option>
+                      <option value="LOW">{copy.priorities.LOW}</option>
+                      <option value="MEDIUM">{copy.priorities.MEDIUM}</option>
+                      <option value="HIGH">{copy.priorities.HIGH}</option>
+                      <option value="CRITICAL">{copy.priorities.CRITICAL}</option>
                     </select>
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      Occurred Timestamp
+                    <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                      {copy.fieldOccurredAt}
                     </label>
                     <input
                       type="datetime-local"
@@ -373,12 +452,12 @@ export default function IncidentsListPage() {
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Initial Impact Summary
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    {copy.fieldSummary}
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Brief description of symptoms, affected systems, initial response taken..."
+                    placeholder={copy.fieldSummaryPlaceholder}
                     value={formData.summary}
                     onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
                     className="input-field"
@@ -393,10 +472,10 @@ export default function IncidentsListPage() {
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {copy.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Reporting...' : 'Submit Incident'}
+                    {submitting ? copy.submitting : copy.submit}
                   </button>
                 </div>
               </form>

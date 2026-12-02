@@ -45,4 +45,10 @@ export class CourtRequestInboxController {
   list(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() user:AuthenticatedUser) {
     return this.requests.listEvent(eventId,user);
   }
+  @Post(':requestId/reply')
+  reply(@Param('eventId',ParseUUIDPipe) eventId:string,@Param('requestId',ParseUUIDPipe) requestId:string,@Body() body:unknown,@CurrentUser() user:AuthenticatedUser){
+    const input=ReplyCourtRequestSchema.safeParse(body);
+    if(!input.success)throw new BadRequestException('Invalid response');
+    return this.requests.replyAssigned(eventId,requestId,input.data,user);
+  }
 }

@@ -3,12 +3,12 @@ type Tx=Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0];
 type Action='KEEP'|'DELETE'|'DETACH_AUDIT';
 type Rule={parent?:string;column:string};
 const ownership:Record<string,Rule>=Object.create(null);
-const roots='event_memberships organizational_units roles audit_events activity_events identifier_counters resource_assignments resource_relationships resources ai_runs scenario_deliveries scenario_inject_actions scenario_inject_conditions scenario_inject_dependencies scenario_inject_releases scenario_inject_targets scenario_injects scenario_phases documents forensic_analyses technical_indicators court_cases operational_tasks medical_encounters evaluation_objectives evaluation_observations notifications scenario_data_batches scenario_clocks command_defcon_states exercise_disruptions recovery_objectives recovery_reports recovery_artifacts support_requests jsoc_synthetic_logs exercise_operation_holds scenario_draft_media court_requests exercise_broadcast_plans exercise_blueprints exercise_advice legal_library exercise_jobs exercise_observations'.split(' ');
+const roots='event_memberships organizational_units roles audit_events activity_events identifier_counters resource_assignments resource_relationships resources ai_runs scenario_deliveries scenario_inject_actions scenario_inject_conditions scenario_inject_dependencies scenario_inject_releases scenario_inject_targets scenario_injects scenario_phases documents forensic_analyses technical_indicators court_cases court_disclosures operational_tasks medical_encounters evaluation_objectives evaluation_observations notifications scenario_data_batches scenario_clocks command_defcon_states exercise_disruptions recovery_objectives recovery_reports recovery_artifacts support_requests jsoc_synthetic_logs exercise_operation_holds scenario_draft_media court_requests exercise_broadcast_plans exercise_blueprints exercise_advice legal_library exercise_jobs exercise_observations'.split(' ');
 for(const t of roots)ownership[t]={column:'event_id'};
 ownership.events={column:'id'};
 const children='membership_unit_assignments:event_memberships:membership_id unit_capabilities:organizational_units:unit_id role_permissions:roles:role_id role_assignments:roles:role_id resource_access_control:resources:resource_id registry_media:resources:resource_id persons:resources:id organisations:resources:id locations:resources:id vehicles:resources:id devices:resources:id weapons:resources:id licences:resources:id incidents:resources:id cases:resources:id evidence:resources:id lab_analyses:resources:id evidence_custody_transfers:evidence:evidence_id evidence_custody_dispatches:evidence:evidence_id lab_analysis_evidence:lab_analyses:analysis_id scenario_inject_translations:scenario_injects:inject_id scenario_briefing_receipts:scenario_inject_releases:release_id document_versions:documents:document_id forensic_acquisitions:forensic_analyses:analysis_id forensic_analysis_devices:forensic_analyses:analysis_id forensic_analysis_evidence:forensic_analyses:analysis_id forensic_findings:forensic_analyses:analysis_id charges:court_cases:court_case_id court_case_parties:court_cases:court_case_id court_decisions:court_cases:court_case_id court_exhibits:court_cases:court_case_id court_filings:court_cases:court_case_id court_hearings:court_cases:court_case_id medical_interventions:medical_encounters:encounter_id medical_observations:medical_encounters:encounter_id evaluation_criteria:evaluation_objectives:objective_id court_request_updates:court_requests:request_id support_messages:support_requests:request_id'.split(' ');
 for(const value of children){const [t,parent,column]=value.split(':');ownership[t!]={parent:parent!,column:column!};}
-const globalTables=new Set('users user_identities user_preferences preview_team_accounts integrations integration_secrets outbox_events removed_exercise_receipts'.split(' '));
+const globalTables=new Set('users user_identities user_preferences preview_team_accounts integrations integration_secrets outbox_events removed_exercise_receipts legal_corpus_snapshots legal_corpus_provisions legal_corpus_sync_jobs legal_corpus_staged_batches legal_corpus_sync_state'.split(' '));
 const keep=new Set('events event_memberships organizational_units membership_unit_assignments unit_capabilities roles role_permissions role_assignments identifier_counters audit_events'.split(' '));
 const ident=(s:string)=>'"'+s.replaceAll('"','""')+'"';
 const relation=(s:string,t:string)=>ident(s)+'.'+ident(t);
@@ -97,6 +97,20 @@ export async function inspectRelationalRetention(tx:Tx,eventId:string){
           OR (acl.principal_type='USER' AND usr.id IS NULL))
     `);
     if(row?.count)conflicts.push({child:'public.resource_access_control',parent:'public.organizational_units',constraint:'principal_id (polymorphic ACL)',count:Number(row.count)});
+  }
+  if(usable.has('court_disclosures')&&usable.has('resources')&&usable.has('organizational_units')){
+    const [row]=await tx.execute<{count:number}>(sql`
+      SELECT count(*)::integer AS count FROM court_disclosures d
+      JOIN resources r ON r.id=d.target_resource_id
+      LEFT JOIN organizational_units u ON d.principal_type='UNIT' AND u.id=d.principal_id
+      LEFT JOIN users usr ON d.principal_type='USER' AND usr.id=d.principal_id
+      WHERE (d.event_id=${eventId}::uuid OR r.event_id=${eventId}::uuid OR u.event_id=${eventId}::uuid)
+        AND (d.event_id<>r.event_id
+          OR d.principal_type NOT IN ('USER','UNIT')
+          OR (d.principal_type='UNIT' AND (u.id IS NULL OR u.event_id<>d.event_id))
+          OR (d.principal_type='USER' AND usr.id IS NULL))
+    `);
+    if(row?.count)conflicts.push({child:'public.court_disclosures',parent:'public.organizational_units',constraint:'principal_id (polymorphic disclosure)',count:Number(row.count)});
   }
   if(usable.has('activity_events')&&usable.has('resources')){
     // Related resource arrays may refer to other exercises without an FK.
