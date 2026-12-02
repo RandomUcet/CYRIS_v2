@@ -45,6 +45,11 @@ const hasIsolatedDb =
     }
   })();
 
+const requireRealTypesense = process.env.CYRIS_TEST_REQUIRE_REAL_TYPESENSE === 'true';
+if (requireRealTypesense) {
+  assert.ok(hasIsolatedDb, 'Required real Typesense test needs an isolated local disposable database');
+}
+
 const dbSkipReason =
   !hasIsolatedDb &&
   'NOT RUN: CYRIS_TEST_DATABASE_URL and CYRIS_TEST_DATABASE_ISOLATED=true for an isolated local disposable database are required';
@@ -1246,8 +1251,17 @@ test(
         const tsHost = process.env.TYPESENSE_HOST || 'localhost';
         const tsPort = Number(process.env.TYPESENSE_PORT || 8108);
         const tsApiKey = process.env.TYPESENSE_API_KEY;
+        const unavailable = (reason: string) => {
+          if (requireRealTypesense) assert.fail(reason);
+          subT.skip(reason);
+        };
+        if (process.env.CYRIS_TEST_TYPESENSE_ISOLATED !== 'true' ||
+            !['localhost', '127.0.0.1', '::1'].includes(tsHost)) {
+          unavailable('An explicitly isolated loopback Typesense service is required');
+          return;
+        }
         if (!tsApiKey) {
-          subT.skip('TYPESENSE_API_KEY not set');
+          unavailable('TYPESENSE_API_KEY not set');
           return;
         }
         const realClient = new TypesenseClient({
@@ -1256,14 +1270,15 @@ test(
           connectionTimeoutSeconds: 3,
           numRetries: 0,
         });
+        let healthy: boolean;
         try {
-          const health = await realClient.health.retrieve();
-          if (health.ok !== true) {
-            subT.skip('Local Typesense unhealthy');
-            return;
-          }
+          healthy = (await realClient.health.retrieve()).ok === true;
         } catch {
-          subT.skip('Local Typesense unreachable');
+          unavailable('Local Typesense unreachable');
+          return;
+        }
+        if (!healthy) {
+          unavailable('Local Typesense unhealthy');
           return;
         }
 

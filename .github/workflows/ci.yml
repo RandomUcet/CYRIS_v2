@@ -133,6 +133,9 @@ jobs:
           done
           curl -fsS http://127.0.0.1:18108/health >/dev/null
           CYRIS_TEST_TYPESENSE_ISOLATED=true CYRIS_TEST_TYPESENSE_ENDPOINT=http://127.0.0.1:18108 pnpm exec tsx --test apps/api/src/scripts/retention-search.test.ts
+          # Exercise real HTTP stale-write ordering against the same disposable service.
+          # A required test must fail rather than skip if the dependency is unavailable.
+          CYRIS_TEST_REQUIRE_REAL_TYPESENSE=true CYRIS_TEST_TYPESENSE_ISOLATED=true TYPESENSE_HOST=127.0.0.1 TYPESENSE_PORT=18108 TYPESENSE_API_KEY=cyris-test-search-only pnpm exec tsx --test apps/worker/src/outbox/outbox-processor.integration.test.ts
 
       - name: Rehearse committed cross-service exercise reset and removal
         run: |
