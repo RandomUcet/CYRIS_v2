@@ -1,26 +1,27 @@
 # CYRIS 2.6.0 — release gate checkpoint (2 Dec 2026)
 
-## Active evidence reference — consolidated #197
+## Active evidence reference — #190 promoted from #197
 
-Published baseline v2.5.5; main a18c4af6. Scope frozen in [MASTER #125](https://github.com/RandomUcet/CYRIS_v2/issues/125). Prior #190 exact CI 46884282122 and main-target 46888021554 both passed 3/3. Consolidated #197 runtime reference `1aaad9d8e387cdc29d75bb261efd5f65b4fc423d`: [CI 46901744153](https://github.com/RandomUcet/CYRIS_v2/actions/runs/46901744153) main regression 715 PASS / 0 FAIL / 8 SKIP, dedicated worker 14/14 PASS, upgrade-images PASS. The populated 2.5.2 fixture failed at JSON binding before migration assertions; 2.4.22 and 2.5.1 passed. Browser and independent recovery were not executed in this run. Corrected fixture and notes require exact CI; no claim of completed final acceptance.
+Published baseline v2.5.5; main a18c4af6 at promotion. Scope frozen in [MASTER #125](https://github.com/RandomUcet/CYRIS_v2/issues/125). Independently accepted runtime reference `4860dbffbcddffae1f56a74e771e01c51e25d5ab`: [CI 46920081939](https://github.com/RandomUcet/CYRIS_v2/actions/runs/46920081939) 3/3 PASS; 715 main PASS / 0 FAIL / 8 SKIP (separate coverage), 14/14 worker, 3/3 populated schema upgrades including canonical 0047, 23 browser screenshots, six image upgrades/encrypted rollback and independent synthetic four-store recovery. The prior fixture failure on CI 46901744153 was corrected. Antigravity Wave 7 independent acceptance on this exact SHA is recorded in MASTER #125 (21/21 PostgreSQL checks, 28/28 live domain checks, four-locale disclosure UI, no reproducible release-blocking defect). Main-target revalidation after promotion remains required.
 
 | Gate | State | Evidence / remaining action |
 |---|---|---|
 | R1 | SCOPE FROZEN | MASTER freeze decision; only confirmed defects and release finalization. |
 | R2 | DEFERRED, NOT PASS | Production-derived off-host recovery explicitly deferred; synthetic recovery is not production evidence. |
-| R3 | PARTIAL | Wave 5 six-domain workflows; corrected Justice candidate regression passed; final operator/browser acceptance pending. |
-| R4 | PARTIAL | Canonical single/batch ACL regression passed after history-only fix; populated upgrade and final security review pending. |
+| R3 | EVIDENCE PASS | Independent Wave 7 isolated operator/browser acceptance, 28/28 six-domain checks; target-host acceptance remains external. |
+| R4 | EVIDENCE PASS | Canonical single/batch ACL regression, populated upgrade and independent 21/21 security checks; no reproducible release blocker. |
 | R5 | EVIDENCE PASS | Version consistency proven on #190 and #197 runtime reference. |
-| R6 | EVIDENCE PASS / RECHECK | Six published baseline image upgrades and rollback proven; #197 upgrade-images PASS; populated schema fixture correction pending CI. |
-| R7 | DOCUMENTED | Release notes reconciled with integrated scope and actual evidence; final review pending. |
-| R8 | REVALIDATION PENDING | Prior exact #190 3/3 PASS; corrected #197 final exact CI required. |
+| R6 | EVIDENCE PASS / RECHECK | Six published baseline image upgrades and rollback plus three populated schema rehearsals passed on #197; final artifact verification pending. |
+| R7 | DOCUMENTED | Release notes reconciled with exact CI and independent Wave 7 review; publication metadata remains pending. |
+| R8 | EVIDENCE PASS / RECHECK | Exact #197 3/3 PASS; main-target CI on promoted documentation head pending. |
 | R9 | RELEASE OPERATION | Main unchanged; integrate only approved exact tree. |
 | R10 | RELEASE OPERATION | Publish normal release workflow, verify both architecture digests and installer assets. |
 
 Do not use the count of gates as a product completion percentage; retain implementation evidence independently of exact-head revalidation and publication operations. No new scope or criteria are introduced.
 
 - Wave 5 short mixed tests at 50/100 users had 0% errors. 200 is stress headroom, not zero-error release prerequisite; 200 mixed 2.83% queue-full and write 8.89% remain recorded. See [Wave 5 evidence](release-acceptance-2.6.0-wave5.md). Proposed <=100 realistic target: <1% errors, p95 <=2s with preserved ACL/audit/writes and bounded backlog, not contractual SLA.
-- Wave 6: immutable audit history does not authorize access. Imported valid legacy receipts have history_only=true; canonical single/batch regression confirms no resurrection and no duplicated ACL authority. Fresh independent grants remain individually revocable. Final populated migration and independent review remain outstanding.
+- Wave 6: immutable audit history does not authorize access. Imported valid legacy receipts have history_only=true; canonical single/batch regression confirms no resurrection and no duplicated ACL authority. Fresh independent grants remain individually revocable. Final populated migration and independent review passed on the exact runtime reference.
+- Wave 7 independent short mixed workload: 50 users 6,493 requests, 100 users 6,407 requests, zero errors/sheds, median p95 258.31/404.61 ms, zero failed/pending outbox events after drain. Three 10-second repeats per stage; not a production SLA.
 - Physical Spark, intended host, sustained realistic load, full legal corpus and production-derived recovery remain separately disclosed limitations. No production mutation or destructive apply. Never infer production acceptance from isolated CI.
 - Preserve historical evidence below.
 
