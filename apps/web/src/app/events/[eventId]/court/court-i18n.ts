@@ -9,7 +9,7 @@ export function normalizeCourtLocale(locale: string | undefined | null): CourtLo
 
 export const COURT_MESSAGES = {
   // Navigation & docket
-  'breadcrumb.event': { cs: 'Cvičení', en: 'Exercise', de: 'Übung', pl: 'Ćwiczenie' },
+  'breadcrumb.event': { cs: 'Operace', en: 'Operation', de: 'Einsatz', pl: 'Operacja' },
   'breadcrumb.court': { cs: 'Soudní řízení', en: 'Court & Legal', de: 'Gericht & Recht', pl: 'Sąd i prawo' },
   'docket.title': { cs: 'Soudní spisy', en: 'Court Docket', de: 'Gerichtsregister', pl: 'Wykaz spraw sądowych' },
   'docket.subtitle': {
@@ -45,10 +45,10 @@ export const COURT_MESSAGES = {
     pl: 'Żadna sprawa nie pasuje do wybranych filtrów.',
   },
   'docket.emptyDefault': {
-    cs: 'V tomto cvičení zatím nebylo zahájeno žádné soudní řízení.',
+    cs: 'V této operaci zatím nebylo zahájeno žádné soudní řízení.',
     en: 'No court cases or prosecutions have been initiated yet.',
-    de: 'In dieser Übung wurden noch keine Gerichtsverfahren eröffnet.',
-    pl: 'W tym ćwiczeniu nie wszczęto jeszcze żadnych postępowań sądowych.',
+    de: 'In diesem Einsatz wurden noch keine Gerichtsverfahren eröffnet.',
+    pl: 'W tej operacji nie wszczęto jeszcze żadnych postępowań sądowych.',
   },
   'docket.caseTitleLabel': { cs: 'Název věci', en: 'Case title', de: 'Verfahrenstitel', pl: 'Tytuł sprawy' },
   'docket.summaryLabel': { cs: 'Shrnutí (volitelné)', en: 'Summary (optional)', de: 'Zusammenfassung (optional)', pl: 'Streszczenie (opcjonalnie)' },
@@ -215,7 +215,7 @@ export const COURT_MESSAGES = {
   'disclosures.resourceType': { cs: 'Druh záznamu', en: 'Record type', de: 'Datensatztyp', pl: 'Typ rekordu' },
   'disclosures.recipientType': { cs: 'Typ příjemce', en: 'Recipient type', de: 'Empfängertyp', pl: 'Typ odbiorcy' },
   'disclosures.recipientTeam': { cs: 'Tým / organizační jednotka', en: 'Team / organizational unit', de: 'Team / Organisationseinheit', pl: 'Zespół / jednostka' },
-  'disclosures.recipientUser': { cs: 'Účastník cvičení', en: 'Exercise participant', de: 'Übungsteilnehmer', pl: 'Uczestnik ćwiczenia' },
+  'disclosures.recipientUser': { cs: 'Konkrétní pracovník / uživatel', en: 'Specific user / operator', de: 'Einzelner Benutzer / Bearbeiter', pl: 'Konkretny użytkownik / operator' },
   'disclosures.unnamedParticipant': { cs: 'Účastník bez jména', en: 'Unnamed participant', de: 'Unbenannter Teilnehmer', pl: 'Uczestnik bez nazwy' },
   'disclosures.reason': { cs: 'Právní / procesní důvod zpřístupnění', en: 'Disclosure reason', de: 'Grund der Offenlegung', pl: 'Uzasadnienie udostępnienia' },
   'disclosures.granted': { cs: 'Zpřístupnění bylo zapsáno do auditu.', en: 'Controlled disclosure recorded and audited.', de: 'Offenlegung protokolliert.', pl: 'Udostępnienie zostało zapisane w audycie.' },

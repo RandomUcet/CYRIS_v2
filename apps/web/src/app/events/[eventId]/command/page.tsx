@@ -28,6 +28,9 @@ import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { formatActivityType, getCommandCopy } from './command-copy';
 import styles from './CommandWorkspace.module.css';
 
+const COMMAND_LIST_LIMIT = 20;
+const COMMAND_ACTIVITY_LIMIT = 25;
+
 export default function CommandPage() {
   const params = useParams();
   const router = useRouter();
@@ -43,6 +46,9 @@ export default function CommandPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
+  const [showAllIncidents, setShowAllIncidents] = useState(false);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+  const [showAllActivities, setShowAllActivities] = useState(false);
 
   const [showSitrepModal, setShowSitrepModal] = useState(false);
   const [sitrepTitle, setSitrepTitle] = useState('');
@@ -128,7 +134,7 @@ export default function CommandPage() {
                 <Radio size={18} aria-hidden="true" />
               </div>
               <div>
-                <h2 className={styles.heading}>{copy.heading}</h2>
+                <h1 className={styles.heading}>{copy.heading}</h1>
                 <p className={styles.subtitle}>{copy.subtitle}</p>
               </div>
             </div>
@@ -218,10 +224,10 @@ export default function CommandPage() {
             <div className={styles.twoCol}>
               <section className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>
+                  <h2 className={styles.cardTitle}>
                     <AlertTriangle size={14} aria-hidden="true" />
                     {copy.incidentsHeading} ({data.criticalIncidents.length})
-                  </h3>
+                  </h2>
                   <button
                     type="button"
                     onClick={() => router.push(`/events/${eventId}/incidents`)}
@@ -234,49 +240,78 @@ export default function CommandPage() {
                 {data.criticalIncidents.length === 0 ? (
                   <div className={styles.emptyCell}>{copy.noIncidents}</div>
                 ) : (
-                  <div className={styles.tableWrap}>
-                    <table className={styles.table}>
-                      <thead>
-                        <tr>
-                          <th>{copy.colCode}</th>
-                          <th>{copy.colTitle}</th>
-                          <th>{copy.colSeverity}</th>
-                          <th>{copy.colStatus}</th>
-                          <th>{copy.colReported}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.criticalIncidents.map((inc) => (
-                          <tr
-                            key={inc.id}
-                            onClick={() => router.push(`/events/${eventId}/incidents`)}
-                            className={styles.clickableRow}
-                          >
-                            <td className={styles.codeCell}>
-                              <RecordIdentifier code={inc.incidentNumber} />
-                            </td>
-                            <td>{inc.title}</td>
-                            <td>
-                              <PriorityBadge priority={inc.priority} />
-                            </td>
-                            <td>
-                              <StatusBadge status={inc.status} />
-                            </td>
-                            <td className={styles.timeCell}>{formatTime(inc.createdAt)}</td>
+                  <>
+                    <div className={styles.tableWrap}>
+                      <table className={styles.table}>
+                        <thead>
+                          <tr>
+                            <th>{copy.colCode}</th>
+                            <th>{copy.colTitle}</th>
+                            <th>{copy.colSeverity}</th>
+                            <th>{copy.colStatus}</th>
+                            <th>{copy.colReported}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {(showAllIncidents
+                            ? data.criticalIncidents
+                            : data.criticalIncidents.slice(0, COMMAND_LIST_LIMIT)
+                          ).map((inc) => {
+                            const incHref = `/events/${eventId}/incidents/${inc.id}`;
+                            return (
+                              <tr
+                                key={inc.id}
+                                onClick={() => router.push(incHref)}
+                                className={styles.clickableRow}
+                              >
+                                <td className={styles.codeCell}>
+                                  <RecordIdentifier code={inc.incidentNumber} />
+                                </td>
+                                <td>
+                                  <Link
+                                    href={incHref}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={styles.rowLink}
+                                  >
+                                    {inc.title}
+                                  </Link>
+                                </td>
+                                <td>
+                                  <PriorityBadge priority={inc.priority} />
+                                </td>
+                                <td>
+                                  <StatusBadge status={inc.status} />
+                                </td>
+                                <td className={styles.timeCell}>{formatTime(inc.createdAt)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {data.criticalIncidents.length > COMMAND_LIST_LIMIT && (
+                      <div className={styles.cardFooter}>
+                        <button
+                          type="button"
+                          className={styles.cardLink}
+                          onClick={() => setShowAllIncidents((v) => !v)}
+                        >
+                          {showAllIncidents
+                            ? copy.showLess
+                            : copy.showMore(COMMAND_LIST_LIMIT, data.criticalIncidents.length)}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
 
               <section className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>
+                  <h2 className={styles.cardTitle}>
                     <CheckSquare size={14} aria-hidden="true" />
                     {copy.tasksHeading} ({data.priorityTasks.length})
-                  </h3>
+                  </h2>
                   <button
                     type="button"
                     onClick={() => router.push(`/events/${eventId}/tasks`)}
@@ -289,57 +324,84 @@ export default function CommandPage() {
                 {data.priorityTasks.length === 0 ? (
                   <div className={styles.emptyCell}>{copy.noTasks}</div>
                 ) : (
-                  <div className={styles.tableWrap}>
-                    <table className={styles.table}>
-                      <thead>
-                        <tr>
-                          <th>{copy.colIdentifier}</th>
-                          <th>{copy.colTitle}</th>
-                          <th>{copy.colPriority}</th>
-                          <th>{copy.colStatus}</th>
-                          <th>{copy.colAssignedUnit}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.priorityTasks.map((task) => (
-                          <tr
-                            key={task.id}
-                            onClick={() => router.push(`/events/${eventId}/tasks`)}
-                            className={styles.clickableRow}
-                          >
-                            <td className={styles.codeCell}>
-                              <RecordIdentifier code={task.taskNumber} />
-                            </td>
-                            <td>
-                              <div>{task.title}</div>
-                              {task.blockedReason && (
-                                <div className={styles.blockedNote}>
-                                  {copy.blockedPrefix}: {task.blockedReason}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <PriorityBadge priority={task.priority} />
-                            </td>
-                            <td>
-                              <StatusBadge status={task.status} />
-                            </td>
-                            <td>{task.assignedUnitName || '—'}</td>
+                  <>
+                    <div className={styles.tableWrap}>
+                      <table className={styles.table}>
+                        <thead>
+                          <tr>
+                            <th>{copy.colIdentifier}</th>
+                            <th>{copy.colTitle}</th>
+                            <th>{copy.colPriority}</th>
+                            <th>{copy.colStatus}</th>
+                            <th>{copy.colAssignedUnit}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {(showAllTasks
+                            ? data.priorityTasks
+                            : data.priorityTasks.slice(0, COMMAND_LIST_LIMIT)
+                          ).map((task) => {
+                            const taskHref = `/events/${eventId}/tasks/${task.id}`;
+                            return (
+                              <tr
+                                key={task.id}
+                                onClick={() => router.push(taskHref)}
+                                className={styles.clickableRow}
+                              >
+                                <td className={styles.codeCell}>
+                                  <RecordIdentifier code={task.taskNumber} />
+                                </td>
+                                <td>
+                                  <Link
+                                    href={taskHref}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className={styles.rowLink}
+                                  >
+                                    {task.title}
+                                  </Link>
+                                  {task.blockedReason && (
+                                    <div className={styles.blockedNote}>
+                                      {copy.blockedPrefix}: {task.blockedReason}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <PriorityBadge priority={task.priority} />
+                                </td>
+                                <td>
+                                  <StatusBadge status={task.status} />
+                                </td>
+                                <td>{task.assignedUnitName || '—'}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {data.priorityTasks.length > COMMAND_LIST_LIMIT && (
+                      <div className={styles.cardFooter}>
+                        <button
+                          type="button"
+                          className={styles.cardLink}
+                          onClick={() => setShowAllTasks((v) => !v)}
+                        >
+                          {showAllTasks
+                            ? copy.showLess
+                            : copy.showMore(COMMAND_LIST_LIMIT, data.priorityTasks.length)}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
             </div>
 
             <section className={styles.card}>
               <div className={styles.cardHeader}>
-                <h3 className={styles.cardTitle}>
+                <h2 className={styles.cardTitle}>
                   <Clock size={14} aria-hidden="true" />
                   {copy.recentHeading}
-                </h3>
+                </h2>
                 <button
                   type="button"
                   onClick={() => router.push(`/events/${eventId}/timeline`)}
@@ -352,22 +414,40 @@ export default function CommandPage() {
               {data.recentActivities.length === 0 ? (
                 <div className={styles.emptyCell}>{copy.noEvents}</div>
               ) : (
-                <div className={styles.activityList}>
-                  {data.recentActivities.map((act) => (
-                    <div key={act.id} className={styles.activityRow}>
-                      <div className={styles.activityTime}>{formatTime(act.occurredAt)}</div>
-                      <div className={styles.activityBody}>
-                        <span className={styles.activityTitle}>{act.title}</span>
-                        {act.summary && (
-                          <span className={styles.activitySummary}>{act.summary}</span>
-                        )}
+                <>
+                  <div className={styles.activityList}>
+                    {(showAllActivities
+                      ? data.recentActivities
+                      : data.recentActivities.slice(0, COMMAND_ACTIVITY_LIMIT)
+                    ).map((act) => (
+                      <div key={act.id} className={styles.activityRow}>
+                        <div className={styles.activityTime}>{formatTime(act.occurredAt)}</div>
+                        <div className={styles.activityBody}>
+                          <span className={styles.activityTitle}>{act.title}</span>
+                          {act.summary && (
+                            <span className={styles.activitySummary}>{act.summary}</span>
+                          )}
+                        </div>
+                        <span className={styles.activityTag}>
+                          {formatActivityType(act.activityType, locale)}
+                        </span>
                       </div>
-                      <span className={styles.activityTag}>
-                        {formatActivityType(act.activityType, locale)}
-                      </span>
+                    ))}
+                  </div>
+                  {data.recentActivities.length > COMMAND_ACTIVITY_LIMIT && (
+                    <div className={styles.cardFooter}>
+                      <button
+                        type="button"
+                        className={styles.cardLink}
+                        onClick={() => setShowAllActivities((v) => !v)}
+                      >
+                        {showAllActivities
+                          ? copy.showLess
+                          : copy.showMore(COMMAND_ACTIVITY_LIMIT, data.recentActivities.length)}
+                      </button>
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </section>
           </>

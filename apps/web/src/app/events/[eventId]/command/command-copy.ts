@@ -52,6 +52,8 @@ export interface CommandCopy {
   publishing: string;
   generateArchive: string;
   close: string;
+  showMore: (shown: number, total: number) => string;
+  showLess: string;
 }
 
 const COPY: Record<CommandLocale, CommandCopy> = {
@@ -107,6 +109,8 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     publishing: 'Publikuji…',
     generateArchive: 'Vytvořit a uložit SITREP',
     close: 'Zavřít',
+    showMore: (shown, total) => `Zobrazit vše (${shown} z ${total})`,
+    showLess: 'Zobrazit méně',
   },
   en: {
     breadcrumb: 'Command',
@@ -160,6 +164,8 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     publishing: 'Publishing…',
     generateArchive: 'Generate & Archive SITREP',
     close: 'Close',
+    showMore: (shown, total) => `Show all (${shown} of ${total})`,
+    showLess: 'Show fewer',
   },
   de: {
     breadcrumb: 'Führung',
@@ -213,6 +219,8 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     publishing: 'Wird veröffentlicht…',
     generateArchive: 'SITREP erstellen & archivieren',
     close: 'Schließen',
+    showMore: (shown, total) => `Alle anzeigen (${shown} von ${total})`,
+    showLess: 'Weniger anzeigen',
   },
   pl: {
     breadcrumb: 'Dowodzenie',
@@ -266,6 +274,8 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     publishing: 'Publikowanie…',
     generateArchive: 'Utwórz i zapisz SITREP',
     close: 'Zamknij',
+    showMore: (shown, total) => `Pokaż wszystko (${shown} z ${total})`,
+    showLess: 'Pokaż mniej',
   },
 };
 

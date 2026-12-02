@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './RegistryWorkspace.module.css';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
@@ -31,11 +31,13 @@ import {
 } from 'lucide-react';
 
 type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locations' | 'weapons' | 'licences';
+const REGISTRY_TABS: readonly RegistryTab[] = ['persons', 'organisations', 'vehicles', 'devices', 'locations', 'weapons', 'licences'] as const;
 const REGISTRY_PAGE_SIZE = 50;
 
 export default function RegistryPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const eventId = params.eventId as string;
   const { hasPermission, viewAs,currentUser } = useAuth();
   const { formatDate, t, locale } = usePreferences();
@@ -45,7 +47,15 @@ export default function RegistryPage() {
   const tabLabel = (tab: RegistryTab): string => (tab === 'licences' ? licenceDict.tabLabel : regCopy.tabs[tab]);
   const tr=(cz:string,en:string)=>cs?cz:en;
 
-  const [activeTab, setActiveTab] = useState<RegistryTab>('persons');
+  const initialTabParam = searchParams.get('tab');
+  const initialTab: RegistryTab =
+    initialTabParam && (REGISTRY_TABS as readonly string[]).includes(initialTabParam)
+      ? (initialTabParam as RegistryTab)
+      : 'persons';
+  const initialSearch = searchParams.get('q') || '';
+  const initialProvenance = searchParams.get('provenance') || '';
+
+  const [activeTab, setActiveTab] = useState<RegistryTab>(initialTab);
   const [dataList, setDataList] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -55,9 +65,23 @@ export default function RegistryPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters (applied server-side so search covers all authorized records across pages)
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [provenanceFilter, setProvenanceFilter] = useState('');
+  const [search, setSearch] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch.trim());
+  const [provenanceFilter, setProvenanceFilter] = useState(initialProvenance);
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (activeTab !== 'persons') next.set('tab', activeTab);
+    else next.delete('tab');
+    if (debouncedSearch) next.set('q', debouncedSearch);
+    else next.delete('q');
+    if (provenanceFilter) next.set('provenance', provenanceFilter);
+    else next.delete('provenance');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/registry?${nextQuery}` : `/events/${eventId}/registry`, { scroll: false });
+    }
+  }, [activeTab, debouncedSearch, provenanceFilter, eventId, router, searchParams]);
 
   // Creation Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -260,15 +284,16 @@ export default function RegistryPage() {
   };
 
   const getColumns = (): Column<any>[] => {
+    const c = regCopy.cols;
     if (activeTab === 'persons') {
       return [
         {
-          header: 'Identifier',
+          header: c.identifier,
           accessor: (item) => <RecordIdentifier id={item.identifier || item.id} prefix={item.identifier ? '' : 'PER'} />,
           width: '120px',
         },
         {
-          header: 'Full Name',
+          header: c.fullName,
           accessor: (item) => (
             <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>
               {item.displayName}
@@ -277,12 +302,12 @@ export default function RegistryPage() {
           sortKey: 'lastName',
         },
         {
-          header: 'National ID / Passport',
+          header: c.contactEmail,
           accessor: (item) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{item.emails?.[0]?.value || '—'}</span>,
           width: '180px',
         },
         {
-          header: 'Date of Birth',
+          header: c.dateOfBirth,
           accessor: (item) => (
             <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
               {item.dateOfBirth ? formatDate(item.dateOfBirth) : '—'}
@@ -291,7 +316,7 @@ export default function RegistryPage() {
           width: '120px',
         },
         {
-          header: 'Notes / Aliases',
+          header: c.aliasesNotes,
           accessor: (item) => (
             <span style={{ fontSize: '12px', color: 'var(--color-text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '300px' }}>
               {item.aliases?.join(', ') || '—'}
@@ -304,27 +329,27 @@ export default function RegistryPage() {
     if (activeTab === 'organisations') {
       return [
         {
-          header: 'Identifier',
+          header: c.identifier,
           accessor: (item) => <RecordIdentifier id={item.identifier || item.id} prefix={item.identifier ? '' : 'ORG'} />,
           width: '120px',
         },
         {
-          header: 'Organisation Name',
+          header: c.orgName,
           accessor: (item) => <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.name}</span>,
           sortKey: 'name',
         },
         {
-          header: 'Reg Number / IČO',
+          header: c.regNumber,
           accessor: (item) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{item.registrationNumber || '—'}</span>,
           width: '160px',
         },
         {
-          header: 'Entity Type',
+          header: c.entityType,
           accessor: (item) => <span className="badge badge-neutral">{item.type || 'COMMERCIAL'}</span>,
           width: '130px',
         },
         {
-          header: 'Notes',
+          header: c.notes,
           accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.notes || '—'}</span>,
         },
       ];
@@ -344,23 +369,23 @@ export default function RegistryPage() {
     }
     if (activeTab === 'weapons') {
       return [
-        { header: 'Identifier', accessor: (item) => <RecordIdentifier value={item.identifier} id={item.id} prefix={item.identifier ? '' : 'WPN'} />, width: '130px' },
-        { header: 'Category', accessor: (item) => <span style={{ fontWeight: 600 }}>{item.category}</span> },
-        { header: 'Manufacturer / Model', accessor: (item) => <span>{[item.manufacturer, item.model].filter(Boolean).join(' ') || '—'}</span> },
-        { header: 'Serial', accessor: (item) => <span>{item.serialNumber || '—'}</span> },
-        { header: 'Status', accessor: (item) => <span>{item.status}</span> },
+        { header: c.identifier, accessor: (item) => <RecordIdentifier value={item.identifier} id={item.id} prefix={item.identifier ? '' : 'WPN'} />, width: '130px' },
+        { header: c.category, accessor: (item) => <span style={{ fontWeight: 600 }}>{item.category}</span> },
+        { header: c.makeModel, accessor: (item) => <span>{[item.manufacturer, item.model].filter(Boolean).join(' ') || '—'}</span> },
+        { header: c.serial, accessor: (item) => <span>{item.serialNumber || '—'}</span> },
+        { header: c.status, accessor: (item) => <span>{item.status}</span> },
       ];
     }
 
     if (activeTab === 'vehicles') {
       return [
         {
-          header: 'Identifier',
+          header: c.identifier,
           accessor: (item) => <RecordIdentifier id={item.identifier || item.id} prefix={item.identifier ? '' : 'VEH'} />,
           width: '120px',
         },
         {
-          header: 'License Plate (SPZ)',
+          header: c.licensePlate,
           accessor: (item) => (
             <span
               style={{
@@ -374,14 +399,14 @@ export default function RegistryPage() {
                 color: 'var(--color-text-main)',
               }}
             >
-              {item.registrationPlate || 'NO PLATE'}
+              {item.registrationPlate || '—'}
             </span>
           ),
           sortKey: 'registrationPlate',
           width: '160px',
         },
         {
-          header: 'Make & Model',
+          header: c.makeModel,
           accessor: (item) => (
             <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>
               {item.make} {item.model}
@@ -389,12 +414,12 @@ export default function RegistryPage() {
           ),
         },
         {
-          header: 'Color',
+          header: c.color,
           accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.colour || '—'}</span>,
           width: '110px',
         },
         {
-          header: 'VIN',
+          header: c.vin,
           accessor: (item) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>{item.vin || '—'}</span>,
           width: '180px',
         },
@@ -404,17 +429,17 @@ export default function RegistryPage() {
     if (activeTab === 'devices') {
       return [
         {
-          header: 'Identifier',
+          header: c.identifier,
           accessor: (item) => <RecordIdentifier id={item.identifier || item.id} prefix={item.identifier ? '' : 'DEV'} />,
           width: '120px',
         },
         {
-          header: 'Device Type',
+          header: c.deviceType,
           accessor: (item) => <span className="badge badge-neutral">{item.deviceType || 'DEVICE'}</span>,
           width: '130px',
         },
         {
-          header: 'Hardware Specs',
+          header: c.hardwareSpecs,
           accessor: (item) => (
             <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>
               {item.manufacturer || ''} {item.model || ''}
@@ -422,12 +447,12 @@ export default function RegistryPage() {
           ),
         },
         {
-          header: 'Serial Number',
+          header: c.serialNumber,
           accessor: (item) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>{item.serialNumber || '—'}</span>,
           width: '160px',
         },
         {
-          header: 'IP / MAC Address',
+          header: c.ipMac,
           accessor: (item) => (
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>
               {item.ipAddress || item.macAddress || '—'}
@@ -441,26 +466,26 @@ export default function RegistryPage() {
     // Locations
     return [
       {
-        header: 'Identifier',
+        header: c.identifier,
         accessor: (item) => <RecordIdentifier id={item.identifier || item.id} prefix={item.identifier ? '' : 'LOC'} />,
         width: '120px',
       },
       {
-        header: 'Location Name',
+        header: c.locationName,
         accessor: (item) => <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.name}</span>,
         sortKey: 'name',
       },
       {
-        header: 'Street Address',
+        header: c.streetAddress,
         accessor: (item) => <span style={{ fontSize: '12px' }}>{item.addressText || '—'}</span>,
       },
       {
-        header: 'City',
+        header: c.city,
         accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.city || '—'}</span>,
         width: '140px',
       },
       {
-        header: 'Coordinates',
+        header: c.coordinates,
         accessor: (item) => (
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>
             {item.latitude && item.longitude ? `${item.latitude}, ${item.longitude}` : '—'}

@@ -18,7 +18,7 @@ import type { TechnicalIndicatorDto, IndicatorType, VerificationState } from '@c
 export default function TechnicalIndicatorsPage() {
   const params = useParams();
   const eventId = params.eventId as string;
-  const { hasPermission } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
   const { formatDate } = usePreferences();
 
   const [indicators, setIndicators] = useState<TechnicalIndicatorDto[]>([]);
@@ -47,7 +47,7 @@ export default function TechnicalIndicatorsPage() {
     verificationState: 'CONFIRMED_MALICIOUS',
   });
 
-  const canCreate = hasPermission('indicator.create');
+  const canCreate = !viewAs && hasPermission('indicator.create', eventId);
 
   const fetchIndicators = async () => {
     setLoading(true);

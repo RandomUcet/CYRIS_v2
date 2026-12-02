@@ -53,7 +53,7 @@ export default function EvidenceListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const eventId = params.eventId as string;
-  const { hasPermission, currentUser } = useAuth();
+  const { hasPermission, currentUser, viewAs } = useAuth();
   const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
   const evCopy = getEvidenceDomainCopy(locale);
@@ -64,10 +64,26 @@ export default function EvidenceListPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [custodyFilter,setCustodyFilter]=useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [typeFilter, setTypeFilter] = useState(() => searchParams.get('type') || '');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const [custodyFilter, setCustodyFilter] = useState(() => searchParams.get('custody') || '');
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if (typeFilter) next.set('type', typeFilter);
+    else next.delete('type');
+    if (statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
+    if (custodyFilter) next.set('custody', custodyFilter);
+    else next.delete('custody');
+    const nextQuery = next.toString();
+    if (nextQuery !== searchParams.toString()) {
+      router.replace(nextQuery ? `/events/${eventId}/evidence?${nextQuery}` : `/events/${eventId}/evidence`, { scroll: false });
+    }
+  }, [search, typeFilter, statusFilter, custodyFilter, eventId, router, searchParams]);
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -84,7 +100,7 @@ export default function EvidenceListPage() {
   const [availableCases, setAvailableCases] = useState<Array<{ id: string; caseNumber?: string; title: string }>>([]);
   const [casesLoading, setCasesLoading] = useState(false);
 
-  const canCreate = hasPermission('evidence.create');
+  const canCreate = !viewAs && hasPermission('evidence.create', eventId);
 
   const fetchEvidence = async () => {
     setLoading(true);
@@ -378,6 +394,8 @@ export default function EvidenceListPage() {
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
               emptyMessage={evCopy.emptyFiltered}
+              pageSize={50}
+              pageResetKey={`${search}|${typeFilter}|${statusFilter}|${custodyFilter}`}
             />
           </div>
         )}
