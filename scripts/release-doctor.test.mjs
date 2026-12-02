@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { diagnoseRun, formatAnnotations, inspectReleaseAssets, REQUIRED_RELEASE_ASSETS } from './release-doctor.mjs';
 
-const run = (conclusion = 'failure', status = 'completed') => ({ conclusion, status });
+const run = (conclusion = 'failure', status = 'completed', name = 'CI') => ({ conclusion, status, name });
 const job = (conclusion, runner_name = '', steps = []) => ({ name: 'validate', conclusion, runner_name, steps });
 
 test('never misdiagnose runner allocation as application compilation failure', () => {
@@ -18,11 +18,29 @@ test('report genuine step-level failure separately', () => {
   }])]).code, 'JOB_FAILED');
 });
 
-test('success requires executed and successful jobs, not merely a green workflow label', () => {
-  assert.equal(diagnoseRun(run('success'), [job('success', 'ubuntu-runner', [
-    { name: 'Build', conclusion: 'success' },
-  ])]).code, 'PASSED');
+const successfulJob = name => ({ ...job('success', 'ubuntu-runner', [
+  { name: 'Build', conclusion: 'success' },
+]), name });
+const successfulCI = () => ['validate', 'upgrade-images', 'independent-recovery'].map(successfulJob);
+
+test('success requires all three executed mandatory jobs, not merely a green workflow label', () => {
+  assert.equal(diagnoseRun(run('success'), successfulCI()).code, 'PASSED');
+  assert.equal(diagnoseRun(run('success'), [successfulJob('validate')]).code, 'UNVERIFIED');
   assert.equal(diagnoseRun(run('success'), [job('success')]).code, 'UNVERIFIED');
+  assert.equal(diagnoseRun(run('success'), [...successfulCI(), successfulJob('validate')]).code, 'UNVERIFIED');
+  const skipped = successfulCI();
+  skipped[1].steps = [{ conclusion: 'skipped' }];
+  assert.equal(diagnoseRun(run('success'), skipped).code, 'UNVERIFIED');
+  const failed = successfulCI();
+  failed[1].steps.push({ conclusion: 'failure' });
+  assert.equal(diagnoseRun(run('success'), failed).code, 'UNVERIFIED');
+});
+
+test('release diagnosis requires reusable CI jobs and actual publish job', () => {
+  const ci = successfulCI().map(entry => ({ ...entry, name: 'validate / ' + entry.name }));
+  assert.equal(diagnoseRun(run('success', 'completed', 'Release'), ci).code, 'UNVERIFIED');
+  assert.equal(diagnoseRun(run('success', 'completed', 'Release'), [...ci, successfulJob('publish')]).code, 'PASSED');
+  assert.equal(diagnoseRun(run('success', 'completed', 'Other'), successfulCI()).code, 'UNVERIFIED');
 });
 
 test('do not infer success from queued, incomplete or step-free runs', () => {

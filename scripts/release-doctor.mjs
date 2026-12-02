@@ -17,17 +17,33 @@ export const REQUIRED_RELEASE_ASSETS = Object.freeze([
   'install.sh', 'compose.prod.yml',
 ]);
 
+export const REQUIRED_CI_JOBS = Object.freeze(['validate', 'upgrade-images', 'independent-recovery']);
+
+function requiredJobsForRun(run) {
+  if (run?.name === 'CI') return REQUIRED_CI_JOBS;
+  if (run?.name === 'Release') return [
+    ...REQUIRED_CI_JOBS.map(name => 'validate / ' + name), 'publish',
+  ];
+  return null;
+}
+
 export function diagnoseRun(run, jobs) {
   if (run?.status !== 'completed') return {
     code: 'PENDING',
     message: 'The workflow has not completed. No release result can be inferred yet.',
   };
   const list = Array.isArray(jobs) ? jobs : [];
-  if (run.conclusion === 'success' && list.length && list.every(job =>
-    job.conclusion === 'success' && Array.isArray(job.steps) && job.steps.length > 0
+  const required = requiredJobsForRun(run);
+  const complete = required !== null && required.every(name =>
+    list.filter(job => job.name === name).length === 1
+  );
+  if (run.conclusion === 'success' && complete && list.every(job =>
+    job.conclusion === 'success' && Array.isArray(job.steps) &&
+    job.steps.some(step => step.conclusion === 'success') &&
+    !job.steps.some(step => ['failure', 'cancelled'].includes(step.conclusion))
   )) return {
     code: 'PASSED',
-    message: 'All reported jobs succeeded after executing steps.',
+    message: 'All mandatory jobs are present and succeeded after executing steps.',
   };
   const blocked = list.filter(job =>
     job.conclusion === 'failure' &&
