@@ -477,6 +477,66 @@ test(
         }
       });
 
+      await t.test('single-resource multi-permission ACL preserves independent grants and reduces SQL on real PostgreSQL', async () => {
+        const taskPermissions: PermissionKey[] = [
+          Permissions.TASK_READ, Permissions.TASK_ASSIGN, Permissions.TASK_ACKNOWLEDGE,
+          Permissions.TASK_WORK, Permissions.TASK_COMPLETE, Permissions.TASK_CANCEL,
+        ];
+        const analysisPermissions: PermissionKey[] = [
+          Permissions.LAB_READ, Permissions.LAB_ACCEPT, Permissions.LAB_CORRECT,
+          Permissions.FORENSICS_READ, Permissions.TASK_WORK,
+        ];
+        const cases: Array<{
+          user: AuthenticatedUser; id: string; permissions: PermissionKey[]; expected: PermissionKey[];
+        }> = [
+          { user: assignedOnlyUser, id: resTaskAssignedUser, permissions: taskPermissions, expected: [Permissions.TASK_READ] },
+          { user: assignedOnlyUser, id: resTaskUnassigned, permissions: taskPermissions, expected: [] },
+          { user: disabledUser, id: resTaskAssignedUser, permissions: taskPermissions, expected: [] },
+          { user: inactiveMember, id: resTaskAssignedUser, permissions: taskPermissions, expected: [] },
+          { user: outsider, id: resTaskAssignedUser, permissions: taskPermissions, expected: [] },
+          { user: platformAdmin, id: resTaskAssignedUser, permissions: taskPermissions, expected: taskPermissions },
+          { user: requester, id: resLabOwnedRequest, permissions: analysisPermissions, expected: [Permissions.LAB_READ] },
+          { user: requester, id: resForensicOwnedRequest, permissions: analysisPermissions, expected: [Permissions.FORENSICS_READ] },
+          { user: requester, id: resForensicOther, permissions: analysisPermissions, expected: [] },
+          { user: unitMember, id: resLabUnclaimedUnitA, permissions: analysisPermissions, expected: [Permissions.LAB_READ] },
+          { user: organizer, id: resLabWithScenarioInput, permissions: analysisPermissions, expected: [] },
+          { user: unitMember, id: resPrivateControl, permissions: analysisPermissions, expected: [] },
+        ];
+        for (const { user, id, permissions, expected } of cases) {
+          const actual = await access.canAccessResourcePermissions(user, id, [...permissions, permissions[0]!]);
+          assert.deepEqual([...actual].sort(), [...expected].sort(), user.displayName + ' / ' + id);
+        }
+
+        // Measure the exact same permissions without a request cache.
+        const separate = await withSqlQueryCounter(db, async () => {
+          const allowed = new Set<PermissionKey>();
+          for (const permission of taskPermissions) {
+            if (await access.canAccessResource(assignedOnlyUser, resTaskAssignedUser, permission)) allowed.add(permission);
+          }
+          return allowed;
+        });
+        const batched = await withSqlQueryCounter(db, () =>
+          access.canAccessResourcePermissions(assignedOnlyUser, resTaskAssignedUser, taskPermissions)
+        );
+        assert.deepEqual([...batched.result], [...separate.result]);
+        assert.ok(batched.sqlCount * 2 < separate.sqlCount,
+          `Expected multi-permission evaluation to halve SQL at minimum: ${batched.sqlCount} vs ${separate.sqlCount}`);
+
+        await db.delete(rolePermissions).where(and(
+          eq(rolePermissions.roleId, roleAssignedA),
+          eq(rolePermissions.permissionKey, Permissions.TASK_READ)
+        ));
+        try {
+          const nextRequest: AuthenticatedUser = { ...assignedOnlyUser };
+          beginResourceAccessRequest(nextRequest);
+          assert.equal((await access.canAccessResourcePermissions(nextRequest, resTaskAssignedUser, taskPermissions)).size, 0);
+        } finally {
+          await db.insert(rolePermissions).values({
+            roleId: roleAssignedA, permissionKey: Permissions.TASK_READ, scope: PermissionScopes.ASSIGNED,
+          });
+        }
+      });
+
       await t.test('cross-event isolation excludes foreign event resources even for dual-event members and platform admins', async () => {
         const mixedIds = [resEventUnitA, resForeignEventB, generateId()];
         for (const u of [platformAdmin, organizer, unitMember]) {
