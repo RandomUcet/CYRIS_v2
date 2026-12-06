@@ -874,6 +874,38 @@ try{
     assert.ok(legal.id);
     const courtEndpoint=apiRoot+'/court/'+legal.id,courtDetail=eventRoot+'/court/'+legal.id;
     const readCourt=async(context)=>{const response=await context.request.get(courtEndpoint);assert.equal(response.status(),200);const payload=await response.json();return payload.data??payload;};
+    // An authorized prosecutor can start in the empty inbox, file against a
+    // real fixture case, and recover the new request from a no-match filter.
+    const legalInbox=prosecutor.page;
+    await legalInbox.goto(eventRoot+'/legal-requests');
+    const empty=legalInbox.locator('.legal-inbox-empty');
+    await empty.getByText('No requests yet',{exact:true}).waitFor();
+    await empty.getByRole('button',{name:'New request',exact:true}).click();
+    const composer=legalInbox.getByRole('region',{name:'New request',exact:true});
+    await composer.waitFor();
+    await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
+    await composer.getByLabel('Judicial case',{exact:true}).selectOption(legal.id);
+    const subject='Synthetic inbox evidence request';
+    await composer.getByLabel('Subject',{exact:true}).fill(subject);
+    await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
+    const [filed]=await Promise.all([
+      legalInbox.waitForResponse(r=>r.url()===courtEndpoint+'/requests'&&r.request().method()==='POST'),
+      composer.getByRole('button',{name:'File request',exact:true}).click(),
+    ]);
+    assert.equal(filed.status(),201);
+    await composer.getByText(subject,{exact:true}).waitFor();
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    const composerToggle=legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true});
+    assert.equal(await composerToggle.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    const search=legalInbox.getByRole('searchbox',{name:'Search',exact:true});
+    await search.fill('no matching fixture request');
+    await empty.getByText('No matching requests',{exact:true}).waitFor();
+    await empty.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.screenshot({path:join(output,'legal-inbox-filed-request.png'),fullPage:true});
     const charge={title:'Synthetic exercise charge',description:'Synthetic role separation fixture'};
     assert.equal((await prosecutor.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),201);
     assert.equal((await judicial.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),403);

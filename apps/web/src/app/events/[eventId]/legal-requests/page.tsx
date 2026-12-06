@@ -14,6 +14,13 @@ import { legalRequestQueue,legalRequestCounts,requestOverdue } from '@/lib/legal
 import type { CourtRequestItem, CourtCaseListItemDto } from '@cyris/contracts';
 import { RequestDeliveryHistory, type InboxRequest } from '@/components/court/RequestDeliveryHistory';
 
+const emptyCopy = {
+  cs: { newRequest: 'Nová žádost', close: 'Zavřít formulář', filtered: 'Žádné odpovídající žádosti', adjust: 'Zkuste zrušit filtry nebo upravit hledání.', clear: 'Vymazat filtry', empty: 'Zatím žádné žádosti', createHint: 'Novou žádost můžete založit odsud. Nejprve vyberte otevřený soudní spis.', readHint: 'Tady se zobrazí žádosti, ke kterým máte přístup.' },
+  en: { newRequest: 'New request', close: 'Close form', filtered: 'No matching requests', adjust: 'Clear the filters or change your search.', clear: 'Clear filters', empty: 'No requests yet', createHint: 'Start a new request here by selecting an open judicial case.', readHint: 'Requests you can access will appear here.' },
+  de: { newRequest: 'Neue Anfrage', close: 'Formular schließen', filtered: 'Keine passenden Anfragen', adjust: 'Setzen Sie die Filter zurück oder ändern Sie die Suche.', clear: 'Filter zurücksetzen', empty: 'Noch keine Anfragen', createHint: 'Wählen Sie hier eine offene Gerichtsakte aus, um eine Anfrage zu erstellen.', readHint: 'Anfragen, auf die Sie Zugriff haben, erscheinen hier.' },
+  pl: { newRequest: 'Nowy wniosek', close: 'Zamknij formularz', filtered: 'Brak pasujących wniosków', adjust: 'Wyczyść filtry lub zmień wyszukiwanie.', clear: 'Wyczyść filtry', empty: 'Nie ma jeszcze wniosków', createHint: 'Aby złożyć wniosek, wybierz tutaj otwartą sprawę sądową.', readHint: 'Tutaj pojawią się wnioski, do których masz dostęp.' },
+} as const;
+
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
   const {currentUser,viewAs}=useAuth();
@@ -25,6 +32,14 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const mayRead=hasPermission('court.request.read',eventId);
   const mayCreate=!viewAs&&mayRead&&hasPermission('court.request.create',eventId)&&hasPermission('court.read',eventId);
   const [composer,setComposer]=useState(false),[caseId,setCaseId]=useState(''),[cases,setCases]=useState<CourtCaseListItemDto[]|null>(null),[caseError,setCaseError]=useState('');
+  const composeRegion = useRef<HTMLElement>(null);
+  const composeToggle = useRef<HTMLButtonElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const openComposer = () => { setCaseId(''); setComposer(true); };
+  const closeComposer = () => { setComposer(false); setCaseId(''); composeToggle.current?.focus(); };
+  useEffect(() => {
+    if (composer && mayCreate) composeRegion.current?.focus();
+  }, [composer, mayCreate]);
   useEffect(()=>{
     if(!composer||!mayCreate)return;
     let alive=true;setCases(null);setCaseError('');
@@ -55,6 +70,12 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   },[eventId,refresh,authLoading,mayRead]);
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
+  const copy = locale === 'cs' || locale === 'de' || locale === 'pl' ? emptyCopy[locale] : emptyCopy.en;
+  const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
+  const clearFilters = () => {
+    setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
+    searchField.current?.focus();
+  };
   if(authLoading)return <AppShell><p role="status">{tr('Načítám…','Loading…')}</p></AppShell>;
   if(!mayRead)return <AppShell><p role="alert">{tr('Přístup k žádostem není povolen.','Request access denied.')}</p></AppShell>;
   return <AppShell title={tr('Žádosti o důkazy a posudky','Evidence and expert requests')} breadcrumbs={[{label:tr('Operativa','Operations'),href:'/events/'+eventId+'/overview'},
@@ -68,11 +89,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           'Evidence, expert opinions, reports and documents across judicial cases.')}</p>
         </div>
         <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>}
-        {mayCreate&&<button type="button" className="btn btn-primary" aria-expanded={composer} onClick={()=>{setComposer(v=>!v);setCaseId('');}}><Plus size={15}/>{composer?tr('Zavřít formulář','Close form'):tr('Nová žádost','New request')}</button>}
+        {mayCreate&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : openComposer}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
       </header>
-      {mayCreate&&composer&&<section className="legal-inbox-composer" aria-label={tr('Nová žádost','New request')}>
+      {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
         <label>{tr('Soudní spis','Judicial case')}<select className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
         {caseError&&<p role="alert">{tr('Spisy se nepodařilo načíst. Zavřete a znovu otevřete formulář.','Unable to load cases. Close and reopen the form.')}</p>}
         {!cases&&!caseError&&<p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
@@ -85,7 +106,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       <div style={{display:'flex',gap:12,flexWrap:'wrap',margin:'16px 0'}}>
         <label style={{display:'grid',flex:'1 1 220px',gap:5}}>
           {tr('Hledat','Search')}
-          <input style={{width:'100%',padding:9,background:'var(--bg-panel)',color:'var(--text-primary)',
+          <input ref={searchField} style={{width:'100%',padding:9,background:'var(--bg-panel)',color:'var(--text-primary)',
             border:'1px solid var(--border-default)',borderRadius:6}} value={query} type="search"
             onChange={e=>setQuery(e.target.value)}
             placeholder={tr('Předmět nebo typ žádosti…','Request subject or type…')}/>
@@ -100,12 +121,17 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         </label>
         <label style={{display:'grid',gap:5,minWidth:160}}>{tr('Typ podkladu','Material type')}<select className="field-input" value={kind} onChange={e=>setKind(e.target.value)}>{['ALL','EVIDENCE','DOCUMENT','FORENSIC_REPORT','LAB_REPORT','MEDICAL_REPORT','EXPERT_OPINION','OTHER'].map(value=><option key={value} value={value}>{display(value)}</option>)}</select></label>
         <label style={{display:'grid',gap:5,minWidth:140}}>{tr('Termín','Deadline')}<select className="field-input" value={deadline} onChange={e=>setDeadline(e.target.value)}><option value="ALL">{tr('Všechny','All')}</option><option value="OVERDUE">{tr('Po termínu','Overdue')}</option></select></label>
-        <button type="button" className="btn btn-secondary" onClick={()=>{setStatus('ALL');setKind('ALL');setDeadline('ALL');setQuery('');}}>{tr('Vymazat filtry','Clear filters')}</button>
+        {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
       </div>
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr('žádostí','requests')}</p>}
       {error&&<div role="alert" className="legal-inbox-empty"><strong>{tr('Žádosti se nepodařilo načíst','Unable to load requests')}</strong><p>{error}</p><button type="button" className="btn btn-secondary" onClick={()=>setRefresh(x=>x+1)}>{tr('Zkusit znovu','Try again')}</button></div>}
       {loading?<p role="status">{tr('Načítám…','Loading…')}</p>:error?null:visible.length===0
-        ?<div className="legal-inbox-empty"><FileText size={28}/><strong>{tr('Žádné odpovídající žádosti','No matching requests')}</strong><p>{counts.total?tr('Změňte nastavení filtrů.','Adjust your filters.'):tr('Žádosti se zde zobrazí po vytvoření v soudním spisu.','Requests appear here after creation in a judicial case.')}</p></div>
+        ?<div className="legal-inbox-empty"><FileText size={28} aria-hidden="true"/>
+          <strong>{counts.total > 0 ? copy.filtered : copy.empty}</strong>
+          <p>{counts.total > 0 ? copy.adjust : mayCreate ? copy.createHint : copy.readHint}</p>
+          {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
+          {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" onClick={openComposer}>{copy.newRequest}</button>}
+        </div>
         :<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id}
           style={{padding:15,background:'var(--bg-panel)',border:'1px solid var(--border-default)',
             borderRadius:8,display:'grid',gap:9}}>
