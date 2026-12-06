@@ -7,7 +7,7 @@ import {apiClient} from '@/lib/api-client';
 import styles from './providers.module.css';
 
 export function LegalCorpusPanel(){
- const {locale,formatDate,formatTime}=usePreferences();
+ const {locale,formatTime:time}=usePreferences();
  const tr=(cs:string,en:string,de:string,pl:string)=>locale==='cs'?cs:locale==='de'?de:locale==='pl'?pl:en;
  const [data,setData]=useState<LegalCorpusAdminStatus|null>(null);
  const [failed,setFailed]=useState(false);
@@ -57,7 +57,6 @@ export function LegalCorpusPanel(){
   }
  }
 
- const time=(value:string|null|undefined)=>value?formatDate(value)+' · '+formatTime(value):'—';
  const number=(value:number|undefined)=>value===undefined?'—':new Intl.NumberFormat(locale).format(value);
  const jobStatus=(value:string)=>({
   RUNNING:tr('Probíhá','Running','Läuft','W toku'),
