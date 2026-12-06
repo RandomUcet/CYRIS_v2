@@ -22,7 +22,7 @@ import {
   Printer,
 } from 'lucide-react';
 import type { AfterActionReviewResponse } from '@cyris/contracts';
-import { observationCopy } from '../observation-copy';
+import { evaluationObservationTypeLabel, observationCopy } from '../observation-copy';
 import { ReviewMetrics } from './review-metrics';
 import styles from './review.module.css';
 
@@ -251,7 +251,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
                     </span>
                   )}
                   <span style={{ fontSize: '10px', color: 'var(--color-text-dim)', backgroundColor: 'var(--color-bg-panel)', padding: '2px 6px', borderRadius: '3px', border: '1px solid var(--color-border-subtle)', fontFamily: 'var(--font-mono)' }}>
-                    {obs.observationType}
+                    {evaluationObservationTypeLabel(locale, obs.observationType)}
                   </span>
                 </div>
               </div>
