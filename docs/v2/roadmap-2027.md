@@ -2,6 +2,8 @@
 
 This backlog covers CzechCybertron exercise preparation, participant work, EXCON and after-action review across releases. PostgreSQL owns the records, Typesense holds search projections, S3 stores files, Redis handles queues and sessions, and CYRIS accesses Spark through its gateway. Preserve event, role and unit boundaries, Argon2id, explicit migrations and the cyrisctl/systemd/GHCR update and recovery path. EXCON controls disclosure to participants. Organizers must be able to distinguish exercise effects from platform incidents.
 
+The published v2.6.0 baseline and current product-recovery delivery order are tracked in the [product recovery ledger](product-recovery-ledger.md). The milestones below retain their historical context.
+
 Published baseline on 28 November 2026 was [v2.5.2](https://github.com/RandomUcet/CYRIS_v2/releases/tag/v2.5.2). The [2.5.3 candidate](https://github.com/RandomUcet/CYRIS_v2/pull/55) has a frozen scope. Use its [publication criteria](../releases/2.5.3.md) and the [delivery ledger](delivery-ledger.md) for per-gate evidence, integration and publication. A passing test in a disposable installation establishes only the behavior it exercised.
 
 | ID | Priority | Track / remaining acceptance |

@@ -1,18 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './MyWork.module.css';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
-import { StatusBadge } from '@/components/common/Badges';
+import { PriorityBadge, StatusBadge } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useServiceStatus } from '@/hooks/useServiceStatus';
 import { useEvent } from '@/contexts/EventContext';
 import { workspaceItemLabel } from '@/lib/workspace-navigation';
 import { workViewCopy } from '@/lib/work-view-copy';
+import { myWorkHref, readMyWorkLocation, taskFromMyWorkHref, type MyWorkLocation } from '@/lib/my-work-location';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { serviceModuleLabels, type MyWorkResponse, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
 import { getMyWorkCopy, resolveParticipantLocale } from './my-work-copy';
@@ -63,17 +64,20 @@ function WorkQueue({ eventId }: { eventId: string }) {
     .flatMap((section) => section.items.slice(0, 1))
     .filter((item) => item.href !== `/events/${eventId}/my-work` && item.href !== `/events/${eventId}/briefings`);
   const cs = loc === 'cs';
-  const [view, setView] = useState<MyWorkView>('personal');
-  const [unitId, setUnitId] = useState('');
-  const [page, setPage] = useState(1);
+  const search = useSearchParams();
+  const location = readMyWorkLocation(search);
+  const { view, unitId, page, kind } = location;
+  const replaceLocation = useCallback((next: MyWorkLocation) => {
+    window.history.replaceState(null, '', myWorkHref(eventId, next));
+  }, [eventId]);
   const [result, setResult] = useState<MyWorkResponse | null>(null);
   const [fetching, setFetching] = useState(true);
-  const [kind, setKind] = useState<MyWorkKind | ''>('');
   const [resultKey, setResultKey] = useState('');
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const queryKey = JSON.stringify([eventId, view, view === 'unit' ? unitId : '', page, kind]);
-  const displayResult = resultKey === queryKey ? result : null;
-  const loading = fetching && !displayResult;
+  const needsUnitSelection = view === 'unit' && !unitId;
+  const displayResult = !needsUnitSelection && resultKey === queryKey ? result : null;
+  const loading = fetching && !displayResult && (!needsUnitSelection || !result);
   const refreshing = fetching && !!displayResult;
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +86,6 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const requestSequence = useRef(0);
   const availableViews = result?.availableViews ?? ['personal', 'requested'];
   const units = result?.availableUnits ?? [];
-  const needsUnitSelection = view === 'unit' && !unitId;
   const availableKinds = result?.availableKinds ?? [];
   const viewCopy = workViewCopy(view, loc);
   const canReadBriefings = hasPermission('briefing.read', eventId);
@@ -106,19 +109,14 @@ function WorkQueue({ eventId }: { eventId: string }) {
     const sequence = ++requestSequence.current;
     setFetching(true);
     setError(null);
-    if (view === 'unit' && !unitId) {
-      inFlight.current = false;
-      setFetching(false);
-      return;
-    }
     inFlight.current = true;
     apiClient
       .listMyWork(eventId, {
-        view,
-        unitId: view === 'unit' ? unitId || undefined : undefined,
-        page,
+        view: needsUnitSelection ? 'personal' : view,
+        unitId: unitId || undefined,
+        page: needsUnitSelection ? 1 : page,
         limit: 50,
-        kind: kind || undefined,
+        kind: needsUnitSelection ? undefined : kind || undefined,
       })
       .then((response) => {
         if (sequence !== requestSequence.current) return;
@@ -126,13 +124,13 @@ function WorkQueue({ eventId }: { eventId: string }) {
           setResult(response.data);
           setResultKey(queryKey);
           setLastUpdated(new Date().toISOString());
+          if (needsUnitSelection) return;
           if (kind && response.data.availableKinds && !response.data.availableKinds.includes(kind)) {
-            setKind('');
-            setPage(1);
+            replaceLocation({ view, unitId, kind: '', page: 1 });
             return;
           }
           const lastPage = Math.max(1, Math.ceil(response.data.total / response.data.limit));
-          if (page > lastPage) setPage(lastPage);
+          if (page > lastPage) replaceLocation({ view, unitId, kind, page: lastPage });
         } else {
           setResult(null);
           setError(response.error || copyRef.current.loadError);
@@ -153,13 +151,15 @@ function WorkQueue({ eventId }: { eventId: string }) {
       requestSequence.current++;
       inFlight.current = false;
     };
-  }, [eventId, page, refreshNonce, unitId, view, kind, queryKey]);
+  }, [eventId, page, refreshNonce, unitId, view, kind, queryKey, needsUnitSelection, replaceLocation]);
 
   const selectView = (next: MyWorkView) => {
-    if (next === 'unit' && units.length === 1) setUnitId(units[0]!.id);
-    setView(next);
-    setKind('');
-    setPage(1);
+    replaceLocation({
+      view: next,
+      unitId: next === 'unit' ? unitId || (units.length === 1 ? units[0]!.id : '') : '',
+      kind: '',
+      page: 1,
+    });
   };
 
   return (
@@ -246,11 +246,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
           {view === 'unit' && (
             <select
               value={unitId}
-              onChange={(event) => {
-                setUnitId(event.target.value);
-                setKind('');
-                setPage(1);
-              }}
+              onChange={(event) => replaceLocation({ view, unitId: event.target.value, kind: '', page: 1 })}
               aria-label={copy.selectTeamAria}
             >
               <option value="">{copy.selectTeamPlaceholder}</option>
@@ -265,10 +261,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
             <select
               value={kind}
               aria-label={copy.filterKindAria}
-              onChange={(e) => {
-                setKind(e.target.value as MyWorkKind | '');
-                setPage(1);
-              }}
+              onChange={(e) => replaceLocation({ ...location, kind: e.target.value as MyWorkKind | '', page: 1 })}
             >
               <option value="">{copy.allKinds}</option>
               {availableKinds.map((value) => (
@@ -320,10 +313,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 actionLabel={kind ? copy.clearFilterBtn : undefined}
                 onAction={
                   kind
-                    ? () => {
-                        setKind('');
-                        setPage(1);
-                      }
+                    ? () => replaceLocation({ ...location, kind: '', page: 1 })
                     : undefined
                 }
               />
@@ -347,7 +337,11 @@ function WorkQueue({ eventId }: { eventId: string }) {
             <>
               <div className={`my-work-list ${styles.list}`}>
                 {displayResult.items.map((item) => (
-                  <Link key={`${item.kind}-${item.id}`} href={item.href} className="my-work-item">
+                  <Link
+                    key={`${item.kind}-${item.id}`}
+                    href={item.kind === 'TASK' ? taskFromMyWorkHref(eventId, item.id, location) : item.href}
+                    className="my-work-item"
+                  >
                     <span className="work-record-id">{item.identifier}</span>
                     <span className="work-record-title">
                       <strong>
@@ -365,10 +359,17 @@ function WorkQueue({ eventId }: { eventId: string }) {
                     </span>
                     <span className="work-record-status">
                       <StatusBadge status={item.status} />
+                      {item.kind === 'TASK' && item.priority && <PriorityBadge priority={item.priority} />}
                     </span>
-                    <time className="work-record-time" dateTime={item.updatedAt}>
-                      {formatDate(item.updatedAt)}
-                    </time>
+                    <span className="work-record-time">
+                      {item.kind === 'TASK' && item.dueAt ? (
+                        <time dateTime={item.dueAt}>
+                          {copy.due} {formatTime(item.dueAt)}
+                        </time>
+                      ) : (
+                        <time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time>
+                      )}
+                    </span>
                   </Link>
                 ))}
               </div>
@@ -376,7 +377,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 <button
                   type="button"
                   disabled={page <= 1}
-                  onClick={() => setPage((current) => current - 1)}
+                  onClick={() => replaceLocation({ ...location, page: page - 1 })}
                 >
                   {t('myWork.previous')}
                 </button>
@@ -387,7 +388,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 <button
                   type="button"
                   disabled={page * displayResult.limit >= displayResult.total}
-                  onClick={() => setPage((current) => current + 1)}
+                  onClick={() => replaceLocation({ ...location, page: page + 1 })}
                 >
                   {t('myWork.next')}
                 </button>
