@@ -1,8 +1,8 @@
 # Evaluator after-action metrics
 
-Compared `7427f18` and `5e5808f` on the same isolated PostgreSQL 17.12 fixture with Chromium 156. The fixture used 121 synthetic observations and ten task records. The baseline reported 100 observations and generated an A4 document with no extractable report text. The updated view reports 121 observations, 28 scored observations and the latest 25 notes. The evaluator can read six non-cancelled tasks, four of which have a completed status. The report counts two readable cancelled tasks separately.
+Compared `7427f18` and `c033c21` on the same isolated PostgreSQL 17.12 fixture with Chromium 156. The fixture used 121 synthetic observations and ten task records. The baseline reported 100 observations and generated an A4 document with no extractable report text. The updated view reports 121 observations, 28 scored observations and the latest 25 notes. The evaluator can read six non-cancelled tasks, four of which have a completed status. The report counts two readable cancelled tasks separately.
 
-The after-action print uses the existing A4 sheet and includes the report scope, both denominators, the team scoring table and recent evidence. The captured report has three A4 pages. A second evaluator without task and evidence access could print the observation note and evaluation totals. The task metric and linked evidence title and identifier were absent from that evaluator’s print. The existing report still displays observation type codes such as `NOTE`.
+The after-action print uses the existing A4 sheet and includes the report scope, both denominators, the team scoring table and recent evidence. The captured report has three A4 pages. The workspace and print both localize all five stored observation types. A second evaluator without task and evidence access could print the observation note and evaluation totals. The task metric and linked evidence title and identifier were absent from that evaluator’s print.
 
 ## Reproduce the workflow
 
@@ -26,7 +26,7 @@ node --test apps/web/src/regression/operator-screenshot-functional.test.mjs \
   apps/web/src/regression/print-experience-ux11.test.mjs
 ```
 
-Both PostgreSQL tests and all seven print and publication regression tests passed, with zero skips. The PostgreSQL fixture crossed the task batch boundary and covered access revocation and foreign-event isolation. Chromium exercised Czech, English, German and Polish labels and checked that the metric sections fit a 390 px viewport. `pdftotext -layout` verified the printed denominators, authorized evidence and reviewer redaction.
+Both PostgreSQL tests and all seven print and publication regression tests passed, with zero skips. The PostgreSQL fixture crossed the task batch boundary and covered access revocation and foreign-event isolation. Chromium exercised Czech, English, German and Polish labels and checked that the metric sections fit a 390 px viewport. `pdftotext -layout` verified the printed denominators, authorized evidence, reviewer redaction and all five observation type labels in each locale.
 
 | Capture | View |
 |---|---|
