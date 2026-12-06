@@ -412,7 +412,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
         <PrintSheet
           title={title}
           identifier={currentEvent?.id === eventId ? currentEvent.name : tr('Operace', 'Operation', 'Einsatz', 'Operacja')}
-          institution="CzechCybertron / CYLAB"
+          institution="CYLAB"
           documentStatus={statusLabel(aar.status)}
         >
           {reportSections}
