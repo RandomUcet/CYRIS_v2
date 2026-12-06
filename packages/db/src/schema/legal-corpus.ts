@@ -49,6 +49,7 @@ export const legalCorpusSnapshots = pgTable(
       .notNull()
       .defaultNow(),
     activatedAt: timestamp('activated_at', { withTimezone: true }),
+    activationId: uuid('activation_id').defaultRandom().notNull(),
     rolledBackAt: timestamp('rolled_back_at', { withTimezone: true }),
   },
   (t) => ({
@@ -263,3 +264,32 @@ export const legalCorpusSyncState = pgTable('legal_corpus_sync_state', {
     .notNull()
     .defaultNow(),
 });
+
+/** One bounded, unpublished edition staging plan per collection. */
+export const legalCorpusEditionStagingPlans = pgTable('legal_corpus_edition_staging_plans', {
+  id: uuid('id').primaryKey(),
+  collection: varchar('collection', { length: 32 }).notNull().unique(),
+  baseSnapshotId: varchar('base_snapshot_id', { length: 80 }).notNull().references(() => legalCorpusSnapshots.id, { onDelete: 'cascade' }),
+  baseActivationId: uuid('base_activation_id').notNull(),
+  act: varchar('act', { length: 32 }).notNull(),
+  from: date('window_from').notNull(),
+  through: date('window_through').notNull(),
+  headerSha256: varchar('header_sha256', { length: 64 }).notNull(),
+  requestSha256: varchar('request_sha256', { length: 64 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Planned edition keys are frozen before fetching any bodies. */
+export const legalCorpusStagedEditions = pgTable('legal_corpus_staged_editions', {
+  planId: uuid('plan_id').notNull().references(() => legalCorpusEditionStagingPlans.id, {onDelete:'cascade'}),
+  versionUri: varchar('version_uri', {length: 240}).notNull(),
+  effectiveFrom: date('effective_from').notNull(),
+  effectiveTo: date('effective_to'),
+  reason: varchar('reason', {length: 24}).notNull().$type<'MISSING_EDITION'|'INTERVAL_CHANGED'|'CHECK_CONTENT'>(),
+  rawSha256: varchar('raw_sha256', {length: 64}),
+  normalizedSha256: varchar('normalized_sha256', {length: 64}),
+  provisionCount: integer('provision_count'),
+  payloadBytes: integer('payload_bytes'),
+  provisionsJson: jsonb('provisions_json').$type<unknown[]>(),
+  verifiedAt: timestamp('verified_at', {withTimezone:true}),
+}, t => ({ pk:primaryKey({columns:[t.planId,t.versionUri]}) }));

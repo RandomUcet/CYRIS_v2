@@ -4,6 +4,8 @@ import type { CyrisDatabase } from '../client.js';
 import {
   legalCorpusProvisions,
   legalCorpusSnapshots,
+  legalCorpusEditionStagingPlans,
+  legalCorpusStagedEditions,
   legalCorpusStagedBatches,
   legalCorpusSyncJobs,
   legalCorpusSyncState,
@@ -16,9 +18,11 @@ import {
   type LegalCollectionKind,
   type LegalSourceChannel,
   type NormalizedLegalProvision,
+  type RawFetchedCorpusBatch,
   type SourceAvailabilityStatus,
 } from './types.js';
-import {MAX_OFFICIAL_EDITION_HEADERS,type OfficialEditionHeader} from './edition-refresh.js';
+import {MAX_OFFICIAL_EDITION_HEADERS,planOfficialEditionRefresh,type OfficialEditionHeader,type OfficialEditionWindow} from './edition-refresh.js';
+import {MAX_STAGED_EDITIONS_PER_PLAN,MAX_STAGED_PLAN_BYTES,validateStagedEditionBody,type EditionStagingCheckpoint} from './edition-staging.js';
 import {canonicalProvisionRecord,validateCorpusProvisions} from './staging-store.js';
 import {
   isEffectiveOnDecisionDate,
@@ -1395,7 +1399,7 @@ export class PostgresLegalCorpusRepository {
 
       await tx
         .update(legalCorpusSnapshots)
-        .set({ status: 'ACTIVE', activatedAt: now })
+        .set({ status: 'ACTIVE', activatedAt: now, activationId: randomUUID() })
         .where(eq(legalCorpusSnapshots.id, parent.id));
 
       await tx
@@ -1471,6 +1475,121 @@ export class PostgresLegalCorpusRepository {
     if(rows.length>MAX_OFFICIAL_EDITION_HEADERS)throw Error('Stored edition window exceeds the bounded header count');
     if(new Set(rows.map(row=>row.versionUri)).size!==rows.length)throw Error('Stored statutory edition intervals are inconsistent');
     return rows.map(row=>({act,...row}));
+  }
+
+  /** Freeze the plan before downloading any edition bodies. The caller owns the sync lease. */
+  async prepareEditionStaging(input:{
+    readonly baseSnapshotId:string;
+    readonly baseActivationId:string;
+    readonly window:OfficialEditionWindow;
+    readonly leaseOwner:string;
+  }):Promise<{id:string;resumed:boolean}>{
+    const {baseSnapshotId,baseActivationId,window,leaseOwner}=input;
+    const {act,from,through,rawSha256}=window;
+    if(!/^[a-f0-9]{64}$/.test(rawSha256)||window.editions.length>MAX_OFFICIAL_EDITION_HEADERS){
+      throw Error('Edition staging requires the bounded official header window and checksum');
+    }
+    const officialWindow={...window,editions:window.editions.map(edition=>({...edition}))};
+    const known=await this.readOfficialEditionHeaders({snapshotId:baseSnapshotId,act,from,through});
+    const plan=planOfficialEditionRefresh(officialWindow,known);
+    if(plan.status!=='READY'||plan.candidates.length===0||plan.candidates.length>MAX_STAGED_EDITIONS_PER_PLAN){
+      throw Error('A verified edition staging plan must contain between one and four edition keys');
+    }
+    const [number,year]=ActNumberSchema.parse(act).split('/');
+    for(const {edition} of plan.candidates){
+      if(edition.act!==act||edition.versionUri!==`/eli/cz/sb/${year}/${number}/${edition.effectiveFrom}`||
+         !LegalDateSchema.safeParse(edition.effectiveFrom).success||edition.effectiveFrom>through||
+         (edition.effectiveTo!==null&&(!LegalDateSchema.safeParse(edition.effectiveTo).success||
+          edition.effectiveTo<=edition.effectiveFrom||edition.effectiveTo<=from))){
+        throw Error('Planned edition does not match the official act or date window');
+      }
+    }
+    const keys=plan.candidates.map(({edition,reason})=>[edition.versionUri,edition.effectiveFrom,edition.effectiveTo,reason]);
+    const requestSha256=createHash('sha256').update(JSON.stringify([baseSnapshotId,baseActivationId,act,from,through,rawSha256,keys])).digest('hex');
+
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      await this.assertEditionStagingBase(tx,baseSnapshotId,baseActivationId);
+      const [previous]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.collection,'CZ_STATUTE')).limit(1);
+      if(previous?.requestSha256===requestSha256)return {id:previous.id,resumed:true};
+      if(previous?.baseSnapshotId===baseSnapshotId&&previous.baseActivationId===baseActivationId){
+        throw Error('A different edition staging plan already exists for this active snapshot');
+      }
+      // Staged candidates from a superseded activation cannot be published. Keep their base snapshot intact.
+      if(previous)await tx.delete(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,previous.id));
+      const id=randomUUID();
+      await tx.insert(legalCorpusEditionStagingPlans).values({id,collection:'CZ_STATUTE',baseSnapshotId,baseActivationId,act,from,through,headerSha256:rawSha256,requestSha256});
+      await tx.insert(legalCorpusStagedEditions).values(plan.candidates.map(({edition,reason})=>({
+        planId:id,versionUri:edition.versionUri,effectiveFrom:edition.effectiveFrom,effectiveTo:edition.effectiveTo,reason,
+      })));
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      return {id,resumed:false};
+    });
+  }
+
+  /** Persist one verified edition without adding it to the active or searchable corpus. */
+  async stageOfficialEdition(input:{planId:string;leaseOwner:string;batch:RawFetchedCorpusBatch}):Promise<'STAGED'|'ALREADY_STAGED'>{
+    const body=validateStagedEditionBody(input.batch);
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,'CZ_STATUTE',input.leaseOwner);
+      const [plan]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,input.planId)).limit(1);
+      if(!plan)throw Error('Edition staging plan no longer exists');
+      await this.assertEditionStagingBase(tx,plan.baseSnapshotId,plan.baseActivationId);
+      const key=and(eq(legalCorpusStagedEditions.planId,plan.id),eq(legalCorpusStagedEditions.versionUri,body.versionUri));
+      const [edition]=await tx.select({
+        effectiveFrom:legalCorpusStagedEditions.effectiveFrom,effectiveTo:legalCorpusStagedEditions.effectiveTo,
+        verifiedAt:legalCorpusStagedEditions.verifiedAt,rawSha256:legalCorpusStagedEditions.rawSha256,
+        normalizedSha256:legalCorpusStagedEditions.normalizedSha256,
+      }).from(legalCorpusStagedEditions).where(key).limit(1);
+      if(!edition||plan.act!==body.act||edition.effectiveFrom!==body.effectiveFrom||edition.effectiveTo!==body.effectiveTo){
+        throw Error('Retrieved edition does not match the frozen staging plan');
+      }
+      if(edition.verifiedAt){
+        if(edition.rawSha256===body.rawSha256&&edition.normalizedSha256===body.normalizedSha256)return 'ALREADY_STAGED';
+        throw Error('A different body is already staged for this edition');
+      }
+      const [total]=await tx.select({bytes:sql<number>`coalesce(sum(${legalCorpusStagedEditions.payloadBytes}),0)::int`})
+        .from(legalCorpusStagedEditions).where(eq(legalCorpusStagedEditions.planId,plan.id));
+      if((total?.bytes??0)+body.payloadBytes>MAX_STAGED_PLAN_BYTES)throw Error('Edition staging plan exceeds its payload limit');
+      await tx.update(legalCorpusStagedEditions).set({
+        rawSha256:body.rawSha256,normalizedSha256:body.normalizedSha256,provisionCount:body.provisions.length,
+        payloadBytes:body.payloadBytes,provisionsJson:body.provisions,verifiedAt:sql`clock_timestamp()`,
+      }).where(key);
+      await this.lockPromotionFence(tx,'CZ_STATUTE',input.leaseOwner);
+      return 'STAGED';
+    });
+  }
+
+  async getEditionStagingCheckpoint(planId?:string):Promise<EditionStagingCheckpoint|null>{
+    const rows=await this.db.select({
+      id:legalCorpusEditionStagingPlans.id,baseSnapshotId:legalCorpusEditionStagingPlans.baseSnapshotId,
+      baseActivationId:legalCorpusEditionStagingPlans.baseActivationId,act:legalCorpusEditionStagingPlans.act,
+      from:legalCorpusEditionStagingPlans.from,through:legalCorpusEditionStagingPlans.through,headerSha256:legalCorpusEditionStagingPlans.headerSha256,
+      baseIsActive:sql<boolean>`(${legalCorpusSnapshots.status}='ACTIVE' and ${legalCorpusSnapshots.activationId}=${legalCorpusEditionStagingPlans.baseActivationId})`,
+      reason:legalCorpusStagedEditions.reason,versionUri:legalCorpusStagedEditions.versionUri,effectiveFrom:legalCorpusStagedEditions.effectiveFrom,
+      effectiveTo:legalCorpusStagedEditions.effectiveTo,rawSha256:legalCorpusStagedEditions.rawSha256,normalizedSha256:legalCorpusStagedEditions.normalizedSha256,
+      provisionCount:legalCorpusStagedEditions.provisionCount,verifiedAt:legalCorpusStagedEditions.verifiedAt,
+    }).from(legalCorpusEditionStagingPlans)
+      .innerJoin(legalCorpusSnapshots,eq(legalCorpusSnapshots.id,legalCorpusEditionStagingPlans.baseSnapshotId))
+      .innerJoin(legalCorpusStagedEditions,eq(legalCorpusStagedEditions.planId,legalCorpusEditionStagingPlans.id))
+      .where(planId?eq(legalCorpusEditionStagingPlans.id,planId):eq(legalCorpusEditionStagingPlans.collection,'CZ_STATUTE'))
+      .orderBy(asc(legalCorpusStagedEditions.effectiveFrom),asc(legalCorpusStagedEditions.versionUri)).limit(MAX_STAGED_EDITIONS_PER_PLAN+1);
+    if(rows.length>MAX_STAGED_EDITIONS_PER_PLAN)throw Error('Stored edition staging checkpoint exceeds the key limit');
+    const first=rows[0];
+    if(!first)return null;
+    const editions=rows.map(({act,reason,versionUri,effectiveFrom,effectiveTo,rawSha256,normalizedSha256,provisionCount,verifiedAt})=>({
+      act,reason,versionUri,effectiveFrom,effectiveTo,rawSha256,normalizedSha256,provisionCount,verifiedAt:verifiedAt?.toISOString()??null,
+    }));
+    const {id,baseSnapshotId,baseActivationId,act,from,through,headerSha256,baseIsActive}=first;
+    return {id,baseSnapshotId,baseActivationId,act,from,through,headerSha256,editions,baseIsActive,complete:editions.every(edition=>edition.verifiedAt!==null)};
+  }
+
+  private async assertEditionStagingBase(tx:CorpusTransaction,snapshotId:string,activationId:string):Promise<void>{
+    const [active]=await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots).where(and(
+      eq(legalCorpusSnapshots.collection,'CZ_STATUTE'),eq(legalCorpusSnapshots.status,'ACTIVE'),
+      eq(legalCorpusSnapshots.id,snapshotId),eq(legalCorpusSnapshots.activationId,activationId),
+    )).limit(1);
+    if(!active)throw Error('Edition staging no longer matches the active snapshot activation');
   }
 
   /**
