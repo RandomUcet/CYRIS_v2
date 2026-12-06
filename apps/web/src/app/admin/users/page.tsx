@@ -19,6 +19,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getAdminUsersCopy } from './admin-users-copy';
+import styles from './roster-actions.module.css';
 
 export default function AdminUsersPage() {
   const { currentUser, isPlatformAdmin, hasPermission, viewAs, refreshSession } = useAuth();
@@ -337,6 +338,50 @@ export default function AdminUsersPage() {
     }
   }
 
+  function renderRosterActions(member: MembershipResponse) {
+    const commandAction = commandControl(member);
+    const canChangeMembership = isPlatformAdmin &&
+      member.user?.status === 'ACTIVE' &&
+      !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') &&
+      (member.status === 'ACTIVE' || member.status === 'INACTIVE');
+    if (!canManageRoles && !commandAction && !canChangeMembership && !isPlatformAdmin) return null;
+    const targetLabel = rosterIdentityLabel(member.user, copy.unnamedAccount);
+    return (
+      <details className={styles.disclosure}>
+        <summary aria-label={`${copy.colActions}: ${targetLabel}`}>{copy.colActions}</summary>
+        <div className={styles.actions}>
+          {canManageRoles && (
+            <button type="button" className="btn btn-secondary" disabled={mutationBusy || !rosterReady}
+              onClick={() => openRoleManager(member)}>
+              {copy.manageRoles}
+            </button>
+          )}
+          {commandAction}
+          {canChangeMembership && (
+            <button type="button" className="btn btn-secondary" disabled={mutationBusy}
+              onClick={() => void (member.status === 'ACTIVE' ? pauseMembership(member) : activate(member))}>
+              {activating === member.id ? '…' : member.status === 'ACTIVE' ? copy.pauseMembership : copy.activateMembership}
+            </button>
+          )}
+          {isPlatformAdmin && (
+            <button type="button" className="btn btn-secondary"
+              disabled={mutationBusy || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE' ||
+                member.platformRoles.length > 0 || member.userId === currentUser?.user.id}
+              onClick={() => {
+                setTarget(member);
+                setReason('');
+                setActionError(null);
+              }}
+              title={copy.previewTooltip}>
+              <Eye size={14} aria-hidden="true" />
+              {starting === member.id ? copy.opening : copy.viewAs}
+            </button>
+          )}
+        </div>
+      </details>
+    );
+  }
+
   const columns: Column<MembershipResponse>[] = [
     {
       header: copy.colParticipant,
@@ -385,17 +430,6 @@ export default function AdminUsersPage() {
           ) : (
             <span className="roster-muted">{copy.noAssignedRole}</span>
           )}
-          {canManageRoles && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={mutationBusy || !rosterReady}
-              onClick={() => openRoleManager(member)}
-            >
-              {copy.manageRoles}
-            </button>
-          )}
-          {commandControl(member)}
         </div>
       ),
     },
@@ -418,64 +452,12 @@ export default function AdminUsersPage() {
                 ? copy.active
                 : copy.inactiveMembership}
           </span>
-          {isPlatformAdmin &&
-            member.status === 'ACTIVE' &&
-            member.user?.status === 'ACTIVE' &&
-            !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={mutationBusy}
-                onClick={() => void pauseMembership(member)}
-              >
-                {activating === member.id ? '…' : copy.pauseMembership}
-              </button>
-            )}
-          {isPlatformAdmin &&
-            member.status === 'INACTIVE' &&
-            member.user?.status === 'ACTIVE' &&
-            !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={mutationBusy}
-                onClick={() => void activate(member)}
-              >
-                {activating === member.id ? '…' : copy.activateMembership}
-              </button>
-            )}
         </div>
       ),
     },
     { header: copy.colJoined, accessor: (member) => formatDate(member.joinedAt), sortKey: 'joinedAt' },
-    ...(isPlatformAdmin
-      ? [
-          {
-            header: copy.colPreview,
-            accessor: (member: MembershipResponse) => (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={
-                  mutationBusy ||
-                  member.status !== 'ACTIVE' ||
-                  member.user?.status !== 'ACTIVE' ||
-                  member.platformRoles.length > 0 ||
-                  member.userId === currentUser?.user.id
-                }
-                onClick={() => {
-                  setTarget(member);
-                  setReason('');
-                  setActionError(null);
-                }}
-                title={copy.previewTooltip}
-              >
-                <Eye size={14} />
-                {starting === member.id ? copy.opening : copy.viewAs}
-              </button>
-            ),
-          },
-        ]
+    ...(isPlatformAdmin || canManageRoles
+      ? [{ header: copy.colActions, accessor: renderRosterActions }]
       : []),
   ];
 

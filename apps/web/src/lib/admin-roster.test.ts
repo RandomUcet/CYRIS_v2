@@ -49,7 +49,7 @@ test('mutation and preview labels distinguish same-name participants using known
 
 test('sensitive roster actions show the same account label without displaying raw IDs', () => {
   const page = readFileSync(new URL('../app/admin/users/page.tsx', import.meta.url), 'utf8');
-  assert.equal(page.split('rosterIdentityLabel(member.user, copy.unnamedAccount)').length - 1, 3);
+  assert.equal(page.split('rosterIdentityLabel(member.user, copy.unnamedAccount)').length - 1, 4);
   assert.ok(page.includes('rosterIdentityLabel(roleTarget.user, copy.unnamedAccount)'));
   assert.ok(page.includes('rosterIdentityLabel(target.user, copy.unnamedAccount)'));
 });

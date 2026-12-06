@@ -1,0 +1,18 @@
+.disclosure > summary {
+  width: max-content;
+  max-width: 100%;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.actions {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin-top: 6px;
+}
+
+.actions > button {
+  white-space: normal;
+}

@@ -278,6 +278,10 @@ try{
   await operationPicker.selectOption(fixture.event);
   await page.getByRole('textbox',{name:'Search participant, team or role',exact:true}).fill(fixture.participantEmail);
   const accountRow=page.getByRole('row').filter({hasText:fixture.participantEmail});
+  const accountActions=accountRow.locator('summary').filter({hasText:'Actions'});
+  await accountActions.waitFor();
+  assert.equal(await accountRow.getByRole('button',{name:'View as',exact:true}).count(),0);
+  await accountActions.press('Enter');
   await accountRow.getByRole('button',{name:'View as',exact:true}).click();
   const previewDialog=page.getByRole('dialog',{name:'Participant preview',exact:true});
   await previewDialog.getByText('Browser Participant ('+fixture.participantEmail+')',{exact:true}).waitFor();

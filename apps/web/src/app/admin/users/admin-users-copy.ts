@@ -36,7 +36,7 @@ export interface AdminUsersCopy {
   pauseMembership: string;
   activateMembership: string;
   colJoined: string;
-  colPreview: string;
+  colActions: string;
   previewTooltip: string;
   opening: string;
   viewAs: string;
@@ -123,7 +123,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     pauseMembership: 'Pozastavit členství',
     activateMembership: 'Aktivovat členství',
     colJoined: 'Přidán',
-    colPreview: 'Náhled',
+    colActions: 'Akce',
     previewTooltip: 'Zobrazit operaci s oprávněními účastníka, pouze pro čtení',
     opening: 'Otevírám…',
     viewAs: 'Zobrazit jako',
@@ -208,7 +208,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     pauseMembership: 'Pause membership',
     activateMembership: 'Activate membership',
     colJoined: 'Joined',
-    colPreview: 'Preview',
+    colActions: 'Actions',
     previewTooltip: 'Inspect this operation with the participant’s permissions, read only',
     opening: 'Opening…',
     viewAs: 'View as',
@@ -293,7 +293,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     pauseMembership: 'Mitgliedschaft pausieren',
     activateMembership: 'Mitgliedschaft aktivieren',
     colJoined: 'Beigetreten',
-    colPreview: 'Vorschau',
+    colActions: 'Aktionen',
     previewTooltip: 'Diesen Einsatz mit den Rechten des Teilnehmers schreibgeschützt ansehen',
     opening: 'Wird geöffnet…',
     viewAs: 'Ansehen als',
@@ -378,7 +378,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     pauseMembership: 'Wstrzymaj członkostwo',
     activateMembership: 'Aktywuj członkostwo',
     colJoined: 'Dodano',
-    colPreview: 'Podgląd',
+    colActions: 'Akcje',
     previewTooltip: 'Zobacz operację z uprawnieniami uczestnika, tylko do odczytu',
     opening: 'Otwieranie…',
     viewAs: 'Zobacz jako',
