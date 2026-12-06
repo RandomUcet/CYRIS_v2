@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, sql, inArray } from 'drizzle-orm';
+import { eq, and, desc, gt, sql, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import { ResourceService } from '../resources/resource.service.js';
@@ -21,10 +21,11 @@ import {
   scenarioPhases,
   scenarioInjects,
   resources,
+  operationalTasks,
   defaultSearchProjectionRegistry,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
-import { EvaluationObservationRecordTypes } from '@cyris/contracts';
+import { EvaluationObservationRecordTypes, TaskStatus } from '@cyris/contracts';
 import type {
   EvaluationObjectiveItem,
   EvaluationCriterionItem,
@@ -462,35 +463,27 @@ export class EvaluationService {
   ): Promise<AfterActionReviewResponse> {
     await this.assertEvaluationPermission(user, eventId, Permissions.EVALUATION_READ);
 
-    const objectives = await this.listObjectives(eventId, {}, user);
-    const observations = await this.listObservations(eventId, { page: 1, limit: 100 }, user);
-
-    // Aggregate by participating unit
-    const unitMap = new Map<string, { unitName: string; count: number; scores: number[] }>();
-
-    for (const obs of observations) {
-      if (obs.targetUnitId && obs.targetUnitName) {
-        let entry = unitMap.get(obs.targetUnitId);
-        if (!entry) {
-          entry = { unitName: obs.targetUnitName, count: 0, scores: [] };
-          unitMap.set(obs.targetUnitId, entry);
-        }
-        entry.count++;
-        if (obs.score !== null && obs.score !== undefined) {
-          entry.scores.push(obs.score);
-        }
-      }
-    }
-
-    const unitSummaries = Array.from(unitMap.entries()).map(([unitId, data]) => ({
-      unitId,
-      unitName: data.unitName,
-      observationsCount: data.count,
-      scoresRecorded: data.scores.length,
-      averageScore: data.scores.length > 0
-        ? Number((data.scores.reduce((a, b) => a + b, 0) / data.scores.length).toFixed(1))
-        : null,
-    }));
+    const [objectives, recentObservations, groups, taskCompletion] = await Promise.all([
+      this.listObjectives(eventId, {}, user),
+      this.listObservations(eventId, { page: 1, limit: 25 }, user),
+      this.db.select({
+        unitId: organizationalUnits.id,
+        unitName: organizationalUnits.name,
+        observationsCount: sql<number>`count(*)::integer`,
+        scoresRecorded: sql<number>`count(${evaluationObservations.score})::integer`,
+        averageScore: sql<number | null>`round(avg(${evaluationObservations.score}), 1)::float8`,
+      }).from(evaluationObservations)
+        .leftJoin(organizationalUnits, and(
+          eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+          eq(organizationalUnits.eventId, evaluationObservations.eventId),
+        ))
+        .where(eq(evaluationObservations.eventId, eventId))
+        .groupBy(organizationalUnits.id, organizationalUnits.name)
+        .orderBy(organizationalUnits.name, organizationalUnits.id),
+      this.getTaskCompletion(eventId, user),
+    ]);
+    const unitSummaries = groups.flatMap(({ unitId, unitName, ...counts }) =>
+      unitId && unitName !== null ? [{ unitId, unitName, ...counts }] : []);
 
     const isLocked = objectives.some((o) => o.status === 'LOCKED');
     const isPublished = objectives.length > 0 && objectives.every((o) => o.status === 'PUBLISHED');
@@ -499,12 +492,60 @@ export class EvaluationService {
       eventId,
       status: isPublished ? 'PUBLISHED' : isLocked ? 'LOCKED' : 'ACTIVE',
       objectivesCount: objectives.length,
-      observationsCount: observations.length,
+      observationsCount: groups.reduce((total, group) => total + group.observationsCount, 0),
+      scoresRecorded: groups.reduce((total, group) => total + group.scoresRecorded, 0),
+      taskCompletion,
       unitSummaries,
       objectives,
-      recentObservations: observations.slice(0, 25),
+      recentObservations,
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  private async getTaskCompletion(eventId: string, user: AuthenticatedUser) {
+    const canRead = await this.authzService.authorize({ user, permission: Permissions.TASK_READ, context: { eventId } }) ||
+      await this.authzService.hasEventCapability({ user, permission: Permissions.TASK_READ, eventId, resourceScopes: ['OWN', 'ASSIGNED'] });
+    if (!canRead || (await this.resourceAccessService.getModuleImpacts(eventId, user)).get('tasks') === 'UNAVAILABLE') {
+      return null;
+    }
+
+    // Keep the task status and ACL reads on one snapshot. Batch IDs to bound the
+    // authorization query size even for a long-running operation.
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`);
+      const counts = { completed: 0, eligible: 0, cancelled: 0 };
+      const batchSize = 250;
+      let afterId: string | undefined;
+      for (;;) {
+        const rows: Array<{ id: string; status: string }> = await tx
+          .select({ id: operationalTasks.id, status: operationalTasks.status })
+          .from(operationalTasks)
+          .innerJoin(resources, eq(resources.id, operationalTasks.id))
+          .where(and(
+            eq(operationalTasks.eventId, eventId), eq(resources.eventId, eventId),
+            inArray(resources.resourceType, ['operational_task', 'task']),
+            afterId ? gt(operationalTasks.id, afterId) : undefined,
+          ))
+          .orderBy(operationalTasks.id)
+          .limit(batchSize);
+        if (rows.length === 0) break;
+        const allowed = await this.resourceAccessService.filterAccessibleResourceIds(
+          user, eventId, rows.map(({ id }) => id), Permissions.TASK_READ, tx,
+        );
+        for (const task of rows) {
+          if (!allowed.has(task.id)) continue;
+          if (task.status === TaskStatus.CANCELLED) {
+            counts.cancelled++;
+          } else {
+            counts.eligible++;
+            if (task.status === TaskStatus.COMPLETED) counts.completed++;
+          }
+        }
+        if (rows.length < batchSize) break;
+        afterId = rows[rows.length - 1]!.id;
+      }
+      return counts;
+    });
   }
 
   /**
@@ -663,7 +704,10 @@ export class EvaluationService {
       .leftJoin(users, eq(evaluationObservations.observerUserId, users.id))
       .leftJoin(evaluationObjectives, eq(evaluationObservations.objectiveId, evaluationObjectives.id))
       .leftJoin(evaluationCriteria, eq(evaluationObservations.criterionId, evaluationCriteria.id))
-      .leftJoin(organizationalUnits, eq(evaluationObservations.targetUnitId, organizationalUnits.id))
+      .leftJoin(organizationalUnits, and(
+        eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+        eq(organizationalUnits.eventId, evaluationObservations.eventId),
+      ))
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(eq(evaluationObservations.id, observationId), eq(evaluationObservations.eventId, eventId)))
       .limit(1);
@@ -685,7 +729,7 @@ export class EvaluationService {
       objectiveTitle: row.objective?.title,
       criterionId: row.obs.criterionId,
       criterionDescription: row.criterion?.description,
-      targetUnitId: row.obs.targetUnitId,
+      targetUnitId: row.targetUnit?.id ?? null,
       targetUnitName: row.targetUnit?.name,
       targetUserId: row.obs.targetUserId,
       scenarioInjectId: row.obs.scenarioInjectId,
@@ -738,10 +782,13 @@ export class EvaluationService {
       .leftJoin(users, eq(evaluationObservations.observerUserId, users.id))
       .leftJoin(evaluationObjectives, eq(evaluationObservations.objectiveId, evaluationObjectives.id))
       .leftJoin(evaluationCriteria, eq(evaluationObservations.criterionId, evaluationCriteria.id))
-      .leftJoin(organizationalUnits, eq(evaluationObservations.targetUnitId, organizationalUnits.id))
+      .leftJoin(organizationalUnits, and(
+        eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+        eq(organizationalUnits.eventId, evaluationObservations.eventId),
+      ))
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(...whereConditions))
-      .orderBy(desc(evaluationObservations.observedAt))
+      .orderBy(desc(evaluationObservations.observedAt), desc(evaluationObservations.id))
       .limit(filters.limit || 50);
 
     const records = await this.getReadableObservationRecords(eventId, user, rows.map(({ obs }) => obs.relatedResourceId));
@@ -757,7 +804,7 @@ export class EvaluationService {
       objectiveTitle: r.objective?.title,
       criterionId: r.obs.criterionId,
       criterionDescription: r.criterion?.description,
-      targetUnitId: r.obs.targetUnitId,
+      targetUnitId: r.targetUnit?.id ?? null,
       targetUnitName: r.targetUnit?.name,
       targetUserId: r.obs.targetUserId,
       scenarioInjectId: r.obs.scenarioInjectId,

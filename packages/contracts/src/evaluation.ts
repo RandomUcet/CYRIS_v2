@@ -106,6 +106,12 @@ export const AfterActionReviewResponseSchema = z.object({
   status: z.enum(['DRAFT', 'ACTIVE', 'LOCKED', 'PUBLISHED']),
   objectivesCount: z.number().int().nonnegative(),
   observationsCount: z.number().int().nonnegative(),
+  scoresRecorded: z.number().int().nonnegative().optional(),
+  taskCompletion: z.object({
+    completed: z.number().int().nonnegative(),
+    eligible: z.number().int().nonnegative(),
+    cancelled: z.number().int().nonnegative(),
+  }).nullable().optional(),
   unitSummaries: z.array(
     z.object({
       unitId: z.string().uuid(),
