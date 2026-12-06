@@ -32,3 +32,13 @@ export const ReadinessResponseSchema = z.object({
   optionalIntegrations: z.record(DependencyHealthSchema).optional(),
 });
 export type ReadinessResponse = z.infer<typeof ReadinessResponseSchema>;
+
+export const SmtpDiagnosticSchema = z.object({
+  mode: z.enum(['disabled', 'capture', 'starttls', 'smtps']),
+  status: z.enum(['disabled', 'connected', 'accepted', 'failed']),
+  notificationsEnabled: z.boolean(),
+  testRecipientConfigured: z.boolean(),
+  latencyMs: z.number().optional(),
+  reason: z.enum(['test_recipient_missing', 'dns', 'connection', 'timeout', 'tls', 'authentication', 'rejected', 'unavailable']).optional(),
+});
+export type SmtpDiagnostic = z.infer<typeof SmtpDiagnosticSchema>;

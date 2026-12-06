@@ -1,59 +1,147 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as nodemailer from 'nodemailer';
+import { SmtpMailboxSchema } from '@cyris/config';
+import type { DependencyHealth, SmtpDiagnostic } from '@cyris/contracts';
+import { createTransport, type Mail } from 'nodemailer';
+import type { SMTPSentMessageInfo, SMTPTransportOptions } from 'nodemailer/lib/smtp-transport';
 import { ConfigService } from '../config/config.service.js';
+
+const READINESS_WAIT_MS = 1_500;
+const DIAGNOSTIC_CACHE_MS = 30_000;
+type SmtpFailure = NonNullable<SmtpDiagnostic['reason']>;
+
+function classifyFailure(error: unknown): SmtpFailure {
+  if (!(error instanceof Error)) return 'unavailable';
+  const { code, command, responseCode } = error as Error & { code?: string; command?: string; responseCode?: number };
+  if (code === 'ETIMEDOUT') return 'timeout';
+  if (code === 'EAUTH' || code === 'ENOAUTH' || responseCode === 535) return 'authentication';
+  if (code === 'ETLS' || command === 'STARTTLS' || code?.startsWith('ERR_TLS_') ||
+      code?.includes('CERT') || code?.includes('SELF_SIGNED') || code?.startsWith('UNABLE_TO_VERIFY_')) return 'tls';
+  // Nodemailer reports TLS socket errors as ESOCKET, replacing Node's certificate error code.
+  if (code === 'ESOCKET' && /certificate|ssl routines|tls alert/i.test(error.message)) return 'tls';
+  if (code === 'EDNS') return 'dns';
+  if (code === 'EENVELOPE' || code === 'EMESSAGE' || (responseCode && responseCode >= 400)) return 'rejected';
+  if (code === 'ECONNECTION' || code === 'ESOCKET') return 'connection';
+  return 'unavailable';
+}
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter: nodemailer.Transporter;
+  private readonly transporter?: Mail<SMTPSentMessageInfo, SMTPTransportOptions>;
+  private lastProbe?: { result: SmtpDiagnostic; completedAt: number };
+  private pendingProbe?: Promise<SmtpDiagnostic>;
 
   constructor(private readonly configService: ConfigService) {
-    const { SMTP_HOST, SMTP_PORT } = this.configService.values;
+    const config = this.configService.values;
+    if (config.SMTP_MODE === 'disabled') return;
 
-    this.transporter = nodemailer.createTransport({
-      host: SMTP_HOST,
-      port: SMTP_PORT,
-      secure: false, // Mailpit runs plaintext SMTP
-      ignoreTLS: true,
+    const auth = config.SMTP_USER && config.SMTP_PASSWORD
+      ? { user: config.SMTP_USER, pass: config.SMTP_PASSWORD }
+      : undefined;
+    this.transporter = createTransport({
+      host: config.SMTP_HOST,
+      port: config.SMTP_PORT,
+      secure: config.SMTP_MODE === 'smtps',
+      requireTLS: config.SMTP_MODE === 'starttls',
+      ignoreTLS: config.SMTP_MODE === 'capture',
+      tls: { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+      auth,
+      forceAuth: Boolean(auth),
+      logger: false,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+      dnsTimeout: 2_500,
+      connectionTimeout: 3_000,
+      greetingTimeout: 3_000,
+      socketTimeout: 5_000,
     });
   }
 
-  get transport(): nodemailer.Transporter {
-    return this.transporter;
+  get notificationDeliveryEnabled(): boolean {
+    return this.configService.values.SMTP_NOTIFICATIONS_ENABLED;
   }
 
-  /**
-   * Verifies the SMTP transport connection against the Mailpit server.
-   */
-  async verifyConnection(): Promise<{ ok: boolean; latencyMs: number }> {
+  private summary(): Pick<SmtpDiagnostic, 'mode' | 'notificationsEnabled' | 'testRecipientConfigured'> {
+    const config = this.configService.values;
+    return {
+      mode: config.SMTP_MODE,
+      notificationsEnabled: config.SMTP_NOTIFICATIONS_ENABLED,
+      testRecipientConfigured: Boolean(config.SMTP_TEST_RECIPIENT),
+    };
+  }
+
+  private async inspect(
+    success: 'connected' | 'accepted',
+    action: () => Promise<unknown>,
+  ): Promise<SmtpDiagnostic> {
     const start = Date.now();
-    await this.transporter.verify();
-    const latencyMs = Date.now() - start;
-    return { ok: true, latencyMs };
-  }
-
-  /**
-   * Infrastructure-only mail dispatcher.
-   * Product templates (invitations, password resets, incident alerts) belong to later steps.
-   */
-  async sendMail(options: nodemailer.SendMailOptions): Promise<nodemailer.SentMessageInfo> {
-    return this.transporter.sendMail({
-      from: '"CYRIS System" <no-reply@cyris.local>',
-      ...options,
-    });
-  }
-
-  /**
-   * Healthcheck helper for readiness endpoints.
-   */
-  async checkHealth(): Promise<{ status: 'up' | 'down'; latencyMs?: number; error?: string }> {
     try {
-      const result = await this.verifyConnection();
-      return { status: 'up', latencyMs: result.latencyMs };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'SMTP verify failed';
-      this.logger.error(`SMTP health check failed: ${message}`);
-      return { status: 'down', error: 'Mail transport unavailable' };
+      await action();
+      return { ...this.summary(), status: success, latencyMs: Date.now() - start };
+    } catch (error) {
+      const reason = classifyFailure(error);
+      this.logger.warn(`SMTP ${success === 'connected' ? 'verification' : 'delivery'} failed (${reason})`);
+      return { ...this.summary(), status: 'failed', reason, latencyMs: Date.now() - start };
+    }
+  }
+
+  async verifyConnection(): Promise<SmtpDiagnostic> {
+    const transport = this.transporter;
+    if (!transport) return { ...this.summary(), status: 'disabled' };
+    if (this.lastProbe && Date.now() - this.lastProbe.completedAt < DIAGNOSTIC_CACHE_MS) return this.lastProbe.result;
+
+    this.pendingProbe ??= this.inspect('connected', () => transport.verify()).then((result) => {
+      this.lastProbe = { result, completedAt: Date.now() };
+      return result;
+    }).finally(() => { this.pendingProbe = undefined; });
+    return this.pendingProbe;
+  }
+
+  async sendMail(mail: { to: string; subject: string; text: string }): Promise<boolean> {
+    if (!this.notificationDeliveryEnabled || !this.transporter) return false;
+    const result = await this.inspect('accepted', () => this.dispatch(mail));
+    return result.status === 'accepted';
+  }
+
+  async sendTestMessage(): Promise<SmtpDiagnostic> {
+    if (!this.transporter) return { ...this.summary(), status: 'disabled' };
+    const to = this.configService.values.SMTP_TEST_RECIPIENT;
+    if (!to) return { ...this.summary(), status: 'failed', reason: 'test_recipient_missing' };
+    return this.inspect('accepted', () => this.dispatch({
+      to,
+      subject: 'CYRIS SMTP delivery test',
+      text: 'This message verifies the configured CYRIS SMTP relay. It contains no operational data.',
+    }));
+  }
+
+  private async dispatch(mail: { to: string; subject: string; text: string }): Promise<void> {
+    const config = this.configService.values;
+    if (!this.transporter || !config.SMTP_FROM) throw new Error('SMTP transport disabled');
+    if (!SmtpMailboxSchema.safeParse(mail.to).success) {
+      throw Object.assign(new Error('Invalid SMTP recipient'), { code: 'EENVELOPE' });
+    }
+
+    const result = await this.transporter.sendMail({
+      ...mail,
+      to: { name: '', address: mail.to },
+      from: { name: config.SMTP_FROM_NAME, address: config.SMTP_FROM },
+    });
+    if (!result.accepted.length) throw Object.assign(new Error('SMTP message rejected'), { code: 'EENVELOPE' });
+  }
+
+  async checkHealth(): Promise<DependencyHealth | undefined> {
+    if (!this.transporter) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        this.verifyConnection(),
+        new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), READINESS_WAIT_MS); }),
+      ]);
+      return result?.status === 'connected'
+        ? { status: 'up', latencyMs: result.latencyMs }
+        : { status: 'down', error: 'Mail transport unavailable' };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

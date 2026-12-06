@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+const emptyToUndefined = (value: unknown) => value === '' ? undefined : value;
+const smtpMode = z.enum(['disabled', 'capture', 'starttls', 'smtps']);
+export const SmtpMailboxSchema = z.string().email().max(254);
+const optionalSmtpAddress = z.preprocess(emptyToUndefined, SmtpMailboxSchema.optional());
+const captureHosts = new Set(['localhost', '127.0.0.1', '::1', 'mailpit']);
+
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(4000),
@@ -30,9 +36,16 @@ export const EnvSchema = z.object({
   S3_ACCESS_KEY: z.string().min(1, 'S3_ACCESS_KEY is required'),
   S3_SECRET_KEY: z.string().min(1, 'S3_SECRET_KEY is required'),
 
-  // Mailpit / SMTP
-  SMTP_HOST: z.string().min(1, 'SMTP_HOST is required').default('localhost'),
-  SMTP_PORT: z.coerce.number().default(1025),
+  // SMTP is disabled by default in production. Capture can only use local Mailpit.
+  SMTP_MODE: z.preprocess(emptyToUndefined, smtpMode.optional()),
+  SMTP_HOST: z.preprocess(emptyToUndefined, z.string().max(253).regex(/^[a-z0-9.:-]+$/i).optional()),
+  SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).optional()),
+  SMTP_USER: z.preprocess(emptyToUndefined, z.string().max(512).optional()),
+  SMTP_PASSWORD: z.preprocess(emptyToUndefined, z.string().max(4096).optional()),
+  SMTP_FROM: optionalSmtpAddress,
+  SMTP_FROM_NAME: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(120).regex(/^[^\r\n]+$/).default('CYRIS System')),
+  SMTP_NOTIFICATIONS_ENABLED: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).optional()),
+  SMTP_TEST_RECIPIENT: optionalSmtpAddress,
 
   // CYRIS Security
   CYRIS_MASTER_KEY: z
@@ -41,6 +54,33 @@ export const EnvSchema = z.object({
 
   // Public Web App URL
   PUBLIC_WEB_URL: z.string().default('http://localhost:3000'),
+}).transform((config) => {
+  const mode = config.SMTP_MODE ?? (config.NODE_ENV === 'production' ? 'disabled' : 'capture');
+  return {
+    ...config,
+    SMTP_MODE: mode,
+    SMTP_HOST: config.SMTP_HOST ?? (mode === 'capture' ? 'localhost' : undefined),
+    SMTP_PORT: config.SMTP_PORT ?? { disabled: undefined, capture: 1025, starttls: 587, smtps: 465 }[mode],
+    SMTP_FROM: config.SMTP_FROM ?? (mode === 'capture' ? 'no-reply@cyris.local' : undefined),
+    SMTP_NOTIFICATIONS_ENABLED: (config.SMTP_NOTIFICATIONS_ENABLED ?? String(mode === 'capture')) === 'true',
+  };
+}).superRefine((config, ctx) => {
+  const issue = (key: string, message: string) => ctx.addIssue({ code: 'custom', path: [key], message });
+  const { SMTP_MODE: mode, SMTP_HOST: host, SMTP_USER: user, SMTP_PASSWORD: password } = config;
+
+  if (mode === 'capture') {
+    if (config.NODE_ENV === 'production') issue('SMTP_MODE', 'Capture is only available outside production');
+    if (!host || !captureHosts.has(host.toLowerCase())) issue('SMTP_HOST', 'Capture requires localhost or the local mailpit container');
+    if (user || password) issue('SMTP_USER', 'Capture cannot use SMTP credentials');
+  }
+  if (mode === 'smtps' || mode === 'starttls') {
+    if (!host) issue('SMTP_HOST', 'A relay host is required for encrypted SMTP');
+    if (!config.SMTP_FROM) issue('SMTP_FROM', 'A sender address is required for encrypted SMTP');
+    if (Boolean(user) !== Boolean(password)) issue('SMTP_USER', 'Set both SMTP_USER and SMTP_PASSWORD, or leave both empty');
+  }
+  if (mode === 'disabled' && config.SMTP_NOTIFICATIONS_ENABLED) {
+    issue('SMTP_NOTIFICATIONS_ENABLED', 'Select a transport before enabling mail notifications');
+  }
 });
 
 export type EnvConfig = z.infer<typeof EnvSchema>;
