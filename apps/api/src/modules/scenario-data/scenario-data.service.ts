@@ -454,6 +454,8 @@ export class ScenarioDataService {
    * via adaptive page shrinking, salvages valid partial outputs, repairs duplicate
    * person names from a pre-allocated disjoint reserve pool, and commits one
    * fenced JSONB checkpoint per wave instead of per 12-record page.
+   * A detailed wave that produces no records returns its error and the metrics
+   * the dispatcher needs to persist before the draft can be resumed.
    */
   async advanceWave(
     eventId: string,
@@ -467,6 +469,7 @@ export class ScenarioDataService {
     metrics: ScenarioGenerationMetrics;
     adaptivePageSize?: number;
     complete: boolean;
+    error?: HttpException | InferenceError;
   }> {
     await this.assertManage(eventId, user);
     const db = this.databaseService.client;
@@ -747,8 +750,16 @@ export class ScenarioDataService {
     metrics.validationMs = Math.round(performance.now() - validationStart);
 
     if (addedRecords === 0) {
-      if (firstError instanceof HttpException || firstError instanceof InferenceError) throw firstError;
-      throw new ServiceUnavailableException('Spark is unavailable. Your draft is saved. Resume when ready.');
+      const error = firstError instanceof HttpException || firstError instanceof InferenceError
+        ? firstError
+        : new ServiceUnavailableException('Spark is unavailable. Your draft is saved. Resume when ready.');
+      return {
+        batch: this.response(batch),
+        metrics,
+        adaptivePageSize: nextAdaptivePageSize,
+        complete: false,
+        error,
+      };
     }
 
     await this.assertGenerationActor(eventId, user, claimToken);
