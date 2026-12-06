@@ -1,0 +1,25 @@
+.withAuthoring {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr);
+  gap: 20px;
+}
+
+.recordReference {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.recordReference a {
+  color: var(--color-accent-ops);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .withAuthoring {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

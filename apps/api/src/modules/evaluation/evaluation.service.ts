@@ -7,8 +7,10 @@ import {
 import { eq, and, desc, sql, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
+import { ResourceService } from '../resources/resource.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { canonicalSearchResourceReadPermission } from '../search/search-authz.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evaluationObjectives,
@@ -18,8 +20,11 @@ import {
   organizationalUnits,
   scenarioPhases,
   scenarioInjects,
+  resources,
+  defaultSearchProjectionRegistry,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
+import { EvaluationObservationRecordTypes } from '@cyris/contracts';
 import type {
   EvaluationObjectiveItem,
   EvaluationCriterionItem,
@@ -35,11 +40,25 @@ import type {
   EvaluationQueryFilters,
 } from '@cyris/contracts';
 
+// resolveIdentities returns canonical labels for these record types. Other
+// historical link types can still be read when authorized, without fallback IDs.
+const observationIdentityTypes = new Set<string>([
+  ...EvaluationObservationRecordTypes, 'document',
+  'person', 'organisation', 'location', 'vehicle', 'device', 'weapon', 'licence',
+]);
+
+type ObservationRecord = {
+  type: string;
+  title?: string;
+  identifier?: string;
+};
+
 @Injectable()
 export class EvaluationService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly resourceAccessService: ResourceAccessService,
+    private readonly resourceService: ResourceService,
     private readonly authzService: AuthorizationService,
     private readonly auditService: AuditService
   ) {}
@@ -262,6 +281,13 @@ export class EvaluationService {
 
     if (await this.isEventEvaluationLocked(eventId)) {
       throw new BadRequestException('Evaluation for this event is LOCKED. New observations are prohibited.');
+    }
+
+    if (dto.relatedResourceId) {
+      const readable = await this.getReadableObservationRecords(eventId, user, [dto.relatedResourceId]);
+      if (!readable.has(dto.relatedResourceId)) {
+        throw new NotFoundException('Related record is unavailable in this event');
+      }
     }
 
     const obsId = generateId();
@@ -646,6 +672,8 @@ export class EvaluationService {
       throw new NotFoundException(`Observation '${observationId}' not found in event '${eventId}'`);
     }
 
+    const records = await this.getReadableObservationRecords(eventId, user, [row.obs.relatedResourceId]);
+
     return {
       id: row.obs.id,
       eventId: row.obs.eventId,
@@ -662,7 +690,7 @@ export class EvaluationService {
       targetUserId: row.obs.targetUserId,
       scenarioInjectId: row.obs.scenarioInjectId,
       scenarioInjectNumber: row.inject?.injectNumber,
-      relatedResourceId: row.obs.relatedResourceId,
+      ...this.toObservationRecordFields(row.obs.relatedResourceId, records),
       relatedActivityEventId: row.obs.relatedActivityEventId,
       observationType: row.obs.observationType as any,
       note: row.obs.note,
@@ -716,6 +744,8 @@ export class EvaluationService {
       .orderBy(desc(evaluationObservations.observedAt))
       .limit(filters.limit || 50);
 
+    const records = await this.getReadableObservationRecords(eventId, user, rows.map(({ obs }) => obs.relatedResourceId));
+
     return rows.map((r) => ({
       id: r.obs.id,
       eventId: r.obs.eventId,
@@ -732,7 +762,7 @@ export class EvaluationService {
       targetUserId: r.obs.targetUserId,
       scenarioInjectId: r.obs.scenarioInjectId,
       scenarioInjectNumber: r.inject?.injectNumber,
-      relatedResourceId: r.obs.relatedResourceId,
+      ...this.toObservationRecordFields(r.obs.relatedResourceId, records),
       relatedActivityEventId: r.obs.relatedActivityEventId,
       observationType: r.obs.observationType as any,
       note: r.obs.note,
@@ -741,5 +771,52 @@ export class EvaluationService {
       createdAt: r.obs.createdAt.toISOString(),
       updatedAt: r.obs.updatedAt.toISOString(),
     }));
+  }
+
+  private async getReadableObservationRecords(
+    eventId: string,
+    user: AuthenticatedUser,
+    resourceIds: readonly (string | null)[],
+  ): Promise<Map<string, ObservationRecord>> {
+    const ids = [...new Set(resourceIds)].filter((id): id is string => id !== null);
+    if (ids.length === 0) return new Map();
+
+    const rows = await this.db.select({ id: resources.id, type: resources.resourceType })
+      .from(resources)
+      .where(and(eq(resources.eventId, eventId), inArray(resources.id, ids)));
+    const recordsByPermission = new Map<PermissionKey, typeof rows>();
+    for (const { id, type: resourceType } of rows) {
+      const permission = canonicalSearchResourceReadPermission(resourceType);
+      if (!permission) continue;
+      const records = recordsByPermission.get(permission) ?? [];
+      records.push({ id, type: defaultSearchProjectionRegistry.resolveCanonicalType(resourceType) });
+      recordsByPermission.set(permission, records);
+    }
+    const allowed = await Promise.all(Array.from(recordsByPermission, async ([permission, records]) => {
+      const readable = await this.resourceAccessService.filterAccessibleResourceIds(
+        user, eventId, records.map(({ id }) => id), permission
+      );
+      return records.filter(({ id }) => readable.has(id));
+    }));
+    const references = allowed.flat();
+    const identities = await this.resourceService.resolveIdentities(
+      references.filter(({ type }) => observationIdentityTypes.has(type)).map(({ id }) => id)
+    );
+    const result = new Map<string, ObservationRecord>();
+    for (const { id, type } of references) {
+      const identity = identities.get(id);
+      result.set(id, { type, title: identity?.title, identifier: identity?.identifier });
+    }
+    return result;
+  }
+
+  private toObservationRecordFields(id: string | null, records: ReadonlyMap<string, ObservationRecord>) {
+    const reference = id ? records.get(id) : undefined;
+    return {
+      relatedResourceId: reference ? id : null,
+      relatedResourceType: reference?.type,
+      relatedResourceTitle: reference?.title,
+      relatedResourceIdentifier: reference?.identifier,
+    };
   }
 }
