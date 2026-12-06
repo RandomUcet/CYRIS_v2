@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState,useRef} from 'react';
 import {useParams} from 'next/navigation';
-import {Activity,AlertTriangle,Database,RefreshCw,Search} from 'lucide-react';
+import {Activity,Database,RefreshCw,Search} from 'lucide-react';
 import {AppShell} from '@/components/layout/AppShell';
 import {LoadingState,EmptyState,ErrorState} from '@/components/common/StateViews';
 import {apiClient} from '@/lib/api-client';
@@ -10,6 +10,7 @@ import {useAuth} from '@/contexts/AuthContext';
 import type {JsocCategory,JsocSeverity,JsocLog,JsocLogPage,JsocLogQuery} from '@cyris/contracts';
 import styles from './jsoc.module.css';
 import {formatSimulatedLog} from '@/lib/jsoc-reference';
+import {jsocSourceCopy} from './jsoc-source-copy';
 
 const categories:JsocCategory[]=['AUTH','NETWORK','DNS','ENDPOINT','APPLICATION'];
 const severities:JsocSeverity[]=['INFO','LOW','MEDIUM','HIGH','CRITICAL'];
@@ -19,18 +20,20 @@ export default function JsocTelemetryPage(){
   return <JsocWorkspace key={[eventId,currentUser?.user.id??'',viewAs?.id??''].join(':')} eventId={eventId}/>;
 }
 function JsocWorkspace({eventId}:{eventId:string}){
-  const {t,formatTime,formatDate}=usePreferences();
+  const {t,locale,formatTime,formatDate}=usePreferences();
+  const copy=jsocSourceCopy[locale];
   const {viewAs}=useAuth();
   const [category,setCategory]=useState<JsocCategory|''>('');
   const [severity,setSeverity]=useState<JsocSeverity|''>('');
   const [search,setSearch]=useState('');
   const [submitted,setSubmitted]=useState('');
+  const [sourceFilter,setSourceFilter]=useState<Pick<JsocLog,'id'|'source'>|null>(null);
   const [page,setPage]=useState(1);
   const [version,setVersion]=useState(0);
   const [data,setData]=useState<JsocLogPage|null>(null);
   const [loadedEvent,setLoadedEvent]=useState('');
   const [loading,setLoading]=useState(true);
-  const [error,setError]=useState('');
+  const [error,setError]=useState<'denied'|'unavailable'|null>(null);
   const [selected,setSelected]=useState<JsocLog|null>(null);
   const [generating,setGenerating]=useState(false);
   const [generateError,setGenerateError]=useState('');
@@ -40,15 +43,19 @@ function JsocWorkspace({eventId}:{eventId:string}){
   const [scenario,setScenario]=useState('');
   const [focusCategory,setFocusCategory]=useState<JsocCategory|''>('');
   const generatingRef=useRef(false);
+  const sourceClearRef=useRef<HTMLButtonElement>(null);
+  const searchRef=useRef<HTMLInputElement>(null);
   const [showGenerator,setShowGenerator]=useState(false);
   const [copyState,setCopyState]=useState<'idle'|'copied'|'failed'>('idle');
   useEffect(()=>setCopyState('idle'),[selected]);
-  useEffect(()=>{setCategory('');setSeverity('');setSearch('');setSubmitted('');setSelected(null);setPage(1);},[eventId]);
+  useEffect(()=>{if(sourceFilter)sourceClearRef.current?.focus();},[sourceFilter]);
+  useEffect(()=>{setCategory('');setSeverity('');setSearch('');setSubmitted('');setSourceFilter(null);setSelected(null);setPage(1);},[eventId]);
   useEffect(()=>{
     let active=true;
     const controller=new AbortController();
-    setData(null);setLoadedEvent('');setLoading(true);setError('');setSelected(null);
-    const query:JsocLogQuery={page,limit:25,...(category&&{category}),...(severity&&{severity}),...(submitted&&{search:submitted})};
+    setData(null);setLoadedEvent('');setLoading(true);setError(null);setSelected(null);
+    const query:JsocLogQuery={page,limit:25,category:category||undefined,severity:severity||undefined,
+      search:submitted||undefined,sourceRecordId:sourceFilter?.id};
     void apiClient.listJsocLogs(eventId,query,controller.signal).then(result=>{
       if(!active)return;
       if(result.ok&&result.data?.simulation===true&&result.data.eventId===eventId){
@@ -56,11 +63,11 @@ function JsocWorkspace({eventId}:{eventId:string}){
         if(page>maxPage){setPage(maxPage);return;}
         setData(result.data);setLoadedEvent(eventId);
       }
-      else setError(result.error||'Unable to load synthetic logs');
-    }).catch(e=>{if(active)setError(e instanceof Error?e.message:String(e))})
+      else setError(result.status===401||result.status===403||result.status===404?'denied':'unavailable');
+    }).catch(()=>{if(active)setError('unavailable')})
       .finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false;controller.abort();};
-  },[eventId,category,severity,submitted,page,version]);
+  },[eventId,category,severity,submitted,sourceFilter,page,version]);
   const current=loadedEvent===eventId?data:null;
   const entries=current?.items??[];
   const allowed=Boolean(current?.canGenerate&&!viewAs);
@@ -80,7 +87,7 @@ function JsocWorkspace({eventId}:{eventId:string}){
     finally{generatingRef.current=false;setGenerating(false)}
   }
   function clear(){
-    setSearch('');setSubmitted('');setCategory('');setSeverity('');setPage(1);
+    setSearch('');setSubmitted('');setCategory('');setSeverity('');setSourceFilter(null);setPage(1);
   }
   return <AppShell title={t('jsoc.title')}
     breadcrumbs={[{label:t('jsoc.title')}]}
@@ -92,7 +99,7 @@ function JsocWorkspace({eventId}:{eventId:string}){
       <details className={styles.guideDisclosure}><summary>{t('jsoc.guide')}</summary><section className={styles.guide} aria-label={t('jsoc.guide')}>
         <div><strong>{t('jsoc.what')}</strong><p>{t('jsoc.whatHelp')}</p></div>
         <div><strong>{t('jsoc.participant')}</strong><p>{t('jsoc.participantHelp')}</p></div>
-        <div><strong>{t('jsoc.excon')}</strong><p>{t('jsoc.exconHelp')}</p></div>
+        {allowed&&<div><strong>{t('jsoc.excon')}</strong><p>{t('jsoc.exconHelp')}</p></div>}
       </section></details>
       <header className={styles.heading}>
         <div><h2><Activity size={18}/>{t('jsoc.events')}</h2>
@@ -132,17 +139,23 @@ function JsocWorkspace({eventId}:{eventId:string}){
           {severities.map(key=><option key={key} value={key}>{labelSeverity(key)}</option>)}
         </select></label>
         <label className={styles.search}><span>{t('jsoc.search')}</span><div>
-          <Search size={15}/><input maxLength={100} value={search} onChange={e=>setSearch(e.target.value)}/>
+          <Search size={15}/><input ref={searchRef} maxLength={100} value={search} onChange={e=>setSearch(e.target.value)}/>
         </div></label>
         <button className="btn btn-secondary" type="submit">{t('docs.apply')}</button>
         <button className="btn btn-ghost" type="button" onClick={clear}>{t('docs.clear')}</button>
       </form>
+      {sourceFilter&&error!=='denied'&&<div className={styles.sourceFilter}>
+        <p role="status">{copy.filter} <code>{sourceFilter.source}</code></p>
+        <button ref={sourceClearRef} className="btn btn-ghost" type="button" onClick={()=>{
+          setSourceFilter(null);setPage(1);searchRef.current?.focus();
+        }}>{copy.clear}</button>
+      </div>}
       {loading?<LoadingState message={t('jsoc.loading')}/>:
-        error?<ErrorState message={error} onRetry={()=>setVersion(v=>v+1)}/>:
+        error?<ErrorState message={copy[error]} onRetry={()=>setVersion(v=>v+1)}/>:
         current&&<div className={styles.content}>
           <p className={styles.count}>{t('jsoc.matching')}: <strong>{current.total}</strong> · {t('jsoc.page')} {current.page}</p>
           <div className={styles.split} data-detail={Boolean(selected)}><div className={styles.queue}>
-          {entries.length===0?<EmptyState title={t('jsoc.empty')} description={category||severity||submitted?t('jsoc.noMatch'):allowed?t('jsoc.firstBatch'):t('jsoc.waitBatch')}/>:
+          {entries.length===0?<EmptyState title={t('jsoc.empty')} description={category||severity||submitted||sourceFilter?t('jsoc.noMatch'):allowed?t('jsoc.firstBatch'):t('jsoc.waitBatch')}/>:
             <div className={styles.tableWrap}><table className={styles.table}>
               <thead><tr><th>{t('jsoc.time')}</th><th>{t('jsoc.severity')}</th><th>{t('jsoc.category')}</th><th>{t('jsoc.source')}</th><th>{t('jsoc.event')}</th></tr></thead>
               <tbody>{entries.map(entry=><tr key={entry.id} data-selected={selected?.id===entry.id}>
@@ -160,11 +173,17 @@ function JsocWorkspace({eventId}:{eventId:string}){
           </div>
           {selected&&entries.some(e=>e.id===selected.id)&&<section className={styles.detail} aria-label={t('jsoc.eventDetail')}>
             <header><h3>{t('jsoc.detail')}</h3><button type="button" onClick={()=>setSelected(null)}>{t('action.close')}</button></header>
-            <button type="button" className="btn btn-secondary" onClick={async()=>{try{await navigator.clipboard.writeText(formatSimulatedLog(selected));setCopyState('copied');}catch{setCopyState('failed');}}}>{t('jsoc.copy')}</button>
+            <div className={styles.detailActions}>
+              {!sourceFilter&&<button type="button" className="btn btn-secondary" onClick={()=>{
+                setSourceFilter({id:selected.id,source:selected.source});setPage(1);
+              }}>{copy.pivot}</button>}
+              <button type="button" className="btn btn-secondary" onClick={async()=>{try{await navigator.clipboard.writeText(formatSimulatedLog(selected));setCopyState('copied');}catch{setCopyState('failed');}}}>{t('jsoc.copy')}</button>
+            </div>
             {copyState!=='idle'&&<p role="status">{copyState==='copied'?t('jsoc.copied'):t('jsoc.copyFailed')}</p>}
             <dl>
               <div><dt>ID</dt><dd><code>{selected.id}</code></dd></div>
               <div><dt>{t('jsoc.scenario')}</dt><dd>{selected.scenario}</dd></div>
+              <div><dt>{t('jsoc.source')}</dt><dd><code>{selected.source}</code></dd></div>
               <div><dt>{t('jsoc.sourceIp')}</dt><dd>{selected.sourceAddress??'—'}</dd></div>
               <div><dt>{t('jsoc.destIp')}</dt><dd>{selected.destinationAddress??'—'}</dd></div>
               <div><dt>{t('jsoc.event')}</dt><dd>{selected.message}</dd></div>

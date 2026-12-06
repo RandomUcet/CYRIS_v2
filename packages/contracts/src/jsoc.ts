@@ -7,6 +7,7 @@ export const JsocLogQuerySchema=z.object({
   category:JsocCategorySchema.optional(),
   severity:JsocSeveritySchema.optional(),
   search:z.string().trim().max(100).optional(),
+  sourceRecordId:z.string().uuid().optional(),
   page:z.coerce.number().int().min(1).max(10000).default(1),
   limit:z.coerce.number().int().min(1).max(100).default(25),
 });
