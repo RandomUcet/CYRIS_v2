@@ -272,6 +272,17 @@ try{
   await sections.getByRole('button',{name:'Administrators & preview',exact:true}).click();
   assert.equal(await sections.getByRole('button',{name:'Administrators & preview',exact:true}).getAttribute('aria-pressed'),'true');
   await page.screenshot({path:join(output,'admin-section-navigation.png'),fullPage:true});
+  // Account identity is visible before a privileged preview, with no preview submitted.
+  await page.goto(base+'/admin/users');
+  const operationPicker=page.getByRole('combobox',{name:'Select operation',exact:true});
+  await operationPicker.selectOption(fixture.event);
+  await page.getByRole('textbox',{name:'Search participant, team or role',exact:true}).fill(fixture.participantEmail);
+  const accountRow=page.getByRole('row').filter({hasText:fixture.participantEmail});
+  await accountRow.getByRole('button',{name:'View as',exact:true}).click();
+  const previewDialog=page.getByRole('dialog',{name:'Participant preview',exact:true});
+  await previewDialog.getByText('Browser Participant ('+fixture.participantEmail+')',{exact:true}).waitFor();
+  await previewDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await previewDialog.waitFor({state:'hidden'});
   await page.goto(base+'/events/'+fixture.event+'/excon');
   const agenda=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
   await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).waitFor();
