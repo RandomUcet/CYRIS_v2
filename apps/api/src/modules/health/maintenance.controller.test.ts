@@ -65,6 +65,6 @@ test('dependency maintenance succeeds with disabled SMTP and omits the unused de
 
   const maintenance = await controller.check({ action: 'DEPENDENCY_CHECK' }, { id: 'admin' } as any, {} as any);
   assert.equal(maintenance.status, 'ok');
-  assert.ok('dependencies' in maintenance);
+  assert.ok('dependencies' in maintenance && maintenance.dependencies);
   assert.deepEqual(Object.keys(maintenance.dependencies).sort(), ['postgres', 'redis', 'storage', 'typesense']);
 });
