@@ -20,7 +20,7 @@ export default function JsocTelemetryPage(){
   return <JsocWorkspace key={[eventId,currentUser?.user.id??'',viewAs?.id??''].join(':')} eventId={eventId}/>;
 }
 function JsocWorkspace({eventId}:{eventId:string}){
-  const {t,locale,formatTime,formatDate}=usePreferences();
+  const {t,locale,formatTime}=usePreferences();
   const copy=jsocSourceCopy[locale];
   const {viewAs}=useAuth();
   const [category,setCategory]=useState<JsocCategory|''>('');
@@ -159,7 +159,7 @@ function JsocWorkspace({eventId}:{eventId:string}){
             <div className={styles.tableWrap}><table className={styles.table}>
               <thead><tr><th>{t('jsoc.time')}</th><th>{t('jsoc.severity')}</th><th>{t('jsoc.category')}</th><th>{t('jsoc.source')}</th><th>{t('jsoc.event')}</th></tr></thead>
               <tbody>{entries.map(entry=><tr key={entry.id} data-selected={selected?.id===entry.id}>
-                <td><time dateTime={entry.observedAt}>{formatDate(entry.observedAt)} · {formatTime(entry.observedAt)}</time></td>
+                <td><time dateTime={entry.observedAt}>{formatTime(entry.observedAt)}</time></td>
                 <td><span className={styles.severity} data-severity={entry.severity}>{labelSeverity(entry.severity)}</span></td>
                 <td>{labelCategory(entry.category)}</td><td><code>{entry.source}</code></td>
                 <td><button type="button" onClick={()=>setSelected(entry)} aria-label={t('jsoc.inspect',{message:entry.message})} aria-pressed={selected?.id===entry.id}>{entry.message}</button></td>
@@ -187,7 +187,7 @@ function JsocWorkspace({eventId}:{eventId:string}){
               <div><dt>{t('jsoc.sourceIp')}</dt><dd>{selected.sourceAddress??'—'}</dd></div>
               <div><dt>{t('jsoc.destIp')}</dt><dd>{selected.destinationAddress??'—'}</dd></div>
               <div><dt>{t('jsoc.event')}</dt><dd>{selected.message}</dd></div>
-              <div><dt>{t('jsoc.eventTime')}</dt><dd>{formatDate(selected.observedAt)} · {formatTime(selected.observedAt)}</dd></div>
+              <div><dt>{t('jsoc.eventTime')}</dt><dd><time dateTime={selected.observedAt}>{formatTime(selected.observedAt)}</time></dd></div>
               <div><dt>{t('jsoc.severity')}</dt><dd>{labelSeverity(selected.severity)}</dd></div>
             </dl>
           </section>}
