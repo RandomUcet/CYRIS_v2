@@ -31,8 +31,10 @@ test('legal inbox is top-aligned and EXCON white text is scoped to readable colo
 
 test('EXCON attention precedes quick actions and scope changes cancel old requests',()=>{
  const source=read('../app/events/[eventId]/excon/page.tsx');
- assert.ok(source.includes('Vyžaduje pozornost'));
- assert.ok(source.indexOf('Vyžaduje pozornost')<source.indexOf('className={styles.contextLinks}'));
+ assert.match(read('../app/events/[eventId]/excon/excon-ops-copy.ts'),/needsAttention: 'Vyžaduje pozornost'/);
+ assert.match(source,/className=\{styles.attentionBar\}\s+aria-label=\{copy.needsAttention\}/);
+ assert.match(source,/snapshot && \(attention\.length > 0 \|\| snapshot\.holds\.active > 0\) && \(/);
+ assert.ok(source.indexOf('className={styles.attentionBar}')<source.indexOf('className={styles.contextLinks}'));
  assert.equal((source.match(/className=\{styles.contextLinks\}/g)||[]).length,1);
  assert.ok(source.indexOf('className={styles.contextLinks}')<source.indexOf('{authLoading||loading&&!snapshot?'));
  assert.match(read('../components/layout/AppShell.tsx'),/<OperationControlNav \/>/);

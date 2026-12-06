@@ -1,4 +1,19 @@
-import type {ExconDashboardResponse} from '@cyris/contracts';
+import type {ExconDashboardResponse, ReadinessResponse} from '@cyris/contracts';
+
+const coreDependencies = ['postgres', 'redis', 'typesense', 'storage'] as const;
+
+export type ExconInfrastructureStatus = 'operational' | 'degraded' | 'unavailable';
+
+export function exconInfrastructureStatus(readiness: { ok: boolean; data?: ReadinessResponse }): ExconInfrastructureStatus {
+  const { data } = readiness;
+  const coreStatuses = coreDependencies.map(dependency => data?.dependencies?.[dependency]?.status);
+  if ((data?.status !== 'ok' && data?.status !== 'down') ||
+      !coreStatuses.every(status => status === 'up' || status === 'down')) return 'unavailable';
+
+  if (data.status === 'down' || coreStatuses.includes('down')) return 'degraded';
+  return readiness.ok ? 'operational' : 'unavailable';
+}
+
 type Snapshot=Pick<ExconDashboardResponse,'holds'|'broadcasts'|'participation'|'injects'>;
 export function exconAttention(snapshot:Snapshot){
  return [
