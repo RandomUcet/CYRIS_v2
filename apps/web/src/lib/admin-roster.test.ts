@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import type { MembershipResponse } from '@cyris/contracts';
-import { filterRoster, rosterCounts, rosterStatus } from './admin-roster.js';
+import { filterRoster, rosterCounts, rosterIdentityLabel, rosterStatus } from './admin-roster.js';
 
 function member(id: string, status: string, accountStatus: string | null, teams: string[]): MembershipResponse {
   return { id, status, user: accountStatus ? { status: accountStatus, displayName: 'Jiří Novák', email: id + '@example.test' } : null,
@@ -34,4 +34,22 @@ test('participant page gates list, preview and async operations by current exerc
   assert.ok(page.includes('if (scopeRef.current !== scope) return;'));
   assert.ok(page.includes('if (operationRef.current) return null;'));
   assert.ok(page.includes('disabled={loadingEvents || mutationBusy}'));
+});
+
+test('mutation and preview labels distinguish same-name participants using known email', () => {
+  const first = member('alpha', 'ACTIVE', 'ACTIVE', []);
+  const second = member('beta', 'ACTIVE', 'ACTIVE', []);
+  assert.equal(rosterIdentityLabel(first.user, 'Unnamed'), 'Jiří Novák (alpha@example.test)');
+  assert.equal(rosterIdentityLabel(second.user, 'Unnamed'), 'Jiří Novák (beta@example.test)');
+  const user = first.user!;
+  assert.equal(rosterIdentityLabel({...user, displayName: '  '}, 'Unnamed'), 'alpha@example.test');
+  assert.equal(rosterIdentityLabel({...user, displayName: 'ALPHA@example.test'}, 'Unnamed'), 'ALPHA@example.test');
+  assert.equal(rosterIdentityLabel(undefined, 'Unnamed'), 'Unnamed');
+});
+
+test('sensitive roster actions show the same account label without displaying raw IDs', () => {
+  const page = readFileSync(new URL('../app/admin/users/page.tsx', import.meta.url), 'utf8');
+  assert.equal(page.split('rosterIdentityLabel(member.user, copy.unnamedAccount)').length - 1, 3);
+  assert.ok(page.includes('rosterIdentityLabel(roleTarget.user, copy.unnamedAccount)'));
+  assert.ok(page.includes('rosterIdentityLabel(target.user, copy.unnamedAccount)'));
 });

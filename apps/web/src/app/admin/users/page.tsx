@@ -12,7 +12,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, type Column } from '@/components/common/DataTable';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
-import { filterRoster, rosterCounts, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
+import { filterRoster, rosterCounts, rosterIdentityLabel, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
 import { roleDisplayName } from '@/lib/role-catalog';
 import { saveViewAs } from '@/lib/view-as';
 import { useAuth } from '@/contexts/AuthContext';
@@ -229,7 +229,7 @@ export default function AdminUsersPage() {
     const label = grant ? copy.removeCommandRole : copy.grantCommandRole;
     async function changeRole() {
       if (mutationBusy || !commandRole || member.eventId !== eventId || scopeRef.current !== scope) return;
-      const target = member.user?.displayName || member.user?.email || member.userId;
+      const target = rosterIdentityLabel(member.user, copy.unnamedAccount);
       const operation = grant ? copy.confirmRevokeCommand : copy.confirmGrantCommand;
       if (!window.confirm(operation + target + ' · ' + (currentEvent?.name ?? member.eventId) + '?')) return;
       const token = beginOperation();
@@ -293,7 +293,7 @@ export default function AdminUsersPage() {
 
   async function activate(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
-    const targetName = member.user?.displayName || member.user?.email || member.userId;
+    const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const msg = copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId);
     if (!window.confirm(tr(msg, msg))) return;
     const token = beginOperation();
@@ -315,7 +315,7 @@ export default function AdminUsersPage() {
 
   async function pauseMembership(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
-    const name = member.user?.displayName || member.user?.email || member.userId;
+    const name = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const pauseConfirm = cs
       ? `Pozastavit členství uživatele ${name} v operaci ${currentEvent?.name ?? ''}? Účet CYRIS zůstane aktivní.`
       : copy.confirmPause(name, currentEvent?.name ?? '');
@@ -657,7 +657,7 @@ export default function AdminUsersPage() {
               </button>
             </div>
             <p>
-              <strong>{roleTarget.user?.displayName || roleTarget.user?.email || roleTarget.userId}</strong> · {currentEvent?.name}
+              <strong>{rosterIdentityLabel(roleTarget.user, copy.unnamedAccount)}</strong> · {currentEvent?.name}
             </p>
             <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
               {roleTarget.roles.length === 0 && <p>{copy.noAssignedRolesPeriod}</p>}
@@ -779,7 +779,7 @@ export default function AdminUsersPage() {
           >
             <Shield size={23} />
             <h2 id="preview-title">{copy.previewTitle}</h2>
-            <strong>{target.user?.displayName}</strong>
+            <strong>{rosterIdentityLabel(target.user, copy.unnamedAccount)}</strong>
             <p>{copy.previewDialogDesc}</p>
             <label>
               {copy.previewReason}

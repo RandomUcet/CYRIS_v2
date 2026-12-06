@@ -4,6 +4,14 @@ export type RosterStatus = 'ACTIVE' | 'INACTIVE' | 'ACCOUNT_UNAVAILABLE';
 export type RosterStatusFilter = 'ALL' | RosterStatus;
 type RosterMember = Pick<MembershipResponse, 'user' | 'status' | 'units' | 'roles'>;
 
+/** Distinguish same-name accounts using only identity already available in the authorized roster. */
+export function rosterIdentityLabel(user: RosterMember['user'], fallback: string): string {
+  const name = user?.displayName?.trim();
+  const email = user?.email?.trim();
+  if (name && email && name.toLowerCase() !== email.toLowerCase()) return `${name} (${email})`;
+  return name || email || fallback;
+}
+
 export function rosterStatus(member: RosterMember): RosterStatus {
   if (member.user?.status !== 'ACTIVE') return 'ACCOUNT_UNAVAILABLE';
   return member.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
