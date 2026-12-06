@@ -913,12 +913,14 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(final.approvedAt,null);assert.equal(final.findings,report.findings);
     });
     await t.test('laboratory assignment notices follow the current analyst and do not change requester receipts', async () => {
-      const mailed: string[] = [];
       const inbox = new NotificationsService(database, {
         getUserPreferences: async () => ({ locale: 'cs', notificationChannels: { inApp: true, email: true } }),
       } as never, new InAppNotificationProvider(database), {
-        deliver: async (notice: { id: string }) => { mailed.push(notice.id); return true; },
+        enqueue: async () => {},
+        matchesMailbox: () => true,
       } as never, auth);
+      const approved = (notice: import('@cyris/contracts').NotificationItem) =>
+        inbox.approvedEmail({ ...notice, mailboxTag: 'fixture' });
       const laboratory = new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
       const request = { analysisType: 'Assignment inbox fixture', evidenceIds: [evidenceId], assignedUnitId: unitA, visibility: 'EVENT' as const };
       const original = await laboratory.createAnalysis(eventA, request, requester);
@@ -926,13 +928,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const current = previous === worker ? secondWorker : worker;
       const initial = (await inbox.getNotifications(previous.id, eventA)).newItems.find(
         item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
-      assert.ok(initial && mailed.includes(initial.id));
+      assert.ok(initial && await approved(initial));
 
       const reassignment = { assignedToUserId: current.id, reason: 'Synthetic shift change' };
       await laboratory.reassignAnalysis(eventA, original.id, reassignment, organizer);
       const received = (await inbox.getNotifications(current.id, eventA)).newItems.find(
         item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
-      assert.ok(received && mailed.includes(received.id));
+      assert.ok(received && await approved(received));
       assert.equal(received.templateParams.reason, reassignment.reason);
       assert.equal((await inbox.getNotifications(previous.id, eventA)).newItems.some(item => item.id === initial.id), false);
       await assert.rejects(inbox.markRead(initial.id, previous.id), NotFoundException);
@@ -944,8 +946,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         resourceId: original.id, templateParams: { reason: 'Stale delivery' } };
       const stale = await inbox.emit(staleNotice);
       const foreign = await inbox.emit({ ...staleNotice, userId: current.id, eventId: eventB });
-      assert.ok(stale && !mailed.includes(stale.id));
-      assert.ok(foreign && !mailed.includes(foreign.id));
+      assert.ok(stale && !await approved(stale));
+      assert.ok(foreign && !await approved(foreign));
       assert.equal((await inbox.getNotifications(current.id, eventB)).newItems.some(item => item.id === foreign.id), false);
 
       // Mark-all may acknowledge a different, currently assigned item of the same type.
@@ -971,8 +973,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
     });
     await t.test('each actual laboratory reassignment has one audit-linked notice even on a return transfer or retry', async () => {
       const preferences = new PreferencesService(database);
-      const mailed: string[] = [];
-      const email = { deliver: async (item: { id: string }) => { mailed.push(item.id); return true; } };
+      const scheduled: string[] = [];
+      const email = { enqueue: async (item: { id: string }) => { scheduled.push(item.id); } };
       const makeLab = (provider: InAppNotificationProvider) => {
         const inbox = new NotificationsService(database, preferences, provider, email as never, auth);
         return new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
@@ -1001,7 +1003,7 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal((await laboratory.getAnalysis(eventA, request.id, organizer)).assignedToUserId, first.id);
       assert.equal((await readAudits()).length, 0);
       assert.equal((await readNotices()).length, 1);
-      assert.equal(mailed.length, 1);
+      assert.equal(scheduled.length, 1);
 
       const firstShift = shift(second, 'Second analyst on day shift');
       await Promise.all([
@@ -1018,13 +1020,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(audits.length, 3);
       assert.deepEqual(new Set(notices.map(row => row.sourceEventId)), new Set(audits.map(row => row.id)));
       assert.equal(notices.length, 3);
-      assert.equal(mailed.length, 4);
+      assert.equal(scheduled.length, 4);
       for (const notice of notices) {
         const entry = audits.find(row => row.id === notice.sourceEventId)!;
         const metadata = entry.metadata as { assignedToUserId: string; reason: string };
         assert.equal(notice.userId, metadata.assignedToUserId);
         assert.equal((notice.templateParams as { reason: string }).reason, metadata.reason);
-        assert.ok(mailed.includes(notice.id));
+        assert.ok(scheduled.includes(notice.id));
       }
       const previousChannels = (await preferences.getUserPreferences(first.id)).notificationChannels;
       try {
@@ -1032,7 +1034,7 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await laboratory.reassignAnalysis(eventA, request.id, shift(first, 'Recipient opted out'), organizer);
         assert.equal((await readAudits()).length, 4);
         assert.equal((await readNotices()).length, 4);
-        assert.equal(mailed.length, 4);
+        assert.equal(scheduled.length, 4);
       } finally {
         await preferences.updateUserPreferences(first.id, { notificationChannels: previousChannels });
       }

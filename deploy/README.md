@@ -98,6 +98,12 @@ In CYRIS administration, open **System health → Maintenance console**. **Verif
 
 Leave `SMTP_NOTIFICATIONS_ENABLED=false` while verifying the relay. Enable it only once the organization approves sending sign-in reminders to user accounts with email notifications enabled. These relay notifications contain the CYRIS sign-in address and no operational record data. During development, use Mailpit with `SMTP_MODE=capture` and an isolated address such as `operator@example.invalid`.
 
+In **System health → Maintenance console**, **Email queue status** shows aggregate results for notifications queued in the last 24 hours. An accepted message has a positive SMTP reply. A failed message exhausted retries or was explicitly refused. A skipped message failed the current recipient eligibility check. An unknown result means the relay may already have accepted the message. CYRIS leaves those results alone. Confirm acceptance in the relay's own records before sending a replacement.
+
+CYRIS checks the account, membership, email preference, unchanged address and supported record authorization again before dispatch. Proven temporary rejections receive at most three attempts with backoff. Queued notifications expire after 24 hours. The queue applies to the existing notice producers that use the notification service. Other in-app records and the administrator's direct relay test do not enter the queue.
+
+An SMTP relay and the CYRIS database have separate recovery histories. During `cyrisctl restore`, queued and in-progress mail from the restored database becomes **Acceptance unknown** before the API can resume delivery. If using a different database recovery tool, keep notification mail disabled until the restored queue has been quarantined. Confirm any historical acceptance against the relay's records.
+
 ### Database & Migrations
 ```bash
 sudo cyrisctl db status       # View applied vs pending database migrations
