@@ -23,6 +23,7 @@ import {
 } from './types.js';
 import {MAX_OFFICIAL_EDITION_HEADERS,planOfficialEditionRefresh,type OfficialEditionHeader,type OfficialEditionWindow} from './edition-refresh.js';
 import {MAX_STAGED_EDITIONS_PER_PLAN,MAX_STAGED_PLAN_BYTES,validateStagedEditionBody,type EditionStagingCheckpoint} from './edition-staging.js';
+import {MAX_DATED_PROMOTION_PROVISIONS,verifyDatedCoreEditions,type DatedCorpusEdition} from './edition-promotion.js';
 import {canonicalProvisionRecord,validateCorpusProvisions} from './staging-store.js';
 import {
   isEffectiveOnDecisionDate,
@@ -1153,36 +1154,7 @@ export class PostgresLegalCorpusRepository {
       });
 
       for (let i = 0; i < input.provisions.length; i += insertBatchSize) {
-        const chunk = input.provisions.slice(i, i + insertBatchSize);
-        await tx.insert(legalCorpusProvisions).values(
-          chunk.map((p) => ({
-            snapshotId,
-            id: p.id,
-            collection: p.collection,
-            act: p.act,
-            actTitle: p.actTitle,
-            provision: p.provision,
-            heading: p.heading,
-            text: p.text,
-            effectiveFrom: p.effectiveFrom,
-            effectiveTo: p.effectiveTo,
-            sourceInclusiveEffectiveTo: p.sourceInclusiveEffectiveTo,
-            sourceUrl: p.sourceUrl,
-            eliUri: p.eliUri,
-            versionUri: p.versionUri,
-            versionType: p.versionType,
-            repealed: p.repealed,
-            repealDate: p.repealDate,
-            amendmentRefsJson: [...p.amendmentRefs],
-            crossReferenceIdsJson: [...p.crossReferenceIds],
-            hierarchyPath: p.hierarchyPath,
-            sortOrderHex: p.sortOrderHex,
-            sha256: p.sha256,
-            sourceChannel: p.sourceChannel,
-            capturedAt: new Date(p.capturedAt),
-            informativeNotice: p.informativeNotice,
-          })),
-        );
+        await this.insertSnapshotProvisions(tx,snapshotId,input.provisions.slice(i,i+insertBatchSize));
       }
 
       if (active) {
@@ -1258,26 +1230,9 @@ export class PostgresLegalCorpusRepository {
         rawSha256:input.rawSha256,normalizedSha256:'0'.repeat(64),provisionCount,actCount,versionCount,
         status:'STAGED',parentSnapshotId:base.id,warningsJson:[...input.warnings].slice(0,200),metricsJson:input.metrics??{},createdAt:now,
       });
-      await tx.execute(sql`
-        insert into legal_corpus_provisions (
-          snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
-          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
-          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
-        )
-        select ${snapshotId},id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
-          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
-          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
-        from legal_corpus_provisions where snapshot_id=${base.id}
-      `);
+      await this.copySnapshotProvisions(tx,base.id,snapshotId);
       for(let i=0;i<input.provisions.length;i+=200){
-        await tx.insert(legalCorpusProvisions).values(input.provisions.slice(i,i+200).map(p=>({
-          snapshotId,id:p.id,collection:p.collection,act:p.act,actTitle:p.actTitle,provision:p.provision,
-          heading:p.heading,text:p.text,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,
-          sourceInclusiveEffectiveTo:p.sourceInclusiveEffectiveTo,sourceUrl:p.sourceUrl,eliUri:p.eliUri,
-          versionUri:p.versionUri,versionType:p.versionType,repealed:p.repealed,repealDate:p.repealDate,
-          amendmentRefsJson:[...p.amendmentRefs],crossReferenceIdsJson:[...p.crossReferenceIds],hierarchyPath:p.hierarchyPath,
-          sortOrderHex:p.sortOrderHex,sha256:p.sha256,sourceChannel:p.sourceChannel,capturedAt:new Date(p.capturedAt),informativeNotice:p.informativeNotice,
-        })));
+        await this.insertSnapshotProvisions(tx,snapshotId,input.provisions.slice(i,i+200));
       }
       const normalizedSha256=await this.verifyStoredSnapshot(tx,{id:snapshotId,collection:input.collection,provisionCount},true);
       // Recheck the live lease after copying/verification, not just before it.
@@ -1292,6 +1247,32 @@ export class PostgresLegalCorpusRepository {
       await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
       return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount,versionCount,normalizedSha256,validationErrors:[]} satisfies PersistentPromotionResult;
     });
+  }
+
+  private async copySnapshotProvisions(tx:CorpusTransaction,baseId:string,snapshotId:string,omit?:{act:string;versions:string[]}):Promise<void>{
+    await tx.execute(sql`
+      insert into legal_corpus_provisions (
+        snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+        source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+        amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+      )
+      select ${snapshotId},id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+        source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+        amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+      from legal_corpus_provisions where snapshot_id=${baseId}
+      ${omit?sql`and (act<>${omit.act} or ${notInArray(legalCorpusProvisions.versionUri,omit.versions)})`:sql``}
+    `);
+  }
+
+  private async insertSnapshotProvisions(tx:CorpusTransaction,snapshotId:string,provisions:readonly NormalizedLegalProvision[]):Promise<void>{
+    await tx.insert(legalCorpusProvisions).values(provisions.map(p=>({
+      snapshotId,id:p.id,collection:p.collection,act:p.act,actTitle:p.actTitle,provision:p.provision,
+      heading:p.heading,text:p.text,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,
+      sourceInclusiveEffectiveTo:p.sourceInclusiveEffectiveTo,sourceUrl:p.sourceUrl,eliUri:p.eliUri,
+      versionUri:p.versionUri,versionType:p.versionType,repealed:p.repealed,repealDate:p.repealDate,
+      amendmentRefsJson:[...p.amendmentRefs],crossReferenceIdsJson:[...p.crossReferenceIds],hierarchyPath:p.hierarchyPath,sortOrderHex:p.sortOrderHex,
+      sha256:p.sha256,sourceChannel:p.sourceChannel,capturedAt:new Date(p.capturedAt),informativeNotice:p.informativeNotice,
+    })));
   }
 
   /** Verify a persisted snapshot without materializing its provision rows.
@@ -1590,6 +1571,96 @@ export class PostgresLegalCorpusRepository {
       eq(legalCorpusSnapshots.id,snapshotId),eq(legalCorpusSnapshots.activationId,activationId),
     )).limit(1);
     if(!active)throw Error('Edition staging no longer matches the active snapshot activation');
+  }
+
+  /** Activate complete one-act staging while retaining the verified date of the current scoped snapshot. */
+  async promoteEditionStaging(input:{planId:string;leaseOwner:string}):Promise<PersistentPromotionResult>{
+    const collection='CZ_STATUTE';
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      const [base]=await tx.select().from(legalCorpusSnapshots).where(and(
+        eq(legalCorpusSnapshots.collection,collection),eq(legalCorpusSnapshots.status,'ACTIVE'),
+      )).limit(1);
+      if(!base?.scopeDate)throw Error('Edition promotion requires an active date-scoped corpus');
+      const unchanged:PersistentPromotionResult={status:'UNCHANGED',snapshotId:base.id,previousSnapshotId:base.id,provisionCount:base.provisionCount,
+        actCount:base.actCount,versionCount:base.versionCount,normalizedSha256:base.normalizedSha256,validationErrors:[]};
+      if(base.metricsJson.editionStagingPlanId===input.planId)return unchanged;
+
+      const [plan]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,input.planId)).limit(1);
+      if(!plan)throw Error('Edition staging plan no longer exists');
+      await this.assertEditionStagingBase(tx,plan.baseSnapshotId,plan.baseActivationId);
+      if(!CYRIS_CORE_STATUTES.some(act=>act===plan.act))throw Error('Edition promotion is limited to the original core acts');
+      const editions=await tx.select({
+        versionUri:legalCorpusStagedEditions.versionUri,effectiveFrom:legalCorpusStagedEditions.effectiveFrom,
+        effectiveTo:legalCorpusStagedEditions.effectiveTo,rawSha256:legalCorpusStagedEditions.rawSha256,
+        normalizedSha256:legalCorpusStagedEditions.normalizedSha256,provisionCount:legalCorpusStagedEditions.provisionCount,
+        verifiedAt:legalCorpusStagedEditions.verifiedAt,
+      }).from(legalCorpusStagedEditions).where(eq(legalCorpusStagedEditions.planId,plan.id))
+        .orderBy(asc(legalCorpusStagedEditions.effectiveFrom),asc(legalCorpusStagedEditions.versionUri)).limit(MAX_STAGED_EDITIONS_PER_PLAN+1);
+      if(!editions.length||editions.length>MAX_STAGED_EDITIONS_PER_PLAN||editions.some(edition=>edition.verifiedAt===null)){
+        throw Error('Every planned edition must be verified before activation');
+      }
+      const stagedCount=editions.reduce((sum,edition)=>sum+(edition.provisionCount??0),0);
+      if(base.provisionCount+stagedCount>MAX_DATED_PROMOTION_PROVISIONS)throw Error('Dated edition promotion exceeds the provision limit');
+      await this.verifyStoredSnapshot(tx,base);
+      verifyDatedCoreEditions(await this.readDatedEditionHeaders(tx,base.id),base.scopeDate);
+
+      const snapshotId=`snap_${new Date().toISOString().replace(/[:.]/g,'-')}_${randomBytes(8).toString('hex')}`;
+      const rawSha256=createHash('sha256').update(JSON.stringify([base.rawSha256,plan.headerSha256,...editions.map(edition=>edition.rawSha256)])).digest('hex');
+      const metricsJson={...base.metricsJson,editionStagingPlanId:plan.id,editionStagingHeaderSha256:plan.headerSha256};
+      await tx.insert(legalCorpusSnapshots).values({
+        id:snapshotId,collection,sourceChannel:base.sourceChannel,sourceEndpoint:base.sourceEndpoint,scopeDate:base.scopeDate,
+        parentSnapshotId:base.id,status:'STAGED',rawSha256,normalizedSha256:'0'.repeat(64),metricsJson,warningsJson:base.warningsJson,
+      });
+      await this.copySnapshotProvisions(tx,base.id,snapshotId,{act:plan.act,versions:editions.map(edition=>edition.versionUri)});
+      for(const edition of editions){
+        const [row]=await tx.select({provisions:legalCorpusStagedEditions.provisionsJson}).from(legalCorpusStagedEditions).where(and(
+          eq(legalCorpusStagedEditions.planId,plan.id),eq(legalCorpusStagedEditions.versionUri,edition.versionUri),
+        )).limit(1);
+        if(!row?.provisions||row.provisions.length!==edition.provisionCount)throw Error('Staged edition provision count changed before activation');
+        const provisions=row.provisions.map(provision=>NormalizedLegalProvisionSchema.parse(provision));
+        const validation=validateCorpusProvisions(provisions);
+        if(!validation.valid||validation.normalizedSha256!==edition.normalizedSha256||provisions.some(provision=>
+          provision.collection!==collection||provision.sourceChannel!=='ESBIRKA_SPARQL'||provision.versionType!=='KONSOL'||
+          provision.act!==plan.act||provision.versionUri!==edition.versionUri||provision.effectiveFrom!==edition.effectiveFrom||provision.effectiveTo!==edition.effectiveTo,
+        ))throw Error('Staged edition failed integrity verification before activation');
+        for(let i=0;i<provisions.length;i+=200)await this.insertSnapshotProvisions(tx,snapshotId,provisions.slice(i,i+200));
+      }
+
+      const headers=await this.readDatedEditionHeaders(tx,snapshotId);
+      verifyDatedCoreEditions(headers,base.scopeDate);
+      const [counts]=await tx.select({provisions:sql<number>`count(*)::int`}).from(legalCorpusProvisions)
+        .where(eq(legalCorpusProvisions.snapshotId,snapshotId));
+      const provisionCount=counts?.provisions??0;
+      const normalizedSha256=await this.verifyStoredSnapshot(tx,{id:snapshotId,collection,provisionCount},true);
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      if(normalizedSha256===base.normalizedSha256){
+        await tx.delete(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.id,snapshotId));
+        return unchanged;
+      }
+
+      await tx.update(legalCorpusSnapshots).set({status:'VALIDATED'}).where(eq(legalCorpusSnapshots.id,base.id));
+      await tx.update(legalCorpusSnapshots).set({status:'ACTIVE',normalizedSha256,provisionCount,
+        actCount:CYRIS_CORE_STATUTES.length,versionCount:headers.length,activatedAt:sql`clock_timestamp()`,
+      }).where(eq(legalCorpusSnapshots.id,snapshotId));
+      await tx.update(legalCorpusSyncState).set({lastSuccessAt:sql`clock_timestamp()`,lastError:null,searchIndexStatus:'DEGRADED',updatedAt:sql`clock_timestamp()`})
+        .where(eq(legalCorpusSyncState.collection,collection));
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount:CYRIS_CORE_STATUTES.length,
+        versionCount:headers.length,normalizedSha256,validationErrors:[]};
+    });
+  }
+
+  private async readDatedEditionHeaders(tx:CorpusTransaction,snapshotId:string):Promise<readonly DatedCorpusEdition[]>{
+    const limit=MAX_OFFICIAL_EDITION_HEADERS*CYRIS_CORE_STATUTES.length;
+    const headers=await tx.selectDistinct({
+      act:legalCorpusProvisions.act,versionUri:legalCorpusProvisions.versionUri,effectiveFrom:legalCorpusProvisions.effectiveFrom,
+      effectiveTo:legalCorpusProvisions.effectiveTo,versionType:legalCorpusProvisions.versionType,sourceChannel:legalCorpusProvisions.sourceChannel,
+      repealed:legalCorpusProvisions.repealed,repealDate:legalCorpusProvisions.repealDate,
+    }).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,snapshotId))
+      .orderBy(asc(legalCorpusProvisions.act),asc(legalCorpusProvisions.effectiveFrom),asc(legalCorpusProvisions.versionUri)).limit(limit+1);
+    if(headers.length>limit)throw Error('Dated snapshot exceeds its edition-header limit');
+    return headers;
   }
 
   /**
