@@ -116,6 +116,7 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
      const wave=await this.data.advanceWave(row.eventId,row.id,config(row).prepared??0,actor,job.token!,{adaptivePageSize:job.adaptivePageSize});
      waveMetrics={...wave.metrics,queueWaitMs};
      nextAdaptivePageSize=wave.adaptivePageSize;
+     if(wave.error)throw wave.error;
     }else{
      await this.data.advance(row.eventId,row.id,config(row).prepared??0,actor,job.token);
     }
