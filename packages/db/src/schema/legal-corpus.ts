@@ -13,6 +13,7 @@ import {
   uniqueIndex,
   unique,
   primaryKey,
+  check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -34,6 +35,7 @@ export const legalCorpusSnapshots = pgTable(
     actCount: integer('act_count').notNull().default(0),
     versionCount: integer('version_count').notNull().default(0),
     status: varchar('status', { length: 24 }).notNull(),
+    scopeDate: date('scope_date'),
     parentSnapshotId: varchar('parent_snapshot_id', { length: 80 }).references(
       (): AnyPgColumn => legalCorpusSnapshots.id,
       { onDelete: 'set null' },
@@ -138,6 +140,7 @@ export const legalCorpusSyncJobs = pgTable(
     channel: varchar('channel', { length: 32 }).notNull(),
     mode: varchar('mode', { length: 24 }).notNull(),
     status: varchar('status', { length: 24 }).notNull(),
+    scopeDate: date('scope_date'),
     requestedActsJson: jsonb('requested_acts_json')
       .$type<string[]>()
       .notNull()
@@ -173,6 +176,11 @@ export const legalCorpusSyncJobs = pgTable(
     completedAt: timestamp('completed_at', { withTimezone: true }),
   },
   (t) => ({
+    validMode: check('legal_corpus_sync_jobs_mode_check', sql`${t.mode} IN ('CORE_BOOTSTRAP','FULL_CORPUS','INCREMENTAL','DATED_BOOTSTRAP')`),
+    datedScope: check('legal_corpus_sync_jobs_dated_scope_check', sql`(${t.mode} = 'DATED_BOOTSTRAP') = (${t.scopeDate} IS NOT NULL)`),
+    singleDatedBootstrap: uniqueIndex('legal_corpus_one_dated_bootstrap_idx')
+      .on(t.collection)
+      .where(sql`${t.mode} = 'DATED_BOOTSTRAP' AND ${t.status} IN ('PENDING','RUNNING','PAUSED','FAILED')`),
     statusIdx: index('legal_corpus_sync_jobs_status_idx').on(
       t.collection,
       t.status,

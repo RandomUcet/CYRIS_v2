@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -6,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { eq, sql } from 'drizzle-orm';
 import {
   closeDatabaseConnection,
+  CYRIS_CORE_STATUTES,
   getDbClient,
   legalCorpusSnapshots,
   legalCorpusSyncJobs,
@@ -73,6 +75,97 @@ describe(
       } finally {
         await closeDatabaseConnection();
       }
+    });
+
+    it('restarts an explicitly dated empty-corpus bootstrap without reusing the historical checkpoint', async () => {
+      await resetLegalCorpusTables();
+      const acts=[...CYRIS_CORE_STATUTES].sort();
+      const scopeDate='2026-07-01';
+      const example=(await loadRealProvisions()).find(row=>row.effectiveFrom<=scopeDate&&(!row.effectiveTo||row.effectiveTo>scopeDate))!;
+      const legacy=await repo.startOrResumeSyncJob({collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'CORE_BOOTSTRAP',requestedActs:acts});
+      const enqueue=(date:string)=>db.transaction(tx=>repo.queueDatedBootstrap(tx,date));
+      const placements=await Promise.all([enqueue(scopeDate),enqueue(scopeDate)]);
+      const first=placements.find(item=>item.status==='QUEUED');
+      assert.ok(first&&first.status==='QUEUED');
+      assert.notEqual(first.reference,legacy.job.id);
+      assert.deepEqual(placements.find(item=>item.status==='ALREADY_QUEUED'),{status:'ALREADY_QUEUED',reference:first.reference,scopeDate});
+      assert.equal((await enqueue('2026-07-02')).status,'DIFFERENT_DATE_QUEUED');
+      let available=false;
+      let failOnce=true;
+      const fetched:string[]=[];
+      const provider:LegalCorpusSourceProvider={
+        channel:'ESBIRKA_SPARQL',collection:'CZ_STATUTE',allowedHosts:OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
+        async checkAvailability(){return {channel:this.channel,collection:this.collection,available,checkedAt:new Date().toISOString(),latencyMs:1,endpoint:'https://opendata.eselpoint.gov.cz/sparql',message:'Isolated source fixture'};},
+        async fetchNormalizedBatch(request){
+          assert.equal((request as typeof request&{effectiveOn?:string}).effectiveOn,scopeDate);
+          const [act]=request.acts;
+          fetched.push(act!);
+          if(failOnce&&act===acts[1]){failOnce=false;throw new Error('Isolated interrupted import');}
+          return {channel:this.channel,collection:this.collection,endpoint:'https://opendata.eselpoint.gov.cz/sparql',fetchedAt:new Date().toISOString(),rawSha256:'c'.repeat(64),rawByteLength:100,warnings:[],provisions:[{
+            ...example,id:randomUUID(),act:act!,versionUri:`isolated-edition-${act}`,provision:'§ 1',
+          }]};
+        },
+      };
+      const makeWorker=(workerId:string)=>new LegalCorpusSyncWorkerService({db,provider,workerId,pacingDelayMs:0,typesenseClient:null});
+      const outage=await makeWorker('dated-offline').tick({onlyQueued:true});
+      assert.equal(outage?.status,'SOURCE_UNAVAILABLE');
+      assert.equal(outage?.jobId,first.reference);
+      assert.equal(await makeWorker('dated-idle').tick({onlyQueued:true}),null,'failed jobs wait for explicit retry');
+
+      available=true;
+      assert.equal((await enqueue(scopeDate)).status,'QUEUED');
+      const interrupted=await makeWorker('dated-interrupted').tick({onlyQueued:true});
+      assert.equal(interrupted?.status,'PARTIAL_FAILED');
+      assert.deepEqual(interrupted?.completedActs,[acts[0]]);
+      assert.equal(await repo.getActiveSnapshot('CZ_STATUTE'),null);
+      assert.equal((await repo.acquireSyncLease('CZ_STATUTE','legacy-replica')).acquired,true);
+      assert.equal((await enqueue(scopeDate)).status,'ACTIVE_LEASE');
+      await repo.releaseSyncLease('CZ_STATUTE','legacy-replica');
+      assert.deepEqual(await enqueue(scopeDate),first);
+
+      const resumed=await makeWorker('dated-resumed').tick({onlyQueued:true});
+      assert.equal(resumed?.status,'PROMOTED');
+      assert.equal(resumed?.jobId,first.reference);
+      assert.equal(resumed?.resumed,true);
+      assert.deepEqual(fetched,[...acts.slice(0,2),...acts.slice(1)]);
+      const active=await repo.getActiveSnapshot('CZ_STATUTE');
+      assert.equal(active?.scopeDate,scopeDate);
+      assert.equal(active?.actCount,CYRIS_CORE_STATUTES.length);
+      assert.equal((await repo.getDiagnostics('CZ_STATUTE')).lastFullRefreshAt,null);
+      assert.equal((await repo.getSearchReadiness('CZ_STATUTE')).searchIndexStatus,'UNAVAILABLE');
+      const [oldJob]=await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,legacy.job.id));
+      assert.equal(oldJob?.mode,'CORE_BOOTSTRAP');
+      assert.equal(oldJob?.scopeDate,null);
+      assert.equal((await enqueue(scopeDate)).status,'ACTIVE_SNAPSHOT');
+
+      const query={question:'§ 1 zákona č. 141/1961 Sb.',exactOnly:true};
+      const covered=await repo.queryEffectiveProvisions({...query,decisionDate:scopeDate});
+      const uncovered=await repo.queryEffectiveProvisions({...query,decisionDate:'2026-07-02'});
+      assert.equal(covered.provisions[0]?.act,'141/1961');
+      assert.equal(uncovered.scopeDate,scopeDate);
+      assert.deepEqual(uncovered.provisions,[]);
+      assert.deepEqual(await repo.fetchAuthoritativeProvisionsByIds({collection:'CZ_STATUTE',snapshotId:active!.id,ids:[covered.provisions[0]!.id],decisionDate:'2026-07-02'}),[]);
+
+      let repairedDocuments=0;
+      const restoredIndex:TypesenseLegalCorpusClient={
+        health:{async retrieve(){return {ok:true};}},
+        collections(){return {
+          async retrieve(){return {name:'cyris_legal_corpus_v1'};},
+          documents(){return {
+            async import(documents){repairedDocuments+=documents.length;return documents.map(()=>({success:true}));},
+            async delete(){return {num_deleted:0};},
+            async search(){throw Error('Index repair must not issue a search query');},
+          };},
+        };},
+      };
+      const repaired=new LegalCorpusSyncWorkerService({db,provider,workerId:'dated-index-repair',pacingDelayMs:0,typesenseClient:restoredIndex});
+      assert.equal(await repaired.tick(),null);
+      assert.equal(repairedDocuments,acts.length);
+      const readiness=await repo.getSearchReadiness('CZ_STATUTE');
+      assert.equal(readiness.searchIndexStatus,'READY');
+      assert.equal(readiness.inSyncWithActive,true);
+      assert.equal(readiness.activeSnapshotId,active?.id);
+      assert.deepEqual(fetched,[...acts.slice(0,2),...acts.slice(1)],'index repair must not request source content');
     });
 
     it('recovers from mid-import crash via PostgreSQL checkpoints, blocks duplicate concurrent workers, survives e-Sbírka outage & supports pause/resume/rollback', async () => {

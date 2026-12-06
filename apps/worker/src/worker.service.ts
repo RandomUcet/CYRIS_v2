@@ -49,6 +49,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private scenarioTimer: NodeJS.Timeout | null = null;
   private observerTimer: NodeJS.Timeout | null = null;
   private legalCorpusTimer: NodeJS.Timeout | null = null;
+  private legalBootstrapTimer: NodeJS.Timeout | null = null;
   private readonly outboxWork=new DrainableWork<number>();
   private readonly heartbeat=new WorkerHeartbeat();
   private heartbeatTimer:NodeJS.Timeout|null=null;
@@ -152,6 +153,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
             ),
           );
       }, intervalMs);
+      this.legalBootstrapTimer = setInterval(() => {
+        void this.legalCorpusSync.tick({onlyQueued:true}).catch(() => this.logger.warn('Queued legal corpus check did not complete'));
+      }, 15_000);
     }
 
     this.logger.log('CYRIS Worker runtime initialized: Outbox archival, scenario scheduling, exercise observation and legal corpus sync active.');
@@ -216,6 +220,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     }
     if(this.observerTimer){clearInterval(this.observerTimer);this.observerTimer=null;}
     if(this.legalCorpusTimer){clearInterval(this.legalCorpusTimer);this.legalCorpusTimer=null;}
+    if(this.legalBootstrapTimer){clearInterval(this.legalBootstrapTimer);this.legalBootstrapTimer=null;}
     // Stop admission synchronously and drain every producer before closing DB/Redis.
     await Promise.all([
       this.outboxWork.close(),

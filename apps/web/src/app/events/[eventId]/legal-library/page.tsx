@@ -17,6 +17,8 @@ export default function LegalLibraryPage(){
 }
 function Workspace({eventId,canManage}:{eventId:string;canManage:boolean}){
  const {locale}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
+ const tr4=(c:string,e:string,d:string,p:string)=>cs?c:locale==='de'?d:locale==='pl'?p:e;
+ const coverageLabel=(date:string)=>tr4(`Ověřené pokrytí oficiálního korpusu je omezeno na ${date}.`,`Verified official corpus coverage is limited to ${date}.`,`Der geprüfte Datenbestand des amtlichen Korpus ist auf den ${date} begrenzt.`,`Zweryfikowany zakres oficjalnego korpusu obejmuje wyłącznie dzień ${date}.`);
  const [date,setDate]=useState(''),[query,setQuery]=useState(''),[results,setResults]=useState<LegalSearchResult|null>(null),[selected,setSelected]=useState<string[]>([]);
  const [autoSources,setAutoSources]=useState(true);
  const [loading,setLoading]=useState(false),[error,setError]=useState(''),[question,setQuestion]=useState(''),[answer,setAnswer]=useState<LegalResearchResult|null>(null),[busy,setBusy]=useState(false),[aiError,setAiError]=useState('');
@@ -38,13 +40,16 @@ function Workspace({eventId,canManage}:{eventId:string;canManage:boolean}){
   lock.current=true;setBusy(true);setAnswer(null);setAiError('');
   try{const r=await apiClient.researchLegalLibrary(eventId,{question,asOf,sourceIds:autoSources?[]:selected,autoSources,locale:cs?'cs':'en'});if(!alive.current)return;
    if(r.ok&&r.data?.asOf===asOf&&r.data.sources.every(s=>s.origin==='OFFICIAL_GLOBAL_CORPUS'?(autoSources&&s.eventId===null&&Boolean(s.snapshotId)):(s.origin==='EXERCISE_CURATED_OVERRIDE'&&s.eventId===eventId&&s.snapshotId===null&&(autoSources||selected.includes(s.id)))))setAnswer(r.data);
+   else if(r.errorDetails)setAiError(coverageLabel(r.errorDetails.officialScopeDate)+' '+tr4('K požadovanému dni nebyly nalezeny odpovídající podklady operace.','No matching operation excerpts were found for the requested date.','Für den angefragten Stichtag wurden keine passenden Einsatzunterlagen gefunden.','Na żądany dzień nie znaleziono pasujących materiałów operacji.'));
    else setAiError(r.error||tr('Právní analýza selhala','Legal research failed'));
   }catch{if(alive.current)setAiError(tr('Právní analýza selhala','Legal research failed'));}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
+ const officialScopeDate=answer?.retrieval?.officialScopeDate??results?.officialScopeDate;
  return <AppShell title="Legal Intelligence"><main className="excon-optimized mx-auto max-w-[1440px] p-4 md:p-8"><div className="intel-shell">
  <header><h1>Legal Intelligence</h1><p className="intel-muted">{tr('Právní rešerše · NVIDIA DGX Spark','Legal research · NVIDIA DGX Spark')}</p><div className="intel-actions"><Link href={'/events/'+eventId+'/court'}>{tr('Soudní agenda','Court workspace')}</Link><a href="https://e-sbirka.gov.cz/" target="_blank" rel="noreferrer">e-Sbírka ↗</a></div></header>
  <section className="intel-card"><p>{tr('Automatická rešerše využívá místní oficiální korpus a podklady operace. Korpus nemusí obsahovat všechny předpisy. Přesné znění ověřte v e-Sbírce.','Automatic research uses the local official corpus and operation excerpts. The corpus may not contain every applicable statute. Verify exact wording in e-Sbírka.')}</p></section>
+ {officialScopeDate&&<p role="status" className="intel-muted">{coverageLabel(officialScopeDate)}</p>}
  <div className="legal-library-grid">
  <section className="intel-card"><h2>{tr('Vyhledávání ustanovení','Find provisions')}</h2>
  <form className="intel-form" onSubmit={e=>{e.preventDefault();void search();}}>

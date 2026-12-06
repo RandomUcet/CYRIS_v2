@@ -316,6 +316,11 @@ export class HybridLegalCorpusSearchService {
       };
     }
 
+    if(readiness.scopeDate&&readiness.scopeDate!==decisionDate){
+      const bounded=await this.repository.queryEffectiveProvisions({...input,decisionDate,collection,maxResults,maxContextChars});
+      return {...bounded,engine:'POSTGRES_FALLBACK',degradedReason:null,latencyMs:Date.now()-startedAt};
+    }
+
     const canUseTypesense = Boolean(
       this.typesense &&
         readiness.searchIndexStatus === 'READY' &&
@@ -398,6 +403,7 @@ export class HybridLegalCorpusSearchService {
             }
             if (selected.length > 0) {
               return {
+                ...(readiness.scopeDate?{scopeDate:readiness.scopeDate}:{}),
                 snapshotId: activeId,
                 snapshotActivatedAt: readiness.activeSnapshotActivatedAt,
                 decisionDate,

@@ -31,6 +31,10 @@ skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-o
    const before=await state();
    await assert.rejects(controller.status(denied,req),ForbiddenException);
    await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture'},denied,req),ForbiddenException);
+   await assert.rejects(controller.bootstrap({scopeDate:'2026-12-06'},denied,req),ForbiddenException);
+   await assert.rejects(controller.bootstrap({scopeDate:'2026-12-06'},admin,{viewAs:{}} as any),ForbiddenException);
+   await assert.rejects(controller.bootstrap({scopeDate:'2026-02-31'},admin,req),BadRequestException);
+   await assert.rejects(controller.bootstrap({scopeDate:'2026-12-06'},admin,req),ConflictException);
    await assert.rejects(controller.status(admin,{viewAs:{}} as any),ForbiddenException);
    await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture'},admin,{viewAs:{}} as any),ForbiddenException);
    await assert.rejects(controller.control({action:'ROLLBACK'},admin,req),BadRequestException);
@@ -54,6 +58,12 @@ skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-o
    const [snap]=await tx.select().from(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.id,snapshotId));
    assert.equal(snap?.status,'ACTIVE');
    assert.equal(snap?.normalizedSha256,'b'.repeat(64));
+   await tx.update(legalCorpusSnapshots).set({status:'VALIDATED'}).where(eq(legalCorpusSnapshots.id,snapshotId));
+   const receipt=await controller.bootstrap({scopeDate:'2026-12-06'},admin,req);
+   assert.deepEqual(await controller.bootstrap({scopeDate:'2026-12-06'},admin,req),receipt);
+   assert.equal((await controller.status(admin,req)).job?.scopeDate,receipt.scopeDate);
+   const scheduled=await tx.select().from(auditEvents).where(and(eq(auditEvents.actorUserId,adminId),eq(auditEvents.action,'legal.corpus.bootstrap.queued')));
+   assert.equal(scheduled.length,1);
    beginAuthorizationRequest(admin);
    assert.equal(await auth.authorize({user:admin,permission:Permissions.PLATFORM_MANAGE}),true);
    await tx.delete(roleAssignments).where(eq(roleAssignments.roleId,roleId));

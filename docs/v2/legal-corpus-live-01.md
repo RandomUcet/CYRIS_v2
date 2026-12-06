@@ -41,4 +41,4 @@ JS
 
 ## Remaining acceptance
 
-Automatic bootstrap and refresh still request the whole history for each act. The next implementation slice needs persisted date coverage, restart-safe staging at the edition level, bounded snapshot promotion sized for historical data, and an amendment refresh that retains previously verified editions. The installed system needs a sanitized retry record and confirmation that the selected snapshot can serve normal legal research. Historical coverage, automatic activation, Typesense and production recovery remain to be verified.
+This checkpoint verified the date-scoped adapter with a worker rehearsal and PostgreSQL fallback. Follow-up verifies an operator-requested first import through the running application and Typesense. The installed system still needs a sanitized retry record and confirmation that the selected snapshot can serve normal legal research. Scheduled historical import and amendment refresh still need edition-aware staging. [Dated first import](legal-corpus-dated-bootstrap.md)

@@ -14,6 +14,8 @@ export function LegalCorpusPanel(){
  const [busy,setBusy]=useState(false);
  const [saving,setSaving]=useState(false);
  const [actionError,setActionError]=useState(false);
+ const [bootstrapError,setBootstrapError]=useState(false);
+ const [scopeDate,setScopeDate]=useState<string|null>(null);
  const [reason,setReason]=useState('');
  const alive=useRef(false),lock=useRef(false),sequence=useRef(0);
 
@@ -57,6 +59,24 @@ export function LegalCorpusPanel(){
   }
  }
 
+ const bootstrapDate=scopeDate??data?.job?.scopeDate??'';
+ async function bootstrap(){
+  if(!data||data.snapshot||failed||lock.current||!bootstrapDate)return;
+  const request=++sequence.current;
+  lock.current=true;setSaving(true);setBootstrapError(false);
+  try{
+   const result=await apiClient.queueLegalCorpusBootstrap({scopeDate:bootstrapDate});
+   if(!alive.current||request!==sequence.current)return;
+   if(!result.ok)throw Error();
+   setScopeDate(null);
+  }catch{if(alive.current&&request===sequence.current)setBootstrapError(true);}
+  finally{
+   if(alive.current&&request===sequence.current){
+    lock.current=false;setSaving(false);setFailed(true);void refresh();
+   }
+  }
+ }
+
  const number=(value:number|undefined)=>value===undefined?'—':new Intl.NumberFormat(locale).format(value);
  const jobStatus=(value:string)=>({
   RUNNING:tr('Probíhá','Running','Läuft','W toku'),
@@ -76,6 +96,7 @@ export function LegalCorpusPanel(){
   PROCESSING_FAILED:tr('Zpracování předpisu selhalo.','Processing the act failed.','Die Verarbeitung des Rechtsakts ist fehlgeschlagen.','Przetwarzanie aktu nie powiodło się.'),
  };
  const disabled=busy||saving||failed||!data;
+ const datedJobPending=Boolean(data?.job?.scopeDate&&['PENDING','RUNNING','PAUSED'].includes(data.job.status));
  return <section className={styles.card} aria-labelledby="legal-corpus-admin-heading">
   <header className={styles.header}>
    <div className={styles.title}><BookOpen size={19} aria-hidden="true"/><h2 id="legal-corpus-admin-heading">{tr('Česká legislativa','Czech legislation','Tschechische Gesetzgebung','Czeskie prawodawstwo')}</h2></div>
@@ -93,6 +114,7 @@ export function LegalCorpusPanel(){
    </dl>
    <div className={styles.corpusDetails}>
     <div><strong>{tr('Aktivní znění','Active snapshot','Aktiver Datenstand','Aktywny stan danych')}</strong><span>{data.snapshot?time(data.snapshot.activatedAt):tr('Dosud nenačteno','Not imported yet','Noch nicht importiert','Jeszcze nie zaimportowano')}</span></div>
+    {data.snapshot?.scopeDate&&<div><strong>{tr('Ověřené pokrytí','Verified coverage','Geprüfte Abdeckung','Zweryfikowany zakres')}</strong><span>{tr('Pouze k datu','Only on','Nur am','Tylko na dzień')} <time dateTime={data.snapshot.scopeDate}>{data.snapshot.scopeDate}</time></span></div>}
     <div><strong>{tr('Poslední úspěšná synchronizace','Last successful sync','Letzte erfolgreiche Synchronisierung','Ostatnia udana synchronizacja')}</strong><span>{time(data.sync.lastSuccessAt)}</span></div>
     <div><strong>{tr('Poslední pokus o synchronizaci','Last sync attempt','Letzter Synchronisierungsversuch','Ostatnia próba synchronizacji')}</strong><span>{time(data.sync.lastAttemptAt)}</span></div>
     <div><strong>{tr('Synchronizace','Synchronization','Synchronisierung','Synchronizacja')}</strong><span>{data.sync.paused?tr('Pozastavení vyžádáno','Pause requested','Pause angefordert','Zażądano wstrzymania'):data.sync.active?tr('Aktivní worker','Worker active','Worker aktiv','Worker aktywny'):tr('Bez aktivní úlohy','No active job','Kein aktiver Auftrag','Brak aktywnego zadania')}</span></div>
@@ -105,12 +127,21 @@ export function LegalCorpusPanel(){
    {data.job&&<div className={styles.corpusJob}><div className={styles.header}><strong>{tr('Poslední import','Latest import','Letzter Import','Ostatni import')} · {jobStatus(data.job.status)}</strong><span>{number(data.job.completedActs)} / {number(data.job.totalActs)}</span></div>
     {data.job.totalActs>0&&<progress aria-label={tr('Průběh importu','Import progress','Importfortschritt','Postęp importu')} max={data.job.totalActs} value={Math.min(data.job.totalActs,data.job.completedActs)}/>}
     <p className={styles.help}>{tr('Připravená ustanovení','Staged provisions','Vorbereitete Bestimmungen','Przygotowane przepisy')}: {number(data.job.stagedProvisions)} · {time(data.job.updatedAt)}</p>
+    {data.job.scopeDate&&<p className={styles.help}>{tr('Rozhodné datum','Legal date','Stichtag','Data stanu prawnego')} <time dateTime={data.job.scopeDate}>{data.job.scopeDate}</time></p>}
     {data.job.failure&&<>
      <p role="status" className={styles.error}><strong>{data.job.failure.act}</strong> · {failureCopy[data.job.failure.code]}</p>
      <p className={styles.help}>{tr('Reference importu','Import reference','Importreferenz','Identyfikator importu')} <code>{data.job.failure.reference}</code></p>
     </>}
    </div>}
    {!data.job?.failure&&(data.sync.hasError||data.job?.hasError)&&<p role="status" className={styles.error}>{tr('Synchronizace zaznamenala problém. Poslední aktivní data zůstávají dostupná, pokud existují.','Synchronization reported a problem. The last active data remains available if present.','Die Synchronisierung meldete ein Problem. Letzte aktive Daten bleiben verfügbar, sofern vorhanden.','Synchronizacja zgłosiła problem. Ostatnie aktywne dane pozostają dostępne, jeśli istnieją.')}</p>}
+   {!data.snapshot&&<div className={styles.corpusJob}>
+    <p className={styles.help}>{tr('První import načte 11 základních předpisů platných ke zvolenému dni.','The initial import loads 11 core statutes effective on the selected date.','Der erste Import lädt elf am gewählten Stichtag gültige Rechtsakte.','Pierwszy import pobiera 11 podstawowych aktów obowiązujących w wybranym dniu.')}</p>
+    <form className={styles.corpusControl} onSubmit={e=>{e.preventDefault();void bootstrap();}}>
+     <label>{tr('Datum prvního importu','Initial import date','Stichtag des Erstimports','Data pierwszego importu')}<input type="date" min="1900-01-01" required value={bootstrapDate} disabled={disabled||datedJobPending||data.sync.active} onChange={event=>setScopeDate(event.target.value)}/></label>
+     <button type="submit" className="btn btn-secondary" disabled={disabled||datedJobPending||data.sync.active||!bootstrapDate}>{tr('Naplánovat první import','Queue initial import','Erstimport einplanen','Zaplanuj pierwszy import')}</button>
+    </form>
+    {bootstrapError&&<p role="alert" className={styles.error}>{tr('Import se nepodařilo naplánovat. Ověřte aktuální stav.','The import could not be queued. Check the current status.','Der Import konnte nicht eingeplant werden. Prüfen Sie den aktuellen Status.','Nie udało się zaplanować importu. Sprawdź aktualny stan.')}</p>}
+   </div>}
    <form className={styles.corpusControl} onSubmit={e=>{e.preventDefault();void control();}}>
     {!data.sync.paused&&<label>{tr('Důvod pozastavení','Pause reason','Grund für Pause','Powód wstrzymania')}<input value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={250} required disabled={disabled}/></label>}
     <button type="submit" className="btn btn-secondary" disabled={disabled||(!data.sync.paused&&reason.trim().length<3)}>{data.sync.paused?tr('Povolit synchronizaci','Resume synchronization','Synchronisierung fortsetzen','Wznów synchronizację'):tr('Pozastavit synchronizaci','Pause synchronization','Synchronisierung pausieren','Wstrzymaj synchronizację')}</button>

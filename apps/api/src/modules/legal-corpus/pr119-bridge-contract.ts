@@ -45,6 +45,7 @@ export interface CombinedLegalRetrievalResult {
   readonly searchEngine: 'TYPESENSE' | 'POSTGRES_FALLBACK';
   readonly degradedReason: string | null;
   readonly globalSnapshotId: string | null;
+  readonly officialScopeDate?: string;
   readonly sources: readonly ResolvedLegalContextSource[];
   readonly totalContextChars: number;
   readonly failClosedReason: string | null;
@@ -134,6 +135,7 @@ export async function resolveCombinedLegalSourcesForOperation(input: {
     searchEngine: globalRes.engine,
     degradedReason: globalRes.degradedReason,
     globalSnapshotId: globalRes.snapshotId,
+    ...(globalRes.scopeDate?{officialScopeDate:globalRes.scopeDate}:{}),
     sources: combined,
     totalContextChars: totalChars,
     failClosedReason:
