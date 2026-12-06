@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import {BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
 import {and,eq} from 'drizzle-orm';
-import {getDbClient,closeDatabaseConnection,users,roles,rolePermissions,roleAssignments,legalCorpusSyncState,legalCorpusSnapshots,auditEvents} from '@cyris/db';
+import {getDbClient,closeDatabaseConnection,users,roles,rolePermissions,roleAssignments,legalCorpusSyncState,legalCorpusSyncJobs,legalCorpusSnapshots,auditEvents} from '@cyris/db';
 import {generateId,Permissions,PermissionScopes} from '@cyris/shared';
 import {LegalCorpusAdminController} from '../modules/legal-corpus/legal-corpus-admin.controller.js';
 import {AuthorizationService,beginAuthorizationRequest} from '../modules/authorization/authorization.service.js';
@@ -14,7 +14,7 @@ skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-o
  const rollback=new Error('rollback corpus administration fixtures');
  try{
   await assert.rejects(db.transaction(async tx=>{
-   const adminId=generateId(),deniedId=generateId(),roleId=generateId(),snapshotId='admin-fixture-'+generateId();
+   const adminId=generateId(),deniedId=generateId(),roleId=generateId(),snapshotId='admin-fixture-'+generateId(),jobId=generateId();
    const admin={id:adminId,status:'ACTIVE'} as any,denied={id:deniedId,status:'ACTIVE'} as any,req={} as any;
    const secret='fixture secret that must never appear in a status response';
    await tx.insert(users).values([adminId,deniedId].map(id=>({id,email:id+'@example.test',displayName:'Corpus admin fixture',status:'ACTIVE'})));
@@ -23,6 +23,7 @@ skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-o
    await tx.insert(roleAssignments).values({roleId,userId:adminId});
    await tx.insert(legalCorpusSnapshots).values({id:snapshotId,collection:'CZ_STATUTE',sourceChannel:'ESBIRKA_SPARQL',sourceEndpoint:secret,rawSha256:'a'.repeat(64),normalizedSha256:'b'.repeat(64),status:'ACTIVE',actCount:10,provisionCount:50,versionCount:12,activatedAt:new Date()});
    await tx.insert(legalCorpusSyncState).values({collection:'CZ_STATUTE',paused:false,lastError:secret,searchIndexLastError:secret,searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}).onConflictDoUpdate({target:legalCorpusSyncState.collection,set:{paused:false,lastError:secret,searchIndexLastError:secret,searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}});
+   await tx.insert(legalCorpusSyncJobs).values({id:jobId,collection:'CZ_STATUTE',channel:'ESBIRKA_SPARQL',mode:'CORE_BOOTSTRAP',status:'FAILED',totalActs:11,completedActCount:1,stagedProvisionsCount:39,lastError:secret,cursorJson:{failedAct:'141/1961',failureCode:'SOURCE_LIMIT',rawResponse:secret}});
    const provider={client:tx} as any;
    const auth=new AuthorizationService(provider);
    const controller=new LegalCorpusAdminController(provider,auth,new AuditService(provider));
@@ -38,9 +39,12 @@ skipWithoutVerifiedDatabase('global corpus admin uses fresh platform ACL, read-o
    assert.equal(status.snapshot?.provisions,50);
    assert.equal(status.index.inSync,true);
    assert.equal(status.sync.hasError,true);
+   assert.deepEqual(status.job?.failure,{reference:jobId,act:'141/1961',code:'SOURCE_LIMIT'});
    assert.ok(!JSON.stringify(status).includes(secret));
    assert.ok(!JSON.stringify(status).includes(snapshotId));
    assert.deepEqual(await state(),before);
+   await tx.update(legalCorpusSyncJobs).set({cursorJson:{failedAct:secret,failureCode:'SOURCE_LIMIT'}}).where(eq(legalCorpusSyncJobs.id,jobId));
+   assert.equal((await controller.status(admin,req)).job?.failure,undefined);
    assert.deepEqual(await controller.control({action:'PAUSE',expectedPaused:false,reason:'Fixture maintenance'},admin,req),{paused:true});
    await assert.rejects(controller.control({action:'PAUSE',expectedPaused:false,reason:'Stale command'},admin,req),ConflictException);
    assert.equal((await controller.status(admin,req)).sync.paused,true);

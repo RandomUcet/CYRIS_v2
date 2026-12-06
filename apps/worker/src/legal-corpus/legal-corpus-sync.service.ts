@@ -2,12 +2,15 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Client as TypesenseClient } from 'typesense';
 import { loadConfig } from '@cyris/config';
+import type { LegalCorpusFailureCode } from '@cyris/contracts';
 import {
   CYRIS_CORE_STATUTES,
+  EsbirkaParseError,
   EsbirkaSparqlAdapter,
   getDbClient,
   LegalCorpusTypesenseIndexer,
   LegalCorpusPromotionFenceError,
+  OfficialSourcePolicyError,
   PostgresLegalCorpusRepository,
   streamEsbirkaOpenDataActCatalog,
   type CorpusAdminDiagnostics,
@@ -60,6 +63,16 @@ export interface LegalCorpusSyncRunResult {
   readonly durationMs: number;
   readonly peakHeapMb: number;
   readonly message: string;
+}
+
+function classifyActFailure(error: unknown): LegalCorpusFailureCode {
+  if (error instanceof OfficialSourcePolicyError) {
+    if (error.code === 'PAYLOAD_TOO_LARGE' || error.code === 'DECOMPRESSION_LIMIT_EXCEEDED') return 'SOURCE_LIMIT';
+    if (error.code === 'HTTP_STATUS_ERROR') return 'SOURCE_UNAVAILABLE';
+    return 'SOURCE_RESPONSE';
+  }
+  if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) return 'SOURCE_UNAVAILABLE';
+  return error instanceof EsbirkaParseError ? 'SOURCE_RESPONSE' : 'PROCESSING_FAILED';
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -526,7 +539,10 @@ export class LegalCorpusSyncWorkerService {
           const errMsg = err instanceof Error ? err.message : String(err);
           failedActs[act] = errMsg;
           try{
-            await repo.failStagedAct({jobId:job.id,collection,leaseOwner:this.workerId,act,error:errMsg,cursor:{failedAct:act,failedIndex:idx}});
+            await repo.failStagedAct({
+              jobId:job.id,collection,leaseOwner:this.workerId,act,error:errMsg,
+              cursor:{failedAct:act,failedIndex:idx,failureCode:classifyActFailure(err)},
+            });
           }catch(fenceError){
             if(!(fenceError instanceof LegalCorpusPromotionFenceError))throw fenceError;
             lastError=fenceError.message;

@@ -22,12 +22,40 @@ import type {
   RawFetchedCorpusBatch,
   SourceAvailabilityStatus,
 } from './types.js';
+import { LegalDateSchema } from './types.js';
 
 export const DEFAULT_ESBIRKA_SPARQL_ENDPOINT =
   'https://opendata.eselpoint.gov.cz/sparql';
 export const DEFAULT_ESBIRKA_OPENDATA_BASE =
   'https://opendata.eselpoint.gov.cz/datove-sady-esbirka';
 export const DEFAULT_ESBIRKA_REST_BASE = 'https://api.e-sbirka.gov.cz';
+
+const SPARQL_PAGE_ROWS = 1500;
+const MAX_SCOPED_SPARQL_ROWS = 15_000;
+const SPARQL_ACT_IRI = 'https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb';
+const SPARQL_JSON_TYPES = ['application/sparql-results+json', 'application/json'];
+
+interface SparqlBinding {
+  readonly [column: string]: { readonly value?: unknown } | undefined;
+}
+
+interface EsbirkaSparqlFetchRequest extends FetchActsRequest {
+  /** Calendar date on which the requested official edition must be in effect. */
+  readonly effectiveOn?: string;
+}
+
+function sparqlBindings(input: unknown): readonly SparqlBinding[] {
+  const document = input as { head?: { vars?: unknown }; results?: { bindings?: unknown } } | null;
+  if (!Array.isArray(document?.head?.vars) || !Array.isArray(document.results?.bindings)) {
+    throw new EsbirkaParseError('INVALID_SCHEMA', 'Invalid e-Sbírka SPARQL result envelope');
+  }
+  return document.results.bindings;
+}
+
+function esbirkaActIri(act: string): string {
+  const [number, year] = act.split('/');
+  return `${SPARQL_ACT_IRI}/${year}/${number}`;
+}
 
 export interface EsbirkaSparqlAdapterOptions {
   readonly endpoint?: string;
@@ -54,28 +82,39 @@ export function buildSafeEsbirkaSparqlQuery(
   }
   const boundedLimit = Math.min(5000, Math.floor(limit));
 
-  const actValues = checked.acts
-    .map((act) => {
-      const [num, year] = act.split('/');
-      return `<https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb/${year}/${num}>`;
-    })
-    .join(' ');
+  return sparqlQuery(checked, `ORDER BY ?akt ?ver ?poradi LIMIT ${boundedLimit}`);
+}
 
-  const versionFilter =
-    checked.versionDates.length > 0
-      ? `FILTER(STR(?od) IN (${checked.versionDates.map((d) => `"${d}"`).join(', ')}))`
-      : `FILTER(!STRENDS(STR(?ver), "/0000-00-00"))`;
+function sparqlQuery(
+  checked: ReturnType<typeof assertCanonicalActIdentifiers>,
+  orderAndLimit: string,
+  scope?: { effectiveOn?: string; after?: string; count?: boolean },
+): string {
+  const actValues = checked.acts.map((act) => `<${esbirkaActIri(act)}>`).join(' ');
+
+  const versionFilters = ['  FILTER(!STRENDS(STR(?ver), "/0000-00-00"))'];
+  if (checked.versionDates.length > 0) {
+    const dates = checked.versionDates.map((date) => `"${date}"`).join(', ');
+    versionFilters.push(`  FILTER(STR(?od) IN (${dates}))`);
+  }
+  if (scope?.effectiveOn) {
+    // The source supplies an inclusive end date. ISO date strings are lexically ordered.
+    const date = `"${scope.effectiveOn}"`;
+    versionFilters.push(`  FILTER(STR(?od) <= ${date} && (!BOUND(?do) || STR(?do) >= ${date}))`);
+  }
 
   return [
     'PREFIX esb: <https://slovník.gov.cz/datový/sbírka/pojem/>',
-    'SELECT ?akt ?citaceAktu ?ver ?od ?do ?typZneni ?zf ?citace ?hier ?poradi ?url ?typFrag ?text WHERE {',
+    scope?.count
+      ? 'SELECT (COUNT(*) AS ?count) WHERE {'
+      : 'SELECT ?akt ?citaceAktu ?ver ?od ?do ?typZneni ?zf ?citace ?hier ?poradi ?url ?typFrag ?text WHERE {',
     `  VALUES ?akt { ${actValues} }`,
     '  ?akt esb:citace-právního-aktu ?citaceAktu .',
     '  ?akt esb:má-znění ?ver .',
     '  OPTIONAL { ?ver esb:účinnost-znění-od ?od }',
     '  OPTIONAL { ?ver esb:účinnost-znění-do ?do }',
     '  OPTIONAL { ?ver esb:má-typ-znění-právního-aktu ?typZneni }',
-    `  ${versionFilter}`,
+    ...versionFilters,
     '  ?ver esb:má-fragment-znění ?zf .',
     '  OPTIONAL { ?zf esb:citace-označení-fragmentu-znění-právního-aktu ?citace }',
     '  OPTIONAL { ?zf esb:hierarchie-fragmentu-znění-právního-aktu ?hier }',
@@ -84,7 +123,8 @@ export function buildSafeEsbirkaSparqlQuery(
     '  ?zf esb:obsahuje-fragment ?f .',
     '  OPTIONAL { ?f esb:má-typ-fragmentu ?typFrag }',
     '  OPTIONAL { ?f esb:text-fragmentu ?text }',
-    `} ORDER BY ?akt ?ver ?poradi LIMIT ${boundedLimit}`,
+    ...(scope?.after ? [`  FILTER(STR(?zf) > ${JSON.stringify(scope.after)})`] : []),
+    `} ${orderAndLimit}`.trimEnd(),
   ].join('\n');
 }
 
@@ -153,7 +193,7 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
   }
 
   async fetchNormalizedBatch(
-    request: FetchActsRequest,
+    request: EsbirkaSparqlFetchRequest,
   ): Promise<RawFetchedCorpusBatch> {
     const checked = assertCanonicalActIdentifiers(
       request.acts,
@@ -168,38 +208,30 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
         `Invalid maxProvisions: ${String(request.maxProvisions)}`,
       );
     }
+    if (request.effectiveOn !== undefined && !LegalDateSchema.safeParse(request.effectiveOn).success) {
+      throw new OfficialSourcePolicyError(
+        'OUTBOUND_CASE_CONTEXT_FORBIDDEN',
+        'Effective date must be a canonical calendar date',
+      );
+    }
+    if (request.effectiveOn !== undefined && checked.acts.length !== 1) {
+      throw new OfficialSourcePolicyError('PAYLOAD_TOO_LARGE', 'Effective-date retrieval requires exactly one act');
+    }
+    if (request.effectiveOn !== undefined || (checked.versionDates.length > 0 && checked.acts.length === 1)) {
+      return this.fetchScopedEditions(checked, request);
+    }
     const queryLimit = request.maxProvisions
       ? Math.min(5000, request.maxProvisions * 20)
-      : 1500;
+      : SPARQL_PAGE_ROWS;
     const query = buildSafeEsbirkaSparqlQuery(
       checked.acts,
       checked.versionDates,
       queryLimit,
     );
-    const url = `${this.endpoint}?query=${encodeURIComponent(query)}`;
-
-    const res = await fetchOfficialResourceBounded(url, {
-      allowedHosts: this.allowedHosts,
-      headers: { Accept: 'application/sparql-results+json' },
-      timeoutMs: this.timeoutMs,
-      maxBytes: this.maxResponseBytes,
-      expectedContentTypes: ['application/sparql-results+json', 'application/json'],
-      fetchImpl: this.fetchImpl,
-    });
-
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(res.body.toString('utf8'));
-    } catch (err) {
-      throw new EsbirkaParseError(
-        'INVALID_JSON',
-        `Corrupted JSON from e-Sbírka SPARQL endpoint: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const { decoded, sha256, byteLength } = await this.fetchSparqlJson(query, this.maxResponseBytes);
 
     // Fail closed if SPARQL hit the row cap so truncated mid-paragraph statutes are never silently promoted!
-    const rawBindings = (decoded as { results?: { bindings?: unknown[] } })?.results?.bindings;
-    if (Array.isArray(rawBindings) && rawBindings.length >= queryLimit) {
+    if (sparqlBindings(decoded).length >= queryLimit) {
       throw new OfficialSourcePolicyError(
         'PAYLOAD_TOO_LARGE',
         `SPARQL result reached row cap (${queryLimit}); refusing potentially truncated statute batch fail-closed. Narrow by versionDates or use daily Open Data dump ingestion.`,
@@ -217,8 +249,115 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
       collection: this.collection,
       fetchedAt,
       endpoint: this.endpoint,
-      rawSha256: res.sha256,
-      rawByteLength: res.body.byteLength,
+      rawSha256: sha256,
+      rawByteLength: byteLength,
+      provisions,
+      warnings: parsed.warnings,
+    };
+  }
+
+  private async fetchSparqlJson(query: string, maxBytes: number, signal?: AbortSignal) {
+    const response = await fetchOfficialResourceBounded(`${this.endpoint}?query=${encodeURIComponent(query)}`, {
+      allowedHosts: this.allowedHosts,
+      headers: { Accept: 'application/sparql-results+json' },
+      timeoutMs: this.timeoutMs,
+      maxBytes,
+      expectedContentTypes: SPARQL_JSON_TYPES,
+      fetchImpl: this.fetchImpl,
+      signal,
+    });
+    try {
+      const decoded: unknown = JSON.parse(response.body.toString('utf8'));
+      return { decoded, sha256: response.sha256, byteLength: response.body.byteLength };
+    } catch {
+      throw new EsbirkaParseError('INVALID_JSON', 'Corrupted JSON from e-Sbírka SPARQL endpoint');
+    }
+  }
+
+  private async fetchScopedEditions(
+    checked: ReturnType<typeof assertCanonicalActIdentifiers>,
+    request: EsbirkaSparqlFetchRequest,
+  ): Promise<RawFetchedCorpusBatch> {
+    const signal = AbortSignal.timeout(Math.min(90_000, this.timeoutMs * 5));
+    const { effectiveOn } = request;
+    const counted = await this.fetchSparqlJson(
+      sparqlQuery(checked, '', { effectiveOn, count: true }),
+      Math.min(64 * 1024, this.maxResponseBytes),
+      signal,
+    );
+    const counts = sparqlBindings(counted.decoded);
+    const countValue = counts[0]?.count?.value;
+    const count = counts.length === 1 && typeof countValue === 'string' && /^\d+$/.test(countValue)
+      ? Number(countValue) : NaN;
+    if (!Number.isSafeInteger(count) || count === 0) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'No complete official edition count was returned');
+    }
+    if (count > MAX_SCOPED_SPARQL_ROWS) {
+      throw new OfficialSourcePolicyError('PAYLOAD_TOO_LARGE', 'Official edition exceeds the bounded SPARQL retrieval limit');
+    }
+
+    const actIri = esbirkaActIri(checked.acts[0]!);
+    const bindings: SparqlBinding[] = [];
+    const editions = new Set<string>();
+    const rawHash = createHash('sha256').update(counted.sha256);
+    let rawByteLength = counted.byteLength;
+    let after: string | undefined;
+    while (bindings.length < count) {
+      const limit = Math.min(SPARQL_PAGE_ROWS, count - bindings.length);
+      const requestedRows = bindings.length + limit === count ? limit + 1 : limit;
+      const page = await this.fetchSparqlJson(
+        sparqlQuery(checked, `ORDER BY STR(?zf) LIMIT ${requestedRows}`, { effectiveOn, after }),
+        this.maxResponseBytes - rawByteLength,
+        signal,
+      );
+      const pageBindings = sparqlBindings(page.decoded);
+      if (pageBindings.length !== limit) {
+        throw new EsbirkaParseError('INVALID_SCHEMA', 'Official edition page did not match its reported fragment count');
+      }
+      for (const row of pageBindings) {
+        const key = row?.zf?.value;
+        const version = row?.ver?.value;
+        const date = row?.od?.value;
+        if (typeof key !== 'string' || typeof version !== 'string' || typeof date !== 'string' ||
+            row.akt?.value !== actIri || version !== `${actIri}/${date}` || !LegalDateSchema.safeParse(date).success ||
+            !key.startsWith(`${version}/`) || key.length > 512 ||
+            !/^https:\/\/[a-z0-9._~%:/-]+$/i.test(key) || (after !== undefined && key <= after)) {
+          throw new EsbirkaParseError('INVALID_SCHEMA', 'Official edition contains a missing, foreign, or repeated fragment');
+        }
+        editions.add(date);
+        after = key;
+      }
+      bindings.push(...pageBindings);
+      rawHash.update(page.sha256);
+      rawByteLength += page.byteLength;
+    }
+
+    if ((effectiveOn && editions.size !== 1) ||
+        checked.versionDates.some((date) => !editions.has(date))) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'Official editions did not match the requested date scope');
+    }
+    const fetchedAt = new Date().toISOString();
+    const parsed = parseEsbirkaSparqlResponse({ head: { vars: [] }, results: { bindings } }, { capturedAt: fetchedAt });
+    const { provisions } = parsed;
+    const parsedEditions = new Set(provisions.map((provision) => provision.versionUri));
+    const editionPath = actIri.slice(actIri.indexOf('/eli/'));
+    if (parsedEditions.size !== editions.size || provisions.some((provision) =>
+      provision.act !== checked.acts[0] || !editions.has(provision.effectiveFrom) ||
+      provision.versionUri !== `${editionPath}/${provision.effectiveFrom}` ||
+      (effectiveOn && (provision.effectiveFrom > effectiveOn ||
+        (provision.effectiveTo !== null && provision.effectiveTo <= effectiveOn))))) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'Parsed legislation did not preserve the requested editions');
+    }
+    if (request.maxProvisions !== undefined && provisions.length > request.maxProvisions) {
+      throw new OfficialSourcePolicyError('PAYLOAD_TOO_LARGE', 'Official edition exceeds the requested provision limit');
+    }
+    return {
+      channel: this.channel,
+      collection: this.collection,
+      fetchedAt,
+      endpoint: this.endpoint,
+      rawSha256: rawHash.digest('hex'),
+      rawByteLength,
       provisions,
       warnings: parsed.warnings,
     };

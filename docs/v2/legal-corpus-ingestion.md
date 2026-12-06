@@ -1,5 +1,7 @@
 # AI-04 / DOM-04 — Czech legal corpus
 
+For the v2.6.0 worker reproduction and the December 2026 official-source rehearsal, see [LIVE-01 e-Sbírka ingestion recovery](legal-corpus-live-01.md). This page records the original event-library implementation.
+
 User requirement: no hand entry of paragraphs; legal research must retrieve official time-versioned legislation before DGX Spark inference. Source text stays in CYRIS, not model weights. Existing event-scoped manual sources remain available.
 
 Verified official references (30 Nov 2026):

@@ -1,7 +1,7 @@
 import {BadRequestException,Body,ConflictException,Controller,ForbiddenException,Get,Post,Req,UseGuards} from '@nestjs/common';
 import {and,desc,eq,sql} from 'drizzle-orm';
-import {legalCorpusSnapshots,legalCorpusSyncJobs,legalCorpusSyncState} from '@cyris/db';
-import {LegalCorpusControlSchema,type LegalCorpusAdminStatus} from '@cyris/contracts';
+import {ActNumberSchema,legalCorpusSnapshots,legalCorpusSyncJobs,legalCorpusSyncState} from '@cyris/db';
+import {LegalCorpusControlSchema,LegalCorpusFailureCodeSchema,type LegalCorpusAdminStatus} from '@cyris/contracts';
 import {Permissions,PermissionScopes} from '@cyris/shared';
 import {DatabaseService} from '../database/database.service.js';
 import {AuthorizationService} from '../authorization/authorization.service.js';
@@ -29,7 +29,13 @@ export class LegalCorpusAdminController {
   const [snapshots,states,jobs]=await Promise.all([
    this.db.client.select({id:legalCorpusSnapshots.id,activatedAt:legalCorpusSnapshots.activatedAt,acts:legalCorpusSnapshots.actCount,provisions:legalCorpusSnapshots.provisionCount,versions:legalCorpusSnapshots.versionCount}).from(legalCorpusSnapshots).where(and(eq(legalCorpusSnapshots.collection,collection),eq(legalCorpusSnapshots.status,'ACTIVE'))).limit(1),
    this.db.client.select({paused:legalCorpusSyncState.paused,active:sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>now(),false)`,lastAttemptAt:legalCorpusSyncState.lastAttemptAt,lastSuccessAt:legalCorpusSyncState.lastSuccessAt,hasError:sql<boolean>`${legalCorpusSyncState.lastError} is not null`,indexStatus:legalCorpusSyncState.searchIndexStatus,indexSnapshot:legalCorpusSyncState.searchIndexSyncedSnapshotId,indexLastSyncAt:legalCorpusSyncState.searchIndexLastSyncAt,catalog:sql<unknown>`${legalCorpusSyncState.metricsJson}->'automaticCatalog'`}).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,collection)).limit(1),
-   this.db.client.select({status:legalCorpusSyncJobs.status,totalActs:legalCorpusSyncJobs.totalActs,completedActs:legalCorpusSyncJobs.completedActCount,stagedProvisions:legalCorpusSyncJobs.stagedProvisionsCount,updatedAt:legalCorpusSyncJobs.updatedAt,hasError:sql<boolean>`${legalCorpusSyncJobs.lastError} is not null`}).from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.collection,collection)).orderBy(desc(legalCorpusSyncJobs.updatedAt)).limit(1),
+   this.db.client.select({
+    id:legalCorpusSyncJobs.id,status:legalCorpusSyncJobs.status,totalActs:legalCorpusSyncJobs.totalActs,
+    completedActs:legalCorpusSyncJobs.completedActCount,stagedProvisions:legalCorpusSyncJobs.stagedProvisionsCount,
+    updatedAt:legalCorpusSyncJobs.updatedAt,hasError:sql<boolean>`${legalCorpusSyncJobs.lastError} is not null`,
+    failedAct:sql<string|null>`${legalCorpusSyncJobs.cursorJson}->>'failedAct'`,
+    failureCode:sql<string|null>`${legalCorpusSyncJobs.cursorJson}->>'failureCode'`,
+   }).from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.collection,collection)).orderBy(desc(legalCorpusSyncJobs.updatedAt)).limit(1),
   ]);
   const snapshot=snapshots[0],state=states[0],job=jobs[0];
   const catalog=state?.catalog as Partial<NonNullable<LegalCorpusAdminStatus['catalog']>>|null|undefined;
@@ -40,7 +46,7 @@ export class LegalCorpusAdminController {
    snapshot:snapshot?{activatedAt:iso(snapshot.activatedAt),acts:snapshot.acts,provisions:snapshot.provisions,versions:snapshot.versions}:null,
    sync:{paused:state?.paused??false,active:state?.active??false,lastAttemptAt:iso(state?.lastAttemptAt),lastSuccessAt:iso(state?.lastSuccessAt),hasError:state?.hasError??false},
    index:{status:state?.indexStatus??'UNAVAILABLE',inSync:Boolean(snapshot&&state?.indexStatus==='READY'&&state.indexSnapshot===snapshot.id),lastSyncAt:iso(state?.indexLastSyncAt)},
-   job:job?{...job,updatedAt:job.updatedAt.toISOString()}:null,
+   job:job?publicJobStatus(job):null,
   };
  }
 
@@ -62,4 +68,17 @@ export class LegalCorpusAdminController {
    return {paused};
   });
  }
+}
+
+function publicJobStatus(job:{
+ id:string;status:string;totalActs:number;completedActs:number;stagedProvisions:number;
+ updatedAt:Date;hasError:boolean;failedAct:string|null;failureCode:string|null;
+}):NonNullable<LegalCorpusAdminStatus['job']>{
+ const {id,failedAct,failureCode,updatedAt,...summary}=job;
+ const act=ActNumberSchema.safeParse(failedAct);
+ const code=LegalCorpusFailureCodeSchema.safeParse(failureCode);
+ return {
+  ...summary,updatedAt:updatedAt.toISOString(),
+  ...(job.status==='FAILED'&&job.hasError&&act.success&&code.success?{failure:{reference:id,act:act.data,code:code.data}}:{}),
+ };
 }

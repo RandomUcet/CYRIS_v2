@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {BookOpen,RefreshCw} from 'lucide-react';
-import type {LegalCorpusAdminStatus,LegalCorpusControl} from '@cyris/contracts';
+import type {LegalCorpusAdminStatus,LegalCorpusControl,LegalCorpusFailureCode} from '@cyris/contracts';
 import {usePreferences} from '@/contexts/PreferencesContext';
 import {apiClient} from '@/lib/api-client';
 import styles from './providers.module.css';
@@ -70,6 +70,12 @@ export function LegalCorpusPanel(){
   SOURCE_UNAVAILABLE:tr('Zdroj nedostupný','Source unavailable','Quelle nicht verfügbar','Źródło niedostępne'),
   PENDING:tr('Čeká','Pending','Ausstehend','Oczekuje'),
  } as Record<string,string>)[value]??tr('Jiný stav','Other state','Anderer Status','Inny stan');
+ const failureCopy:Record<LegalCorpusFailureCode,string>={
+  SOURCE_LIMIT:tr('Podklady překročily bezpečný limit importu.','Source data exceeded the safe import limit.','Die Quelldaten überschritten die sichere Importgrenze.','Dane źródłowe przekroczyły bezpieczny limit importu.'),
+  SOURCE_UNAVAILABLE:tr('Oficiální zdroj nebyl dostupný.','The official source was unavailable.','Die amtliche Quelle war nicht erreichbar.','Oficjalne źródło było niedostępne.'),
+  SOURCE_RESPONSE:tr('Odpověď oficiálního zdroje neprošla kontrolou.','The official source response failed validation.','Die Antwort der amtlichen Quelle hat die Prüfung nicht bestanden.','Odpowiedź oficjalnego źródła nie przeszła weryfikacji.'),
+  PROCESSING_FAILED:tr('Zpracování předpisu selhalo.','Processing the act failed.','Die Verarbeitung des Rechtsakts ist fehlgeschlagen.','Przetwarzanie aktu nie powiodło się.'),
+ };
  const disabled=busy||saving||failed||!data;
  return <section className={styles.card} aria-labelledby="legal-corpus-admin-heading">
   <header className={styles.header}>
@@ -89,6 +95,7 @@ export function LegalCorpusPanel(){
    <div className={styles.corpusDetails}>
     <div><strong>{tr('Aktivní znění','Active snapshot','Aktiver Datenstand','Aktywny stan danych')}</strong><span>{data.snapshot?time(data.snapshot.activatedAt):tr('Dosud nenačteno','Not imported yet','Noch nicht importiert','Jeszcze nie zaimportowano')}</span></div>
     <div><strong>{tr('Poslední úspěšná synchronizace','Last successful sync','Letzte erfolgreiche Synchronisierung','Ostatnia udana synchronizacja')}</strong><span>{time(data.sync.lastSuccessAt)}</span></div>
+    <div><strong>{tr('Poslední pokus o synchronizaci','Last sync attempt','Letzter Synchronisierungsversuch','Ostatnia próba synchronizacji')}</strong><span>{time(data.sync.lastAttemptAt)}</span></div>
     <div><strong>{tr('Synchronizace','Synchronization','Synchronisierung','Synchronizacja')}</strong><span>{data.sync.paused?tr('Pozastavení vyžádáno','Pause requested','Pause angefordert','Zażądano wstrzymania'):data.sync.active?tr('Aktivní worker','Worker active','Worker aktiv','Worker aktywny'):tr('Bez aktivní úlohy','No active job','Kein aktiver Auftrag','Brak aktywnego zadania')}</span></div>
     <div><strong>{tr('Index','Index','Index','Indeks')}</strong><span>{data.index.inSync?tr('Synchronizován','In sync','Synchronisiert','Zsynchronizowany'):tr('Náhradní režim / nepřipraven','Fallback / not ready','Ersatzmodus / nicht bereit','Tryb zastępczy / niegotowy')}</span></div>
    </div>
@@ -99,8 +106,12 @@ export function LegalCorpusPanel(){
    {data.job&&<div className={styles.corpusJob}><div className={styles.header}><strong>{tr('Poslední import','Latest import','Letzter Import','Ostatni import')} · {jobStatus(data.job.status)}</strong><span>{number(data.job.completedActs)} / {number(data.job.totalActs)}</span></div>
     {data.job.totalActs>0&&<progress aria-label={tr('Průběh importu','Import progress','Importfortschritt','Postęp importu')} max={data.job.totalActs} value={Math.min(data.job.totalActs,data.job.completedActs)}/>}
     <p className={styles.help}>{tr('Připravená ustanovení','Staged provisions','Vorbereitete Bestimmungen','Przygotowane przepisy')}: {number(data.job.stagedProvisions)} · {time(data.job.updatedAt)}</p>
+    {data.job.failure&&<>
+     <p role="status" className={styles.error}><strong>{data.job.failure.act}</strong> · {failureCopy[data.job.failure.code]}</p>
+     <p className={styles.help}>{tr('Reference importu','Import reference','Importreferenz','Identyfikator importu')} <code>{data.job.failure.reference}</code></p>
+    </>}
    </div>}
-   {(data.sync.hasError||data.job?.hasError)&&<p role="status" className={styles.error}>{tr('Synchronizace zaznamenala problém. Poslední aktivní data zůstávají dostupná, pokud existují.','Synchronization reported a problem. The last active data remains available if present.','Die Synchronisierung meldete ein Problem. Letzte aktive Daten bleiben verfügbar, sofern vorhanden.','Synchronizacja zgłosiła problem. Ostatnie aktywne dane pozostają dostępne, jeśli istnieją.')}</p>}
+   {!data.job?.failure&&(data.sync.hasError||data.job?.hasError)&&<p role="status" className={styles.error}>{tr('Synchronizace zaznamenala problém. Poslední aktivní data zůstávají dostupná, pokud existují.','Synchronization reported a problem. The last active data remains available if present.','Die Synchronisierung meldete ein Problem. Letzte aktive Daten bleiben verfügbar, sofern vorhanden.','Synchronizacja zgłosiła problem. Ostatnie aktywne dane pozostają dostępne, jeśli istnieją.')}</p>}
    <form className={styles.corpusControl} onSubmit={e=>{e.preventDefault();void control();}}>
     {!data.sync.paused&&<label>{tr('Důvod pozastavení','Pause reason','Grund für Pause','Powód wstrzymania')}<input value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={250} required disabled={disabled}/></label>}
     <button type="submit" className="btn btn-secondary" disabled={disabled||(!data.sync.paused&&reason.trim().length<3)}>{data.sync.paused?tr('Povolit synchronizaci','Resume synchronization','Synchronisierung fortsetzen','Wznów synchronizację'):tr('Pozastavit synchronizaci','Pause synchronization','Synchronisierung pausieren','Wstrzymaj synchronizację')}</button>

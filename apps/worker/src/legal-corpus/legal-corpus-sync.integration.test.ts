@@ -11,6 +11,7 @@ import {
   legalCorpusSyncJobs,
   legalCorpusSyncState,
   OFFICIAL_ESBIRKA_OPENDATA_HOSTS,
+  OfficialSourcePolicyError,
   parseEsbirkaSparqlResponse,
   PostgresLegalCorpusRepository,
   type LegalCorpusSourceProvider,
@@ -108,7 +109,7 @@ describe(
           fetchLog.push(act);
           if (act === '40/2009' && failAct40Once) {
             failAct40Once = false;
-            throw new Error('Simulated crash/network drop during 40/2009 fetch');
+            throw new OfficialSourcePolicyError('PAYLOAD_TOO_LARGE', 'Fixture source row limit');
           }
           return {
             channel: 'ESBIRKA_SPARQL',
@@ -154,6 +155,8 @@ describe(
       assert.equal(run1.status, 'PARTIAL_FAILED');
       assert.deepEqual(run1.completedActs, ['2/1993', '273/2008']);
       assert.ok(run1.failedActs['40/2009']);
+      const [failedJob] = await db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id, run1.jobId!));
+      assert.deepEqual(failedJob?.cursorJson, { failedAct: '40/2009', failedIndex: 2, failureCode: 'SOURCE_LIMIT' });
       assert.equal(await repo.getActiveSnapshot('CZ_STATUTE'), null);
 
       // 2. Simulate full worker restart (brand new Worker 2 instance) -> resumes from PostgreSQL checkpoint!

@@ -15,6 +15,9 @@ export const LegalResearchDraftSchema=z.object({points:z.array(z.object({analysi
 export type LegalResearchSource=(LegalSource&{origin:'EXERCISE_CURATED_OVERRIDE';snapshotId:null})|(Omit<LegalSource,'eventId'|'createdAt'>&{origin:'OFFICIAL_GLOBAL_CORPUS';snapshotId:string;eventId:null});
 export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];retrieval?:{engine:'TYPESENSE'|'POSTGRES_FALLBACK';snapshotId:string|null;degraded:boolean};asOf:string;runId:string;model:string;durationMs:number};
 
+export const LegalCorpusFailureCodeSchema=z.enum(['SOURCE_LIMIT','SOURCE_UNAVAILABLE','SOURCE_RESPONSE','PROCESSING_FAILED']);
+export type LegalCorpusFailureCode=z.infer<typeof LegalCorpusFailureCodeSchema>;
+
 /** Bounded operational summary; no source text, provider URL, query or raw error. */
 export type LegalCorpusAdminStatus={
  checkedAt:string;
@@ -22,7 +25,8 @@ export type LegalCorpusAdminStatus={
  snapshot:{activatedAt:string|null;acts:number;provisions:number;versions:number}|null;
  sync:{paused:boolean;active:boolean;lastAttemptAt:string|null;lastSuccessAt:string|null;hasError:boolean};
  index:{status:string;inSync:boolean;lastSyncAt:string|null};
- job:{status:string;totalActs:number;completedActs:number;stagedProvisions:number;updatedAt:string;hasError:boolean}|null;
+ job:{status:string;totalActs:number;completedActs:number;stagedProvisions:number;updatedAt:string;hasError:boolean;
+  failure?:{reference:string;act:string;code:LegalCorpusFailureCode}}|null;
 };
 export const LegalCorpusControlSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('PAUSE'),expectedPaused:z.literal(false),reason:z.string().trim().min(3).max(250)}).strict(),
