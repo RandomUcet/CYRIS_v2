@@ -394,6 +394,7 @@ export class CyrisApiClient {
     if(query.category)params.set('category',query.category);
     if(query.severity)params.set('severity',query.severity);
     if(query.search)params.set('search',query.search);
+    if(query.sourceRecordId)params.set('sourceRecordId',query.sourceRecordId);
     return this.fetchJson<JsocLogPage>(`/events/${eventId}/jsoc/logs?${params}`,signal);
   }
   generateJsocLogs(eventId:string,input:GenerateJsocLogs){
