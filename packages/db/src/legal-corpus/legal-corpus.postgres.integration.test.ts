@@ -230,6 +230,13 @@ describe(
       assert.equal(p1.status, 'PROMOTED');
       assert.equal(p1.provisionCount, v1Subset.length);
       assert.equal(p1.actCount, 2);
+      const charterScope={snapshotId:p1.snapshotId,act:'2/1993',from:'2021-09-30',through:'2021-10-01'};
+      const charterHeaders=[
+        {act:'2/1993',versionUri:'/eli/cz/sb/1993/2/1999-01-01',effectiveFrom:'1999-01-01',effectiveTo:'2021-10-01'},
+        {act:'2/1993',versionUri:'/eli/cz/sb/1993/2/2021-10-01',effectiveFrom:'2021-10-01',effectiveTo:null},
+      ];
+      assert.deepEqual(await repo.readOfficialEditionHeaders(charterScope),charterHeaders);
+      assert.deepEqual(await repo.readOfficialEditionHeaders({...charterScope,from:'2021-10-01'}),charterHeaders.slice(1));
 
       // A stale or paused worker must not activate even a fully valid snapshot.
       const fenced={collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'7'.repeat(64),provisions:realProvisions,leaseOwner:'fixture-owner'};
@@ -332,6 +339,7 @@ describe(
       createdSnapshotIds.push(p2.snapshotId);
       assert.equal(p2.status, 'PROMOTED');
       assert.equal(p2.previousSnapshotId, p1.snapshotId);
+      assert.deepEqual(await repo.readOfficialEditionHeaders(charterScope),charterHeaders,'a pinned predecessor remains readable after newer activation');
 
       // Repealed act is accessible on historical date 1998-05-01, excluded on 2025-01-15
       const repHistorical = await repo.queryEffectiveProvisions({

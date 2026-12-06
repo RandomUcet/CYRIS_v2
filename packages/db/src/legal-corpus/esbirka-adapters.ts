@@ -13,9 +13,11 @@ import {
 } from './official-http.js';
 import {
   EsbirkaParseError,
+  inclusiveEndToExclusiveEffectiveTo,
   parseEsbirkaOpenDataDumpBundle,
   parseEsbirkaSparqlResponse,
 } from './esbirka-parser.js';
+import { MAX_OFFICIAL_EDITION_HEADERS, type OfficialEditionHeader, type OfficialEditionWindow } from './edition-refresh.js';
 import type {
   FetchActsRequest,
   LegalCorpusSourceProvider,
@@ -32,8 +34,10 @@ export const DEFAULT_ESBIRKA_REST_BASE = 'https://api.e-sbirka.gov.cz';
 
 const SPARQL_PAGE_ROWS = 1500;
 const MAX_SCOPED_SPARQL_ROWS = 15_000;
+const MAX_EDITION_WINDOW_BYTES = 128 * 1024;
 const SPARQL_ACT_IRI = 'https://opendata.eselpoint.gov.cz/esel-esb/eli/cz/sb';
 const SPARQL_JSON_TYPES = ['application/sparql-results+json', 'application/json'];
+const KONSOL_IRI = 'https://opendata.eselpoint.gov.cz/esel-esb/cis-esb-typ-znění/položka/KONSOL';
 
 interface SparqlBinding {
   readonly [column: string]: { readonly value?: unknown } | undefined;
@@ -42,6 +46,7 @@ interface SparqlBinding {
 interface EsbirkaSparqlFetchRequest extends FetchActsRequest {
   /** Calendar date on which the requested official edition must be in effect. */
   readonly effectiveOn?: string;
+  readonly signal?: AbortSignal;
 }
 
 function sparqlBindings(input: unknown): readonly SparqlBinding[] {
@@ -52,9 +57,62 @@ function sparqlBindings(input: unknown): readonly SparqlBinding[] {
   return document.results.bindings;
 }
 
+function sparqlCount(input: unknown): number {
+  const counts = sparqlBindings(input);
+  const rawCount = counts[0]?.count?.value;
+  const count = counts.length === 1 && typeof rawCount === 'string' && /^\d+$/.test(rawCount)
+    ? Number(rawCount) : NaN;
+  if (!Number.isSafeInteger(count)) {
+    throw new EsbirkaParseError('INVALID_SCHEMA', 'Invalid e-Sbírka SPARQL count response');
+  }
+  return count;
+}
+
 function esbirkaActIri(act: string): string {
   const [number, year] = act.split('/');
   return `${SPARQL_ACT_IRI}/${year}/${number}`;
+}
+
+function editionWindowQuery(actIri: string, from: string, through: string, count?: number): string {
+  return [
+    'PREFIX esb: <https://slovník.gov.cz/datový/sbírka/pojem/>',
+    count === undefined ? 'SELECT (COUNT(*) AS ?count) WHERE {' : 'SELECT ?ver ?od ?do WHERE {',
+    `  <${actIri}> esb:má-znění ?ver .`,
+    '  ?ver esb:účinnost-znění-od ?od .',
+    `  ?ver esb:má-typ-znění-právního-aktu <${KONSOL_IRI}> .`,
+    '  OPTIONAL { ?ver esb:účinnost-znění-do ?do }',
+    '  FILTER(!STRENDS(STR(?ver), "/0000-00-00"))',
+    `  FILTER(STR(?od) <= "${through}" && (!BOUND(?do) || STR(?do) >= "${from}"))`,
+    count === undefined ? '}' : `} ORDER BY STR(?od) STR(?ver) LIMIT ${count + 1}`,
+  ].join('\n');
+}
+
+function parseEditionHeaders(
+  rows: readonly SparqlBinding[],
+  act: string,
+  actIri: string,
+  from: string,
+  through: string,
+): readonly OfficialEditionHeader[] {
+  const editions: OfficialEditionHeader[] = [];
+  const path = actIri.slice(actIri.indexOf('/eli/'));
+  for (const row of rows) {
+    const start = LegalDateSchema.safeParse(row?.od?.value);
+    const end = row?.do === undefined ? null : LegalDateSchema.safeParse(row?.do?.value);
+    if (!start.success || row?.ver?.value !== `${actIri}/${start.data}` || (end !== null && !end.success)) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'Official edition header has an invalid date or foreign identifier');
+    }
+    const effectiveTo = inclusiveEndToExclusiveEffectiveTo(end?.data);
+    if (start.data > through || (effectiveTo !== null && (effectiveTo <= start.data || effectiveTo <= from))) {
+      throw new EsbirkaParseError('INVALID_DATE', 'Official edition does not intersect the requested date window');
+    }
+    const previous = editions.at(-1);
+    if (previous && (previous.effectiveTo === null || previous.effectiveTo > start.data)) {
+      throw new EsbirkaParseError('OVERLAPPING_VERSIONS', 'Official edition intervals overlap or are out of order');
+    }
+    editions.push({ act, versionUri: `${path}/${start.data}`, effectiveFrom: start.data, effectiveTo });
+  }
+  return editions;
 }
 
 export interface EsbirkaSparqlAdapterOptions {
@@ -228,7 +286,7 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
       checked.versionDates,
       queryLimit,
     );
-    const { decoded, sha256, byteLength } = await this.fetchSparqlJson(query, this.maxResponseBytes);
+    const { decoded, sha256, byteLength } = await this.fetchSparqlJson(query, this.maxResponseBytes, request.signal);
 
     // Fail closed if SPARQL hit the row cap so truncated mid-paragraph statutes are never silently promoted!
     if (sparqlBindings(decoded).length >= queryLimit) {
@@ -256,6 +314,50 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
     };
   }
 
+  /** Fetch only consolidated edition headers intersecting two inclusive calendar dates. */
+  async discoverEditionWindow(input: {
+    readonly act: string;
+    readonly from: string;
+    readonly through: string;
+    readonly signal?: AbortSignal;
+  }): Promise<OfficialEditionWindow> {
+    const { from, through } = input;
+    const checked = assertCanonicalActIdentifiers([input.act], [from, through]);
+    const act = checked.acts[0]!;
+    if (from > through) throw new EsbirkaParseError('INVALID_DATE', 'Edition window starts after its end date');
+    const actIri = esbirkaActIri(act);
+    const maxBytes = Math.min(MAX_EDITION_WINDOW_BYTES, this.maxResponseBytes);
+    const timeout = AbortSignal.timeout(Math.min(40_000, this.timeoutMs * 3));
+    const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+    const counted = await this.fetchSparqlJson(editionWindowQuery(actIri, from, through), Math.min(64 * 1024, maxBytes), signal);
+    const count = sparqlCount(counted.decoded);
+    if (count > MAX_OFFICIAL_EDITION_HEADERS) {
+      throw new OfficialSourcePolicyError('PAYLOAD_TOO_LARGE', 'Official edition window exceeds the bounded header count');
+    }
+    const body = await this.fetchSparqlJson(editionWindowQuery(actIri, from, through, count), maxBytes - counted.byteLength, signal);
+    const rows = sparqlBindings(body.decoded);
+    if (rows.length !== count) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'Official edition headers did not match their reported count');
+    }
+    return {
+      act, from, through, editions: parseEditionHeaders(rows, act, actIri, from, through),
+      fetchedAt: new Date().toISOString(),
+      rawSha256: createHash('sha256').update(counted.sha256).update(body.sha256).digest('hex'),
+      rawByteLength: counted.byteLength + body.byteLength,
+    };
+  }
+
+  /** Retrieve the exact body of a discovered edition and reject intervening metadata drift. */
+  async fetchVerifiedEdition(edition: OfficialEditionHeader, signal?: AbortSignal): Promise<RawFetchedCorpusBatch> {
+    const batch = await this.fetchNormalizedBatch({ acts: [edition.act], versionDates: [edition.effectiveFrom], signal });
+    if (batch.provisions.some(provision => provision.act !== edition.act || provision.versionUri !== edition.versionUri ||
+        provision.effectiveFrom !== edition.effectiveFrom || provision.effectiveTo !== edition.effectiveTo ||
+        provision.versionType !== 'KONSOL')) {
+      throw new EsbirkaParseError('INVALID_SCHEMA', 'Retrieved statutory text does not match the discovered official edition');
+    }
+    return batch;
+  }
+
   private async fetchSparqlJson(query: string, maxBytes: number, signal?: AbortSignal) {
     const response = await fetchOfficialResourceBounded(`${this.endpoint}?query=${encodeURIComponent(query)}`, {
       allowedHosts: this.allowedHosts,
@@ -278,18 +380,16 @@ export class EsbirkaSparqlAdapter implements LegalCorpusSourceProvider {
     checked: ReturnType<typeof assertCanonicalActIdentifiers>,
     request: EsbirkaSparqlFetchRequest,
   ): Promise<RawFetchedCorpusBatch> {
-    const signal = AbortSignal.timeout(Math.min(90_000, this.timeoutMs * 5));
+    const timeout = AbortSignal.timeout(Math.min(90_000, this.timeoutMs * 5));
+    const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
     const { effectiveOn } = request;
     const counted = await this.fetchSparqlJson(
       sparqlQuery(checked, '', { effectiveOn, count: true }),
       Math.min(64 * 1024, this.maxResponseBytes),
       signal,
     );
-    const counts = sparqlBindings(counted.decoded);
-    const countValue = counts[0]?.count?.value;
-    const count = counts.length === 1 && typeof countValue === 'string' && /^\d+$/.test(countValue)
-      ? Number(countValue) : NaN;
-    if (!Number.isSafeInteger(count) || count === 0) {
+    const count = sparqlCount(counted.decoded);
+    if (count === 0) {
       throw new EsbirkaParseError('INVALID_SCHEMA', 'No complete official edition count was returned');
     }
     if (count > MAX_SCOPED_SPARQL_ROWS) {

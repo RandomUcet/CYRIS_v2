@@ -9,6 +9,7 @@ import {
   legalCorpusSyncState,
 } from '../schema/legal-corpus.js';
 import {
+  ActNumberSchema,
   CYRIS_CORE_STATUTES,
   LegalDateSchema,
   NormalizedLegalProvisionSchema,
@@ -17,6 +18,7 @@ import {
   type NormalizedLegalProvision,
   type SourceAvailabilityStatus,
 } from './types.js';
+import {MAX_OFFICIAL_EDITION_HEADERS,type OfficialEditionHeader} from './edition-refresh.js';
 import {canonicalProvisionRecord,validateCorpusProvisions} from './staging-store.js';
 import {
   isEffectiveOnDecisionDate,
@@ -1444,6 +1446,31 @@ export class PostgresLegalCorpusRepository {
       )
       .limit(1);
     return active ?? null;
+  }
+
+  /** Read headers from the pinned immutable snapshot without loading any provision text. */
+  async readOfficialEditionHeaders(input:{
+    readonly snapshotId:string;
+    readonly act:string;
+    readonly from:string;
+    readonly through:string;
+  }):Promise<readonly OfficialEditionHeader[]>{
+    const act=ActNumberSchema.parse(input.act);
+    const from=LegalDateSchema.parse(input.from);
+    const through=LegalDateSchema.parse(input.through);
+    if(from>through)throw Error('Edition window starts after its end date');
+
+    const rows=await this.db.selectDistinct({
+      versionUri:legalCorpusProvisions.versionUri,effectiveFrom:legalCorpusProvisions.effectiveFrom,effectiveTo:legalCorpusProvisions.effectiveTo,
+    }).from(legalCorpusProvisions).innerJoin(legalCorpusSnapshots,eq(legalCorpusSnapshots.id,legalCorpusProvisions.snapshotId)).where(and(
+      eq(legalCorpusProvisions.snapshotId,input.snapshotId),eq(legalCorpusProvisions.collection,'CZ_STATUTE'),
+      eq(legalCorpusProvisions.act,act),eq(legalCorpusProvisions.versionType,'KONSOL'),eq(legalCorpusProvisions.sourceChannel,'ESBIRKA_SPARQL'),
+      inArray(legalCorpusSnapshots.status,['ACTIVE','VALIDATED','ROLLED_BACK']),lte(legalCorpusProvisions.effectiveFrom,through),
+      or(isNull(legalCorpusProvisions.effectiveTo),gt(legalCorpusProvisions.effectiveTo,from)),
+    )).orderBy(asc(legalCorpusProvisions.effectiveFrom),asc(legalCorpusProvisions.versionUri)).limit(MAX_OFFICIAL_EDITION_HEADERS+1);
+    if(rows.length>MAX_OFFICIAL_EDITION_HEADERS)throw Error('Stored edition window exceeds the bounded header count');
+    if(new Set(rows.map(row=>row.versionUri)).size!==rows.length)throw Error('Stored statutory edition intervals are inconsistent');
+    return rows.map(row=>({act,...row}));
   }
 
   /**
