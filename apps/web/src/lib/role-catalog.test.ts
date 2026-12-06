@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rolePermissionKeys,roleScopes,roleDisplayName,permissionDisplay} from './role-catalog.js';
+import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,permissionDisplay} from './role-catalog.js';
 test('empty roles are explicitly unprivileged, not mislabelled Standard',()=>{
   assert.deepEqual(roleScopes([]),[]);
   assert.deepEqual(rolePermissionKeys([]),[]);
@@ -21,4 +21,19 @@ test('stock names and known permission labels localize without renaming custom r
  assert.equal(permissionDisplay('cs','court.request.respond'),'Vyřizovat právní žádanky');
  assert.equal(permissionDisplay('de','lab.read'),'Lesen · Labor');
  assert.equal(permissionDisplay('pl','unknown.action'),'unknown.action');
+});
+
+test('canonical role descriptions localize without touching custom labels or text', () => {
+  const original = 'Processes laboratory work assigned to the member or unit';
+  const display = (locale: string, slug = 'laboratory-worker', name = 'Laboratory Worker', text = original) =>
+    roleDisplayDescription(locale, slug, name, text);
+  assert.equal(display('en'), original);
+  assert.match(display('cs')!, /laboratorní práci/);
+  assert.match(display('de')!, /Laboraufträge/);
+  assert.match(display('pl')!, /prace laboratoryjne/);
+  assert.equal(display('cs', 'custom-lab'), original);
+  assert.equal(display('cs', 'laboratory-worker', 'Local name'), original);
+  assert.equal(display('cs', 'laboratory-worker', 'Laboratory Worker', 'Locally edited text'), 'Locally edited text');
+  assert.equal(roleDisplayDescription('cs', 'laboratory-worker', 'Laboratory Worker', null), null);
+  assert.equal(display('cs', '__proto__'), original);
 });

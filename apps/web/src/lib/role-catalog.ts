@@ -21,6 +21,59 @@ const stock:Record<string,{original:string;label:Labels}>={
  'legal-request-responder':{original:'Vyřizování právních žádanek',label:['Vyřizování právních žádanek','Legal request responder','Rechtliche Anfragen bearbeiten','Obsługa wniosków prawnych']},
 };
 export function roleDisplayName(locale:string,slug:string,name:string){const entry=Object.hasOwn(stock,slug)?stock[slug]:undefined;return entry&&name===entry.original?choose(locale,entry.label):name;}
+const stockDescriptions: Record<string, { original: string; label: Labels }> = {
+  'team-member': {
+    original: 'Least-privilege event access for operational team members',
+    label: ['Základní přístup do operace s minimálními oprávněními pro členy týmu',
+      'Basic operation access with minimum permissions for team members',
+      'Grundzugriff auf den Einsatz mit minimalen Berechtigungen für Teammitglieder',
+      'Podstawowy dostęp do operacji z minimalnymi uprawnieniami dla członków zespołu'],
+  },
+  'exercise-organizer': {
+    original: 'Exercise-scoped coordination, support and corrective authority; no platform administration',
+    label: ['Koordinace, podpora a nápravná opatření v rámci operace; bez správy platformy',
+      'Coordination, support and corrective actions within the operation; no platform administration',
+      'Koordination, Unterstützung und Korrekturmaßnahmen im Einsatz; keine Plattformverwaltung',
+      'Koordynacja, wsparcie i działania naprawcze w ramach operacji; bez zarządzania platformą'],
+  },
+  'laboratory-worker': {
+    original: 'Processes laboratory work assigned to the member or unit',
+    label: ['Zpracovává laboratorní práci přidělenou pracovníkovi nebo jednotce',
+      'Processes laboratory work assigned to the member or unit',
+      'Bearbeitet Laboraufträge, die der Person oder der Einheit zugewiesen sind',
+      'Realizuje prace laboratoryjne przydzielone pracownikowi lub jednostce'],
+  },
+  'laboratory-leader': {
+    original: 'Coordinates laboratory workload within assigned units',
+    label: ['Koordinuje laboratorní práci v přidělených jednotkách',
+      'Coordinates laboratory workload within assigned units',
+      'Koordiniert die Laborarbeit in den zugewiesenen Einheiten',
+      'Koordynuje prace laboratoryjne w przydzielonych jednostkach'],
+  },
+  'laboratory-requester': {
+    original: 'Requests laboratory analysis and reads own results',
+    label: ['Žádá o laboratorní analýzy a čte výsledky vlastních žádanek',
+      'Requests laboratory analysis and reads own results',
+      'Fordert Laboranalysen an und liest die Ergebnisse eigener Anfragen',
+      'Zleca analizy laboratoryjne i odczytuje wyniki własnych wniosków'],
+  },
+  'legal-request-responder': {
+    original: 'Receives and responds to addressed legal requests without granting access to judicial cases or underlying records.',
+    label: ['Přijímá a vyřizuje adresované právní žádanky bez přístupu k soudním spisům a podkladovým záznamům.',
+      'Receives and responds to addressed legal requests without granting access to judicial cases or underlying records.',
+      'Empfängt und bearbeitet zugewiesene rechtliche Anfragen ohne Zugriff auf Gerichtsakten oder zugrunde liegende Unterlagen.',
+      'Odbiera i obsługuje skierowane do niego wnioski prawne bez dostępu do akt sądowych ani dokumentacji źródłowej.'],
+  },
+};
+
+/** Official text is localized at render time; never replace an edited or custom description. */
+export function roleDisplayDescription(locale: string, slug: string, name: string, description?: string | null) {
+  const entry = Object.hasOwn(stockDescriptions, slug) ? stockDescriptions[slug] : undefined;
+  return entry && stock[slug]?.original === name && description === entry.original
+    ? choose(locale, entry.label)
+    : description;
+}
+
 const exact:Record<string,Labels>={
  'court.request.read':['Prohlížet právní žádanky','Read legal requests','Rechtliche Anfragen lesen','Odczyt wniosków prawnych'],
  'court.request.create':['Vytvářet právní žádanky','Create legal requests','Rechtliche Anfragen erstellen','Tworzenie wniosków prawnych'],

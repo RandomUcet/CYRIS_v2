@@ -11,7 +11,7 @@ import { TeamRoleReview } from '@/components/admin/TeamRoleReview';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
-import { rolePermissionKeys, roleScopes, roleDisplayName, permissionDisplay } from '@/lib/role-catalog';
+import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, permissionDisplay } from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 const ALL_SCOPES = ['ALL', 'PLATFORM', 'EVENT', 'UNIT', 'OWN', 'ASSIGNED'] as const;
@@ -90,6 +90,7 @@ export default function AdminRolesPage() {
         r.name,
         r.slug,
         r.description ?? '',
+        roleDisplayDescription(locale, r.slug, r.name, r.description) ?? '',
         roleDisplayName(locale, r.slug, r.name),
         ...rolePermissionKeys(r.permissions),
         ...rolePermissionKeys(r.permissions).map((key) => permissionDisplay(locale, key)),
@@ -249,12 +250,13 @@ export default function AdminRolesPage() {
                     const scopes = roleScopes(role.permissions);
                     const permissions = rolePermissionKeys(role.permissions);
                     const open = expanded === role.id;
+                    const description = roleDisplayDescription(locale, role.slug, role.name, role.description);
                     return (
                       <Fragment key={role.id}>
                         <tr>
                           <td>
                             <strong>{roleDisplayName(locale, role.slug, role.name)}</strong>
-                            {role.description && <p>{role.description}</p>}
+                            {description && <p>{description}</p>}
                           </td>
                           <td>
                             <code className={layout.technicalCode}>{role.slug}</code>
