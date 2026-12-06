@@ -86,6 +86,9 @@ export class SupportService {
 
   async list(eventId: string, user: AuthenticatedUser, query: SupportInboxQuery = {}): Promise<SupportInbox> {
     const canManage = await this.access(eventId, user);
+    if (query.queue === 'ASSIGNED_TO_ME' && !canManage) {
+      throw new ForbiddenException('Assigned queue is available to support managers');
+    }
     const audience = and(eq(supportRequests.eventId, eventId), canManage ? undefined : eq(supportRequests.requesterId, user.id));
     // Filter AFTER applying tenant and requester visibility, never across tenants.
     // Escape SQL LIKE wildcards so search always means literal subject text.
@@ -94,7 +97,11 @@ export class SupportService {
       query.category ? eq(supportRequests.category, query.category) : undefined,
       pattern ? ilike(supportRequests.subject, pattern) : undefined,
     );
-    const filter = and(scopedAudience, query.status ? eq(supportRequests.status, query.status) : undefined);
+    const queueFilter = and(
+      query.queue ? ne(supportRequests.status, 'RESOLVED') : undefined,
+      query.queue === 'ASSIGNED_TO_ME' ? eq(supportRequests.assignedToUserId, user.id) : undefined,
+    );
+    const filter = and(scopedAudience, queueFilter, query.status ? eq(supportRequests.status, query.status) : undefined);
     const order = canManage ? [
       desc(sql`${supportRequests.status} = 'OPEN'`),
       asc(sql`case when ${supportRequests.status} = 'OPEN' then ${supportRequests.updatedAt} end`),
@@ -112,6 +119,7 @@ export class SupportService {
       query.threadId ? selectRows().where(and(audience, eq(supportRequests.id, query.threadId))).limit(1) : [],
       paged ? this.db.select({
         status: supportRequests.status, count: sql<number>`count(*)::integer`,
+        queueCount: sql<number>`count(*) filter (where ${queueFilter ?? sql`true`})::integer`,
         latest: sql<string>`max(${supportRequests.updatedAt})::text`,
       }).from(supportRequests).where(scopedAudience).groupBy(supportRequests.status) : [],
     ]);
@@ -143,7 +151,7 @@ export class SupportService {
     const open = totals.find(item => item.status === 'OPEN');
     return {
       ...result, page, pageSize, waiting: open?.count ?? 0, queueRevision: (open?.latest ?? '') + '/' + (open?.count ?? 0),
-      total: totals.reduce((sum, item) => sum + (!query.status || item.status === query.status ? item.count : 0), 0),
+      total: totals.reduce((sum, item) => sum + (!query.status || item.status === query.status ? item.queueCount : 0), 0),
       selectedThread: selectedRows[0] ? serialize(selectedRows[0]) : null,
     };
   }
