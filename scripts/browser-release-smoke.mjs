@@ -35,6 +35,15 @@ try{
     assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
     const tools=page.locator('section[aria-labelledby="admin-tools"]');
     await tools.locator('a[href="/admin/health"]').waitFor();
+    const telemetry=page.getByRole('region',{name:'Platform infrastructure and background services',exact:true});
+    await telemetry.waitFor();
+    for (const width of [1600,390]) {
+      await page.setViewportSize({width,height:900});
+      const [operationsBox,telemetryBox]=await Promise.all([operations.boundingBox(),telemetry.boundingBox()]);
+      assert.ok(operationsBox && telemetryBox && operationsBox.y + operationsBox.height <= telemetryBox.y,
+        'Operations should appear above detailed infrastructure at '+width+'px');
+    }
+    await page.setViewportSize({width:1600,height:1000});
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-desktop.png'),fullPage:true});

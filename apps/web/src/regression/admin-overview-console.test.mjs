@@ -116,3 +116,13 @@ test('AG-UX02 /admin page is valid TSX and preserves authorization, smoke select
   assert.ok(page.includes('/admin/health'));
   assert.ok(!page.includes('/scenario/control'));
 });
+
+test('admin overview keeps critical alerts above operations and detailed telemetry below', () => {
+  const page = read('../app/admin/page.tsx');
+  const alerts = page.indexOf('className={styles.alertStack}');
+  const operations = page.indexOf('aria-labelledby="admin-operations"');
+  const tools = page.indexOf('aria-labelledby="admin-tools"');
+  const telemetry = page.indexOf('className={styles.telemetryBand}');
+  assert.ok(alerts >= 0 && alerts < operations);
+  assert.ok(operations < tools && tools < telemetry);
+});
