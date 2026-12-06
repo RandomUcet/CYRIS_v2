@@ -80,11 +80,12 @@ sudo cyrisctl config check    # Verify /etc/cyris/cyris.env completeness and sec
 
 Production starts with SMTP disabled. Existing installations with only `SMTP_HOST` and `SMTP_PORT` also need an explicit mode, the relay's hostname, and its permitted sender address. For an existing installation, use the matching release Compose definition that includes the SMTP settings (`cyrisctl update --refresh-compose` during the approved upgrade).
 
-Set these variables in the root-owned `/etc/cyris/cyris.env` (`0600`). Use `starttls` for required STARTTLS (default port 587) or `smtps` for TLS from connection start (default port 465). Override `SMTP_PORT` when required by the relay. The hostname must match its certificate. For a private CA, mount its PEM under `/etc/cyris/api-ca` and set `CYRIS_API_EXTRA_CA_CERTS` to its path under `/run/cyris-ca` inside the API container.
+Set these variables in the root-owned `/etc/cyris/cyris.env` (`0600`). Use `starttls` for required STARTTLS or `smtps` for TLS from connection start. In Compose, set `SMTP_PORT` to the relay's port, typically 587 for STARTTLS or 465 for SMTPS. Compose retains `localhost:25` for published-image upgrade and rollback compatibility when the relay address is unset. The hostname must match its certificate. For a private CA, mount its PEM under `/etc/cyris/api-ca` and set `CYRIS_API_EXTRA_CA_CERTS` to its path under `/run/cyris-ca` inside the API container.
 
 ```dotenv
 SMTP_MODE=starttls
 SMTP_HOST=smtp.example.org
+SMTP_PORT=587
 SMTP_FROM=cyris@example.org
 SMTP_FROM_NAME='CYRIS System'
 SMTP_NOTIFICATIONS_ENABLED=false

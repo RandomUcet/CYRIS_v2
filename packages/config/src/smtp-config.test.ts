@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { EnvSchema, getSanitizedConfig } from './index.js';
 
 const required = {
@@ -50,6 +53,40 @@ test('sets encrypted relay defaults and omits SMTP credentials and addresses fro
   for (const value of [input.SMTP_HOST, input.SMTP_FROM, input.SMTP_USER, input.SMTP_PASSWORD, input.SMTP_TEST_RECIPIENT]) {
     assert.equal(sanitized.includes(value), false);
   }
+});
+
+test('production Compose renders an SMTP environment accepted by published and candidate API images', (t) => {
+  if (spawnSync('docker', ['compose', 'version']).status !== 0) {
+    t.skip('Docker Compose CLI is unavailable');
+    return;
+  }
+
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('SMTP_')));
+  const compose = ['compose', '--env-file', 'deploy/cyris.env.template', '-f', 'deploy/compose.prod.yml', 'config', '--format', 'json'];
+  const render = (overrides: NodeJS.ProcessEnv = {}) => {
+    const config = execFileSync('docker', compose, { cwd: root, env: { ...cleanEnv, ...overrides }, encoding: 'utf8' });
+    return JSON.parse(config).services.api.environment as Record<string, string>;
+  };
+
+  // Keep the SMTP fields accepted by published images that use this Compose file during rollback.
+  const publishedSmtpSchema = z.object({
+    SMTP_HOST: z.string().min(1).default('localhost'),
+    SMTP_PORT: z.coerce.number().default(1025),
+  });
+  for (const environment of [render(), render({ SMTP_HOST: '', SMTP_PORT: '' })]) {
+    assert.deepEqual(publishedSmtpSchema.parse(environment), { SMTP_HOST: 'localhost', SMTP_PORT: 25 });
+    const candidate = EnvSchema.parse({ ...required, ...environment });
+    assert.equal(candidate.SMTP_MODE, 'disabled');
+    assert.equal(candidate.SMTP_NOTIFICATIONS_ENABLED, false);
+  }
+
+  const configured = render({ SMTP_MODE: 'smtps', SMTP_HOST: 'smtp.example.org', SMTP_PORT: '465', SMTP_FROM: 'alerts@example.org' });
+  const candidate = EnvSchema.parse({ ...required, ...configured });
+  assert.equal(candidate.SMTP_MODE, 'smtps');
+  assert.equal(candidate.SMTP_HOST, 'smtp.example.org');
+  assert.equal(candidate.SMTP_PORT, 465);
+  assert.equal(candidate.SMTP_NOTIFICATIONS_ENABLED, false);
 });
 
 test('rejects unsafe capture, partial authentication and malformed SMTP settings', () => {
