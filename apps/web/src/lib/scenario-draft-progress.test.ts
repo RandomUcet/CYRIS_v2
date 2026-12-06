@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { draftProgress, assertDraftAdvance, formatElapsed, plannedInferenceCalls } from './scenario-draft-progress.js';
+import { createDraftPollHealth, draftProgress, assertDraftAdvance, formatElapsed, plannedInferenceCalls } from './scenario-draft-progress.js';
 test('progress reflects saved rows and stays bounded', () => {
   assert.deepEqual(draftProgress(12,108), {prepared:12,expected:108,percent:11});
   assert.deepEqual(draftProgress(108,108), {prepared:108,expected:108,percent:100});
@@ -36,4 +36,17 @@ test('inference plan counts actual category pages, not just total records', () =
   assert.equal(plannedInferenceCalls([1,1,0],'DETAILED'),2);
   assert.equal(plannedInferenceCalls([0,0],'FAST'),0);
   assert.equal(plannedInferenceCalls([-1,12],'DETAILED'),0);
+});
+
+test('poll health flags three consecutive failures once and resets on recovery', () => {
+  const health = createDraftPollHealth();
+  assert.equal(health.recordFailure(), false);
+  assert.equal(health.recordFailure(), false);
+  health.recordSuccess();
+  assert.equal(health.recordFailure(), false);
+  assert.equal(health.recordFailure(), false);
+  assert.equal(health.recordFailure(), true);
+  assert.equal(health.recordFailure(), false);
+  health.recordSuccess();
+  assert.deepEqual(Array.from({ length: 3 }, () => health.recordFailure()), [false, false, true]);
 });

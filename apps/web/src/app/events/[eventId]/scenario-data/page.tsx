@@ -12,7 +12,7 @@ import type {
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { draftProgress, formatElapsed } from '@/lib/scenario-draft-progress';
+import { createDraftPollHealth, draftProgress, formatElapsed } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
@@ -100,6 +100,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
   const operation = useRef(false);
@@ -339,26 +340,36 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     const id = draft.id;
     let cancelled = false;
     let flight = false;
+    const health = createDraftPollHealth();
+    setStaleDraftId(null);
     const poll = async () => {
-      if (cancelled || flight) return;
+      if (cancelled || flight || document.hidden) return;
       flight = true;
       try {
         const r = await apiClient.getScenarioDataBatch(eventId, id);
-        if (!cancelled && r.ok && r.data?.eventId === eventId) {
+        if (cancelled) return;
+        if (r.ok && r.data?.eventId === eventId && r.data.id === id) {
+          health.recordSuccess();
+          setStaleDraftId(null);
           const next = r.data;
           setDraft(old=>old?.id===id?next:old);
           if (!['QUEUED', 'RUNNING'].includes(next.generation?.state ?? '')) void load();
+        } else if (health.recordFailure()) {
+          setStaleDraftId(id);
         }
       } catch {
-        /* persisted job is not affected by polling failure */
+        if (!cancelled && health.recordFailure()) setStaleDraftId(id);
       } finally {
         flight = false;
       }
     };
     void poll();
+    const onVisibilityChange = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     const timer = window.setInterval(() => void poll(), 2500);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.clearInterval(timer);
     };
   }, [eventId, draft?.id, activeJob]);
@@ -700,6 +711,9 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                       </div>
                       {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
                         <div className={styles.metaRow}><span>{copy.fastZeroNormal}</span></div>
+                      )}
+                      {activeJob && draft && staleDraftId === draft.id && (
+                        <p className={styles.alertBox} role="status">{copy.progressStale}</p>
                       )}
                       {draft?.generation?.error && (
                         <p className={styles.alertBox} role="alert">

@@ -60,6 +60,7 @@ type CopyTable = {
   detailedProgressNote: string;
   elapsedAttempt: string;
   submittingJob: string;
+  progressStale: string;
   fastZeroNormal: string;
   emptyPreview: string;
   bornLabel: string;
@@ -213,6 +214,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     detailedProgressNote: 'Detailní režim: adaptivní vlny s ukládáním průběhu',
     elapsedAttempt: 'Čas požadavku',
     submittingJob: 'Odesílám úlohu',
+    progressStale: 'Průběh se nepodařilo obnovit. Zobrazené hodnoty jsou poslední známé. Další kontrola proběhne automaticky.',
     fastZeroNormal: 'V rychlém režimu se počet aktualizuje po dokončení celé sady.',
     emptyPreview: 'Nastavte datovou sadu vlevo nebo otevřete rozpracovaný koncept z historie níže.',
     bornLabel: 'Nar.',
@@ -369,6 +371,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     detailedProgressNote: 'Detailed mode: adaptive parallel waves with saved checkpoints',
     elapsedAttempt: 'Request time',
     submittingJob: 'Submitting job',
+    progressStale: 'Could not refresh progress. Showing the last known values. Retrying automatically.',
     fastZeroNormal: 'Fast mode updates record count once the full dataset is assembled.',
     emptyPreview: 'Configure a dataset on the left or open an existing draft from history below.',
     bornLabel: 'DOB',
@@ -525,6 +528,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     detailedProgressNote: 'Detailmodus: adaptive parallele Wellen mit Zwischenständen',
     elapsedAttempt: 'Anfragezeit',
     submittingJob: 'Auftrag wird übermittelt',
+    progressStale: 'Der Fortschritt konnte nicht aktualisiert werden. Die zuletzt bekannten Werte werden angezeigt. Der Abruf wird automatisch wiederholt.',
     fastZeroNormal: 'Im Schnellmodus wird der Zähler nach Abschluss des gesamten Satzes aktualisiert.',
     emptyPreview: 'Konfigurieren Sie links einen Datensatz oder öffnen Sie unten einen Entwurf aus dem Verlauf.',
     bornLabel: 'Geb.',
@@ -681,6 +685,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     detailedProgressNote: 'Tryb szczegółowy: adaptacyjne fale z zapisem postępu',
     elapsedAttempt: 'Czas żądania',
     submittingJob: 'Wysyłanie zadania',
+    progressStale: 'Nie udało się odświeżyć postępu. Wyświetlane są ostatnie znane wartości. Ponowna próba nastąpi automatycznie.',
     fastZeroNormal: 'W trybie szybkim licznik aktualizuje się po zapisaniu całego zestawu.',
     emptyPreview: 'Skonfiguruj zestaw po lewej lub otwórz istniejący szkic z historii poniżej.',
     bornLabel: 'Ur.',

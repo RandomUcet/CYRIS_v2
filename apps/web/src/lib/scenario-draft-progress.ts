@@ -18,3 +18,12 @@ export function plannedInferenceCalls(counts: readonly number[], strategy: 'FAST
   if (!counts.length || counts.some(n => !Number.isSafeInteger(n) || n < 0) || !counts.some(n => n > 0)) return 0;
   return strategy === 'FAST' ? 1 : counts.reduce((sum, n) => sum + Math.ceil(n / 12), 0);
 }
+
+/** Ignore brief network hiccups without mistaking stale progress for a stopped job. */
+export function createDraftPollHealth() {
+  let consecutiveFailures = 0;
+  return {
+    recordFailure: () => ++consecutiveFailures === 3,
+    recordSuccess: () => { consecutiveFailures = 0; },
+  };
+}
