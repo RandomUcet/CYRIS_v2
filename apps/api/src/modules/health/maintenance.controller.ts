@@ -9,6 +9,7 @@ import {AuditService} from '../audit/audit.service.js';
 import {HealthService} from './health.service.js';
 import {MailService} from '../mail/mail.service.js';
 import {RateLimitService} from '../auth/rate-limit.service.js';
+import {NotificationEmailOutboxService} from '../notifications/notification-email-outbox.service.js';
 import {MaintenanceActionSchema} from '@cyris/contracts';
 export {MaintenanceActionSchema} from '@cyris/contracts';
 
@@ -21,6 +22,7 @@ export class MaintenanceController{
   private readonly audit:AuditService,
   private readonly mail:MailService,
   private readonly rateLimit:RateLimitService,
+  private readonly notificationEmail:NotificationEmailOutboxService,
  ){}
  @Post('check')
  async check(@Body() body:unknown,@CurrentUser() user:AuthenticatedUser,@Req() req:CyrisRequest){
@@ -30,6 +32,7 @@ export class MaintenanceController{
   const action=parsed.data.action;
   await this.audit.record({action:'platform.maintenance.check',category:'system',actorUserId:user.id,requestId:req.id,metadata:{check:action}});
   if(action==='SMTP_VERIFY')return {action,...await this.mail.verifyConnection()};
+  if(action==='SMTP_QUEUE')return {action,...await this.notificationEmail.getStatus()};
   if(action==='SMTP_TEST_SEND'){
    await this.rateLimit.enforceLimit({bucket:'smtp-test-send',subject:'platform',maxAttempts:1,windowSeconds:60});
    return {action,...await this.mail.sendTestMessage()};

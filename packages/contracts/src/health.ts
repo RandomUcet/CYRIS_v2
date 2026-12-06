@@ -42,3 +42,16 @@ export const SmtpDiagnosticSchema = z.object({
   reason: z.enum(['test_recipient_missing', 'dns', 'connection', 'timeout', 'tls', 'authentication', 'rejected', 'unavailable']).optional(),
 });
 export type SmtpDiagnostic = z.infer<typeof SmtpDiagnosticSchema>;
+
+const mailCount = z.number().int().nonnegative();
+export const SmtpQueueStatusSchema = z.object({
+  enabled: z.boolean(),
+  queued: mailCount,
+  checking: mailCount,
+  sending: mailCount,
+  accepted: mailCount,
+  failed: mailCount,
+  skipped: mailCount,
+  unknown: mailCount,
+});
+export type SmtpQueueStatus = z.infer<typeof SmtpQueueStatusSchema>;

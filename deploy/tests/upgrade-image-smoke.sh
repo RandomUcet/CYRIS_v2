@@ -75,6 +75,12 @@ echo before | object pipe
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$baseline"
 "${compose[@]}" stop api worker web
+sql "insert into outbox_events(id,event_type,payload,status) values
+ ('00000000-0000-4000-8000-000000000011','notification.email','{\"fixture\":true}','MAIL_QUEUED'),
+ ('00000000-0000-4000-8000-000000000012','notification.email','{\"fixture\":true}','MAIL_CHECKING'),
+ ('00000000-0000-4000-8000-000000000013','notification.email','{\"fixture\":true}','MAIL_SENDING'),
+ ('00000000-0000-4000-8000-000000000014','notification.email','{}','MAIL_ACCEPTED'),
+ ('00000000-0000-4000-8000-000000000015','audit.archival','{\"fixture\":true}','PROCESSED')"
 deploy/cyrisctl backup
 deploy/cyrisctl backup verify
 archive=("$CYRIS_BACKUPS_DIR"/backup_*.tar.gz.gpg)
@@ -108,4 +114,7 @@ probe "$baseline"
 [[ $(sql "select to_jsonb(a)::text from audit_events a where id='00000000-0000-4000-8000-000000000002'") == "$before" ]]
 [[ $(object cat) == before ]]
 [[ $("${compose[@]}" exec -T redis redis-cli get recovery-check) == before ]]
+[[ $(sql "select count(*) from outbox_events where id in ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000013') and status='MAIL_UNKNOWN' and last_error='restored_snapshot' and payload='{}'::jsonb") == 3 ]]
+[[ $(sql "select status from outbox_events where id='00000000-0000-4000-8000-000000000014'") == MAIL_ACCEPTED ]]
+[[ $(sql "select status from outbox_events where id='00000000-0000-4000-8000-000000000015' and payload='{\"fixture\":true}'::jsonb") == PROCESSED ]]
 echo "Published $baseline -> built $candidate -> encrypted restore $baseline passed."

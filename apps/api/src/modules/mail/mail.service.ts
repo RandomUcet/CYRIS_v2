@@ -8,6 +8,8 @@ import { ConfigService } from '../config/config.service.js';
 const READINESS_WAIT_MS = 1_500;
 const DIAGNOSTIC_CACHE_MS = 30_000;
 type SmtpFailure = NonNullable<SmtpDiagnostic['reason']>;
+type OutgoingMail = { to: string; subject: string; text: string };
+export type SmtpDeliveryResult = { outcome: 'accepted' | 'failed' | 'retry' | 'unknown'; reason?: SmtpFailure };
 
 function classifyFailure(error: unknown): SmtpFailure {
   if (!(error instanceof Error)) return 'unavailable';
@@ -22,6 +24,22 @@ function classifyFailure(error: unknown): SmtpFailure {
   if (code === 'EENVELOPE' || code === 'EMESSAGE' || (responseCode && responseCode >= 400)) return 'rejected';
   if (code === 'ECONNECTION' || code === 'ESOCKET') return 'connection';
   return 'unavailable';
+}
+
+function deliveryFailure(error: unknown): SmtpDeliveryResult {
+  const reason = classifyFailure(error);
+  if (!(error instanceof Error)) return { outcome: 'unknown', reason };
+  const { code, syscall, command, responseCode } = error as Error & {
+    code?: string; syscall?: string; command?: string; responseCode?: number;
+  };
+  // Nodemailer also marks socket failures after DATA as CONN. Retry only when
+  // the socket never connected or the relay explicitly declined this message.
+  if (code === 'EDNS' || syscall === 'connect' || command === 'GREETING') return { outcome: 'retry', reason };
+  if (command && ['MAIL FROM', 'RCPT TO', 'DATA'].includes(command) && responseCode && responseCode >= 400) {
+    return { outcome: responseCode < 500 ? 'retry' : 'failed', reason };
+  }
+  if (code === 'EAUTH' || code === 'ENOAUTH' || command === 'STARTTLS') return { outcome: 'failed', reason };
+  return { outcome: 'unknown', reason };
 }
 
 @Injectable()
@@ -97,10 +115,21 @@ export class MailService {
     return this.pendingProbe;
   }
 
-  async sendMail(mail: { to: string; subject: string; text: string }): Promise<boolean> {
-    if (!this.notificationDeliveryEnabled || !this.transporter) return false;
-    const result = await this.inspect('accepted', () => this.dispatch(mail));
-    return result.status === 'accepted';
+  async sendMail(mail: OutgoingMail): Promise<boolean> {
+    return (await this.sendNotification(mail)).outcome === 'accepted';
+  }
+
+  async sendNotification(mail: OutgoingMail): Promise<SmtpDeliveryResult> {
+    if (!this.notificationDeliveryEnabled || !this.transporter) return { outcome: 'failed', reason: 'unavailable' };
+    if (!SmtpMailboxSchema.safeParse(mail.to).success) return { outcome: 'failed', reason: 'rejected' };
+    try {
+      await this.dispatch(mail);
+      return { outcome: 'accepted' };
+    } catch (error) {
+      const result = deliveryFailure(error);
+      this.logger.warn(`SMTP notification ${result.outcome} (${result.reason})`);
+      return result;
+    }
   }
 
   async sendTestMessage(): Promise<SmtpDiagnostic> {
@@ -114,7 +143,7 @@ export class MailService {
     }));
   }
 
-  private async dispatch(mail: { to: string; subject: string; text: string }): Promise<void> {
+  private async dispatch(mail: OutgoingMail): Promise<void> {
     const config = this.configService.values;
     if (!this.transporter || !config.SMTP_FROM) throw new Error('SMTP transport disabled');
     if (!SmtpMailboxSchema.safeParse(mail.to).success) {

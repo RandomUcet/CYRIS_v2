@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { SmtpDiagnosticSchema, type MaintenanceAction, type SmtpDiagnostic } from '@cyris/contracts';
+import { SmtpDiagnosticSchema, SmtpQueueStatusSchema, type MaintenanceAction, type SmtpDiagnostic, type SmtpQueueStatus } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
@@ -23,11 +23,12 @@ function Console({ cs }: { cs: boolean }) {
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState('');
   const [smtpResult, setSmtpResult] = useState<SmtpDiagnostic | null>(null);
+  const [queueStatus, setQueueStatus] = useState<SmtpQueueStatus | null>(null);
   const [error, setError] = useState('');
   const alive = useRef(true);
   const lock = useRef(false);
-  const smtpAction = action === 'SMTP_VERIFY' || action === 'SMTP_TEST_SEND';
-  const actionLabel = action === 'SMTP_TEST_SEND' ? copy.send : action === 'SMTP_VERIFY' ? copy.verify : tr('Spustit kontrolu', 'Run check');
+  const smtpAction = action === 'SMTP_VERIFY' || action === 'SMTP_TEST_SEND' || action === 'SMTP_QUEUE';
+  const actionLabel = action === 'SMTP_QUEUE' ? copy.queue : action === 'SMTP_TEST_SEND' ? copy.send : action === 'SMTP_VERIFY' ? copy.verify : tr('Spustit kontrolu', 'Run check');
 
   useEffect(() => {
     alive.current = true;
@@ -40,6 +41,7 @@ function Console({ cs }: { cs: boolean }) {
     setBusy(true);
     setOutput('');
     setSmtpResult(null);
+    setQueueStatus(null);
     setError('');
     const failed = smtpAction ? copy.failed : tr('Kontrola se nezdařila.', 'Check failed.');
 
@@ -53,6 +55,10 @@ function Console({ cs }: { cs: boolean }) {
         setError(copy.cooldown);
       } else if (!response.ok || !response.data) {
         setError(failed);
+      } else if (action === 'SMTP_QUEUE') {
+        const parsed = SmtpQueueStatusSchema.safeParse(response.data);
+        if (parsed.success) setQueueStatus(parsed.data);
+        else setError(failed);
       } else if (smtpAction) {
         const parsed = SmtpDiagnosticSchema.safeParse(response.data);
         if (parsed.success) setSmtpResult(parsed.data);
@@ -79,6 +85,7 @@ function Console({ cs }: { cs: boolean }) {
           <option value="SPARK_INFERENCE">{tr('Test inference Sparku', 'Spark inference test')}</option>
           <option value="SMTP_VERIFY">{copy.verify}</option>
           <option value="SMTP_TEST_SEND">{copy.send}</option>
+          <option value="SMTP_QUEUE">{copy.queue}</option>
         </select>
       </label>
       <button className="btn btn-primary" disabled={busy}>{busy ? smtpAction ? copy.sending : tr('Probíhá…', 'Running…') : actionLabel}</button>
@@ -92,6 +99,17 @@ function Console({ cs }: { cs: boolean }) {
         {smtpResult.mode === 'capture' ? copy.capture : smtpResult.mode.toUpperCase()} ·{' '}
         {smtpResult.notificationsEnabled ? copy.notificationsEnabled : copy.notificationsDisabled}
       </p>}
+    </div>}
+    {queueStatus && <div role="status" aria-label={copy.queue}>
+      <strong>{copy.queuePeriod}</strong>
+      <p>{queueStatus.enabled ? copy.notificationsEnabled : copy.notificationsDisabled}</p>
+      <dl style={{ display: 'grid', gridTemplateColumns: 'max-content max-content', gap: '4px 16px' }}>
+        {Object.entries({ queued: queueStatus.queued, active: queueStatus.checking + queueStatus.sending,
+          accepted: queueStatus.accepted, failed: queueStatus.failed, skipped: queueStatus.skipped, unknown: queueStatus.unknown,
+        }).map(([key, count]) => <div key={key} style={{ display: 'contents' }}>
+          <dt>{copy.queueLabels[key as keyof typeof copy.queueLabels]}</dt><dd style={{ margin: 0 }}>{count}</dd>
+        </div>)}
+      </dl>
     </div>}
     {output && <pre aria-label={tr('Výsledek', 'Result')} style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: 12, background: 'var(--bg-inset)' }}>{output}</pre>}
   </section>;

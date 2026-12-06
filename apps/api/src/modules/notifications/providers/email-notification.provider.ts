@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MailService } from '../../mail/mail.service.js';
+import { MailService, type SmtpDeliveryResult } from '../../mail/mail.service.js';
 import { ConfigService } from '../../config/config.service.js';
 import type { NotificationItem, SupportedLocale } from '@cyris/contracts';
 import type { INotificationProvider, NotificationContext } from './notification-provider.interface.js';
@@ -32,6 +32,17 @@ export class EmailNotificationProvider implements INotificationProvider {
     private readonly configService: ConfigService
   ) {}
 
+  private signInNotice(to: string, preferredLocale: string | undefined) {
+    const locale = preferredLocale as SupportedLocale | undefined;
+    const message = locale && Object.hasOwn(signInMessage, locale) ? signInMessage[locale] : signInMessage.en;
+    const publicBaseUrl = this.configService.values.PUBLIC_WEB_URL || 'http://localhost:3000';
+    return { to, subject: 'CYRIS', text: `${message}\n\n${publicBaseUrl}` };
+  }
+
+  deliverQueued(to: string, locale: string): Promise<SmtpDeliveryResult> {
+    return this.mailService.sendNotification(this.signInNotice(to, locale));
+  }
+
   async deliver(notification: NotificationItem, context?: NotificationContext): Promise<boolean> {
     if (!context?.userEmail || !this.mailService.notificationDeliveryEnabled) {
       return false;
@@ -41,13 +52,7 @@ export class EmailNotificationProvider implements INotificationProvider {
     const publicBaseUrl = config.PUBLIC_WEB_URL || 'http://localhost:3000';
     if (config.SMTP_MODE !== 'capture') {
       // Relayed notifications carry no operational data, identifiers, or resource links.
-      const locale = context.userLocale as SupportedLocale | undefined;
-      const message = (locale && Object.hasOwn(signInMessage, locale) ? signInMessage[locale] : signInMessage.en);
-      return this.mailService.sendMail({
-        to: context.userEmail,
-        subject: 'CYRIS',
-        text: `${message}\n\n${publicBaseUrl}`,
-      });
+      return this.mailService.sendMail(this.signInNotice(context.userEmail, context.userLocale));
     }
 
     const actionLink = notification.actionUrl

@@ -9,5 +9,5 @@ export const StorageReportSchema=z.object({schema:z.literal('cyris.storage.v1'),
  docker:z.object({Images:docker,Containers:docker,'Local Volumes':docker,'Build Cache':docker}).strict()}).strict();
 export type StorageReport=z.infer<typeof StorageReportSchema>;
 
-export const MaintenanceActionSchema=z.object({action:z.enum(['API_STATUS','DEPENDENCY_CHECK','SMTP_VERIFY','SMTP_TEST_SEND'])}).strict();
+export const MaintenanceActionSchema=z.object({action:z.enum(['API_STATUS','DEPENDENCY_CHECK','SMTP_VERIFY','SMTP_TEST_SEND','SMTP_QUEUE'])}).strict();
 export type MaintenanceAction = z.infer<typeof MaintenanceActionSchema>['action'];

@@ -11,6 +11,9 @@ type SmtpCopy = {
   capture: string;
   notificationsEnabled: string;
   notificationsDisabled: string;
+  queue: string;
+  queuePeriod: string;
+  queueLabels: Record<'queued' | 'active' | 'accepted' | 'failed' | 'skipped' | 'unknown', string>;
   states: Record<SmtpDiagnostic['status'], string>;
   reasons: Record<NonNullable<SmtpDiagnostic['reason']>, string>;
 };
@@ -27,6 +30,9 @@ export const smtpMaintenanceCopy = {
     capture: 'Místní zachytávání zpráv',
     notificationsEnabled: 'E-mailová oznámení jsou zapnutá.',
     notificationsDisabled: 'E-mailová oznámení jsou vypnutá.',
+    queue: 'Stav e-mailové fronty',
+    queuePeriod: 'Oznámení za posledních 24 hodin',
+    queueLabels: { queued: 'Čeká', active: 'Zpracovává se', accepted: 'Přijato serverem', failed: 'Selhalo', skipped: 'Vynecháno', unknown: 'Příjem neznámý' },
     states: {
       disabled: 'SMTP je vypnuté.',
       connected: 'Připojení k serveru SMTP bylo ověřeno.',
@@ -55,6 +61,9 @@ export const smtpMaintenanceCopy = {
     capture: 'Local mail capture',
     notificationsEnabled: 'Email notifications are enabled.',
     notificationsDisabled: 'Email notifications are disabled.',
+    queue: 'Email queue status',
+    queuePeriod: 'Notifications in the last 24 hours',
+    queueLabels: { queued: 'Queued', active: 'In progress', accepted: 'Accepted by relay', failed: 'Failed', skipped: 'Skipped', unknown: 'Acceptance unknown' },
     states: {
       disabled: 'SMTP is disabled.',
       connected: 'The connection to the SMTP relay was verified.',
@@ -83,6 +92,9 @@ export const smtpMaintenanceCopy = {
     capture: 'Lokaler E-Mail-Empfang',
     notificationsEnabled: 'E-Mail-Benachrichtigungen sind aktiviert.',
     notificationsDisabled: 'E-Mail-Benachrichtigungen sind deaktiviert.',
+    queue: 'Status der E-Mail-Warteschlange',
+    queuePeriod: 'Benachrichtigungen der letzten 24 Stunden',
+    queueLabels: { queued: 'Wartend', active: 'In Bearbeitung', accepted: 'Vom Relay angenommen', failed: 'Fehlgeschlagen', skipped: 'Übersprungen', unknown: 'Annahme unbekannt' },
     states: {
       disabled: 'SMTP ist deaktiviert.',
       connected: 'Die Verbindung zum SMTP-Relay wurde geprüft.',
@@ -111,6 +123,9 @@ export const smtpMaintenanceCopy = {
     capture: 'Lokalne przechwytywanie poczty',
     notificationsEnabled: 'Powiadomienia e-mail są włączone.',
     notificationsDisabled: 'Powiadomienia e-mail są wyłączone.',
+    queue: 'Stan kolejki e-mail',
+    queuePeriod: 'Powiadomienia z ostatnich 24 godzin',
+    queueLabels: { queued: 'W kolejce', active: 'W toku', accepted: 'Przyjęte przez serwer', failed: 'Nieudane', skipped: 'Pominięte', unknown: 'Przyjęcie nieznane' },
     states: {
       disabled: 'SMTP jest wyłączone.',
       connected: 'Połączenie z serwerem SMTP zostało zweryfikowane.',
