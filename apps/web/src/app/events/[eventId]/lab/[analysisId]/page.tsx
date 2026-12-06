@@ -1,21 +1,23 @@
 'use client';
 
 import {labIntakeChecklistV1,LabIntakeChecklistSubmissionSchema,type LabIntakeAnswer,type LabAnalysisDetail} from '@cyris/contracts';
-import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
-import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
+import { StatusBadge } from '@/components/common/Badges';
 import { TimelineView } from '@/components/common/TimelineView';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
+import { labDetailCopy } from './lab-detail-copy';
+import styles from './lab-detail.module.css';
 import {
   FlaskConical,
   CheckCircle2,
@@ -23,15 +25,19 @@ import {
   Layers,
   ArrowRight,
   FolderOpen,
-  Briefcase,
   Play,
   Check,
   Award,
-  AlertCircle,
   FileCheck,
 } from 'lucide-react';
 
-const STAGES = ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'APPROVED'] as const;
+const STAGES = [
+  { status: 'REQUESTED', label: 'status.requested' },
+  { status: 'ACCEPTED', label: 'status.accepted' },
+  { status: 'IN_PROGRESS', label: 'status.inProgress' },
+  { status: 'COMPLETED', label: 'status.completed' },
+  { status: 'APPROVED', label: 'status.approved' },
+] as const;
 
 export default function LabAnalysisDetailPage() {
   const {eventId,analysisId}=useParams<{eventId:string;analysisId:string}>();
@@ -40,9 +46,9 @@ export default function LabAnalysisDetailPage() {
   return <LabDetailWorkspace key={JSON.stringify([eventId,analysisId,currentUser?.user.id,viewAs?.id,currentUser?.memberships.find(m=>m.eventId===eventId)?.permissions])} eventId={eventId} analysisId={analysisId}/>;
 }
 function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
-  const router=useRouter();
-  const { hasPermission, user, viewAs } = useAuth();
+  const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale, t } = usePreferences();
+  const copy = labDetailCopy[locale];
 
   const [activeTab, setActiveTab] = useState<'workflow' | 'evidence' | 'timeline'>('workflow');
   const [loading, setLoading] = useState(true);
@@ -51,7 +57,8 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   const [analysisData, setAnalysisData] = useState<LabAnalysisDetail | null>(null);
   const [timelineItems, setTimelineItems] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const inspectorTrigger = useRef<HTMLButtonElement>(null);
 
   // Workflow Editor State
   const [method, setMethod] = useState('');
@@ -172,7 +179,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
   const handleStatusTransition = async (nextStatus: string) => {
     if(updating)return;
-    if(nextStatus==='COMPLETED'&&!conclusion.trim()){setActiveTab('workflow');fail(cs?'Před dokončením vyplňte závěr reportu.':'Enter the report conclusion before completing.');return;}
+    if(nextStatus==='COMPLETED'&&!conclusion.trim()){setActiveTab('workflow');fail(copy.conclusionRequired);return;}
     setActionMessage(null);setUpdating(true);
     try {
       const res = await apiClient.updateLabAnalysis(eventId, analysisId, {
@@ -183,10 +190,10 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
       if (res.ok) {
         if(nextStatus==='REJECTED'){setShowReject(false);setRejectionReason('');}
-        success(cs?'Stav žádanky byl změněn.':'Request status updated.');
+        success(copy.statusUpdated);
         await fetchAnalysisDetails();
       } else {
-        fail(res.error || (cs?'Změna stavu se nezdařila.':'Transition failed.'));
+        fail(res.error || copy.transitionError);
       }
     } catch (err: any) {
       fail(err.message||(cs?'Chyba připojení.':'Connection error.'));
@@ -223,10 +230,10 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
       });
 
       if (res.ok) {
-        success(cs?'Rozpracovaný protokol byl uložen.':'Analysis draft saved.');
+        success(copy.report.saved);
         await fetchAnalysisDetails();
       } else {
-        fail(res.error || (cs?'Protokol se nepodařilo uložit.':'Failed to save analysis.'));
+        fail(res.error || copy.report.saveError);
       }
     } catch (err: any) {
       fail(err.message||(cs?'Chyba připojení.':'Connection error.'));
@@ -335,7 +342,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     );
   }
 
-  const currentStageIndex = STAGES.findIndex(stage => stage === analysisData.status);
+  const currentStageIndex = STAGES.findIndex(({ status }) => status === analysisData.status);
   const evidenceItems: LabAnalysisDetail['evidenceItems'] = analysisData.evidenceItems ?? [];
   const actions: LabAnalysisDetail['actions'] = analysisData.actions;
   const canEdit = !viewAs && actions?.work && ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(analysisData.status);
@@ -343,32 +350,34 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Operations Support', href: `/events/${eventId}/lab` },
-        { label: 'Laboratory', href: `/events/${eventId}/lab` },
-        { label: analysisData.analysisNumber || analysisData.id },
+        { label: t('nav.operations'), href: `/events/${eventId}` },
+        { label: t('nav.laboratory'), href: `/events/${eventId}/lab` },
+        { label: analysisData.analysisNumber || t('nav.laboratory') },
       ]}
     >
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Record Header */}
         <RecordHeader
-          identifier={analysisData.analysisNumber || analysisData.id}
-          title={analysisData.analysisType || analysisData.analysisNumber}
+          identifier={analysisData.analysisNumber}
+          title={analysisData.analysisType || analysisData.analysisNumber || t('nav.laboratory')}
           status={<StatusBadge status={analysisData.status} />}
-          priority={<span className="badge badge-neutral">FORENSIC ANALYSIS</span>}
-          classification={<span className="badge badge-neutral">LAB REPORT</span>}
-          owningUnit={analysisData.unitName || '—'}
-          lead={analysisData.analystName || '—'}
+          owningUnit={analysisData.unitName}
+          lead={analysisData.analystName}
+          leadLabel={copy.record.analyst}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {analysisData.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/lab/'+analysisId+'/print'}
-                target="_blank" rel="noopener noreferrer">Vytisknout laboratorní zprávu</Link>}
+                target="_blank" rel="noopener noreferrer">{copy.print}</Link>}
               <button
-                onClick={() => setInspectorOpen(!inspectorOpen)}
+                ref={inspectorTrigger}
+                type="button"
+                aria-expanded={inspectorOpen}
+                onClick={() => setInspectorOpen((open) => !open)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {inspectorOpen ? copy.hideDetails : copy.showDetails}
               </button>
 
               {canCorrect && (
@@ -391,6 +400,55 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
             <button type="submit" className="btn btn-primary" disabled={updating}>{updating?(cs?'Ukládám…':'Saving…'):(cs?'Potvrdit znovuotevření':'Confirm reopening')}</button>
           </div>
         </form>}
+        {currentStageIndex >= 0 && (
+          <section className={styles.lifecycle} aria-label={copy.lifecycle}>
+            <ol className={styles.stages}>
+              {STAGES.map(({ status, label }, index) => (
+                <li key={status} className={styles.stage} aria-current={index === currentStageIndex ? 'step' : undefined}>
+                  {index < currentStageIndex && <Check size={12} aria-hidden="true" />}
+                  {t(label)}
+                </li>
+              ))}
+            </ol>
+            {!viewAs && <div className={styles.actions}>
+              {analysisData.status === 'REQUESTED' && actions?.accept && <>
+                <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('ACCEPTED')}>
+                  <CheckCircle2 size={13} aria-hidden="true" /> {copy.accept}
+                </button>
+                <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => setShowReject((open) => !open)}>
+                  {copy.reject}
+                </button>
+              </>}
+              {analysisData.status === 'ACCEPTED' && actions?.work && (
+                <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('IN_PROGRESS')}>
+                  <Play size={13} aria-hidden="true" /> {copy.start}
+                </button>
+              )}
+              {analysisData.status === 'IN_PROGRESS' && actions?.complete && (
+                <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('COMPLETED')}>
+                  <FileCheck size={13} aria-hidden="true" /> {copy.complete}
+                </button>
+              )}
+              {analysisData.status === 'COMPLETED' && actions?.approve && (
+                <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('APPROVED')}>
+                  <Award size={13} aria-hidden="true" /> {copy.approve}
+                </button>
+              )}
+            </div>}
+          </section>
+        )}
+        {showReject&&analysisData.status==='REQUESTED'&&!viewAs&&actions?.accept&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)',display:'grid',gap:8}}>
+          <label htmlFor="lab-rejection-reason">{cs?'Důvod odmítnutí vzorku (viditelný žadateli)':'Sample rejection reason (visible to requester)'}</label>
+          <textarea id="lab-rejection-reason" className="input-field" rows={3} maxLength={2000} value={rejectionReason} onChange={event=>setRejectionReason(event.target.value)} />
+          <div style={{display:'flex',gap:8}}><button type="button" className="btn btn-secondary" disabled={updating} onClick={()=>setShowReject(false)}>{cs?'Zrušit':'Cancel'}</button><button type="button" className="btn btn-primary" disabled={updating||!rejectionReason.trim()} onClick={()=>void handleStatusTransition('REJECTED')}>{cs?'Potvrdit odmítnutí':'Confirm rejection'}</button></div>
+        </section>}
+        {analysisData.status==='REJECTED'&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)'}}>
+          <strong>{cs?'Důvod odmítnutí vzorku':'Sample rejection reason'}</strong>
+          <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{analysisData.rejectionReason||(cs?'Důvod u historického záznamu není dostupný.':'No reason available for this historical record.')}</p>
+        </section>}
+
+        <ActionFeedback message={actionMessage} busy={updating} onDismiss={()=>setActionMessage(null)}/>
+
         {canReassign && (
           <form aria-labelledby="lab-assignment-title" aria-busy={updating} onSubmit={e=>{e.preventDefault();void (selectedWorkerId?handleReassign():handleDistribute());}} style={{padding:16,display:'grid',gap:10,borderBottom:'1px solid var(--color-border-subtle)'}}>
             <h2 id="lab-assignment-title" style={{fontSize:14,margin:0}}>{cs?'Přidělení žádanky':'Request assignment'}</h2>
@@ -418,175 +476,12 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
           </form>
         )}
 
-        {/* Lifecycle Stepper Bar */}
-        <div
-          style={{
-            background: 'var(--color-bg-panel)',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            padding: '12px 24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            overflowX: 'auto',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {STAGES.map((stage, idx) => {
-              const isPast = idx < currentStageIndex;
-              const isCurrent = idx === currentStageIndex;
-              const isFuture = idx > currentStageIndex;
-
-              return (
-                <React.Fragment key={stage}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      opacity: isFuture ? 0.45 : 1,
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: '20px',
-                        height: '20px',
-                        borderRadius: '50%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '10px',
-                        fontWeight: 700,
-                        background: isCurrent
-                          ? 'var(--color-accent-ops)'
-                          : isPast
-                          ? 'rgba(34, 197, 94, 0.2)'
-                          : 'var(--color-bg-subtle)',
-                        color: isCurrent
-                          ? '#ffffff'
-                          : isPast
-                          ? 'var(--color-success)'
-                          : 'var(--color-text-dim)',
-                        border: isPast ? '1px solid var(--color-success)' : 'none',
-                      }}
-                    >
-                      {isPast ? <Check size={12} /> : idx + 1}
-                    </div>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: isCurrent ? 700 : 500,
-                        letterSpacing: '0.04em',
-                        color: isCurrent
-                          ? 'var(--color-text-main)'
-                          : isPast
-                          ? 'var(--color-text-muted)'
-                          : 'var(--color-text-dim)',
-                      }}
-                    >
-                      {stage.replace('_', ' ')}
-                    </span>
-                  </div>
-                  {idx < STAGES.length - 1 && (
-                    <div
-                      style={{
-                        width: '24px',
-                        height: '2px',
-                        background: idx < currentStageIndex ? 'var(--color-success)' : 'var(--color-border-subtle)',
-                      }}
-                    />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
-
-          {/* Quick Lifecycle Action Button */}
-          <div>
-            {analysisData.status === 'REQUESTED' && !viewAs && actions?.accept && (
-              <button
-                onClick={() => handleStatusTransition('ACCEPTED')}
-                disabled={updating}
-                className="btn btn-primary"
-                style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-              >
-                <CheckCircle2 size={13} />
-                {cs ? 'Převzít požadavek' : 'Accept request'}
-              </button>
-            )}
-            {analysisData.status==='REQUESTED'&&!viewAs&&actions?.accept&&<button type="button" className="btn btn-secondary" style={{marginLeft:8}} disabled={updating} onClick={()=>setShowReject(value=>!value)}>{cs?'Odmítnout vzorek':'Reject sample'}</button>}
-            {analysisData.status === 'ACCEPTED' && !viewAs && actions?.work && (
-              <button
-                onClick={() => handleStatusTransition('IN_PROGRESS')}
-                disabled={updating}
-                className="btn btn-primary"
-                style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-              >
-                <Play size={13} />
-                {cs ? 'Zahájit rozbor' : 'Start analysis'}
-              </button>
-            )}
-            {analysisData.status === 'IN_PROGRESS' && !viewAs && actions?.complete && (
-              <button
-                onClick={() => handleStatusTransition('COMPLETED')}
-                disabled={updating}
-                className="btn btn-primary"
-                style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-              >
-                <FileCheck size={13} />
-                {cs ? 'Dokončit rozbor' : 'Complete analysis'}
-              </button>
-            )}
-            {analysisData.status === 'COMPLETED' && !viewAs && actions?.approve && (
-              <button
-                onClick={() => handleStatusTransition('APPROVED')}
-                disabled={updating}
-                className="btn btn-primary"
-                style={{
-                  fontSize: '11px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  background: 'var(--color-success)',
-                  borderColor: 'var(--color-success)',
-                }}
-              >
-                <Award size={13} />
-                Approve & Certify Report
-              </button>
-            )}
-            {analysisData.status === 'APPROVED' && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: 'var(--color-success)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <Award size={14} /> CERTIFIED FORENSIC REPORT
-              </span>
-            )}
-          </div>
-        </div>
-        {showReject&&analysisData.status==='REQUESTED'&&!viewAs&&actions?.accept&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)',display:'grid',gap:8}}>
-          <label htmlFor="lab-rejection-reason">{cs?'Důvod odmítnutí vzorku (viditelný žadateli)':'Sample rejection reason (visible to requester)'}</label>
-          <textarea id="lab-rejection-reason" className="input-field" rows={3} maxLength={2000} value={rejectionReason} onChange={event=>setRejectionReason(event.target.value)} />
-          <div style={{display:'flex',gap:8}}><button type="button" className="btn btn-secondary" disabled={updating} onClick={()=>setShowReject(false)}>{cs?'Zrušit':'Cancel'}</button><button type="button" className="btn btn-primary" disabled={updating||!rejectionReason.trim()} onClick={()=>void handleStatusTransition('REJECTED')}>{cs?'Potvrdit odmítnutí':'Confirm rejection'}</button></div>
-        </section>}
-        {analysisData.status==='REJECTED'&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)'}}>
-          <strong>{cs?'Důvod odmítnutí vzorku':'Sample rejection reason'}</strong>
-          <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{analysisData.rejectionReason||(cs?'Důvod u historického záznamu není dostupný.':'No reason available for this historical record.')}</p>
-        </section>}
-
-        <ActionFeedback message={actionMessage} busy={updating} onDismiss={()=>setActionMessage(null)}/>
         {/* Local Navigation Tabs */}
         <RecordTabs
           tabs={[
-            { id: 'workflow', label: 'Protocol & Findings', icon: <FlaskConical size={14} /> },
-            { id: 'evidence', label: 'Evidence Input', count: evidenceItems.length, icon: <FolderOpen size={14} /> },
-            { id: 'timeline', label: 'Activity Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'workflow', label: copy.tabs.workflow, icon: <FlaskConical size={14} /> },
+            { id: 'evidence', label: copy.tabs.evidence, count: evidenceItems.length, icon: <FolderOpen size={14} /> },
+            { id: 'timeline', label: copy.tabs.timeline, count: timelineItems.length, icon: <Clock size={14} /> },
           ]}
           activeTab={activeTab}
           onChange={(tab) => setActiveTab(tab as any)}
@@ -617,10 +512,10 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                       marginBottom: '8px',
                     }}
                   >
-                    {cs ? 'Zadání' : 'Objective'}
+                    {copy.report.objective}
                   </div>
                   <div style={{ fontSize: '13px', color: 'var(--color-text-main)', lineHeight: '1.6' }}>
-                    {analysisData.purpose || 'No explicit purpose documented upon request.'}
+                    {analysisData.purpose || copy.report.noPurpose}
                   </div>
                 </div>
 
@@ -642,7 +537,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     }}
                   >
                     <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-text-main)' }}>
-                      {cs ? 'Výsledek rozboru' : 'Analysis results'}
+                      {copy.report.results}
                     </span>
                     {canEdit && (
                       <button
@@ -651,18 +546,18 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                         className="btn btn-secondary"
                         style={{ fontSize: '11px' }}
                       >
-                        {cs ? 'Uložit rozpracovaný výsledek' : 'Save draft'}
+                        {copy.report.save}
                       </button>
                     )}
                   </div>
 
                   <div style={{ marginBottom: '16px' }}>
                     <label htmlFor="lab-method" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {cs ? 'Použitá metoda' : 'Method'}
+                      {copy.report.method}
                     </label>
                     <textarea id="lab-method"
                       rows={3}
-                      placeholder={cs ? 'Popište schválenou analytickou metodu' : 'Describe the approved laboratory analysis method'}
+                      placeholder={copy.report.methodHint}
                       value={method}
                       onChange={(e) => setMethod(e.target.value)}
                       readOnly={!canEdit}
@@ -673,11 +568,11 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
                   <div style={{ marginBottom: '16px' }}>
                     <label htmlFor="lab-findings" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {cs ? 'Zjištění' : 'Findings'}
+                      {copy.report.findings}
                     </label>
                     <textarea id="lab-findings"
                       rows={5}
-                      placeholder="Record observations and findings from the sample"
+                      placeholder={copy.report.findingsHint}
                       value={findings}
                       onChange={(e) => setFindings(e.target.value)}
                       readOnly={!canEdit}
@@ -688,11 +583,11 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
                   <div>
                     <label htmlFor="lab-conclusion" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {cs ? 'Závěr' : 'Conclusion'}
+                      {copy.report.conclusion}
                     </label>
                     <textarea id="lab-conclusion"
                       rows={3}
-                      placeholder="Summarize the result and its limitations"
+                      placeholder={copy.report.conclusionHint}
                       value={conclusion}
                       onChange={(e) => setConclusion(e.target.value)}
                       readOnly={!canEdit}
@@ -763,19 +658,22 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Analysis Protocol Controls"
+            title={copy.details}
             isOpen={inspectorOpen}
-            onClose={() => setInspectorOpen(false)}
+            onClose={() => {
+              setInspectorOpen(false);
+              inspectorTrigger.current?.focus();
+            }}
             rows={[
-              { label: 'Analysis Number', value: analysisData.analysisNumber || analysisData.id, copyable: true },
-              { label: cs?'Žadatel':'Requester', value: analysisData.requesterName||'—' },
-              { label: 'Lifecycle Stage', value: <StatusBadge status={analysisData.status} /> },
-              { label: cs?'Žádající tým':'Requesting team', value: analysisData.requestingUnitName || '—' },
-              { label: cs?'Odpovědná laboratoř':'Assigned laboratory', value: analysisData.unitName || '—' },
-              { label: 'Analyst', value: analysisData.analystName || '—' },
-              { label: 'Target Evidence', value: evidenceItems.map(item => item.evidenceNumber).join(', ') || '—' },
-              { label: 'Requested At', value: formatTime(analysisData.createdAt) },
-              { label: 'Last Modified', value: formatTime(analysisData.updatedAt || analysisData.createdAt) },
+              { label: copy.record.identifier, value: analysisData.analysisNumber, copyable: true },
+              { label: copy.record.requester, value: analysisData.requesterName || '—' },
+              { label: copy.record.status, value: <StatusBadge status={analysisData.status} /> },
+              { label: copy.record.origin, value: analysisData.requestingUnitName || '—' },
+              { label: copy.record.laboratory, value: analysisData.unitName || '—' },
+              { label: copy.record.analyst, value: analysisData.analystName || '—' },
+              { label: copy.record.evidence, value: evidenceItems.map(item => item.evidenceNumber).join(', ') || '—' },
+              { label: copy.record.created, value: formatTime(analysisData.createdAt) },
+              { label: copy.record.updated, value: formatTime(analysisData.updatedAt || analysisData.createdAt) },
             ]}
           />
         </div>
