@@ -121,8 +121,8 @@ export class NotificationsService {
           this.logger.warn(`Email delivery skipped because recipient access could not be verified: ${(err as Error).message}`);
           return;
         }
-        this.emailProvider.deliver(notificationItem, context).catch((err) => {
-          this.logger.warn(`Email provider background delivery failed: ${err.message}`);
+        this.emailProvider.deliver(notificationItem, context).catch(() => {
+          this.logger.warn('Email provider background delivery failed');
         });
       };
       if (transaction) transaction.afterCommit(send);

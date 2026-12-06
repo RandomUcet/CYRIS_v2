@@ -12,6 +12,7 @@ import styles from './system-health.module.css';
 import {MaintenanceConsole} from './MaintenanceConsole';
 import {StorageReportPanel} from './StorageReportPanel';
 import {DiagnosticAnalysisPanel} from './DiagnosticAnalysisPanel';
+import {smtpMaintenanceCopy} from './smtp-maintenance-copy';
 
 type Snapshot={health:HealthResponse|null;readiness:ReadinessResponse|null;checkedAt:Date;problem:string|null};
 type Key='postgres'|'redis'|'typesense'|'storage'|'mail';
@@ -103,7 +104,7 @@ export default function SystemHealthPage(){
               <thead><tr><th>{tr('Služba','Service')}</th><th>{tr('Stav','Status')}</th><th>{tr('Odezva','Latency')}</th><th>{tr('Důležitost','Importance')}</th></tr></thead>
               <tbody>{states.map(({key,status,latency})=><tr key={key}>
                 <td><strong>{names[key]}</strong></td>
-                <td><span className={styles.badge} data-state={stale?'stale':status??'unknown'}>{stale?tr('Neověřeno','Unverified'):status==='up'?tr('Dostupná','Online'):status==='down'?tr('Nedostupná','Down'):tr('Neznámý','Unknown')}</span></td>
+                <td><span className={styles.badge} data-state={stale?'stale':status??'unknown'}>{stale?tr('Neověřeno','Unverified'):status==='up'?tr('Dostupná','Online'):status==='down'?tr('Nedostupná','Down'):key==='mail'&&dep?smtpMaintenanceCopy[locale].states.disabled:tr('Neznámý','Unknown')}</span></td>
                 <td>{!stale&&typeof latency==='number'?`${latency.toFixed(0)} ms`:'—'}</td>
                 <td>{key==='mail'?tr('Volitelná','Optional'):tr('Kritická','Critical')}</td>
               </tr>)}</tbody>
