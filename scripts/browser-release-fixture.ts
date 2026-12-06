@@ -76,7 +76,7 @@ async function main(){
     await tx.execute(sql`INSERT INTO organizational_units(id,event_id,name,slug) VALUES(${team},${event},'Browser investigation team','investigation')`);
     await tx.execute(sql`INSERT INTO event_memberships(id,event_id,user_id) VALUES(${membership},${event},${participant})`);
     await tx.execute(sql`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${membership},${team})`);
-    await tx.execute(sql`INSERT INTO roles(id,event_id,name,slug) VALUES(${role},${event},'Browser participant','participant')`);
+    await tx.execute(sql`INSERT INTO roles(id,event_id,name,slug,description) VALUES(${role},${event},'Browser participant','participant','Browser custom role description')`);
     for(const permission of ['event.read','task.read','task.create'])await tx.execute(sql`INSERT INTO role_permissions(id,role_id,permission_key,scope) VALUES(gen_random_uuid(),${role},${permission},'EVENT')`);
     await tx.execute(sql`INSERT INTO role_assignments(id,role_id,membership_id) VALUES(gen_random_uuid(),${role},${membership})`);
     await tx.execute(sql`INSERT INTO resources(id,event_id,resource_type,visibility) VALUES(${task},${event},'operational_task','EVENT'),(${foreignTask},${foreign},'operational_task','EVENT')`);

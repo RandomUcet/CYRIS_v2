@@ -297,6 +297,34 @@ try{
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }
+  // Render canonical stored templates in every supported locale and search by localized text.
+  try {
+    await page.setViewportSize({width:1440,height:1000});
+    for (const [locale, searchLabel, phrase] of [
+      ['en','Search roles','Processes laboratory work'],
+      ['cs','Hledat role','Zpracovává laboratorní práci'],
+      ['de','Rollen suchen','Bearbeitet Laboraufträge'],
+      ['pl','Szukaj ról','Realizuje prace laboratoryjne'],
+    ]) {
+      assert.ok((await admin.request.patch(pref,{data:{locale}})).ok());
+      await page.goto(base+'/admin/roles');
+      await page.waitForFunction(expected=>document.documentElement.lang===expected,locale);
+      await page.locator('#admin-role-exercise').selectOption(fixture.event);
+      const stock=page.getByRole('row').filter({has:page.getByText('laboratory-worker',{exact:true})});
+      const custom=page.getByRole('row').filter({has:page.getByText('Browser participant',{exact:true})});
+      await stock.getByText(phrase,{exact:false}).waitFor();
+      await custom.getByText('Browser custom role description',{exact:true}).waitFor();
+      const search=page.getByRole('textbox',{name:searchLabel,exact:true});
+      await search.fill(phrase);
+      await custom.waitFor({state:'hidden'});
+      assert.equal(await stock.isVisible(),true,'translated description remains searchable in '+locale);
+      await search.clear();
+      await custom.waitFor({state:'visible'});
+      if(locale==='cs')await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
+    }
+  } finally {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
   {
