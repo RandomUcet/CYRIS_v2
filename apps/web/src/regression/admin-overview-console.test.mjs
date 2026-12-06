@@ -22,6 +22,8 @@ test('AG-UX02 admin console copy supports cs, en, de, pl and derives honest aler
     assert.ok(c.aiCardTitle.length > 0, `${loc}: aiCardTitle`);
     assert.ok(c.corpusCardTitle.length > 0, `${loc}: corpusCardTitle`);
     assert.ok(c.infraSeparationNote.length > 0, `${loc}: infraSeparationNote`);
+    assert.ok(c.searchOperationsAria && c.clearOperationsFilters, `${loc}: operation search and reset`);
+    assert.notEqual(c.searchOperationsAria, c.filterOperationsAria);
     for (const dep of ['postgres', 'redis', 'typesense', 'storage', 'mail']) {
       assert.ok(c.depNames[dep], `${loc}: depNames.${dep}`);
     }

@@ -35,6 +35,16 @@ try{
     assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
     const tools=page.locator('section[aria-labelledby="admin-tools"]');
     await tools.locator('a[href="/admin/health"]').waitFor();
+    const search=operations.getByRole('searchbox',{name:'Search operations',exact:true});
+    const filters=operations.getByRole('group',{name:'Filter operations',exact:true});
+    const allFilter=filters.getByRole('button',{name:'All',exact:true});
+    await filters.getByRole('button',{name:'Archived',exact:true}).click();
+    await search.fill('no-such-operation-browser-fixture');
+    await operations.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await controlLink.waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await allFilter.getAttribute('aria-pressed'),'true');
+    assert.ok(await search.evaluate(el=>document.activeElement===el),'Clearing filters restores focus to search');
     const telemetry=page.getByRole('region',{name:'Platform infrastructure and background services',exact:true});
     await telemetry.waitFor();
     for (const width of [1600,390]) {

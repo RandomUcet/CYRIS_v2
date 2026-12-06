@@ -71,6 +71,8 @@ type AdminCopy = {
   alertCorpusIssue: string;
   filterOperationsPlaceholder: string;
   filterOperationsAria: string;
+  searchOperationsAria: string;
+  clearOperationsFilters: string;
   filterAll: string;
   filterActive: string;
   filterDraft: string;
@@ -123,6 +125,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronizace nebo index právního korpusu vyžaduje kontrolu.',
     filterOperationsPlaceholder: 'Filtrovat operace…',
     filterOperationsAria: 'Filtrovat operace',
+    searchOperationsAria: 'Hledat operace',
+    clearOperationsFilters: 'Zrušit filtry',
     filterAll: 'Vše',
     filterActive: 'Aktivní',
     filterDraft: 'Koncept',
@@ -173,6 +177,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Legal corpus synchronization or search index needs attention.',
     filterOperationsPlaceholder: 'Filter operations…',
     filterOperationsAria: 'Filter operations',
+    searchOperationsAria: 'Search operations',
+    clearOperationsFilters: 'Clear filters',
     filterAll: 'All',
     filterActive: 'Active',
     filterDraft: 'Draft',
@@ -223,6 +229,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronisierung oder Index des Rechtskorpus erfordert Prüfung.',
     filterOperationsPlaceholder: 'Einsätze filtern…',
     filterOperationsAria: 'Einsätze filtern',
+    searchOperationsAria: 'Einsätze suchen',
+    clearOperationsFilters: 'Filter zurücksetzen',
     filterAll: 'Alle',
     filterActive: 'Aktiv',
     filterDraft: 'Entwurf',
@@ -273,6 +281,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronizacja lub indeks korpusu prawnego wymaga kontroli.',
     filterOperationsPlaceholder: 'Filtruj operacje…',
     filterOperationsAria: 'Filtruj operacje',
+    searchOperationsAria: 'Szukaj operacji',
+    clearOperationsFilters: 'Wyczyść filtry',
     filterAll: 'Wszystkie',
     filterActive: 'Aktywne',
     filterDraft: 'Szkic',

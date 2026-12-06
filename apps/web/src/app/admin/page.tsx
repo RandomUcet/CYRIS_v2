@@ -94,6 +94,7 @@ export default function AdminOverviewPage() {
   const [opsFilter, setOpsFilter] = useState<OpsFilter>('ALL');
 
   const requestTicket = useRef(0);
+  const operationsSearch = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!canViewHealth && !canViewIntegrations && !canViewCorpus) return;
@@ -261,9 +262,10 @@ export default function AdminOverviewPage() {
             {events.length > 0 && (
               <div className={styles.filterBar}>
                 <input
+                  ref={operationsSearch}
                   type="search"
                   className={styles.searchInput}
-                  aria-label={copy.filterOperationsAria}
+                  aria-label={copy.searchOperationsAria}
                   placeholder={copy.filterOperationsPlaceholder}
                   value={opsQuery}
                   onChange={e => setOpsQuery(e.target.value)}
@@ -276,7 +278,20 @@ export default function AdminOverviewPage() {
             ) : ordered.length === 0 ? (
               <p className={styles.emptyNote}>{t('admin.dashboard.noContext')}</p>
             ) : filteredEvents.length === 0 ? (
-              <p className={styles.emptyNote}>{copy.noMatchingOperations}</p>
+              <div>
+                <p className={styles.emptyNote} role="status">{copy.noMatchingOperations}</p>
+                <button
+                  type="button"
+                  className={styles.actionSecondary}
+                  onClick={() => {
+                    setOpsQuery('');
+                    setOpsFilter('ALL');
+                    operationsSearch.current?.focus();
+                  }}
+                >
+                  {copy.clearOperationsFilters}
+                </button>
+              </div>
             ) : (
               <ul className={styles.eventList}>
                 {filteredEvents.map(event => (
