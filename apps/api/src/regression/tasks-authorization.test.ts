@@ -10,7 +10,7 @@ import {
   unitCapabilities, resources, evidence, exerciseDisruptions, operationalTasks, auditEvents, outboxEvents, forensicAnalyses, resourceAssignments, notifications as notificationRows,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
-import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema, type NotificationItem } from '@cyris/contracts';
+import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema } from '@cyris/contracts';
 import { DatabaseService } from '../modules/database/database.service.js';
 import { AuthorizationService } from '../modules/authorization/authorization.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
@@ -919,7 +919,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         enqueue: async () => {},
         matchesMailbox: () => true,
       } as never, auth);
-      const approved = (notice: NotificationItem) => inbox.approvedEmail({ ...notice, mailboxTag: 'fixture' });
+      const approved = (notice: import('@cyris/contracts').NotificationItem) =>
+        inbox.approvedEmail({ ...notice, mailboxTag: 'fixture' });
       const laboratory = new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
       const request = { analysisType: 'Assignment inbox fixture', evidenceIds: [evidenceId], assignedUnitId: unitA, visibility: 'EVENT' as const };
       const original = await laboratory.createAnalysis(eventA, request, requester);
