@@ -7,13 +7,15 @@ export const LegalBulkImportSchema=z.object({sources:z.array(LegalSourceInputSch
 export type LegalBulkImportResult={inserted:number;unchanged:number};
 export type LegalSource=Omit<LegalSourceInput,'confirmedSource'>&{id:string;eventId:string;sha256:string;createdAt:string};
 export const LegalSearchSchema=z.object({q:z.string().trim().max(160).default(''),asOf:LegalDateSchema}).strict();
-export type LegalSearchResult={items:LegalSource[];asOf:string;hasMore:boolean};
+export type LegalSearchResult={items:LegalSource[];asOf:string;hasMore:boolean;officialScopeDate?:string};
 export const LegalResearchInputSchema=z.object({question:z.string().trim().min(10).max(3000),asOf:LegalDateSchema,sourceIds:z.array(z.string().uuid()).max(5).refine(a=>new Set(a).size===a.length),autoSources:z.boolean().optional(),locale:z.enum(['cs','en']).default('cs')}).strict().refine(x=>x.autoSources===true?x.sourceIds.length===0:x.sourceIds.length>0,'Choose automatic retrieval or explicit sources');
 export type LegalResearchInput=z.infer<typeof LegalResearchInputSchema>;
+export const LegalResearchCoverageErrorSchema=z.object({code:z.literal('LEGAL_CORPUS_DATE_OUTSIDE_COVERAGE'),officialScopeDate:LegalDateSchema});
+export type LegalResearchCoverageError=z.infer<typeof LegalResearchCoverageErrorSchema>;
 export const LegalResearchDraftSchema=z.object({points:z.array(z.object({analysis:z.string().min(1).max(1600),sourceIds:z.array(z.string().uuid()).min(1).max(5)}).strict()).min(1).max(8),missingFacts:z.array(z.string().max(600)).max(8),limitations:z.array(z.string().max(600)).min(1).max(8)}).strict();
 // Global citations are immutable snapshot references, not event-private library records.
 export type LegalResearchSource=(LegalSource&{origin:'EXERCISE_CURATED_OVERRIDE';snapshotId:null})|(Omit<LegalSource,'eventId'|'createdAt'>&{origin:'OFFICIAL_GLOBAL_CORPUS';snapshotId:string;eventId:null});
-export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];retrieval?:{engine:'TYPESENSE'|'POSTGRES_FALLBACK';snapshotId:string|null;degraded:boolean};asOf:string;runId:string;model:string;durationMs:number};
+export type LegalResearchResult=z.infer<typeof LegalResearchDraftSchema>&{sources:LegalResearchSource[];retrieval?:{engine:'TYPESENSE'|'POSTGRES_FALLBACK';snapshotId:string|null;degraded:boolean;officialScopeDate?:string};asOf:string;runId:string;model:string;durationMs:number};
 
 export const LegalCorpusFailureCodeSchema=z.enum(['SOURCE_LIMIT','SOURCE_UNAVAILABLE','SOURCE_RESPONSE','PROCESSING_FAILED']);
 export type LegalCorpusFailureCode=z.infer<typeof LegalCorpusFailureCodeSchema>;
@@ -22,10 +24,10 @@ export type LegalCorpusFailureCode=z.infer<typeof LegalCorpusFailureCodeSchema>;
 export type LegalCorpusAdminStatus={
  checkedAt:string;
  catalog?:{state:'PARTIAL'|'IMPORT_PENDING'|'CAPACITY_LIMIT'|'CATALOG_COVERED'|'SOURCE_UNAVAILABLE';supportedActs:number|null;rawRecords:number|null};
- snapshot:{activatedAt:string|null;acts:number;provisions:number;versions:number}|null;
+ snapshot:{activatedAt:string|null;acts:number;provisions:number;versions:number;scopeDate?:string}|null;
  sync:{paused:boolean;active:boolean;lastAttemptAt:string|null;lastSuccessAt:string|null;hasError:boolean};
  index:{status:string;inSync:boolean;lastSyncAt:string|null};
- job:{status:string;totalActs:number;completedActs:number;stagedProvisions:number;updatedAt:string;hasError:boolean;
+ job:{status:string;totalActs:number;completedActs:number;stagedProvisions:number;updatedAt:string;hasError:boolean;scopeDate?:string;
   failure?:{reference:string;act:string;code:LegalCorpusFailureCode}}|null;
 };
 export const LegalCorpusControlSchema=z.discriminatedUnion('action',[
@@ -33,3 +35,6 @@ export const LegalCorpusControlSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('RESUME'),expectedPaused:z.literal(true)}).strict(),
 ]);
 export type LegalCorpusControl=z.infer<typeof LegalCorpusControlSchema>;
+export const LegalCorpusBootstrapSchema=z.object({scopeDate:LegalDateSchema}).strict();
+export type LegalCorpusBootstrap=z.infer<typeof LegalCorpusBootstrapSchema>;
+export type LegalCorpusBootstrapReceipt={reference:string;scopeDate:string};

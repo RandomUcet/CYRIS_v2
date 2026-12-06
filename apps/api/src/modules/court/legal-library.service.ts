@@ -44,8 +44,11 @@ export class LegalLibraryService{
  async search(eventId:string,user:AuthenticatedUser,q:string,asOf:string):Promise<LegalSearchResult>{
   await this.read(eventId,user);
   const terms=q.trim().split(/\s+/).filter(Boolean).slice(0,8);
-  const rows=await this.db.client.select().from(legalLibrary).where(and(this.effective(eventId,asOf),...terms.map(t=>sql`strpos(lower(concat_ws(' ',${legalLibrary.act},${legalLibrary.provision},${legalLibrary.heading},${legalLibrary.text})),lower(${t}))>0`))).orderBy(asc(legalLibrary.act),asc(legalLibrary.provision),asc(legalLibrary.id)).limit(21);
-  return {items:rows.slice(0,20).map(r=>this.map(r)),asOf,hasMore:rows.length>20};
+  const [rows,official]=await Promise.all([
+   this.db.client.select().from(legalLibrary).where(and(this.effective(eventId,asOf),...terms.map(t=>sql`strpos(lower(concat_ws(' ',${legalLibrary.act},${legalLibrary.provision},${legalLibrary.heading},${legalLibrary.text})),lower(${t}))>0`))).orderBy(asc(legalLibrary.act),asc(legalLibrary.provision),asc(legalLibrary.id)).limit(21),
+   new PostgresLegalCorpusRepository(this.db.client).getActiveSnapshot('CZ_STATUTE'),
+  ]);
+  return {items:rows.slice(0,20).map(r=>this.map(r)),asOf,hasMore:rows.length>20,...(official?.scopeDate?{officialScopeDate:official.scopeDate}:{})};
  }
  async add(eventId:string,user:AuthenticatedUser,input:LegalSourceInput):Promise<LegalSource>{
   await this.auth.assertAuthorized({user,permission:Permissions.SCENARIO_MANAGE,context:{eventId}});
@@ -101,7 +104,14 @@ export class LegalLibraryService{
   const searchService=new HybridLegalCorpusSearchService(new PostgresLegalCorpusRepository(this.db.client),index??null);
   const localSources=selected.map(r=>this.map(r));
   const combined=await resolveCombinedLegalSourcesForOperation({searchService,question,decisionDate:asOf,eventPrivateExcerpts:localSources});
-  if(!combined.sources.length)throw new BadRequestException('No matching effective sources in the verified corpus or operation library; refine the question');
+  if(!combined.sources.length){
+   const scopeDate=combined.officialScopeDate;
+   if(scopeDate&&scopeDate!==asOf)throw new BadRequestException({
+    statusCode:400,code:'LEGAL_CORPUS_DATE_OUTSIDE_COVERAGE',officialScopeDate:scopeDate,
+    message:'The requested date is outside official corpus coverage and no matching operation excerpts were found',
+   });
+   throw new BadRequestException('No matching effective sources in the verified corpus or operation library; refine the question');
+  }
   const sources=combined.sources.map((source):LegalResearchSource=>{
    if(source.origin==='OFFICIAL_GLOBAL_CORPUS'){
     if(!source.snapshotId)throw new ConflictException('Official source snapshot missing');
@@ -111,7 +121,8 @@ export class LegalLibraryService{
    if(!local)throw new ConflictException('Operation source missing');
    return {...local,origin:'EXERCISE_CURATED_OVERRIDE',snapshotId:null};
   });
-  return {sources, retrieval:{engine:combined.searchEngine, snapshotId:combined.globalSnapshotId, degraded:combined.degradedReason!==null}};
+  return {sources, retrieval:{engine:combined.searchEngine, snapshotId:combined.globalSnapshotId, degraded:combined.degradedReason!==null,
+   ...(combined.officialScopeDate?{officialScopeDate:combined.officialScopeDate}:{})}};
  }
  async research(eventId:string,user:AuthenticatedUser,input:LegalResearchInput):Promise<LegalResearchResult>{
   await this.read(eventId,user);

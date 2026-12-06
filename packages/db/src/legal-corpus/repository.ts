@@ -30,7 +30,10 @@ export class LegalCorpusPromotionFenceError extends Error {
     this.name='LegalCorpusPromotionFenceError';
   }
 }
-export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL';
+export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL' | 'DATED_BOOTSTRAP';
+type CorpusTransaction = Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0];
+type CorpusSyncJob = typeof legalCorpusSyncJobs.$inferSelect;
+const DATED_BOOTSTRAP_RUNNABLE = ['PENDING', 'RUNNING', 'PAUSED'];
 export type SyncJobStatus =
   | 'PENDING'
   | 'RUNNING'
@@ -91,6 +94,7 @@ export interface CorpusAdminDiagnostics {
     readonly activatedAt: string | null;
     readonly ageHours: number;
     readonly stale: boolean;
+    readonly scopeDate: string | null;
   } | null;
   readonly counts: {
     readonly acts: number;
@@ -138,6 +142,7 @@ export interface PersistentQueryResult {
   readonly snapshotId: string | null;
   readonly snapshotActivatedAt: string | null;
   readonly decisionDate: string;
+  readonly scopeDate?: string;
   readonly collection: LegalCollectionKind;
   readonly provisions: readonly NormalizedLegalProvision[];
   readonly totalCandidates: number;
@@ -216,6 +221,93 @@ export class PostgresLegalCorpusRepository {
       .insert(legalCorpusSyncState)
       .values({ collection })
       .onConflictDoNothing({ target: legalCorpusSyncState.collection });
+  }
+
+  /** Queue or retry the exact date under the same collection lock used by promotion. */
+  async queueDatedBootstrap(tx: CorpusTransaction, inputDate: string) {
+    const scopeDate = LegalDateSchema.parse(inputDate);
+    const collection = 'CZ_STATUTE';
+    await tx.insert(legalCorpusSyncState).values({ collection }).onConflictDoNothing();
+    const [state] = await tx.select({
+      leaseActive: sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>clock_timestamp(),false)`,
+    }).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection, collection)).for('update');
+    const [active] = await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots)
+      .where(and(eq(legalCorpusSnapshots.collection, collection), eq(legalCorpusSnapshots.status, 'ACTIVE'))).limit(1);
+    if (active) return { status: 'ACTIVE_SNAPSHOT' } as const;
+
+    const [existing] = await tx.select().from(legalCorpusSyncJobs).where(and(
+      eq(legalCorpusSyncJobs.collection, collection), eq(legalCorpusSyncJobs.mode, 'DATED_BOOTSTRAP'),
+      inArray(legalCorpusSyncJobs.status, [...DATED_BOOTSTRAP_RUNNABLE, 'FAILED']),
+    )).limit(1);
+    if (existing && existing.scopeDate === scopeDate && existing.status !== 'FAILED') {
+      return { status: 'ALREADY_QUEUED', reference: existing.id, scopeDate } as const;
+    }
+    if (state?.leaseActive) return { status: 'ACTIVE_LEASE' } as const;
+    if (existing && existing.status !== 'FAILED') return { status: 'DIFFERENT_DATE_QUEUED' } as const;
+    if (existing?.scopeDate === scopeDate && !existing.targetSnapshotId) {
+      await tx.update(legalCorpusSyncJobs).set({ status:'PENDING', lastError:null, completedAt:null, updatedAt:sql`clock_timestamp()` })
+        .where(eq(legalCorpusSyncJobs.id, existing.id));
+      return { status: 'QUEUED', reference: existing.id, scopeDate } as const;
+    }
+    if (existing) {
+      // Retain the previous staged evidence under its original date and job ID.
+      await tx.update(legalCorpusSyncJobs).set({ status:'CANCELLED', updatedAt:sql`clock_timestamp()` })
+        .where(eq(legalCorpusSyncJobs.id, existing.id));
+    }
+    const reference = randomUUID();
+    await tx.insert(legalCorpusSyncJobs).values({
+      id:reference, collection, channel:'ESBIRKA_SPARQL', mode:'DATED_BOOTSTRAP', status:'PENDING', scopeDate,
+      requestedActsJson:[...CYRIS_CORE_STATUTES].sort(), totalActs:CYRIS_CORE_STATUTES.length,
+    });
+    return { status: 'QUEUED', reference, scopeDate } as const;
+  }
+
+  private async findDatedBootstrap(client: Pick<CyrisDatabase,'select'>): Promise<CorpusSyncJob | undefined> {
+    const [job] = await client.select().from(legalCorpusSyncJobs).where(and(
+      eq(legalCorpusSyncJobs.collection,'CZ_STATUTE'), eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),
+      inArray(legalCorpusSyncJobs.status,DATED_BOOTSTRAP_RUNNABLE),
+    )).limit(1);
+    return job;
+  }
+
+  async hasQueuedDatedBootstrap(): Promise<boolean> {
+    const [queued]=await this.db.select({id:legalCorpusSyncJobs.id}).from(legalCorpusSyncJobs)
+      .innerJoin(legalCorpusSyncState,eq(legalCorpusSyncState.collection,legalCorpusSyncJobs.collection)).where(and(
+        eq(legalCorpusSyncJobs.collection,'CZ_STATUTE'),eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),
+        inArray(legalCorpusSyncJobs.status,DATED_BOOTSTRAP_RUNNABLE),eq(legalCorpusSyncState.paused,false),
+        or(isNull(legalCorpusSyncState.leaseExpiresAt),lte(legalCorpusSyncState.leaseExpiresAt,sql`clock_timestamp()`)),
+      )).limit(1);
+    return Boolean(queued);
+  }
+
+  async claimDatedBootstrap(leaseOwner: string): Promise<{job:CorpusSyncJob;resumed:boolean}|null> {
+    const collection = 'CZ_STATUTE';
+    return this.db.transaction(async tx => {
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      const job = await this.findDatedBootstrap(tx);
+      if (!job) return null;
+      const [active] = await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots)
+        .where(and(eq(legalCorpusSnapshots.collection, collection), eq(legalCorpusSnapshots.status, 'ACTIVE'))).limit(1);
+      if (active) {
+        await tx.update(legalCorpusSyncJobs).set({status:'CANCELLED',lastError:'An active snapshot already exists',completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`})
+          .where(eq(legalCorpusSyncJobs.id,job.id));
+        return null;
+      }
+      await tx.update(legalCorpusSyncJobs).set({status:'RUNNING',updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,job.id));
+      await tx.update(legalCorpusSyncState).set({activeJobId:job.id,updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncState.collection,collection));
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      return {job,resumed:job.completedActCount>0||job.status!=='PENDING'};
+    });
+  }
+
+  async failDatedBootstrap(jobId: string, leaseOwner: string, lastError: string): Promise<void> {
+    await this.db.transaction(async tx => {
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      await this.assertActiveSyncJob(tx,'CZ_STATUTE',jobId);
+      await tx.update(legalCorpusSyncJobs).set({status:'FAILED',lastError,cursorJson:{},completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`})
+        .where(and(eq(legalCorpusSyncJobs.id,jobId),eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),eq(legalCorpusSyncJobs.status,'RUNNING')));
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+    });
   }
 
   /**
@@ -518,7 +610,7 @@ export class PostgresLegalCorpusRepository {
   async startOrResumeSyncJob(input: {
     readonly collection: LegalCollectionKind;
     readonly channel: LegalSourceChannel;
-    readonly mode: SyncJobMode;
+    readonly mode: Exclude<SyncJobMode,'DATED_BOOTSTRAP'>;
     readonly requestedActs: readonly string[];
     readonly forceNew?: boolean;
     readonly leaseOwner?:string;
@@ -786,6 +878,9 @@ export class PostgresLegalCorpusRepository {
     const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
     const base=input.appendToSnapshotId?await this.getActiveSnapshot(input.collection):null;
     if(input.appendToSnapshotId&&base?.id!==input.appendToSnapshotId)throw Error('Active corpus changed before delta preparation');
+    if(base?.scopeDate)throw Error('Date-scoped snapshots require a version-aware expansion');
+    const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
+    const scopeDate=job?.scopeDate??null;
     if(Number(size?.bytes??0)>64*1024*1024)throw Error('Staged corpus exceeds bounded promotion memory budget');
     const batches = await this.db
       .select()
@@ -811,7 +906,6 @@ export class PostgresLegalCorpusRepository {
     }
 
     if(base){
-      const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
       const incomingActs=new Set(provisions.map(p=>p.act));
       const requested=new Set(job?.requestedActsJson??[]);
       const completed=new Set(job?.completedActsJson??[]);
@@ -833,8 +927,9 @@ export class PostgresLegalCorpusRepository {
       warnings,
       metrics: input.metrics,
       preserveExistingActs:true,
+      scopeDate,
       // A resumed job may contain older staged data; use the oldest batch timestamp.
-      fullRefreshAt:batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
+      fullRefreshAt:!scopeDate&&batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
       leaseOwner:input.leaseOwner,
       expectedActiveSnapshotId:input.appendToSnapshotId,
       jobId:input.jobId,
@@ -859,6 +954,7 @@ export class PostgresLegalCorpusRepository {
     readonly leaseOwner?:string;
     readonly expectedActiveSnapshotId?:string;
     readonly jobId?:string;
+    readonly scopeDate?:string|null;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -870,6 +966,20 @@ export class PostgresLegalCorpusRepository {
           `Provision ${p.act} ${p.provision} has collection "${p.collection}" != "${input.collection}"`,
       );
     const allErrors = [...validation.errors, ...collectionErrors];
+    if(input.scopeDate){
+      if(!input.jobId||!input.leaseOwner)throw Error('Date-scoped activation requires an owned bootstrap job');
+      const date=LegalDateSchema.parse(input.scopeDate);
+      const editions=new Map<string,string>();
+      for(const provision of input.provisions){
+        const previous=editions.get(provision.act);
+        if(provision.sourceChannel!=='ESBIRKA_SPARQL'||!isEffectiveOnDecisionDate(provision,date,false)||
+           (previous!==undefined&&previous!==provision.versionUri)){
+          allErrors.push('Date-scoped bootstrap requires one verified effective official edition per core act');
+          break;
+        }
+        editions.set(provision.act,provision.versionUri);
+      }
+    }
     const now = new Date();
     const entropy = randomBytes(3).toString('hex');
     const snapshotId = `snap_${now.toISOString().replace(/[:.]/g, '-')}_${validation.normalizedSha256.slice(0, 8)}_${entropy}`;
@@ -881,7 +991,10 @@ export class PostgresLegalCorpusRepository {
       const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
       if(!job||job.status!=='RUNNING'||job.collection!==input.collection||job.channel!==input.channel||state?.activeJobId!==job.id)
         throw Error('Full import job is no longer active');
+      if(job.scopeDate!==(input.scopeDate??null))throw Error('Snapshot date does not match the owned bootstrap job');
       const acts=new Set(input.provisions.map(p=>p.act));
+      if(input.scopeDate&&(acts.size!==CYRIS_CORE_STATUTES.length||CYRIS_CORE_STATUTES.some(act=>!acts.has(act))))
+        throw Error('Date-scoped bootstrap requires the complete core act set');
       if(!job.requestedActsJson.length||job.completedActCount!==job.totalActs||
          job.requestedActsJson.length!==acts.size||job.requestedActsJson.some(act=>!acts.has(act)||!job.completedActsJson.includes(act)))
         throw Error('Full import checkpoint is incomplete or inconsistent');
@@ -912,6 +1025,7 @@ export class PostgresLegalCorpusRepository {
           .limit(1);
         previousActiveId = active?.id ?? null;
         if(input.expectedActiveSnapshotId&&previousActiveId!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+        if(input.scopeDate&&previousActiveId)throw Error('Date-scoped bootstrap requires an empty corpus');
 
         await tx.insert(legalCorpusSnapshots).values({
           id: snapshotId,
@@ -924,6 +1038,7 @@ export class PostgresLegalCorpusRepository {
           actCount: 0,
           versionCount: 0,
           status: 'REJECTED',
+          scopeDate: input.scopeDate,
           parentSnapshotId: previousActiveId,
           warningsJson: [...(input.warnings ?? []), ...allErrors].slice(0, 100),
           metricsJson: input.metrics ?? {},
@@ -978,6 +1093,7 @@ export class PostgresLegalCorpusRepository {
         .limit(1);
 
       if(input.expectedActiveSnapshotId&&active?.id!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+      if(input.scopeDate&&active)throw Error('Date-scoped bootstrap requires an empty corpus');
 
       // Worker refreshes must not shrink coverage, including when another replica
       // promoted a larger snapshot between planning and acquiring the lease.
@@ -1023,6 +1139,7 @@ export class PostgresLegalCorpusRepository {
         actCount,
         versionCount,
         status: 'STAGED',
+        scopeDate: input.scopeDate,
         parentSnapshotId: active?.id ?? null,
         warningsJson: [...(input.warnings ?? [])].slice(0, 200),
         metricsJson: input.metrics ?? {},
@@ -1350,6 +1467,9 @@ export class PostgresLegalCorpusRepository {
           eq(legalCorpusProvisions.snapshotId, input.snapshotId),
           eq(legalCorpusProvisions.collection, input.collection),
           inArray(legalCorpusProvisions.id, [...input.ids]),
+          sql`exists (select 1 from ${legalCorpusSnapshots}
+            where ${legalCorpusSnapshots.id}=${legalCorpusProvisions.snapshotId}
+              and (${legalCorpusSnapshots.scopeDate} is null or ${legalCorpusSnapshots.scopeDate}=${decisionDate}::date))`,
         ),
       );
 
@@ -1395,6 +1515,7 @@ export class PostgresLegalCorpusRepository {
     readonly activeSnapshotActivatedAt: string | null;
     readonly searchIndexStatus: SearchIndexStatus;
     readonly inSyncWithActive: boolean;
+    readonly scopeDate: string | null;
   }> {
     const [active, stateRows] = await Promise.all([
       this.getActiveSnapshot(collection),
@@ -1411,6 +1532,7 @@ export class PostgresLegalCorpusRepository {
     return {
       activeSnapshotId: active?.id ?? null,
       activeSnapshotActivatedAt: active?.activatedAt?.toISOString() ?? null,
+      scopeDate: active?.scopeDate ?? null,
       searchIndexStatus: (state?.searchIndexStatus ?? 'UNAVAILABLE') as SearchIndexStatus,
       inSyncWithActive: Boolean(active && state?.syncedSnapshotId === active.id),
     };
@@ -1509,6 +1631,15 @@ export class PostgresLegalCorpusRepository {
       };
     }
 
+    const coverage=active.scopeDate?{scopeDate:active.scopeDate}:{};
+    if(active.scopeDate&&active.scopeDate!==decisionDate){
+      return {
+        ...coverage,
+        snapshotId:active.id,snapshotActivatedAt:active.activatedAt?.toISOString()??null,decisionDate,collection,
+        provisions:[],totalCandidates:0,failClosedReason:'The requested date is outside verified official corpus coverage',
+      };
+    }
+
     const parsedCitations = parseCzechLegalCitations(input.question);
     const queryTerms = [...new Set(tokenizeCzechLegalText(input.question))].slice(
       0,
@@ -1517,6 +1648,7 @@ export class PostgresLegalCorpusRepository {
 
     if (parsedCitations.length === 0 && queryTerms.length === 0) {
       return {
+        ...coverage,
         snapshotId: active.id,
         snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
         decisionDate,
@@ -1622,6 +1754,7 @@ export class PostgresLegalCorpusRepository {
 
     if (candidateRows.length === 0) {
       return {
+        ...coverage,
         snapshotId: active.id,
         snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
         decisionDate,
@@ -1700,6 +1833,7 @@ export class PostgresLegalCorpusRepository {
     }
 
     return {
+      ...coverage,
       snapshotId: active.id,
       snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
       decisionDate,
@@ -1832,6 +1966,7 @@ export class PostgresLegalCorpusRepository {
             activatedAt: active.activatedAt?.toISOString() ?? null,
             ageHours: ageHours ?? 0,
             stale,
+            scopeDate: active.scopeDate,
           }
         : null,
       counts: {

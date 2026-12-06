@@ -49,6 +49,7 @@ export interface LegalCorpusSyncRunResult {
     | 'UNCHANGED'
     | 'PAUSED'
     | 'SKIPPED_LOCKED'
+    | 'SKIPPED_NO_REQUEST'
     | 'LEASE_LOST'
     | 'SOURCE_UNAVAILABLE'
     | 'PARTIAL_FAILED'
@@ -175,10 +176,13 @@ export class LegalCorpusSyncWorkerService {
   async tick(options?: {
     readonly maxAgeHours?: number;
     readonly expansionCatalogPath?: string;
+    readonly onlyQueued?: boolean;
   }): Promise<LegalCorpusSyncRunResult | null> {
     if (this.stopping) return null;
     return this.work.run(async () => {
       const repo = this.getRepository();
+      if(await repo.hasQueuedDatedBootstrap())return this.executeSync({onlyQueued:true});
+      if(options?.onlyQueued)return null;
       const diag = await repo.getDiagnostics('CZ_STATUTE', {
         maxAgeHours: options?.maxAgeHours ?? 24,
       });
@@ -197,6 +201,13 @@ export class LegalCorpusSyncWorkerService {
           peakHeapMb: Number((process.memoryUsage().heapUsed / 1_048_576).toFixed(2)),
           message: `Sync paused: ${diag.pauseReason ?? 'operator request'}`,
         };
+      }
+
+      // The scheduler can repair the index for a dated snapshot without treating
+      // its one-date coverage as authority to refresh or expand the corpus.
+      if(diag.activeSnapshot?.scopeDate){
+        await this.repairSearchIndex(repo,diag);
+        return null;
       }
 
       const covered=await repo.getCoveredActs('CZ_STATUTE');
@@ -223,15 +234,7 @@ export class LegalCorpusSyncWorkerService {
       if(pending&&pending.length<=5&&pending.every(act=>!existing.includes(act))&&existing.length+pending.length<=AUTOMATIC_ACT_LIMIT){
         return this.executeSync({mode:'FULL_CORPUS',acts:pending,appendToActive:true});
       }
-      if(diag.activeSnapshot&&(!diag.searchIndex.inSyncWithActive||diag.searchIndex.status!=='READY')){
-        const lease=await repo.acquireSyncLease('CZ_STATUTE',this.workerId,this.leaseMs);
-        if(lease.acquired){
-          try{
-            const indexer=new LegalCorpusTypesenseIndexer(repo,this.getTypesenseClient(),{collectionName:this.typesenseCollectionName});
-            await indexer.syncActiveSnapshot('CZ_STATUTE',{leaseOwner:this.workerId,leaseMs:this.leaseMs});
-          }finally{await repo.releaseSyncLease('CZ_STATUTE',this.workerId);}
-        }
-      }
+      await this.repairSearchIndex(repo,diag);
       // Automatic discovery does not require the administrator to supply a local file.
       // Keep local-file ingestion for explicitly configured offline mirrors.
       if(options?.expansionCatalogPath)return this.executeCatalogExpansionWave(options.expansionCatalogPath);
@@ -260,6 +263,16 @@ export class LegalCorpusSyncWorkerService {
       }
       return null;
     }, null);
+  }
+
+  private async repairSearchIndex(repo:PostgresLegalCorpusRepository,diag:CorpusAdminDiagnostics):Promise<void>{
+    if(!diag.activeSnapshot||(diag.searchIndex.inSyncWithActive&&diag.searchIndex.status==='READY'))return;
+    const lease=await repo.acquireSyncLease('CZ_STATUTE',this.workerId,this.leaseMs);
+    if(!lease.acquired)return;
+    try{
+      const indexer=new LegalCorpusTypesenseIndexer(repo,this.getTypesenseClient(),{collectionName:this.typesenseCollectionName});
+      await indexer.syncActiveSnapshot('CZ_STATUTE',{leaseOwner:this.workerId,leaseMs:this.leaseMs});
+    }finally{await repo.releaseSyncLease('CZ_STATUTE',this.workerId);}
   }
 
   /**
@@ -326,7 +339,7 @@ export class LegalCorpusSyncWorkerService {
    */
   async runSync(input?: {
     readonly collection?: LegalCollectionKind;
-    readonly mode?: SyncJobMode;
+    readonly mode?: Exclude<SyncJobMode,'DATED_BOOTSTRAP'>;
     readonly acts?: readonly string[];
     readonly versionDates?: readonly string[];
     readonly forceNewJob?: boolean;
@@ -351,16 +364,18 @@ export class LegalCorpusSyncWorkerService {
 
   private async executeSync(input?: {
     readonly collection?: LegalCollectionKind;
-    readonly mode?: SyncJobMode;
+    readonly mode?: Exclude<SyncJobMode,'DATED_BOOTSTRAP'>;
     readonly acts?: readonly string[];
     readonly versionDates?: readonly string[];
     readonly forceNewJob?: boolean;
     readonly appendToActive?:boolean;
+    readonly onlyQueued?:boolean;
   }): Promise<LegalCorpusSyncRunResult> {
     const startedAt = Date.now();
     const collection: LegalCollectionKind = input?.collection ?? 'CZ_STATUTE';
-    const mode: SyncJobMode = input?.mode ?? 'CORE_BOOTSTRAP';
-    const requestedActs = [...new Set(input?.acts ?? this.coreActs)].sort();
+    const regularMode = input?.mode ?? 'CORE_BOOTSTRAP';
+    let mode: SyncJobMode = regularMode;
+    let requestedActs = [...new Set(input?.acts ?? this.coreActs)].sort();
 
     const repo = this.getRepository();
     const provider = this.getProvider();
@@ -398,10 +413,24 @@ export class LegalCorpusSyncWorkerService {
     this.abortController = controller;
     let lastError: string | null = null;
     let preservePromotionMetrics = false;
+    let scopedJob: Awaited<ReturnType<PostgresLegalCorpusRepository['claimDatedBootstrap']>>=null;
 
     try {
-      const appendBase=input?.appendToActive?await repo.getActiveSnapshot(collection):null;
-      if(input?.appendToActive&&!appendBase)throw Error('Delta import requires an active base snapshot');
+      // Recheck the queued request after acquiring the collection lease to close the scheduling race.
+      if(collection==='CZ_STATUTE')scopedJob=await repo.claimDatedBootstrap(this.workerId);
+      if(input?.onlyQueued&&!scopedJob){
+        return {status:'SKIPPED_NO_REQUEST',jobId:null,resumed:false,mode,promotion:null,typesenseSync:null,completedActs:[],
+          failedActs:{},durationMs:Date.now()-startedAt,peakHeapMb:Number((peakHeapBytes/1_048_576).toFixed(2)),message:'No dated bootstrap remains queued'};
+      }
+      const scopeDate=scopedJob?.job.scopeDate??null;
+      if(scopedJob){
+        mode='DATED_BOOTSTRAP';
+        requestedActs=scopedJob.job.requestedActsJson;
+        if(!scopeDate||provider.channel!==scopedJob.job.channel)throw Error('Dated bootstrap source or scope mismatch');
+      }
+      const append=!scopedJob&&input?.appendToActive;
+      const appendBase=append?await repo.getActiveSnapshot(collection):null;
+      if(append&&!appendBase)throw Error('Delta import requires an active base snapshot');
       if(appendBase){
         const covered=await repo.getCoveredActs(collection);
         if(requestedActs.some(act=>covered.includes(act))||covered.length+requestedActs.length>AUTOMATIC_ACT_LIMIT)throw Error('Delta request no longer fits active corpus coverage');
@@ -416,10 +445,11 @@ export class LegalCorpusSyncWorkerService {
 
       if (!sourceStatus.available) {
         lastError = `Official source unavailable: ${sourceStatus.message}`;
+        if(scopedJob)await repo.failDatedBootstrap(scopedJob.job.id,this.workerId,'Official source unavailable for dated bootstrap');
         return {
           status: 'SOURCE_UNAVAILABLE',
-          jobId: null,
-          resumed: false,
+          jobId: scopedJob?.job.id??null,
+          resumed: scopedJob?.resumed??false,
           mode,
           promotion: null,
           typesenseSync: null,
@@ -432,10 +462,10 @@ export class LegalCorpusSyncWorkerService {
       }
 
       // 2. Start or resume persisted checkpoint job
-      const { job, resumed } = await repo.startOrResumeSyncJob({
+      const { job, resumed } = scopedJob??await repo.startOrResumeSyncJob({
         collection,
         channel: provider.channel,
-        mode,
+        mode:regularMode,
         requestedActs,
         forceNew: input?.forceNewJob,
         leaseOwner:this.workerId,
@@ -506,10 +536,11 @@ export class LegalCorpusSyncWorkerService {
         }
 
         try {
-          const batch = await provider.fetchNormalizedBatch({
+          const request = {
             acts: [act],
-            versionDates: input?.versionDates,
-          });
+            ...(scopeDate?{effectiveOn:scopeDate}:{versionDates:input?.versionDates}),
+          };
+          const batch = await provider.fetchNormalizedBatch(request);
           sampleHeap();
           if(!batch.provisions.length||batch.provisions.some(p=>p.act!==act||p.collection!==collection))throw Error('Missing or mismatched official act content');
 
@@ -682,6 +713,10 @@ export class LegalCorpusSyncWorkerService {
         unexpectedErr instanceof Error
           ? unexpectedErr.message
           : String(unexpectedErr);
+      if(scopedJob){
+        try{await repo.failDatedBootstrap(scopedJob.job.id,this.workerId,'Dated bootstrap could not complete');}
+        catch(error){if(!(error instanceof LegalCorpusPromotionFenceError))throw error;}
+      }
       throw unexpectedErr;
     } finally {
       if (this.abortController === controller) {
