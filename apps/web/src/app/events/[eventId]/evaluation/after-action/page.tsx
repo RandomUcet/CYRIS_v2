@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -8,7 +9,9 @@ import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { PrintSheet } from '@/components/print/PrintSheet';
 import {
   Award,
   ArrowLeft,
@@ -19,15 +22,32 @@ import {
   Printer,
 } from 'lucide-react';
 import type { AfterActionReviewResponse } from '@cyris/contracts';
+import { observationCopy } from '../observation-copy';
+import { ReviewMetrics } from './review-metrics';
+import styles from './review.module.css';
 
 export default function AfterActionPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find((membership) => membership.eventId === eventId)?.permissions,
+    currentUser?.platformPermissions,
+  ]);
+  return <AfterActionWorkspace key={scope} eventId={eventId} />;
+}
+
+function AfterActionWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
-  const eventId = params.eventId as string;
   const { hasPermission,viewAs } = useAuth();
+  const { currentEvent } = useEvent();
   const { formatTime,locale,t } = usePreferences();
   const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
   const statusLabel=(value:string)=>t('status.'+value.toLowerCase());
+  const title = tr('Závěrečné vyhodnocení','After Action Review','Abschlussauswertung','Ocena końcowa');
 
   const [aar, setAar] = useState<AfterActionReviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,15 +102,175 @@ export default function AfterActionPage() {
     }
   };
 
-  return (
+  const reportSections = aar && (
+    <div className={styles.reportBody}>
+      {/* Executive Synthesis Summary */}
+      <div
+        style={{
+          backgroundColor: 'var(--color-bg-surface)',
+          border: '1px solid var(--color-border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          padding: '20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+          boxShadow: 'var(--shadow-sm)',
+        }}
+      >
+        <h3 style={{ margin: 0, fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <FileText size={14} style={{ color: 'var(--color-accent-ops)' }} />
+          {tr('Souhrn operace','Operation summary','Einsatzübersicht','Podsumowanie operacji')}
+        </h3>
+        <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '13px', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+          {tr('Pozorování','Observations','Beobachtungen','Obserwacje')}: {aar.observationsCount} · {tr('Cíle','Objectives','Ziele','Cele')}: {aar.objectivesCount} · {tr('Aktualizováno','Updated','Aktualisiert','Zaktualizowano')}: {formatTime(aar.generatedAt)}.
+        </p>
+      </div>
+
+      <ReviewMetrics review={aar} />
+
+      {/* Performance by Objective */}
+      <div
+        style={{
+          backgroundColor: 'var(--color-bg-surface)',
+          border: '1px solid var(--color-border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          overflow: 'hidden',
+          boxShadow: 'var(--shadow-sm)',
+        }}
+      >
+        <div
+          style={{
+            padding: '12px 16px',
+            backgroundColor: 'var(--color-bg-panel)',
+            borderBottom: '1px solid var(--color-border-subtle)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '12px',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            color: 'var(--color-text-main)',
+          }}
+        >
+          {tr('Hodnocení cílů','Objective assessment','Zielbewertung','Ocena celów')} ({aar.objectives.length})
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {aar.objectives.map((obj) => (
+            <div key={obj.id} style={{ padding: '16px', borderBottom: '1px solid var(--color-border-subtle)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <RecordIdentifier id={obj.code} prefix="" />
+                  <span style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: '13px' }}>{obj.title}</span>
+                </div>
+                <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
+                  {tr('Váha','Weight','Gewichtung','Waga')}: {obj.weight ?? 1.0}
+                </span>
+              </div>
+
+              {obj.description && (
+                <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '12px' }}>{obj.description}</p>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', paddingTop: '4px' }}>
+                <span>{tr('Kritéria','Criteria','Kriterien','Kryteria')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.criteria.length}</strong></span>
+                {obj.targetUnitName && (
+                  <span>{tr('Tým','Assigned unit','Team','Zespół')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.targetUnitName}</strong></span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Recent Field Observations */}
+      <div
+        style={{
+          backgroundColor: 'var(--color-bg-surface)',
+          border: '1px solid var(--color-border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          overflow: 'hidden',
+          boxShadow: 'var(--shadow-sm)',
+        }}
+      >
+        <div
+          style={{
+            padding: '12px 16px',
+            backgroundColor: 'var(--color-bg-panel)',
+            borderBottom: '1px solid var(--color-border-subtle)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '12px',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            color: 'var(--color-text-main)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>{tr('Poslední pozorování','Recent observations','Letzte Beobachtungen','Ostatnie obserwacje')} ({aar.recentObservations.length})</span>
+          <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--color-text-dim)' }}>{tr('Celkem','Total','Gesamt','Łącznie')}: {aar.observationsCount}</span>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {aar.recentObservations.length === 0 ? (
+            <div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
+              {tr('Zatím nejsou zaznamenána žádná pozorování.','No observations recorded yet.','Noch keine Beobachtungen erfasst.','Nie zapisano jeszcze obserwacji.')}
+            </div>
+          ) : (
+            aar.recentObservations.map((obs) => (
+              <div
+                key={obs.id}
+                style={{
+                  padding: '12px 16px',
+                  borderBottom: '1px solid var(--color-border-subtle)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{ color: 'var(--color-text-dim)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                    {formatTime(obs.observedAt)}
+                  </span>
+                  {obs.targetUnitName && (
+                    <span style={{ padding: '2px 6px', borderRadius: '3px', backgroundColor: 'var(--color-bg-panel)', border: '1px solid var(--color-border-subtle)', fontSize: '10px' }}>
+                      {obs.targetUnitName}
+                    </span>
+                  )}
+                  <div className={styles.observationText}>
+                    <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
+                    {obs.relatedResourceTitle && <span className={styles.observationRecord}>
+                      {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
+                    </span>}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {obs.score !== null && obs.score !== undefined && (
+                    <span style={{ color: 'var(--color-accent-ops)', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                      {tr('Body','Score','Punkte','Punkty')}: {obs.score}
+                    </span>
+                  )}
+                  <span style={{ fontSize: '10px', color: 'var(--color-text-dim)', backgroundColor: 'var(--color-bg-panel)', padding: '2px 6px', borderRadius: '3px', border: '1px solid var(--color-border-subtle)', fontFamily: 'var(--font-mono)' }}>
+                    {obs.observationType}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (<>
     <AppShell
-      title={tr('Závěrečné vyhodnocení','After Action Review','Abschlussauswertung','Ocena końcowa')}
+      title={title}
       breadcrumbs={[
         { label: tr('Vyhodnocení','Evaluation','Auswertung','Ocena'), href: `/events/${eventId}/evaluation` },
         { label: tr('Závěrečné vyhodnocení','After Action','Abschlussauswertung','Ocena końcowa'), href: `/events/${eventId}/evaluation/after-action` },
       ]}
       actions={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <button
             onClick={() => router.push(`/events/${eventId}/evaluation`)}
             className="btn btn-secondary"
@@ -110,7 +290,7 @@ export default function AfterActionPage() {
           <button
             type="button"
             onClick={() => window.print()}
-            disabled={loading || !aar}
+            disabled={loading || !!error || !aar}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -192,158 +372,7 @@ export default function AfterActionPage() {
           <ErrorState message={error} onRetry={fetchAar} />
         ) : !aar ? (
           <EmptyState title={tr('Vyhodnocení není dostupné','Review unavailable','Auswertung nicht verfügbar','Ocena niedostępna')} description={tr('Zkuste obnovit data.','Try refreshing the data.','Daten erneut laden.','Spróbuj odświeżyć dane.')} />
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* Executive Synthesis Summary */}
-            <div
-              style={{
-                backgroundColor: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border-subtle)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileText size={14} style={{ color: 'var(--color-accent-ops)' }} />
-                {tr('Souhrn operace','Operation summary','Einsatzübersicht','Podsumowanie operacji')}
-              </h3>
-              <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '13px', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-                {tr('Pozorování','Observations','Beobachtungen','Obserwacje')}: {aar.observationsCount} · {tr('Cíle','Objectives','Ziele','Cele')}: {aar.objectivesCount} · {tr('Aktualizováno','Updated','Aktualisiert','Zaktualizowano')}: {formatTime(aar.generatedAt)}.
-              </p>
-            </div>
-
-            {/* Performance by Objective */}
-            <div
-              style={{
-                backgroundColor: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border-subtle)',
-                borderRadius: 'var(--radius-sm)',
-                overflow: 'hidden',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              <div
-                style={{
-                  padding: '12px 16px',
-                  backgroundColor: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--color-text-main)',
-                }}
-              >
-                {tr('Hodnocení cílů','Objective assessment','Zielbewertung','Ocena celów')} ({aar.objectives.length})
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {aar.objectives.map((obj) => (
-                  <div key={obj.id} style={{ padding: '16px', borderBottom: '1px solid var(--color-border-subtle)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <RecordIdentifier id={obj.code} prefix="" />
-                        <span style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: '13px' }}>{obj.title}</span>
-                      </div>
-                      <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-                        {tr('Váha','Weight','Gewichtung','Waga')}: {obj.weight ?? 1.0}
-                      </span>
-                    </div>
-
-                    {obj.description && (
-                      <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: '12px' }}>{obj.description}</p>
-                    )}
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', paddingTop: '4px' }}>
-                      <span>{tr('Kritéria','Criteria','Kriterien','Kryteria')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.criteria.length}</strong></span>
-                      {obj.targetUnitName && (
-                        <span>{tr('Tým','Assigned unit','Team','Zespół')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.targetUnitName}</strong></span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Recent Field Observations */}
-            <div
-              style={{
-                backgroundColor: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border-subtle)',
-                borderRadius: 'var(--radius-sm)',
-                overflow: 'hidden',
-                boxShadow: 'var(--shadow-sm)',
-              }}
-            >
-              <div
-                style={{
-                  padding: '12px 16px',
-                  backgroundColor: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--color-text-main)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <span>{tr('Poslední pozorování','Recent observations','Letzte Beobachtungen','Ostatnie obserwacje')} ({aar.recentObservations.length})</span>
-                <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--color-text-dim)' }}>{tr('Celkem','Total','Gesamt','Łącznie')}: {aar.observationsCount}</span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {aar.recentObservations.length === 0 ? (
-                  <div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                    {tr('Zatím nejsou zaznamenána žádná pozorování.','No observations recorded yet.','Noch keine Beobachtungen erfasst.','Nie zapisano jeszcze obserwacji.')}
-                  </div>
-                ) : (
-                  aar.recentObservations.map((obs) => (
-                    <div
-                      key={obs.id}
-                      style={{
-                        padding: '12px 16px',
-                        borderBottom: '1px solid var(--color-border-subtle)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        fontSize: '12px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <span style={{ color: 'var(--color-text-dim)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
-                          {formatTime(obs.observedAt)}
-                        </span>
-                        {obs.targetUnitName && (
-                          <span style={{ padding: '2px 6px', borderRadius: '3px', backgroundColor: 'var(--color-bg-panel)', border: '1px solid var(--color-border-subtle)', fontSize: '10px' }}>
-                            {obs.targetUnitName}
-                          </span>
-                        )}
-                        <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        {obs.score !== null && obs.score !== undefined && (
-                          <span style={{ color: 'var(--color-accent-ops)', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                            {tr('Body','Score','Punkte','Punkty')}: {obs.score}
-                          </span>
-                        )}
-                        <span style={{ fontSize: '10px', color: 'var(--color-text-dim)', backgroundColor: 'var(--color-bg-panel)', padding: '2px 6px', borderRadius: '3px', border: '1px solid var(--color-border-subtle)', fontFamily: 'var(--font-mono)' }}>
-                          {obs.observationType}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        ) : reportSections}
       </div>
 
       {confirmPublishOpen && canPublish && (
@@ -378,5 +407,18 @@ export default function AfterActionPage() {
         </div>
       )}
     </AppShell>
-  );
+    {!loading && !error && aar && typeof document !== 'undefined' && createPortal(
+      <div className={styles.printOnly}>
+        <PrintSheet
+          title={title}
+          identifier={currentEvent?.id === eventId ? currentEvent.name : tr('Operace', 'Operation', 'Einsatz', 'Operacja')}
+          institution="CzechCybertron / CYLAB"
+          documentStatus={statusLabel(aar.status)}
+        >
+          {reportSections}
+        </PrintSheet>
+      </div>,
+      document.body,
+    )}
+  </>);
 }
