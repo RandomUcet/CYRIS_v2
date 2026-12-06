@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MaintenanceActionSchema, MaintenanceController } from './maintenance.controller.js';
+import { HealthService } from './health.service.js';
 
 test('maintenance accepts exact fixed action IDs without recipient or message arguments', () => {
   for (const input of [
@@ -50,4 +51,20 @@ test('SMTP test send follows audit and a platform-wide rate limit', async () => 
     /Rate limited/,
   );
   assert.deepEqual(calls, ['audit', 'limit', 'send', 'audit', 'limit']);
+});
+
+test('dependency maintenance succeeds with disabled SMTP and omits the unused dependency', async () => {
+  const core = { checkHealth: async () => ({ status: 'up', latencyMs: 1 }) } as any;
+  const mail = { checkHealth: async () => undefined } as any;
+  const health = new HealthService(core, core, core, core, mail);
+  const controller = new MaintenanceController(health, { record: async () => {} } as any, mail, {} as any);
+
+  const readiness = await health.getReadiness();
+  assert.equal(readiness.isHealthy, true);
+  assert.equal(Object.hasOwn(readiness.response.dependencies, 'mail'), false);
+
+  const maintenance = await controller.check({ action: 'DEPENDENCY_CHECK' }, { id: 'admin' } as any, {} as any);
+  assert.equal(maintenance.status, 'ok');
+  assert.ok('dependencies' in maintenance);
+  assert.deepEqual(Object.keys(maintenance.dependencies).sort(), ['postgres', 'redis', 'storage', 'typesense']);
 });
