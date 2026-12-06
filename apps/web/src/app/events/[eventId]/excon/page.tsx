@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
-import { exconAttention, snapshotFreshness } from '@/lib/excon-workspace';
+import { exconAttention, exconInfrastructureStatus, snapshotFreshness, type ExconInfrastructureStatus } from '@/lib/excon-workspace';
 import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { DefconPanel } from '@/components/command/DefconPanel';
@@ -35,7 +35,7 @@ import styles from './ExconConsole.module.css';
 
 type Dashboard = ExconDashboardResponse;
 type FeedTab = 'injects' | 'scheduled' | 'recent';
-type InfraState = 'checking' | 'operational' | 'degraded' | 'unavailable';
+type InfraState = 'checking' | ExconInfrastructureStatus;
 
 const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent'];
 
@@ -135,15 +135,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const checkInfra = useCallback(async () => {
     if (authLoading || !allowed || !isPlatformAdmin || viewAs) return;
     try {
-      const readiness = await apiClient.getReadiness();
-      if (!readiness.ok && !readiness.data) {
-        setInfraState('unavailable');
-        return;
-      }
-      const deps = readiness.data?.dependencies ?? {};
-      const values = Object.values(deps) as Array<{ status?: string }>;
-      const hasDown = values.some((d) => d?.status && d.status !== 'up' && d.status !== 'ok');
-      setInfraState(readiness.ok && !hasDown ? 'operational' : 'degraded');
+      setInfraState(exconInfrastructureStatus(await apiClient.getReadiness()));
     } catch {
       setInfraState('unavailable');
     }
@@ -237,14 +229,9 @@ function DashboardPage({ eventId }: { eventId: string }) {
   }
 
   const attention = snapshot
-    ? exconAttention(snapshot).map((item) => ({
+    ? exconAttention(snapshot).filter(({ key }) => key !== 'holds').map((item) => ({
         ...item,
-        href:
-          item.key === 'holds' && isPlatformAdmin
-            ? `${base}/excon/availability`
-            : item.route
-              ? base + item.route
-              : null,
+        href: item.route ? base + item.route : null,
         label: copy.attentionLabels[item.key] ?? (locale === 'cs' ? item.cs : item.en),
       }))
     : [];
@@ -398,18 +385,17 @@ function DashboardPage({ eventId }: { eventId: string }) {
           </p>
         )}
 
-        {snapshot && (
+        {snapshot && (attention.length > 0 || snapshot.holds.active > 0) && (
           <section
             className={styles.attentionBar}
-            data-has-items={attention.length > 0 || snapshot.holds.active > 0}
             aria-label={copy.needsAttention}
           >
-            <div className={styles.attentionTop}>
-              <h2 className={styles.attentionTitle}>
-                <AlertTriangle size={14} aria-hidden="true" />
-                {copy.needsAttention || 'Vyžaduje pozornost'}
-              </h2>
-              {attention.length > 0 ? (
+            {attention.length > 0 && (
+              <div className={styles.attentionTop}>
+                <h2 className={styles.attentionTitle}>
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  {copy.needsAttention}
+                </h2>
                 <div className={styles.attentionChips}>
                   {attention.map((item) => {
                     const inner = (
@@ -430,10 +416,8 @@ function DashboardPage({ eventId }: { eventId: string }) {
                     );
                   })}
                 </div>
-              ) : (
-                <p className={styles.attentionClear}>{copy.noAttentionItems}</p>
-              )}
-            </div>
+              </div>
+            )}
 
             {snapshot.holds.active > 0 && (
               <div role="status" className={styles.holdsStrip}>
@@ -482,24 +466,6 @@ function DashboardPage({ eventId }: { eventId: string }) {
               {t('control.defcon')}
             </button>
           )}
-          {allowed && isPlatformAdmin && (
-            <Link href={base + '/excon/availability'}>
-              {t('control.availability')}
-              <ArrowRight size={13} aria-hidden="true" />
-            </Link>
-          )}
-          <Link href={base + '/scenario/control'}>
-            {copy.runSheetLink}
-            <ArrowRight size={13} aria-hidden="true" />
-          </Link>
-          <Link href={base + '/broadcast'}>
-            {copy.broadcastsLink}
-            <ArrowRight size={13} aria-hidden="true" />
-          </Link>
-          <Link href={base + '/scenario-data'}>
-            {copy.dataPrepLink}
-            <ArrowRight size={13} aria-hidden="true" />
-          </Link>
           {hasPermission('command.read', eventId) && (
             <Link href={base + '/command'}>
               {t('workspace.excon.command')}
