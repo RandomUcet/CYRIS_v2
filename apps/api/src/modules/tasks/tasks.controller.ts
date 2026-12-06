@@ -4,6 +4,7 @@ import {
   Post,
   Patch,
   Param,
+  ParseUUIDPipe,
   Query,
   Body,
   UseGuards,
@@ -27,6 +28,7 @@ import {
   MyWorkQuerySchema,
   type OperationalTaskItem,
   type OperationalTaskDetail,
+  type TaskAssignmentOptions,
 } from '@cyris/contracts';
 
 @Controller('events/:eventId/tasks')
@@ -109,6 +111,16 @@ export class TasksController {
       throw new BadRequestException(parse.error.errors[0]?.message ?? 'Invalid task assign payload');
     }
     return this.tasksService.assignTask(taskId, parse.data, user, eventId);
+  }
+
+  @Get(':taskId/assignment-options')
+  @Header('Cache-Control', 'private, no-store')
+  async listAssignmentOptions(
+    @Param('eventId', new ParseUUIDPipe()) eventId: string,
+    @Param('taskId', new ParseUUIDPipe()) taskId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ): Promise<TaskAssignmentOptions> {
+    return this.tasksService.listAssignmentOptions(eventId, taskId, user);
   }
 
   @Post(':taskId/acknowledge')

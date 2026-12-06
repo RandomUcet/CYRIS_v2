@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, inArray, notInArray, sql, isNull, or } from 'drizzle-orm';
+import { eq, and, desc, inArray, notInArray, sql, isNull, isNotNull, or } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -30,6 +30,7 @@ import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
 import type {
   OperationalTaskItem,
   OperationalTaskDetail,
+  TaskAssignmentOptions,
   TaskAction,
   CreateOperationalTaskRequest,
   UpdateOperationalTaskRequest,
@@ -252,6 +253,68 @@ export class TasksService {
     return result;
   }
 
+  async listAssignmentOptions(eventId: string, taskId: string, user: AuthenticatedUser): Promise<TaskAssignmentOptions> {
+    const [task] = await this.db
+      .select({ assignedUnitId: operationalTasks.assignedUnitId })
+      .from(operationalTasks)
+      .innerJoin(resources, eq(resources.id, operationalTasks.id))
+      .where(and(
+        eq(operationalTasks.id, taskId),
+        eq(operationalTasks.eventId, eventId),
+        eq(resources.eventId, eventId),
+        eq(resources.resourceType, 'operational_task')
+      ))
+      .limit(1);
+    if (!task) throw new NotFoundException('Task not found in this event');
+
+    const permissions = await this.resourceAccessService.canAccessResourcePermissions(user, taskId, [
+      Permissions.TASK_READ,
+      Permissions.TASK_ASSIGN,
+    ]);
+    if (!permissions.has(Permissions.TASK_READ)) throw new NotFoundException('Task not found in this event');
+    if (!permissions.has(Permissions.TASK_ASSIGN)) {
+      throw new ForbiddenException('You do not have permission to change this task assignment');
+    }
+    await this.disruptionsService.assertTaskWriteAllowed(eventId, user, task.assignedUnitId);
+
+    const [canAssignWithoutUnit, activeUnits] = await Promise.all([
+      this.authorizationService.authorize({ user, permission: Permissions.TASK_ASSIGN, context: { eventId } }),
+      this.db.select({ id: organizationalUnits.id, name: organizationalUnits.name })
+        .from(organizationalUnits)
+        .where(this.activeTaskUnits(eventId))
+        .orderBy(organizationalUnits.name, organizationalUnits.id),
+    ]);
+    const allowed = canAssignWithoutUnit ? [] : await Promise.all(activeUnits.map(({ id }) =>
+      this.authorizationService.authorize({ user, permission: Permissions.TASK_ASSIGN, context: { eventId, unitId: id } })
+    ));
+    const units = canAssignWithoutUnit ? activeUnits : activeUnits.filter((_, index) => allowed[index]);
+    if (!canAssignWithoutUnit && units.length === 0) {
+      return { units, assignees: [], canAssignWithoutUnit };
+    }
+
+    const unitIds = units.map(({ id }) => id);
+    const candidates = await this.db
+      .select({ id: users.id, displayName: users.displayName, unitId: membershipUnitAssignments.unitId })
+      .from(eventMemberships)
+      .innerJoin(users, eq(users.id, eventMemberships.userId))
+      .leftJoin(membershipUnitAssignments, and(
+        eq(membershipUnitAssignments.membershipId, eventMemberships.id),
+        unitIds.length > 0 ? inArray(membershipUnitAssignments.unitId, unitIds) : sql`false`
+      ))
+      .where(and(
+        this.activeTaskAssignees(eventId),
+        canAssignWithoutUnit ? undefined : isNotNull(membershipUnitAssignments.unitId)
+      ))
+      .orderBy(users.displayName, users.id, membershipUnitAssignments.unitId);
+    const assignees = new Map<string, TaskAssignmentOptions['assignees'][number]>();
+    for (const { id, displayName, unitId } of candidates) {
+      const assignee = assignees.get(id) ?? { id, displayName, unitIds: [] };
+      if (unitId) assignee.unitIds.push(unitId);
+      assignees.set(id, assignee);
+    }
+    return { units, assignees: [...assignees.values()], canAssignWithoutUnit };
+  }
+
   async acknowledgeTask(taskId: string, dto: AcknowledgeOperationalTaskRequest, user: AuthenticatedUser, expectedEventId?: string): Promise<OperationalTaskDetail> {
     return this.mutateTask(taskId, user, expectedEventId, Permissions.TASK_ACKNOWLEDGE, async (existing) => {
       this.assertTaskActive(existing, 'acknowledge');
@@ -431,7 +494,7 @@ export class TasksService {
     const assignedUserDisplayName = assignedUserRows[0]?.displayName;
 
     // Resolve source resource if any
-    let sourceResource: { id: string; resourceType: string; title?: string } | null = null;
+    let sourceResource: OperationalTaskDetail['sourceResource'] = null;
     if (row.task.sourceResourceId && (await this.canReadLinkedResource(row.task.eventId, row.task.sourceResourceId, user))) {
       const [s] = await this.db
         .select({ id: resources.id, resourceType: resources.resourceType })
@@ -439,7 +502,8 @@ export class TasksService {
         .where(eq(resources.id, row.task.sourceResourceId))
         .limit(1);
       if (s) {
-        sourceResource = s;
+        const identity = (await this.resourceService.resolveIdentities([s.id])).get(s.id);
+        sourceResource = { ...s, identifier: identity?.identifier, title: identity?.title };
       }
     }
 
@@ -835,6 +899,8 @@ export class TasksService {
               taskNumber: operationalTasks.taskNumber,
               title: operationalTasks.title,
               status: operationalTasks.status,
+              priority: operationalTasks.priority,
+              dueAt: operationalTasks.dueAt,
               assignedUserId: operationalTasks.assignedUserId,
               assignedUnitId: operationalTasks.assignedUnitId,
               updatedAt: operationalTasks.updatedAt,
@@ -964,6 +1030,8 @@ export class TasksService {
           identifier: r.taskNumber,
           title: r.title,
           status: r.status,
+          priority: r.priority as OperationalTaskItem['priority'],
+          dueAt: r.dueAt?.toISOString() ?? null,
           assignedToUserId: r.assignedUserId,
           assignedUnitId: r.assignedUnitId,
           updatedAt: r.updatedAt.toISOString(),
@@ -1126,6 +1194,18 @@ export class TasksService {
     };
   }
 
+  private activeTaskUnits(eventId: string) {
+    return and(eq(organizationalUnits.eventId, eventId), isNull(organizationalUnits.archivedAt));
+  }
+
+  private activeTaskAssignees(eventId: string) {
+    return and(
+      eq(eventMemberships.eventId, eventId),
+      eq(eventMemberships.status, MembershipStatus.ACTIVE),
+      eq(users.status, UserStatus.ACTIVE)
+    );
+  }
+
   private async validateAssignmentTargets(
     eventId: string,
     assignedUnitId?: string | null,
@@ -1135,10 +1215,10 @@ export class TasksService {
       const [unit] = await this.db
         .select({ id: organizationalUnits.id })
         .from(organizationalUnits)
-        .where(and(eq(organizationalUnits.id, assignedUnitId), eq(organizationalUnits.eventId, eventId)))
+        .where(and(eq(organizationalUnits.id, assignedUnitId), this.activeTaskUnits(eventId)))
         .limit(1);
       if (!unit) {
-        throw new BadRequestException('Assigned organizational unit must belong to the task event');
+        throw new BadRequestException('Assigned organizational unit must be active in the task event');
       }
     }
     if (assignedUserId) {
@@ -1146,7 +1226,7 @@ export class TasksService {
         .select({ id: eventMemberships.id })
         .from(eventMemberships)
         .innerJoin(users, eq(users.id, eventMemberships.userId))
-        .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, assignedUserId), eq(eventMemberships.status, MembershipStatus.ACTIVE), eq(users.status, UserStatus.ACTIVE)))
+        .where(and(eq(eventMemberships.userId, assignedUserId), this.activeTaskAssignees(eventId)))
         .limit(1);
       if (!membership) {
         throw new BadRequestException('Assigned user must be an active member of the task event');
