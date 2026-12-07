@@ -62,8 +62,11 @@ export default function CommunicationsPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   // Reply state
-  const [replyBody, setReplyBody] = useState('');
-  const [replyLinks, setReplyLinks] = useState<string[]>([]);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, { body: string; links: string[] }>>({});
+  const replyKey = JSON.stringify([eventId, selectedThreadId]);
+  const { body: replyBody, links: replyLinks } = replyDrafts[replyKey] ?? { body: '', links: [] };
+  const updateReply = (update: (draft: { body: string; links: string[] }) => { body: string; links: string[] }) =>
+    setReplyDrafts((drafts) => ({ ...drafts, [replyKey]: update(drafts[replyKey] ?? { body: '', links: [] }) }));
 
   // Authorized Outbound Email state
   const [dispatches, setDispatches] = useState<OutboundEmailDispatchRecord[]>([]);
@@ -141,14 +144,20 @@ export default function CommunicationsPage() {
     }
   }, [activeView, searchQuery, page, loadFolder, loadOutbound]);
 
+  const threadRequest = useRef(0);
+  const threadEvent = useRef(eventId);
+  threadEvent.current = eventId;
   const openThread = async (threadId: string) => {
+    if (busy) return;
+    const request = ++threadRequest.current;
     setComposing(false);
     setEditingDraftId(null);
     setSelectedThreadId(threadId);
+    setThreadDetail(null);
     setErrorMsg('');
     const res = await apiClient.getCommunicationThread(eventId, threadId);
-    if (!aliveRef.current) return;
-    if (res.ok && res.data) {
+    if (!aliveRef.current || request !== threadRequest.current || threadEvent.current !== eventId) return;
+    if (res.ok && res.data?.threadId === threadId) {
       setThreadDetail(res.data);
       if (activeView !== 'OUTBOUND_EMAIL') {
         void loadFolder(activeView, searchQuery, page);
@@ -265,7 +274,7 @@ export default function CommunicationsPage() {
   };
 
   const handleReply = async () => {
-    if (readOnlyPreview || busy || !threadDetail || !replyBody.trim()) return;
+    if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId || !replyBody.trim()) return;
     setBusy(true);
     setErrorMsg('');
     const res = await apiClient.replyInternalThread(eventId, threadDetail.threadId, {
@@ -276,8 +285,7 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
-      setReplyBody('');
-      setReplyLinks([]);
+      setReplyDrafts(({ [replyKey]: _sent, ...remaining }) => remaining);
       setStatusMsg(copy.messageSentStatus);
       if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     } else {
@@ -286,7 +294,7 @@ export default function CommunicationsPage() {
   };
 
   const handleToggleArchive = async () => {
-    if (readOnlyPreview || busy || !threadDetail) return;
+    if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId) return;
     setBusy(true);
     const nextArchived = !threadDetail.archived;
     const res = await apiClient.archiveInternalThread(eventId, threadDetail.threadId, nextArchived);
@@ -434,7 +442,9 @@ export default function CommunicationsPage() {
             <button
               type="button"
               className="btn btn-primary"
+              disabled={busy}
               onClick={() => {
+                threadRequest.current++;
                 setComposing(true);
                 setSelectedThreadId(null);
                 setThreadDetail(null);
@@ -780,6 +790,7 @@ export default function CommunicationsPage() {
                       key={t.threadId}
                       type="button"
                       className={`${styles.threadItem} ${selectedThreadId === t.threadId ? styles.threadItemActive : ''}`}
+                      disabled={busy}
                       onClick={() => void openThread(t.threadId)}
                     >
                       <div className={styles.rowBetween}>
@@ -960,7 +971,7 @@ export default function CommunicationsPage() {
                     </button>
                   </div>
                 </>
-              ) : !threadDetail ? (
+              ) : !threadDetail || threadDetail.threadId !== selectedThreadId ? (
                 <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
               ) : (
                 <>
@@ -1087,7 +1098,10 @@ export default function CommunicationsPage() {
                           rows={3}
                           maxLength={12000}
                           value={replyBody}
-                          onChange={(e) => setReplyBody(e.target.value)}
+                          onChange={(e) => {
+                            const body = e.target.value;
+                            updateReply((draft) => ({ ...draft, body }));
+                          }}
                           placeholder={copy.replyPlaceholder}
                         />
                       </label>
@@ -1097,7 +1111,7 @@ export default function CommunicationsPage() {
                             value=""
                             onChange={(e) => {
                               const id = e.target.value;
-                              if (id) setReplyLinks((prev) => (prev.includes(id) ? prev : [...prev, id]));
+                              if (id) updateReply((draft) => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] });
                               e.target.value = '';
                             }}
                           >
@@ -1117,7 +1131,7 @@ export default function CommunicationsPage() {
                               <span>{resourceLabel(id)}</span>
                               <button
                                 type="button"
-                                onClick={() => setReplyLinks((prev) => prev.filter((x) => x !== id))}
+                                onClick={() => updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }))}
                               >
                                 ×
                               </button>
