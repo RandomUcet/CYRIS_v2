@@ -372,17 +372,46 @@ skipWithoutVerifiedDatabase(
       assert.equal(sentEmails.length, 1);
       assert.match(sentEmails[0]!.text, /Confidential operational records are never included/);
 
+      // A fresh historical per-user delivery can be linked without marking it read.
+      const snapshotLink = await service.createMessage(eventId, alice, {
+        subject: 'Outbound snapshot link', body: 'Direct delivery to authorized operator.',
+        recipients: [{type: 'USER', id: exconId}], linkedResourceIds: [], saveAsDraft: false,
+      });
+      const snapshotLinkId = snapshotLink.messages[0]!.id;
+      const [beforeLinkDelivery] = await tx.select().from(internalMessageUserDeliveries)
+        .where(and(eq(internalMessageUserDeliveries.messageId, snapshotLinkId), eq(internalMessageUserDeliveries.userId, exconId)));
+      assert.ok(beforeLinkDelivery);
+      assert.equal(beforeLinkDelivery.readAt, null);
+
       // Failed dispatch -> safe retry succeeds!
       nextOutcome = 'failed';
       const failed = await service.sendOutboundEmail(eventId, excon, {
         recipientType: 'USER',
         recipientId: aliceId,
+        linkedMessageId: snapshotLinkId,
         subjectSummary: 'Retry test notice',
         noticeText: 'Initial attempt fails cleanly and supports bounded retry.',
         confirmNoConfidentialData: true,
       });
       assert.equal(failed.status, 'FAILED');
       assert.equal(failed.canRetry, true);
+      const [afterLinkDelivery] = await tx.select().from(internalMessageUserDeliveries)
+        .where(eq(internalMessageUserDeliveries.id, beforeLinkDelivery.id));
+      assert.equal(afterLinkDelivery?.readAt, null);
+
+      // Historical ledger rows created before scope validation may refer to a private message.
+      // Revalidate at retry and never change attempt/status or contact the relay on denial.
+      const smtpBeforeInvalidRetry = sentEmails.length;
+      await tx.update(outboundEmailDispatches).set({messageId: sentId})
+        .where(eq(outboundEmailDispatches.id, failed.id));
+      await assert.rejects(service.retryOutboundEmail(eventId, excon, failed.id), ForbiddenException);
+      const [deniedRetry] = await tx.select().from(outboundEmailDispatches)
+        .where(eq(outboundEmailDispatches.id, failed.id));
+      assert.equal(deniedRetry?.status, 'FAILED');
+      assert.equal(deniedRetry?.attemptCount, 1);
+      assert.equal(sentEmails.length, smtpBeforeInvalidRetry);
+      await tx.update(outboundEmailDispatches).set({messageId: snapshotLinkId})
+        .where(eq(outboundEmailDispatches.id, failed.id));
 
       // A retry must not silently target a mailbox changed since the failed attempt.
       const sentBeforeChangedAddress=sentEmails.length;
