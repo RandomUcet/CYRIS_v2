@@ -264,7 +264,12 @@ export function NotificationCenter(){
           :!hasItems
             ?<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
             :noMatches
-              ?<p className={styles.empty}>{t('notification.noMatches')}</p>
+              ?<div className={styles.empty}>
+                <p role="status">{t('notification.noMatches')}</p>
+                <button type="button" className={styles.filterButton} onClick={()=>{
+                  setView('ALL');setQuery('');searchRef.current?.focus();
+                }}>{t('notification.clearFilters')}</button>
+              </div>
             :<>
               {shownNew.length>0&&<section aria-label={t('notification.new')}>
                 <h3 className={styles.sectionTitle}>{t('notification.new')} ({shownNew.length})</h3>
