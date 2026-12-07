@@ -297,6 +297,56 @@ try{
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }
+  // Browser fixtures distinguish a failed acknowledgement from a failed refresh.
+  // Both mutation attempts are intercepted; no real delivery is modified.
+  {
+    const briefsUrl=base+'/api/events/'+fixture.event+'/briefings';
+    const deliveryId='63f6341d-d7cf-4cb0-a4fa-ef8f99a02dab';
+    const ackUrl=briefsUrl+'/'+deliveryId+'/acknowledge';
+    const deliveredAt='2026-04-04T10:00:00Z';
+    const briefing={deliveryId,eventId:fixture.event,injectNumber:'BRF-SMOKE-01',title:'Synthetic briefing receipt',content:'Fixture-only message.',deliveredAt,locale:'en',readAt:null,acknowledgedAt:null,requiresAcknowledgement:true,disclosedResources:[]};
+    let ackAttempts=0,acknowledged=false,failList=false;
+    const listBriefs=route=>route.fulfill(failList
+      ? {status:503,json:{message:'Briefing list is temporarily unavailable'}}
+      : {json:{unreadCount:acknowledged?0:1,pendingAcknowledgementCount:acknowledged?0:1,
+        newBriefings:acknowledged?[]:[briefing],earlierBriefings:acknowledged?[{...briefing,readAt:deliveredAt,acknowledgedAt:deliveredAt}]:[]}});
+    const acknowledge=route=>{
+      assert.equal(route.request().method(),'POST');
+      ackAttempts++;
+      if(ackAttempts===1)return route.fulfill({status:503,json:{message:'Receipt service is temporarily unavailable'}});
+      acknowledged=true;
+      return route.fulfill({json:{success:true}});
+    };
+    await page.route(briefsUrl,listBriefs);
+    await page.route(ackUrl,acknowledge);
+    try {
+      await page.goto(base+'/events/'+fixture.event+'/briefings');
+      const card=page.getByRole('article').filter({hasText:briefing.title});
+      const ack=card.getByRole('button',{name:'Acknowledge receipt',exact:true});
+      const receiptError=page.getByRole('alert').filter({hasText:'Failed to acknowledge briefing'});
+      const refreshError=page.getByRole('alert').filter({hasText:'Could not update briefings:'});
+      await ack.click();
+      await receiptError.waitFor();
+      const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+      await Promise.all([page.waitForResponse(r=>r.url()===briefsUrl&&r.ok()),refresh.click()]);
+      assert.equal(await receiptError.isVisible(),true,'refresh must not erase a failed receipt acknowledgement');
+      failList=true;
+      await refresh.click();
+      await refreshError.waitFor();
+      assert.equal(await card.isVisible(),true,'keep the last briefing list during a refresh outage');
+      failList=false;
+      await refreshError.getByRole('button',{name:'Retry',exact:true}).click();
+      await refreshError.waitFor({state:'hidden'});
+      assert.equal(await receiptError.isVisible(),true);
+      await ack.click();
+      await card.getByText('ACKNOWLEDGED',{exact:true}).waitFor();
+      await receiptError.waitFor({state:'hidden'});
+      assert.equal(ackAttempts,2);
+    } finally {
+      await page.unroute(ackUrl,acknowledge);
+      await page.unroute(briefsUrl,listBriefs);
+    }
+  }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
   {
