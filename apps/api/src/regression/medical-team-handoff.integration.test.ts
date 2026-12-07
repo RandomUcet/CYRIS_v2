@@ -6,7 +6,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   getDbClient, closeDatabaseConnection, users, events, eventMemberships,
   membershipUnitAssignments, organizationalUnits, unitCapabilities,
-  roles, rolePermissions, roleAssignments, resources, medicalEncounters, medicalInterventions, locations, notifications,
+  roles, rolePermissions, roleAssignments, resources, medicalEncounters, medicalInterventions, medicalObservations, locations, notifications,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
 import { MyWorkQuerySchema, UnitCapabilityKeys } from '@cyris/contracts';
@@ -83,9 +83,9 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
       {id:roleB,eventId:eventA,name:'Medical B reader',slug:'med-role-b'},
     ]);
     await db.insert(rolePermissions).values([
-      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_CREATE,Permissions.MEDICAL_UPDATE,Permissions.MEDICAL_TRANSFER]
+      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_CREATE,Permissions.MEDICAL_UPDATE,Permissions.MEDICAL_TRANSFER,Permissions.MEDICAL_OBSERVE]
         .map(permissionKey=>({roleId:roleA,permissionKey,scope:'UNIT' as const})),
-      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_INTERVENE,Permissions.MEDICAL_CLOSE,
+      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_INTERVENE,Permissions.MEDICAL_OBSERVE,Permissions.MEDICAL_CLOSE,
         Permissions.MEDICAL_TRIAGE,Permissions.MEDICAL_TRANSFER]
         .map(permissionKey=>({roleId:roleB,permissionKey,scope:'UNIT' as const})),
     ]);
@@ -205,6 +205,9 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
 
       await handoff.test('only the receiving operator can acknowledge transferred patient', async () => {
         await assert.rejects(medical.receiveTransferredEncounter(created.id,actor),ForbiddenException);
+        const observation={observationType:'HEART_RATE' as const,value:'80',unit:'bpm'};
+        await assert.rejects(medical.addObservation(created.id,observation,actor),ForbiddenException);
+        await assert.rejects(medical.addObservation(created.id,observation,recipient),ConflictException);
         await assert.rejects(medical.stabilizeEncounter(created.id,recipient),ConflictException);
         await assert.rejects(medical.addIntervention(created.id,{
           interventionType:'ASSESSMENT',description:'Must first accept handoff',
@@ -255,6 +258,17 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
         assert.equal(after.interventionType,'ASSESSMENT');
         assert.equal((await medical.getEncounterDetail(created.id,recipient)).interventions.length,1);
 
+        const priorObservations=await db.select().from(medicalObservations).where(eq(medicalObservations.encounterId,created.id));
+        const oldAudit=audit.record.bind(audit);
+        audit.record=async()=>{throw new Error('Observation audit rollback');};
+        try {
+          await assert.rejects(medical.addObservation(created.id,observation,recipient),/Observation audit rollback/);
+        } finally {audit.record=oldAudit;}
+        assert.equal((await db.select().from(medicalObservations).where(eq(medicalObservations.encounterId,created.id))).length,priorObservations.length);
+        const observed=await medical.addObservation(created.id,observation,recipient);
+        assert.equal(observed.observationType,'HEART_RATE');
+        assert.equal((await medical.getEncounterDetail(created.id,recipient)).observations.length,priorObservations.length+1);
+
         const oldForClosure=indexer.emitSearchUpsert.bind(indexer);
         indexer.emitSearchUpsert=async()=>{throw new Error('Close outbox rollback');};
         try {
@@ -276,6 +290,7 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
         await assert.rejects(medical.addIntervention(created.id,{
           interventionType:'AFTER_CLOSE',description:'Not allowed',
         },recipient),ConflictException);
+        await assert.rejects(medical.addObservation(created.id,observation,recipient),ConflictException);
         await assert.rejects(medical.closeEncounter(created.id,{status:'CLOSED',disposition:'Duplicate close'},recipient),ConflictException);
         await assert.rejects(medical.receiveTransferredEncounter(created.id,recipient),ConflictException);
         assert.equal((await db.select().from(medicalEncounters).where(eq(medicalEncounters.id,created.id)))[0]?.status,'CLOSED');

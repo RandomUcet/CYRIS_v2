@@ -476,45 +476,31 @@ export class MedicalService {
       Permissions.MEDICAL_OBSERVE
     );
 
-    const [existing] = await this.db
-      .select({ eventId: medicalEncounters.eventId, medicalNumber: medicalEncounters.medicalNumber })
-      .from(medicalEncounters)
-      .where(eq(medicalEncounters.id, encounterId))
-      .limit(1);
-
-    if (!existing) {
-      throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
-    }
-
-    const obsId = generateId();
-    const now = new Date();
-
-    const [created] = await this.db
-      .insert(medicalObservations)
-      .values({
-        id: obsId,
-        encounterId,
-        observationType: dto.observationType,
-        value: dto.value,
-        unit: dto.unit || null,
-        note: dto.note || null,
-        recordedByUserId: user.id,
-        observedAt: now,
-        createdAt: now,
-      })
-      .returning();
-
-    await this.auditService.record({
-      action: 'medical.observation.added',
-      category: 'medical',
-      eventId: existing.eventId,
-      resourceType: 'medical_observation',
-      resourceId: obsId,
-      actorUserId: user.id,
-      metadata: {
-        medicalNumber: existing.medicalNumber,
-        observationType: dto.observationType,
-      },
+    const obsId=generateId();
+    const [created]=await this.db.transaction(async tx=>{
+      // Serialize clinical observations with transfer/closure. Recheck canonical
+      // authorization after the lock rather than trusting a pre-handoff check.
+      const [existing]=await tx.select().from(medicalEncounters)
+        .where(eq(medicalEncounters.id,encounterId)).limit(1).for('update');
+      if(!existing)throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user,encounterId,Permissions.MEDICAL_OBSERVE,tx);
+      if(['TRANSFERRED','CLOSED','DECEASED'].includes(existing.status)){
+        throw new ConflictException('Receive a transferred patient before recording observations; finalized encounters cannot be changed');
+      }
+      const now=new Date();
+      const [created]=await tx.insert(medicalObservations).values({
+        id:obsId,encounterId,observationType:dto.observationType,value:dto.value,
+        unit:dto.unit||null,note:dto.note||null,recordedByUserId:user.id,
+        observedAt:now,createdAt:now,
+      }).returning();
+      // A clinical measurement and its audit must commit or roll back together.
+      await this.auditService.record({
+        action:'medical.observation.added',category:'medical',eventId:existing.eventId,
+        resourceType:'medical_observation',resourceId:obsId,actorUserId:user.id,
+        metadata:{medicalNumber:existing.medicalNumber,observationType:dto.observationType},
+        txClient:tx,
+      });
+      return [created];
     });
 
     return {
