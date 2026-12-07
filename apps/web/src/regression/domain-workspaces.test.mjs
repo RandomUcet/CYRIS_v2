@@ -7,7 +7,8 @@ test('AG-UX09: Medical removes hardcoded dark Tailwind table/toolbar and preserv
   assert.ok(!med.includes('bg-slate-900'), 'medical/page.tsx must not hardcode dark bg-slate-900');
   assert.ok(!med.includes('bg-slate-950'), 'medical/page.tsx must not hardcode dark bg-slate-950');
   assert.ok(med.includes('getMedicalDomainCopy('), 'medical/page.tsx must use 4-locale domain copy');
-  assert.ok(med.includes("hasPermission('medical.create', eventId)"), 'medical.create guard must remain intact');
+  assert.match(med, /const\s+canCreate\s*=\s*!viewAs\s*&&\s*\(isPlatformAdmin\s*\|\|\s*hasPermission\('medical\.create',\s*eventId\)\)/, 'medical.create and preview guard must remain intact');
+  assert.ok(med.includes('if(!intakeAllowed)return;'), 'medical submission must use the guarded intake eligibility');
 });
 
 test('AG-UX09: Justice, Evidence and Laboratory preserve strict role separation and localize 4 locales without raw enum leaks', () => {

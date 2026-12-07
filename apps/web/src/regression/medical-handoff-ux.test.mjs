@@ -21,11 +21,17 @@ test('medical handoff dialog includes a real required destination and only medic
 
 test('intake asks for team selection only when multiple active medical teams exist',()=>{
   const page=readFileSync(new URL('../app/events/[eventId]/medical/page.tsx',import.meta.url),'utf8');
-  assert.ok(page.includes('workspace?.unitIds'));
+  const helper=readFileSync(new URL('../app/events/[eventId]/medical/medical-intake.ts',import.meta.url),'utf8');
+  assert.ok(page.includes('medicalTeamScope(eventId,workspace)'));
+  assert.ok(helper.includes('workspace?.eventId===eventId'));
+  assert.ok(helper.includes('workspace.unitIds??[]'));
   assert.ok(page.includes("unit.capabilities?.includes('medical_operations')"));
   assert.ok(page.includes('medicalTeams.length > 1'));
   assert.ok(page.includes('id="new-medical-team" required'));
-  assert.ok(page.includes('assignedUnitId: formData.assignedUnitId || undefined'));
+  assert.ok(page.includes('assignedUnitId: medicalTeams.length > 1 ? formData.assignedUnitId : undefined'));
+  assert.ok(page.includes('if(!intakeAllowed)return;'));
+  assert.ok(helper.includes('!input.canCreate||input.submitting||!input.teamsReady'));
+  assert.ok(helper.includes('input.teams.some(team=>team.id===input.selected)'));
 });
 
 test('handoff reuses the one existing registry locations method',()=>{
