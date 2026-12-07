@@ -22,10 +22,10 @@ const emptyCopy = {
 } as const;
 
 const casePickerCopy = {
-  cs: { more: 'Načíst další spisy', nextHint: 'Zatím nebyl načten žádný otevřený soudní spis. Načtěte další spisy.', retry: 'Zkusit znovu', error: 'Spisy se nepodařilo načíst.' },
-  en: { more: 'Load more cases', nextHint: 'No open judicial case has loaded yet. Load more cases.', retry: 'Try again', error: 'Unable to load cases.' },
-  de: { more: 'Weitere Akten laden', nextHint: 'Bisher wurde keine offene Gerichtsakte geladen. Laden Sie weitere Akten.', retry: 'Erneut versuchen', error: 'Die Akten konnten nicht geladen werden.' },
-  pl: { more: 'Wczytaj więcej spraw', nextHint: 'Nie wczytano jeszcze żadnej otwartej sprawy. Wczytaj więcej spraw.', retry: 'Spróbuj ponownie', error: 'Nie udało się wczytać spraw.' },
+  cs: { more: 'Načíst další spisy', nextHint: 'Zatím nebyl načten žádný otevřený soudní spis. Načtěte další spisy.', retry: 'Zkusit znovu', error: 'Spisy se nepodařilo načíst.', searchLabel: 'Vyhledat spis', searchPlaceholder: 'Číslo nebo název spisu', search: 'Hledat spisy', clearSearch: 'Zrušit hledání spisů', noMatches: 'Žádný dostupný otevřený soudní spis neodpovídá hledání.' },
+  en: { more: 'Load more cases', nextHint: 'No open judicial case has loaded yet. Load more cases.', retry: 'Try again', error: 'Unable to load cases.', searchLabel: 'Find a judicial case', searchPlaceholder: 'Case number or title', search: 'Search cases', clearSearch: 'Clear case search', noMatches: 'No accessible open judicial case matches the search.' },
+  de: { more: 'Weitere Akten laden', nextHint: 'Bisher wurde keine offene Gerichtsakte geladen. Laden Sie weitere Akten.', retry: 'Erneut versuchen', error: 'Die Akten konnten nicht geladen werden.', searchLabel: 'Gerichtsakte suchen', searchPlaceholder: 'Aktenzeichen oder Titel', search: 'Akten suchen', clearSearch: 'Aktensuche zurücksetzen', noMatches: 'Keine zugängliche offene Gerichtsakte entspricht der Suche.' },
+  pl: { more: 'Wczytaj więcej spraw', nextHint: 'Nie wczytano jeszcze żadnej otwartej sprawy. Wczytaj więcej spraw.', retry: 'Spróbuj ponownie', error: 'Nie udało się wczytać spraw.', searchLabel: 'Znajdź sprawę sądową', searchPlaceholder: 'Sygnatura lub tytuł sprawy', search: 'Szukaj spraw', clearSearch: 'Wyczyść wyszukiwanie spraw', noMatches: 'Żadna dostępna otwarta sprawa nie odpowiada wyszukiwaniu.' },
 } as const;
 const CASE_PAGE_SIZE = 20;
 
@@ -43,12 +43,22 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const [caseError,setCaseError]=useState(false),[caseLoading,setCaseLoading]=useState(false);
   const [casePage,setCasePage]=useState(1),[hasMoreCases,setHasMoreCases]=useState(false);
   const [caseRetry,setCaseRetry]=useState(0);
+  const [caseSearchInput,setCaseSearchInput]=useState(''),[caseSearch,setCaseSearch]=useState('');
   const composeRegion = useRef<HTMLElement>(null);
   const composeToggle = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const openComposer = () => {
-    setCaseId(''); setCases(null); setCasePage(1); setHasMoreCases(false);
+    setCaseId(''); setCaseSearchInput(''); setCaseSearch('');
+    setCases(null); setCasePage(1); setHasMoreCases(false);
     setCaseError(false); setCaseLoading(true); setComposer(true);
+  };
+  const searchCases = (value: string) => {
+    if (caseId || caseLoading) return;
+    const q = value.trim();
+    setCaseSearchInput(q);
+    if (q === caseSearch) return;
+    setCases(null); setCasePage(1); setHasMoreCases(false);
+    setCaseError(false); setCaseLoading(true); setCaseSearch(q);
   };
   const closeComposer = () => { setComposer(false); setCaseId(''); composeToggle.current?.focus(); };
   useEffect(() => {
@@ -59,7 +69,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     let active = true;
     setCaseLoading(true);
     setCaseError(false);
-    void apiClient.listCourtCases(eventId, { page: casePage, limit: CASE_PAGE_SIZE }).then(result => {
+    void apiClient.listCourtCases(eventId, { page: casePage, limit: CASE_PAGE_SIZE, q: caseSearch }).then(result => {
       if (!active) return;
       if (!result.ok || !result.data || result.data.page !== casePage) throw new Error('Unable to load case page');
       const { items, total, page, limit } = result.data;
@@ -72,7 +82,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       if (active) setCaseLoading(false);
     });
     return () => { active = false; };
-  }, [composer, mayCreate, eventId, casePage, caseRetry]);
+  }, [composer, mayCreate, eventId, casePage, caseRetry, caseSearch]);
   const cs=locale==='cs', tr=(c:string,e:string)=>cs?c:e;
   const display=(value:string)=>legalRequestLabel(locale,value);
   const [requests,setRequests]=useState<InboxRequest[]>([]);
@@ -123,12 +133,20 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
       </header>
       {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
+        <form className="legal-inbox-actions" role="search" aria-label={picker.searchLabel} style={{ marginBottom: 12 }}
+          onSubmit={e=>{ e.preventDefault(); searchCases(caseSearchInput); }}>
+          <input type="search" className="field-input" aria-label={picker.searchLabel} placeholder={picker.searchPlaceholder}
+            style={{ flex: '1 1 220px', minWidth: 0, maxWidth: 400 }} value={caseSearchInput} maxLength={120}
+            disabled={Boolean(caseId)} onChange={e=>setCaseSearchInput(e.target.value)} />
+          <button type="submit" className="btn btn-secondary" disabled={Boolean(caseId) || caseLoading || caseSearchInput.trim()===caseSearch}>{picker.search}</button>
+          {caseSearch && !caseId && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={()=>searchCases('')}>{picker.clearSearch}</button>}
+        </form>
         <label><span id="legal-request-case-label">{tr('Soudní spis','Judicial case')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases?.length}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
         {caseError && <p role="alert">{picker.error} <button type="button" className="btn btn-secondary" onClick={() => { setCaseLoading(true); setCaseRetry(v => v + 1); }}>{picker.retry}</button></p>}
         {caseLoading && <p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
         {cases?.length===0 && !caseLoading && !caseError && (
           hasMoreCases ? <p>{picker.nextHint}</p>
-            : <p>{tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>
+            : <p>{caseSearch ? picker.noMatches : tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>
         )}
         {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
         {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={()=>setRefresh(v=>v+1)}/>}

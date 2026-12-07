@@ -911,6 +911,24 @@ try{
     } finally {
       await legalInbox.unroute(pageUrl,mockCasePages);
     }
+    // Start fresh, then exercise the real ACL-filtered server search instead of paging the mock list.
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    await legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true}).click();
+    const caseSearch=composer.getByRole('searchbox',{name:'Find a judicial case',exact:true});
+    const searchCases=composer.getByRole('button',{name:'Search cases',exact:true});
+    await caseSearch.fill('no matching judicial fixture');
+    await searchCases.click();
+    await composer.getByText('No accessible open judicial case matches the search.',{exact:false}).waitFor();
+    await caseSearch.fill(legalTitle);
+    const [searchedCases]=await Promise.all([
+      legalInbox.waitForResponse(r=>pageUrl(new URL(r.url()))&&new URL(r.url()).searchParams.get('q')===legalTitle),
+      searchCases.click(),
+    ]);
+    assert.ok(searchedCases.ok());
+    assert.equal(new URL(searchedCases.url()).searchParams.get('page'),'1');
+    assert.equal(new URL(searchedCases.url()).searchParams.get('limit'),'20');
+    await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+    assert.equal(await caseSearch.isDisabled(),true,'search cannot discard an open case-specific form');
     const subject='Synthetic inbox evidence request';
     await composer.getByLabel('Subject',{exact:true}).fill(subject);
     await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
