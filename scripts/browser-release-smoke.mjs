@@ -295,18 +295,31 @@ try{
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
     const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
+    const longRecordTitle='HistoricalRecordReference'.repeat(7);
     const overviewActivity=route=>route.fulfill({status:200,json:{items:[{
       id:'overview-history-fixture',occurredAt:'2026-04-04T10:00:00Z',activityType:'task.created',
       title:'Operator entered fixture text',summary:'Unchanged historical record',
+    },{
+      id:'overview-custom-history-fixture',occurredAt:'2026-04-04T10:05:00Z',activityType:'custom.historical.record',
+      title:longRecordTitle,
     }]}});
+    const verifyOverviewLocale=async({locale,incidents,period,recent,activity})=>{
+      await page.goto(base+'/events/'+fixture.event+'/overview');
+      await page.waitForFunction(value=>document.documentElement.lang===value,locale);
+      await page.getByText(incidents,{exact:true}).waitFor();
+      const periods=page.getByRole('combobox',{name:period,exact:true});
+      await periods.getByRole('option',{name:recent,exact:true}).waitFor({state:'attached'});
+      const history=page.getByRole('listitem').filter({hasText:'Operator entered fixture text'});
+      await history.getByText(activity,{exact:true}).waitFor();
+      await history.getByText('Unchanged historical record',{exact:true}).waitFor();
+      const longRecord=page.getByRole('listitem').filter({hasText:longRecordTitle});
+      await longRecord.getByText('custom.historical.record',{exact:true}).waitFor();
+      assert.ok(await longRecord.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'long historical record must stay inside the overview row');
+      return periods;
+    };
     await page.route(overviewTimeline,overviewActivity);
     try {
-      await page.goto(base+'/events/'+fixture.event+'/overview');
-      await page.getByText('Aktivní incidenty',{exact:true}).waitFor();
-      const periods=page.getByRole('combobox',{name:'Období brífinku',exact:true});
-      await periods.getByRole('option',{name:'Poslední 2 hodiny',exact:true}).waitFor({state:'attached'});
-      await page.getByText('Úkol vytvořen',{exact:true}).waitFor();
-      await page.getByText('Operator entered fixture text',{exact:true}).waitFor();
+      const periods=await verifyOverviewLocale({locale:'cs',incidents:'Aktivní incidenty',period:'Období brífinku',recent:'Poslední 2 hodiny',activity:'Úkol vytvořen'});
       await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
       // A paused response verifies the route scope and duplicate-submit guard.
       // No request reaches a real AI provider.
@@ -338,6 +351,14 @@ try{
       } finally {
         releaseBriefing();
         await page.unroute(briefingRoutePattern,mockBriefing);
+      }
+      for(const variant of [
+        {locale:'de',incidents:'Aktive Vorfälle',period:'Zeitraum des Briefings',recent:'Letzte 2 Stunden',activity:'Aufgabe erstellt'},
+        {locale:'pl',incidents:'Aktywne incydenty',period:'Okres odprawy',recent:'Ostatnie 2 godziny',activity:'Utworzono zadanie'},
+        {locale:'en',incidents:'Active incidents',period:'Briefing period',recent:'Last 2 hours',activity:'Task created'},
+      ]){
+        assert.ok((await admin.request.patch(pref,{data:{locale:variant.locale}})).ok());
+        await verifyOverviewLocale(variant);
       }
     } finally {
       await page.unroute(overviewTimeline,overviewActivity);

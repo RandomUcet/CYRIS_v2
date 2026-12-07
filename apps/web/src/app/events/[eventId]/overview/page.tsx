@@ -1,5 +1,6 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import overviewStyles from './OverviewActivity.module.css';
 
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
@@ -395,29 +396,20 @@ function EventOverview({ eventId }: { eventId: string }) {
                     {copy('noActivity')}
                   </div>
                 ) : (
-                  recentActivity.map((act) => {
-                    const timeStr = formatTime(act.occurredAt);
-                    return (
-                      <div key={act.id} className="workspace-row">
-                        <div style={{ width: '130px', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-muted)' }}>
-                          {timeStr}
+                  <ul className={overviewStyles.list} role="list">
+                    {recentActivity.map((act) => (
+                      <li key={act.id} className={overviewStyles.row}>
+                        <time className={overviewStyles.date} dateTime={act.occurredAt}>
+                          {formatTime(act.occurredAt)}
+                        </time>
+                        <div className={overviewStyles.record}>
+                          <div className={overviewStyles.title}>{act.title}</div>
+                          {act.summary && <div className={overviewStyles.summary}>{act.summary}</div>}
                         </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>
-                            {act.title}
-                          </div>
-                          {act.summary && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '1px' }}>
-                              {act.summary}
-                            </div>
-                          )}
-                        </div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-dim)' }}>
-                          {overviewActivityLabel(locale, act.activityType)}
-                        </div>
-                      </div>
-                    );
-                  })
+                        <span className={overviewStyles.kind}>{overviewActivityLabel(locale, act.activityType)}</span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>
