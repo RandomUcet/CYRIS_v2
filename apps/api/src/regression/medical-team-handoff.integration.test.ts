@@ -6,7 +6,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   getDbClient, closeDatabaseConnection, users, events, eventMemberships,
   membershipUnitAssignments, organizationalUnits, unitCapabilities,
-  roles, rolePermissions, roleAssignments, resources, medicalEncounters, medicalInterventions, locations, notifications,
+  roles, rolePermissions, roleAssignments, resources, medicalEncounters, medicalInterventions, medicalObservations, locations, notifications, auditEvents,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
 import { MyWorkQuerySchema, UnitCapabilityKeys } from '@cyris/contracts';
@@ -83,9 +83,9 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
       {id:roleB,eventId:eventA,name:'Medical B reader',slug:'med-role-b'},
     ]);
     await db.insert(rolePermissions).values([
-      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_CREATE,Permissions.MEDICAL_UPDATE,Permissions.MEDICAL_TRANSFER]
+      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_CREATE,Permissions.MEDICAL_UPDATE,Permissions.MEDICAL_TRANSFER,Permissions.MEDICAL_OBSERVE,Permissions.MEDICAL_INTERVENE]
         .map(permissionKey=>({roleId:roleA,permissionKey,scope:'UNIT' as const})),
-      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_INTERVENE,Permissions.MEDICAL_CLOSE,
+      ...[Permissions.MEDICAL_READ,Permissions.MEDICAL_INTERVENE,Permissions.MEDICAL_OBSERVE,Permissions.MEDICAL_CLOSE,
         Permissions.MEDICAL_TRIAGE,Permissions.MEDICAL_TRANSFER]
         .map(permissionKey=>({roleId:roleB,permissionKey,scope:'UNIT' as const})),
     ]);
@@ -149,6 +149,48 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
       assert.ok((await queue(eventA,recipient,'unit',medB)).items.some(x=>x.id===record.id));
     });
 
+    await t.test('intake and its creation audit roll back when indexing fails', async () => {
+      const getEncounters = () => db.select({id:medicalEncounters.id}).from(medicalEncounters)
+        .where(eq(medicalEncounters.eventId,eventA));
+      const getCreationAudits = () => db.select({id:auditEvents.id}).from(auditEvents)
+        .where(and(eq(auditEvents.eventId,eventA),eq(auditEvents.action,'medical.encounter.created')));
+      const before=(await getEncounters()).length;
+      const beforeAudits=(await getCreationAudits()).length;
+      const oldIndex=indexer.emitSearchUpsert.bind(indexer);
+      indexer.emitSearchUpsert=async()=>{throw new Error('Intake outbox rollback');};
+      try {
+        await assert.rejects(medical.createEncounter(eventA,{triageCategory:'MINOR',visibility:'UNIT'},actor),/Intake outbox rollback/);
+      } finally {indexer.emitSearchUpsert=oldIndex;}
+      assert.equal((await getEncounters()).length,before);
+      assert.equal((await getCreationAudits()).length,beforeAudits);
+    });
+
+    await t.test('intervention rechecks authority after a completed team reassignment', async () => {
+      const record=await medical.createEncounter(eventA,{triageCategory:'MINOR',visibility:'UNIT'},actor);
+      const oldAssert=access.assertCanAccessResource.bind(access);
+      let reassigned=false;
+      // Deterministically place a real committed ownership change between the
+      // optimistic permission check and the intervention transaction.
+      access.assertCanAccessResource=async (user,id,permission,tx)=>{
+        await oldAssert(user,id,permission,tx);
+        if (!reassigned && !tx && id===record.id && user.id===actorId &&
+            permission===Permissions.MEDICAL_INTERVENE) {
+          reassigned=true;
+          await medical.updateEncounter(record.id,{assignedUnitId:medB},actor);
+        }
+      };
+      try {
+        await assert.rejects(medical.addIntervention(record.id,{
+          interventionType:'ASSESSMENT',description:'Stale operator write',
+        },actor),ForbiddenException);
+      } finally {access.assertCanAccessResource=oldAssert;}
+      assert.equal(reassigned,true);
+      assert.equal((await lookup(record.id)).record?.assignedUnitId,medB);
+      assert.equal((await db.select().from(medicalInterventions)
+        .where(eq(medicalInterventions.encounterId,record.id))).length,0);
+      assert.equal((await lookup(record.id)).record?.status,'RECEIVED');
+    });
+
     await t.test('ambiguous multiple medical memberships do not auto-disclose to a random team', async () => {
       await db.insert(membershipUnitAssignments).values({membershipId:membershipA,unitId:medExtra});
       assert.equal(await medical.resolveIntakeUnit(eventA,actorId),null);
@@ -205,6 +247,9 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
 
       await handoff.test('only the receiving operator can acknowledge transferred patient', async () => {
         await assert.rejects(medical.receiveTransferredEncounter(created.id,actor),ForbiddenException);
+        const observation={observationType:'HEART_RATE' as const,value:'80',unit:'bpm'};
+        await assert.rejects(medical.addObservation(created.id,observation,actor),ForbiddenException);
+        await assert.rejects(medical.addObservation(created.id,observation,recipient),ConflictException);
         await assert.rejects(medical.stabilizeEncounter(created.id,recipient),ConflictException);
         await assert.rejects(medical.addIntervention(created.id,{
           interventionType:'ASSESSMENT',description:'Must first accept handoff',
@@ -255,6 +300,17 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
         assert.equal(after.interventionType,'ASSESSMENT');
         assert.equal((await medical.getEncounterDetail(created.id,recipient)).interventions.length,1);
 
+        const priorObservations=await db.select().from(medicalObservations).where(eq(medicalObservations.encounterId,created.id));
+        const oldAudit=audit.record.bind(audit);
+        audit.record=async()=>{throw new Error('Observation audit rollback');};
+        try {
+          await assert.rejects(medical.addObservation(created.id,observation,recipient),/Observation audit rollback/);
+        } finally {audit.record=oldAudit;}
+        assert.equal((await db.select().from(medicalObservations).where(eq(medicalObservations.encounterId,created.id))).length,priorObservations.length);
+        const observed=await medical.addObservation(created.id,observation,recipient);
+        assert.equal(observed.observationType,'HEART_RATE');
+        assert.equal((await medical.getEncounterDetail(created.id,recipient)).observations.length,priorObservations.length+1);
+
         const oldForClosure=indexer.emitSearchUpsert.bind(indexer);
         indexer.emitSearchUpsert=async()=>{throw new Error('Close outbox rollback');};
         try {
@@ -276,6 +332,7 @@ test('medical team routing and patient handoff keep ACL ownership in sync', {
         await assert.rejects(medical.addIntervention(created.id,{
           interventionType:'AFTER_CLOSE',description:'Not allowed',
         },recipient),ConflictException);
+        await assert.rejects(medical.addObservation(created.id,observation,recipient),ConflictException);
         await assert.rejects(medical.closeEncounter(created.id,{status:'CLOSED',disposition:'Duplicate close'},recipient),ConflictException);
         await assert.rejects(medical.receiveTransferredEncounter(created.id,recipient),ConflictException);
         assert.equal((await db.select().from(medicalEncounters).where(eq(medicalEncounters.id,created.id)))[0]?.status,'CLOSED');
