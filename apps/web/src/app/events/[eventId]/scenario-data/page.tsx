@@ -12,7 +12,7 @@ import type {
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { createDraftPollHealth, draftProgress, formatElapsed, scenarioBatchHistoryStatus } from '@/lib/scenario-draft-progress';
+import { createDraftPollHealth, draftProgress, formatElapsed, scenarioBatchHistoryStatus, scenarioHistoryMatches } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
@@ -327,12 +327,12 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
 
   const view = draft ?? preview;
   const progress = draft ? draftProgress(draft.prepared ?? 0, total(draft.configuration)) : null;
-  const historyQueryNormalized = historyQuery.trim().toLowerCase();
-  const hasHistoryFilters = historyFilter !== 'ALL' || historyQueryNormalized !== '';
+  const historyQueryTrimmed = historyQuery.trim();
+  const hasHistoryFilters = historyFilter !== 'ALL' || historyQueryTrimmed !== '';
   const history = batches.filter(
     batch =>
       (historyFilter === 'ALL' || scenarioBatchHistoryStatus(batch) === historyFilter) &&
-      [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQueryNormalized),
+      scenarioHistoryMatches(batch, historyQueryTrimmed),
   );
   const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
   const jobUpdatedAt = draft?.generation?.updatedAt;

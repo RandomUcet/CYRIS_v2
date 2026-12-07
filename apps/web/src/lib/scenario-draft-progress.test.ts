@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDraftPollHealth, draftProgress, assertDraftAdvance, formatElapsed, plannedInferenceCalls, scenarioBatchHistoryStatus } from './scenario-draft-progress.js';
+import { createDraftPollHealth, draftProgress, assertDraftAdvance, formatElapsed, plannedInferenceCalls, scenarioBatchHistoryStatus, scenarioHistoryMatches } from './scenario-draft-progress.js';
 test('progress reflects saved rows and stays bounded', () => {
   assert.deepEqual(draftProgress(12,108), {prepared:12,expected:108,percent:11});
   assert.deepEqual(draftProgress(108,108), {prepared:108,expected:108,percent:100});
@@ -61,4 +61,14 @@ test('history groups queued and running drafts under Generating without hiding i
   assert.equal(scenarioBatchHistoryStatus({status:'DRAFT'}), 'DRAFT');
   assert.equal(scenarioBatchHistoryStatus({status:'GENERATING'}), 'GENERATING');
   assert.equal(scenarioBatchHistoryStatus({status:'COMPLETED',generation:{state:'RUNNING'}}), 'COMPLETED');
+});
+
+test('history finds Czech and Polish briefs without accents across identifiers and sources', () => {
+  const batch = { identifier:'DATA-12', brief:'Říční štáb · Łódź', source:'SPARK', seed:923 };
+  assert.equal(scenarioHistoryMatches(batch,'  ricni    stab Spark '),true);
+  assert.equal(scenarioHistoryMatches(batch,'lodz data-12 923'),true);
+  assert.equal(scenarioHistoryMatches(batch,'spark 924'),false);
+  assert.equal(scenarioHistoryMatches({ ...batch, brief:null },'ricni'),false);
+  assert.equal(scenarioHistoryMatches({ identifier:'DATA-12' },'undefined'),false);
+  assert.equal(scenarioHistoryMatches(batch,'   '),true);
 });
