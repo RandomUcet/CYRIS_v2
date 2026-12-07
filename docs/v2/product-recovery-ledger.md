@@ -128,6 +128,34 @@ Consolidated final contributor PRs (`#235` `d5da96a` CI `47892484155` 3/3 PASS, 
   - Full version/compatibility assessment, migration inventory (`0048`–`0053`), Docker image readiness, install/update/rollback runbook, changelog vs `v2.6.0`, owner checklist, and reproducible evidence published in **[`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md)**.
   - **Pending gates (not bypassed):** Exact-head hosted CI (`validate`, `upgrade-images`, `independent-recovery`) on PR `#226` & post-merge `main`, Lead merge & version bump/release tagging, physical DGX Spark throughput, clean Ubuntu 24.04 host install/upgrade/R2 recovery, installed HTTPS trust (`SEC-UX-01`), authorized production SMTP relay, live LDAP/OIDC, Polygon telemetry, and owner sign-off.
 
+## Final Release Candidate 2.7.0 Finalization (7 December 2026 — Antigravity)
+
+Addressed all release blockers from Lead's independent review of `0fb9d63` (which passed hosted CI [`47906559264`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47906559264) 3/3 PASS) and froze the corrected `2.7.0` runtime candidate at **`403bf43050b50537c3ee9cbb77425676cb1cec98` (`403bf43`)**:
+
+- **Verified contributor integrations merged cleanly (zero conflicts, exact commit ancestry preserved):**
+  - Dot `#238` (`51279f5`, CI 3/3 PASS) — legal catalog latest-response ordering.
+  - Dot `#241` (`b7b436c`, CI 3/3 PASS) — scenario history stale-refresh state distinction & browser smoke coverage.
+  - Lead `#242` (`f093b5d`, CI 3/3 PASS) — guaranteed balanced actor profiles in mixed workload benchmark (`actorCounts`).
+  - Lead `#240` (`bf274f2`, incl. `#239` chain, CI [`47913892339`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47913892339) **3/3 PASS** across all 7 published Docker baselines `2.4.22`, `2.5.1`–`2.5.5`, `2.6.0` + encrypted rollback) — corrected `0053` legacy delivery provenance classification and 4th populated schema baseline (`2.6.0`).
+- **Release-blocking SMTP transport lifecycle resolved (`9504b0c`):**
+  - Replaced premature lease expiration in `CommunicationsService.onApplicationShutdown()` with real `AbortController` + Nodemailer 10.6.3 `signal` socket teardown (`MailService.sendAuthorizedCommunication(..., { signal })` -> `connection.close()`), bounded drain (`shutdownDrainTimeoutMs`), refusal of new sends during shutdown, and heartbeat renewal ownership/error fencing.
+  - Unquiesced blocked transports keep their PostgreSQL lease intact until natural expiry (never prematurely expiring leases in DB while a transport remains active). Aborted, interrupted, or heartbeat-lost sends transition conservatively to `UNKNOWN` (never retryable `FAILED`, never auto-resent).
+  - Deterministically verified across all 6 required scenarios including a real loopback `node:net` SMTP server hanging after `DATA` wired to `MailService`.
+- **Version identity finalized to `2.7.0` (`403bf43`):**
+  - Updated `VERSION`, `deploy/VERSION`, and all 8 workspace `package.json` manifests (`node scripts/check-version.mjs` -> `CYRIS 2.7.0 — 8 manifests consistent`; `pnpm install --frozen-lockfile` verified).
+  - Audited all install, upgrade, and rollback commands in [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md) directly against `deploy/install.sh` and `deploy/cyrisctl` (removing all non-existent flags and making explicit that release manifests use SHA-256 checksums / immutable GHCR digests, not cryptographic signatures).
+- **Exact Isolated Acceptance on Frozen Runtime SHA `403bf43050b50537c3ee9cbb77425676cb1cec98`:**
+  - `pnpm typecheck && pnpm build`: **7/7 PASS**; `git diff --check`: **PASS**.
+  - `node scripts/run-tests.mjs` (real PG 16 + Redis 7 + S3/Silo + Typesense 27.1 + **all 4 populated schema upgrades `2.4.22`/`2.5.1`/`2.5.2`/`2.6.0 -> 0053`**): **797 PASS / 0 FAIL / 2 SKIP** (dedicated committed cross-service retention `retention-finish.test.ts` on `/cyris_retention_committed`: **1 PASS / 0 FAIL**; remaining 1 skip is Linux-only root permission subtest in `verify-ubuntu-acceptance.test.mjs`).
+  - `@cyris/worker` full suite (real PG + live Typesense, sequential): **26 PASS / 0 FAIL / 0 SKIP**; `deploy/tests/test_cyrisctl.py`: **31 PASS / 0 FAIL** (**855 PASS / 0 FAIL** combined).
+  - Disposable unpublished pre-`0053` team-delivery rehearsal: **PASS** (refused with `Unverified pre-0053 team deliveries`).
+  - Official `scripts/browser-release-smoke.mjs` (with canonical Typesense reindex, incl. `#241` stale scenario history refresh): **PASS — 56 screenshots captured, 0 JS errors**.
+  - **Final `#242` balanced sustained 100-user & 200-user overload/recovery benchmark (`403bf43`, compiled API + Worker, `/health/ready` 200 OK across all 4 stores, `darwin/arm64` 10-CPU workstation, production admission limits intact):**
+    - **100 users sustained (`2 × 120s`, `read:25, write:25, worker:25, polling:25`):** Repeat 1 `10,832/10,832` (`0.00%` error, p50 `51.93 ms`, p95 `205.37 ms`, p99 `359.70 ms`, drain `3.05 s`); Repeat 2 `10,873/10,873` (`0.00%` error, p50 `45.84 ms`, p95 `191.98 ms`, p99 `325.11 ms`, drain `3.03 s`). **Total: `21,705/21,705` (`0.00%` error, `20,000` outbox processed, `0` pending / `0` failed).**
+    - **200 users overload (`20s`, `read:50, write:50, worker:50, polling:50`):** `3,353` requests (`3,310` HTTP `200`, `43` honest admission HTTP `503` `queue_full` = `1.28%`, `0` HTTP `500`s, p95 `447.46 ms`, drain `3.06 s`).
+    - **20 users recovery (`20s`, `read:5, write:5, worker:5, polling:5`, same processes):** `390/390` (`0.00%` error, p95 `158.78 ms`, `0` pending / `0` failed outbox, drain `3.04 s`).
+- **Remaining Gates:** Exact-head hosted CI on final PR `#226` head, Lead review & merge to `main`, post-merge `main` CI 3/3 PASS & `v2.7.0` release workflow publication, external infrastructure acceptance (physical DGX Spark, clean Ubuntu 24.04 target host install/upgrade/R2 recovery, HTTPS trust `SEC-UX-01`, authorized production SMTP relay, live LDAP/OIDC, Polygon telemetry), and Owner product sign-off. See [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md).
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |
