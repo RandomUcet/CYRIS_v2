@@ -85,6 +85,25 @@ export function inspectReleaseAssets(release) {
   return { complete: missing.length === 0, missing };
 }
 
+/** Validate metadata for the exact stable release requested by an operator.
+ * This verifies metadata availability, not downloaded artifact bytes or signatures.
+ * The deployment CLI separately verifies downloaded asset bytes against GH metadata.
+ */
+export function inspectPublishedRelease(release, tag) {
+  const identityMatches = release?.tag_name === tag && release.draft === false && release.prerelease === false;
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  const missing = REQUIRED_RELEASE_ASSETS.filter(name => !assets.some(asset => asset.name === name));
+  const invalid = REQUIRED_RELEASE_ASSETS.filter(name => {
+    const matches = assets.filter(asset => asset.name === name);
+    return matches.length > 1 || (matches.length === 1 && (
+      matches[0].state !== 'uploaded' ||
+      !Number.isSafeInteger(matches[0].size) || matches[0].size <= 0 ||
+      !/^sha256:[0-9a-f]{64}$/.test(matches[0].digest ?? '')
+    ));
+  });
+  return { complete: identityMatches && missing.length === 0 && invalid.length === 0, identityMatches, missing, invalid };
+}
+
 function githubApi(path) {
   return JSON.parse(execFileSync('gh', ['api', path], {
     encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
@@ -92,19 +111,21 @@ function githubApi(path) {
 }
 
 function options(argv) {
-  let repo = 'RandomUcet/CYRIS_v2', runId = null;
+  let repo = 'RandomUcet/CYRIS_v2', runId = null, releaseTag = null;
   for (let i = 0; i < argv.length; i++) {
     const item = argv[i];
     if (item === '--repo' && argv[i + 1]) repo = argv[++i];
     else if (item === '--run' && argv[i + 1]) runId = argv[++i];
+    else if (item === '--release' && argv[i + 1]) releaseTag = argv[++i];
     else if (item === '--help' || item === '-h') {
-      process.stdout.write('Usage: node scripts/release-doctor.mjs [--repo owner/repo] [--run GitHubActionsRunId]\n');
+      process.stdout.write('Usage: node scripts/release-doctor.mjs [--repo owner/repo] [--run GitHubActionsRunId] [--release vX.Y.Z]\n');
       return null;
     } else throw new Error('Unknown or incomplete argument: ' + item);
   }
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('Invalid GitHub repository name');
   if (runId !== null && !/^[1-9][0-9]*$/.test(runId)) throw new Error('Invalid GitHub Actions run ID');
-  return { repo, runId };
+  if (releaseTag !== null && !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(releaseTag)) throw new Error('Invalid stable release tag');
+  return { repo, runId, releaseTag };
 }
 
 async function main() {
@@ -147,6 +168,21 @@ async function main() {
     process.stdout.write('Release assets: ' + (assets.complete ? 'complete' : 'MISSING: ' + assets.missing.join(', ')) + '\n');
   } catch {
     process.stdout.write('Latest release: inaccessible (check permissions, do not assume it is absent).\n');
+  }
+  if (opts.releaseTag) {
+    try {
+      const published = githubApi('repos/' + repo + '/releases/tags/' + opts.releaseTag);
+      const audit = inspectPublishedRelease(published, opts.releaseTag);
+      process.stdout.write('Requested stable release: ' + opts.releaseTag + '\n');
+      process.stdout.write('Published asset metadata: ' + (audit.complete ? 'complete (SHA-256 metadata present; bytes not downloaded)' : 'UNVERIFIED') + '\n');
+      if (!audit.identityMatches) process.stdout.write('  Release identity or publication state does not match.\n');
+      if (audit.missing.length) process.stdout.write('  Missing: ' + audit.missing.join(', ') + '\n');
+      if (audit.invalid.length) process.stdout.write('  Invalid or duplicate metadata: ' + audit.invalid.join(', ') + '\n');
+      if (!audit.complete) process.exitCode = 2;
+    } catch {
+      process.stdout.write('Requested release inaccessible or unpublished; publication is not verified.\n');
+      process.exitCode = 2;
+    }
   }
   if (diagnosis.code !== 'PASSED') process.exitCode = 2;
 }
