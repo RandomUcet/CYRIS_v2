@@ -83,6 +83,8 @@ type AdminCopy = {
   filterClosed: string;
   filterArchived: string;
   noMatchingOperations: string;
+  operationsUnavailable: string;
+  retryOperations: string;
   dataPrepAction: string;
   depNames: Record<DepKey, string>;
 };
@@ -139,6 +141,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     filterClosed: 'Ukončené',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Žádná operace neodpovídá filtru.',
+    operationsUnavailable: 'Operace se nepodařilo načíst.',
+    retryOperations: 'Načíst operace znovu',
     dataPrepAction: 'Příprava dat',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3 úložiště', mail: 'SMTP' },
   },
@@ -193,6 +197,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     filterClosed: 'Closed',
     filterArchived: 'Archived',
     noMatchingOperations: 'No operations match the filter.',
+    operationsUnavailable: 'Operations could not be loaded.',
+    retryOperations: 'Retry operations',
     dataPrepAction: 'Data prep',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3 Storage', mail: 'SMTP' },
   },
@@ -247,6 +253,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     filterClosed: 'Abgeschlossen',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Keine Einsätze entsprechen dem Filter.',
+    operationsUnavailable: 'Die Einsätze konnten nicht geladen werden.',
+    retryOperations: 'Einsätze erneut laden',
     dataPrepAction: 'Datenaufbereitung',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3-Speicher', mail: 'SMTP' },
   },
@@ -301,6 +309,8 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     filterClosed: 'Zakończone',
     filterArchived: 'Archiwum',
     noMatchingOperations: 'Żadna operacja nie spełnia filtra.',
+    operationsUnavailable: 'Nie udało się wczytać operacji.',
+    retryOperations: 'Wczytaj operacje ponownie',
     dataPrepAction: 'Przygotowanie danych',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'Magazyn S3', mail: 'SMTP' },
   },

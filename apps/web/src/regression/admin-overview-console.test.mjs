@@ -24,6 +24,7 @@ test('AG-UX02 admin console copy supports cs, en, de, pl and derives honest aler
     assert.ok(c.infraSeparationNote.length > 0, `${loc}: infraSeparationNote`);
     assert.ok(c.searchOperationsAria && c.clearOperationsFilters, `${loc}: operation search and reset`);
     assert.notEqual(c.searchOperationsAria, c.filterOperationsAria);
+    assert.ok(c.operationsUnavailable && c.retryOperations);
     for (const dep of ['postgres', 'redis', 'typesense', 'storage', 'mail']) {
       assert.ok(c.depNames[dep], `${loc}: depNames.${dep}`);
     }
@@ -148,4 +149,14 @@ test('operation filters cover all lifecycle stages and search accents, status an
   assert.deepEqual(filterAdminOperations(records,'ACTIVE','priprava',labels),[]);
   const future = {status:'FUTURE_STATE',name:'Future fixture',slug:'future'};
   assert.deepEqual(filterAdminOperations([...records,future],'ALL','future_state',labels),[future]);
+});
+
+test('admin operations does not render a failed list as empty and can retry just the list', () => {
+  const page = read('../app/admin/page.tsx');
+  const context = read('../contexts/EventContext.tsx');
+  const failure = page.indexOf(') : eventsLoadError ? (');
+  assert.ok(failure >= 0 && failure < page.indexOf(') : ordered.length === 0 ? ('));
+  assert.ok(page.includes('onClick={() => void refreshEvents()}'));
+  assert.ok(context.includes('if (request !== eventsRequest.current) return;'));
+  assert.ok(context.includes('setEventsLoadError(true)') && context.includes('setEventsLoadError(false)'));
 });

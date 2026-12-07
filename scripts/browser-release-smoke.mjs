@@ -92,7 +92,31 @@ try{
     } finally {
       await page.unroute(eventListUrl,projectLifecycle);
     }
-    await page.reload();
+    let eventsMode='empty';
+    const projectEventList=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(eventsMode==='empty')return route.fulfill({json:[]});
+      if(eventsMode==='error')return route.fulfill({status:503,json:{message:'Synthetic operations list outage'}});
+      return route.continue();
+    };
+    await page.route(eventListUrl,projectEventList);
+    try {
+      const emptyOperations=operations.getByText('No accessible operations.',{exact:true});
+      await page.reload();
+      await emptyOperations.waitFor();
+      eventsMode='error';
+      await page.reload();
+      const outage=operations.getByRole('alert').filter({hasText:'Operations could not be loaded.'});
+      await outage.waitFor();
+      assert.equal(await emptyOperations.count(),0,'failed reads are not empty operation lists');
+      await tools.locator('a[href="/admin/health"]').waitFor();
+      eventsMode='ok';
+      await operations.getByRole('button',{name:'Retry operations',exact:true}).click();
+      await controlLink.waitFor();
+      await outage.waitFor({state:'hidden'});
+    } finally {
+      await page.unroute(eventListUrl,projectEventList);
+    }
     await controlLink.click();
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();

@@ -13,6 +13,7 @@ export interface EventContextType {
   currentEvent: EventResponse | null;
   workspace: WorkspaceResolutionResponse | null;
   loadingEvents: boolean;
+  eventsLoadError: boolean;
   loadingWorkspace: boolean;
   selectEvent: (eventId: string) => void;
   refreshEvents: () => Promise<void>;
@@ -41,6 +42,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
   }, [pathname, selectedEventId, viewAs]);
   const [workspace, setWorkspace] = useState<WorkspaceResolutionResponse | null>(null);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventsLoadError, setEventsLoadError] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const workspaceRequest = useRef(0);
   const eventsRequest = useRef(0);
@@ -71,6 +73,8 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     const request = ++eventsRequest.current;
     if (!currentUser) {
       setEvents([]);
+      setEventsLoadError(false);
+      setLoadingEvents(false);
       setSelectedEventId(null);
       setWorkspace(null);
       return;
@@ -80,7 +84,8 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await apiClient.getEvents();
       if (request !== eventsRequest.current) return;
-      if (res.ok && res.data) {
+      if (res.ok && Array.isArray(res.data)) {
+        setEventsLoadError(false);
         setEvents(res.data);
         if (res.data.length > 0) {
           const saved = viewAs?.eventId ?? (typeof window !== 'undefined' ? localStorage.getItem('cyris_selected_event') : null);
@@ -90,9 +95,14 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
         } else {
           setSelectedEventId(null);
         }
+      } else {
+        setEventsLoadError(true);
       }
     } catch {
-      if(request===eventsRequest.current)setEvents([]);
+      if (request === eventsRequest.current) {
+        setEvents([]);
+        setEventsLoadError(true);
+      }
     } finally {
       if(request===eventsRequest.current)setLoadingEvents(false);
     }
@@ -158,6 +168,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
       currentEvent: selectedEvent,
       workspace: scopedWorkspace,
       loadingEvents,
+      eventsLoadError,
       loadingWorkspace,
       selectEvent,
       refreshEvents,
@@ -169,6 +180,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
       selectedEvent,
       scopedWorkspace,
       loadingEvents,
+      eventsLoadError,
       loadingWorkspace,
       selectEvent,
       refreshEvents,

@@ -69,7 +69,7 @@ export default function AdminOverviewPage() {
   const activeLocale = resolveAdminLocale(locale);
   const copy = getAdminCopy(activeLocale);
 
-  const { events, selectedEvent, loadingEvents, refreshEvents } = useEvent();
+  const { events, selectedEvent, loadingEvents, eventsLoadError, refreshEvents } = useEvent();
   const { isPlatformAdmin, viewAs, hasPermission } = useAuth();
 
   const access = { isPlatformAdmin, viewAs, hasPermission };
@@ -234,9 +234,9 @@ export default function AdminOverviewPage() {
             <div className={styles.sectionHeading}>
               <div className={styles.sectionTitleWrap}>
                 <h2 id="admin-operations">{t('admin.overview.eventsTitle')}</h2>
-                <span className={styles.badgeNeutral}>{filteredEvents.length}/{events.length}</span>
+                {!eventsLoadError && <span className={styles.badgeNeutral}>{filteredEvents.length}/{events.length}</span>}
               </div>
-              <div className={styles.filterChips} role="group" aria-label={copy.filterOperationsAria}>
+              {!eventsLoadError && <div className={styles.filterChips} role="group" aria-label={copy.filterOperationsAria}>
                 {OPERATION_FILTERS.map(status => (
                   <button
                     key={status}
@@ -248,10 +248,10 @@ export default function AdminOverviewPage() {
                     {operationLabels[status]}
                   </button>
                 ))}
-              </div>
+              </div>}
             </div>
 
-            {events.length > 0 && (
+            {!eventsLoadError && events.length > 0 && (
               <div className={styles.filterBar}>
                 <input
                   ref={operationsSearch}
@@ -267,6 +267,13 @@ export default function AdminOverviewPage() {
 
             {loadingEvents ? (
               <p className={styles.emptyNote} role="status">{t('state.loading')}</p>
+            ) : eventsLoadError ? (
+              <div>
+                <p className={styles.emptyNote} role="alert">{copy.operationsUnavailable}</p>
+                <button type="button" className={styles.actionSecondary} onClick={() => void refreshEvents()}>
+                  {copy.retryOperations}
+                </button>
+              </div>
             ) : ordered.length === 0 ? (
               <p className={styles.emptyNote}>{t('admin.dashboard.noContext')}</p>
             ) : filteredEvents.length === 0 ? (
