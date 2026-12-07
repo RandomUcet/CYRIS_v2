@@ -102,6 +102,7 @@ type CopyTable = {
   refreshHistory: string;
   loadingHistory: string;
   historyUnavailable: string;
+  historyStale: string;
   noFilterMatches: string;
   clearHistoryFilters: string;
   noDatasetsYet: string;
@@ -258,6 +259,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Obnovit',
     loadingHistory: 'Načítám historii…',
     historyUnavailable: 'Historie není dostupná',
+    historyStale: 'Historii se nepodařilo obnovit. Zobrazuji poslední načtený stav z:',
     noFilterMatches: 'Žádné dávky neodpovídají filtru.',
     clearHistoryFilters: 'Zrušit filtry',
     noDatasetsYet: 'Zatím nebyla vytvořena žádná dávka.',
@@ -417,6 +419,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Refresh',
     loadingHistory: 'Loading history…',
     historyUnavailable: 'History unavailable',
+    historyStale: 'Could not refresh history. Showing the last loaded data from:',
     noFilterMatches: 'No batches match the current filter.',
     clearHistoryFilters: 'Clear filters',
     noDatasetsYet: 'No datasets generated yet.',
@@ -576,6 +579,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Aktualisieren',
     loadingHistory: 'Verlauf wird geladen…',
     historyUnavailable: 'Verlauf nicht verfügbar',
+    historyStale: 'Der Verlauf konnte nicht aktualisiert werden. Letzter geladener Stand:',
     noFilterMatches: 'Keine Datensätze entsprechen dem Filter.',
     clearHistoryFilters: 'Filter zurücksetzen',
     noDatasetsYet: 'Noch keine Datensätze erstellt.',
@@ -735,6 +739,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Odśwież',
     loadingHistory: 'Ładowanie historii…',
     historyUnavailable: 'Historia niedostępna',
+    historyStale: 'Nie udało się odświeżyć historii. Ostatnie wczytane dane z:',
     noFilterMatches: 'Brak partii spełniających filtr.',
     clearHistoryFilters: 'Wyczyść filtry',
     noDatasetsYet: 'Nie wygenerowano jeszcze żadnych partii.',

@@ -95,7 +95,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [qualityBusy, setQualityBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [historyError, setHistoryError] = useState('');
+  const [historyError, setHistoryError] = useState(false);
+  const [lastHistoryRefresh, setLastHistoryRefresh] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
@@ -120,12 +121,12 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     try {
       const r = await apiClient.getScenarioDataBatches(eventId);
       if (!alive.current || request !== historyRequest.current) return;
-      if (!r.ok || !r.data) throw Error(r.error ?? copy.historyUnavailable);
+      if (!r.ok || !r.data) throw Error(copy.historyUnavailable);
       setBatches(r.data.filter(batch => batch.eventId === eventId));
-      setHistoryError('');
-    } catch (error) {
-      if (alive.current && request !== historyRequest.current) return;
-      if (alive.current) setHistoryError(error instanceof Error ? error.message : copy.historyUnavailable);
+      setLastHistoryRefresh(new Date().toISOString());
+      setHistoryError(false);
+    } catch {
+      if (alive.current && request === historyRequest.current) setHistoryError(true);
     } finally {
       if (alive.current && request === historyRequest.current) {
         setHistoryLoading(false);
@@ -145,6 +146,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     setOutputTab('preview');
     setPreview(null);
     setBatches([]);
+    setHistoryError(false);
+    setLastHistoryRefresh(null);
     setBusy(false);
     setMessage('');
     setBlueprintRevision(null);
@@ -893,7 +896,16 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                 </select>
               </div>
 
-              {historyError && <p className={styles.alertBox} role="alert">{historyError}</p>}
+              {historyError && (
+                <p className={styles.alertBox} role="alert">
+                  {lastHistoryRefresh ? (
+                    <>
+                      {copy.historyStale}{' '}
+                      <time dateTime={lastHistoryRefresh}>{formatDate(lastHistoryRefresh)} · {formatTime(lastHistoryRefresh)}</time>
+                    </>
+                  ) : copy.historyUnavailable}
+                </p>
+              )}
               {historyLoading && <p className={styles.emptyText} role="status">{copy.loadingHistory}</p>}
               {!historyLoading && !historyError && history.length === 0 && (
                 <>
