@@ -3,7 +3,7 @@ type Tx=Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0];
 type Action='KEEP'|'DELETE'|'DETACH_AUDIT';
 type Rule={parent?:string;column:string};
 const ownership:Record<string,Rule>=Object.create(null);
-const roots='event_memberships organizational_units roles audit_events activity_events identifier_counters resource_assignments resource_relationships resources ai_runs scenario_deliveries scenario_inject_actions scenario_inject_conditions scenario_inject_dependencies scenario_inject_releases scenario_inject_targets scenario_injects scenario_phases documents forensic_analyses technical_indicators court_cases court_disclosures operational_tasks medical_encounters evaluation_objectives evaluation_observations notifications scenario_data_batches scenario_clocks command_defcon_states exercise_disruptions recovery_objectives recovery_reports recovery_artifacts support_requests jsoc_synthetic_logs exercise_operation_holds scenario_draft_media court_requests exercise_broadcast_plans exercise_blueprints exercise_advice legal_library exercise_jobs exercise_observations'.split(' ');
+const roots='event_memberships organizational_units roles audit_events activity_events identifier_counters resource_assignments resource_relationships resources ai_runs scenario_deliveries scenario_inject_actions scenario_inject_conditions scenario_inject_dependencies scenario_inject_releases scenario_inject_targets scenario_injects scenario_phases documents forensic_analyses technical_indicators court_cases court_disclosures operational_tasks medical_encounters evaluation_objectives evaluation_observations notifications scenario_data_batches scenario_clocks command_defcon_states exercise_disruptions recovery_objectives recovery_reports recovery_artifacts support_requests jsoc_synthetic_logs exercise_operation_holds scenario_draft_media court_requests exercise_broadcast_plans exercise_blueprints exercise_advice legal_library legal_research_notes exercise_jobs exercise_observations'.split(' ');
 for(const t of roots)ownership[t]={column:'event_id'};
 ownership.events={column:'id'};
 const children='membership_unit_assignments:event_memberships:membership_id unit_capabilities:organizational_units:unit_id role_permissions:roles:role_id role_assignments:roles:role_id resource_access_control:resources:resource_id registry_media:resources:resource_id persons:resources:id organisations:resources:id locations:resources:id vehicles:resources:id devices:resources:id weapons:resources:id licences:resources:id incidents:resources:id cases:resources:id evidence:resources:id lab_analyses:resources:id evidence_custody_transfers:evidence:evidence_id evidence_custody_dispatches:evidence:evidence_id lab_analysis_evidence:lab_analyses:analysis_id scenario_inject_translations:scenario_injects:inject_id scenario_briefing_receipts:scenario_inject_releases:release_id document_versions:documents:document_id forensic_acquisitions:forensic_analyses:analysis_id forensic_analysis_devices:forensic_analyses:analysis_id forensic_analysis_evidence:forensic_analyses:analysis_id forensic_findings:forensic_analyses:analysis_id charges:court_cases:court_case_id court_case_parties:court_cases:court_case_id court_decisions:court_cases:court_case_id court_exhibits:court_cases:court_case_id court_filings:court_cases:court_case_id court_hearings:court_cases:court_case_id medical_interventions:medical_encounters:encounter_id medical_observations:medical_encounters:encounter_id evaluation_criteria:evaluation_objectives:objective_id court_request_updates:court_requests:request_id support_messages:support_requests:request_id'.split(' ');
@@ -111,6 +111,19 @@ export async function inspectRelationalRetention(tx:Tx,eventId:string){
           OR (d.principal_type='USER' AND usr.id IS NULL))
     `);
     if(row?.count)conflicts.push({child:'public.court_disclosures',parent:'public.organizational_units',constraint:'principal_id (polymorphic disclosure)',count:Number(row.count)});
+  }
+  if(usable.has('legal_research_notes')&&usable.has('court_cases')&&usable.has('resources')){
+    const [row]=await tx.execute<{count:number}>(sql`
+      SELECT count(*)::integer AS count FROM legal_research_notes n
+      LEFT JOIN court_cases cc ON n.target_type='COURT_CASE' AND cc.id=n.target_id
+      LEFT JOIN resources cr ON n.target_type='INVESTIGATION_CASE' AND cr.id=n.target_id AND cr.resource_type='case'
+      WHERE n.target_id IS NOT NULL
+        AND (n.event_id=${eventId}::uuid OR cc.event_id=${eventId}::uuid OR cr.event_id=${eventId}::uuid)
+        AND (n.target_type NOT IN ('COURT_CASE','INVESTIGATION_CASE')
+          OR (n.target_type='COURT_CASE' AND (cc.id IS NULL OR cc.event_id<>n.event_id))
+          OR (n.target_type='INVESTIGATION_CASE' AND (cr.id IS NULL OR cr.event_id<>n.event_id)))
+    `);
+    if(row?.count)conflicts.push({child:'public.legal_research_notes',parent:'public.resources',constraint:'target_id (polymorphic case link)',count:Number(row.count)});
   }
   if(usable.has('activity_events')&&usable.has('resources')){
     // Related resource arrays may refer to other exercises without an FK.

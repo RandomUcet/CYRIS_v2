@@ -1769,6 +1769,219 @@ export class PostgresLegalCorpusRepository {
   }
 
   /**
+   * Lists distinct acts in the active snapshot with edition & provision counts for the legal browser.
+   */
+  async listCatalogActs(
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+    q = '',
+  ): Promise<{
+    snapshotId: string | null;
+    scopeDate: string | null;
+    acts: Array<{
+      act: string;
+      actTitle: string;
+      provisionCount: number;
+      versionCount: number;
+      effectiveFromMin: string;
+      effectiveToMax: string | null;
+      repealedCount: number;
+    }>;
+  }> {
+    const active = await this.getActiveSnapshot(collection);
+    if (!active) return { snapshotId: null, scopeDate: null, acts: [] };
+    const terms = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    const termFilters = terms.map(
+      (t) =>
+        sql`strpos(lower(concat_ws(' ', ${legalCorpusProvisions.act}, ${legalCorpusProvisions.actTitle})), lower(${t})) > 0`,
+    );
+    const rows = await this.db
+      .select({
+        act: legalCorpusProvisions.act,
+        actTitle: sql<string>`max(${legalCorpusProvisions.actTitle})`,
+        provisionCount: sql<number>`count(*)::int`,
+        versionCount: sql<number>`count(distinct ${legalCorpusProvisions.effectiveFrom})::int`,
+        effectiveFromMin: sql<string>`min(${legalCorpusProvisions.effectiveFrom})::text`,
+        effectiveToMax: sql<string | null>`max(${legalCorpusProvisions.effectiveTo})::text`,
+        repealedCount: sql<number>`count(*) filter (where ${legalCorpusProvisions.repealed})::int`,
+      })
+      .from(legalCorpusProvisions)
+      .where(
+        and(
+          eq(legalCorpusProvisions.snapshotId, active.id),
+          eq(legalCorpusProvisions.collection, collection),
+          ...termFilters,
+        ),
+      )
+      .groupBy(legalCorpusProvisions.act)
+      .orderBy(asc(legalCorpusProvisions.act))
+      .limit(200);
+    return {
+      snapshotId: active.id,
+      scopeDate: active.scopeDate ?? null,
+      acts: rows.map((r) => ({
+        act: r.act,
+        actTitle: r.actTitle,
+        provisionCount: Number(r.provisionCount),
+        versionCount: Number(r.versionCount),
+        effectiveFromMin: r.effectiveFromMin,
+        effectiveToMax: r.effectiveToMax ?? null,
+        repealedCount: Number(r.repealedCount),
+      })),
+    };
+  }
+
+  /**
+   * Lists distinct historical versions/effective periods stored for one act in a snapshot.
+   */
+  async listActVersions(
+    snapshotId: string,
+    act: string,
+    collection: LegalCollectionKind = 'CZ_STATUTE',
+  ): Promise<
+    Array<{
+      versionUri: string;
+      effectiveFrom: string;
+      effectiveTo: string | null;
+      versionType: string;
+      repealed: boolean;
+      repealDate: string | null;
+      provisionCount: number;
+    }>
+  > {
+    const rows = await this.db
+      .select({
+        versionUri: legalCorpusProvisions.versionUri,
+        effectiveFrom: sql<string>`${legalCorpusProvisions.effectiveFrom}::text`,
+        effectiveTo: sql<string | null>`${legalCorpusProvisions.effectiveTo}::text`,
+        versionType: legalCorpusProvisions.versionType,
+        repealed: sql<boolean>`bool_and(${legalCorpusProvisions.repealed})`,
+        repealDate: sql<string | null>`max(${legalCorpusProvisions.repealDate})::text`,
+        provisionCount: sql<number>`count(*)::int`,
+      })
+      .from(legalCorpusProvisions)
+      .where(
+        and(
+          eq(legalCorpusProvisions.snapshotId, snapshotId),
+          eq(legalCorpusProvisions.collection, collection),
+          eq(legalCorpusProvisions.act, act),
+        ),
+      )
+      .groupBy(
+        legalCorpusProvisions.versionUri,
+        legalCorpusProvisions.effectiveFrom,
+        legalCorpusProvisions.effectiveTo,
+        legalCorpusProvisions.versionType,
+      )
+      .orderBy(desc(legalCorpusProvisions.effectiveFrom), asc(legalCorpusProvisions.versionUri))
+      .limit(100);
+    return rows.map((r) => ({
+      versionUri: r.versionUri,
+      effectiveFrom: r.effectiveFrom,
+      effectiveTo: r.effectiveTo ?? null,
+      versionType: r.versionType,
+      repealed: Boolean(r.repealed),
+      repealDate: r.repealDate ?? null,
+      provisionCount: Number(r.provisionCount),
+    }));
+  }
+
+  /**
+   * Reads SHA-256-verified provisions of an act effective on a specific date, ordered structurally.
+   */
+  async getActProvisions(input: {
+    readonly snapshotId: string;
+    readonly act: string;
+    readonly asOf: string;
+    readonly collection?: LegalCollectionKind;
+    readonly q?: string;
+    readonly limit?: number;
+  }): Promise<{
+    provisions: NormalizedLegalProvision[];
+    hasMore: boolean;
+  }> {
+    const decisionDate = LegalDateSchema.parse(input.asOf);
+    const collection = input.collection ?? 'CZ_STATUTE';
+    const maxLimit = Math.max(1, Math.min(250, input.limit ?? 150));
+    const terms = (input.q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    const termFilters = terms.map(
+      (t) =>
+        sql`strpos(lower(concat_ws(' ', ${legalCorpusProvisions.provision}, ${legalCorpusProvisions.heading}, ${legalCorpusProvisions.text}, coalesce(${legalCorpusProvisions.hierarchyPath}, ''))), lower(${t})) > 0`,
+    );
+    const rows = await this.db
+      .select()
+      .from(legalCorpusProvisions)
+      .where(
+        and(
+          eq(legalCorpusProvisions.snapshotId, input.snapshotId),
+          eq(legalCorpusProvisions.collection, collection),
+          eq(legalCorpusProvisions.act, input.act),
+          lte(legalCorpusProvisions.effectiveFrom, decisionDate),
+          or(
+            isNull(legalCorpusProvisions.effectiveTo),
+            gt(legalCorpusProvisions.effectiveTo, decisionDate),
+          ),
+          ...termFilters,
+        ),
+      )
+      .orderBy(
+        sql`coalesce(${legalCorpusProvisions.sortOrderHex}, '') asc`,
+        asc(legalCorpusProvisions.provision),
+        asc(legalCorpusProvisions.id),
+      )
+      .limit(maxLimit + 1);
+
+    const hasMore = rows.length > maxLimit;
+    const verified: NormalizedLegalProvision[] = [];
+    for (const row of rows.slice(0, maxLimit)) {
+      const mapped = mapProvisionRow(row);
+      const digest = createHash('sha256').update(mapped.text).digest('hex');
+      if (digest !== mapped.sha256) continue;
+      verified.push(mapped);
+    }
+    return { provisions: verified, hasMore };
+  }
+
+  /**
+   * Fetches two authoritative SHA-256-verified historical versions of one provision for comparison.
+   */
+  async getProvisionAtDates(input: {
+    readonly snapshotId: string;
+    readonly act: string;
+    readonly provision: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    readonly collection?: LegalCollectionKind;
+  }): Promise<{
+    from: NormalizedLegalProvision | null;
+    to: NormalizedLegalProvision | null;
+  }> {
+    const fromDate = LegalDateSchema.parse(input.fromDate);
+    const toDate = LegalDateSchema.parse(input.toDate);
+    const collection = input.collection ?? 'CZ_STATUTE';
+    const rows = await this.db
+      .select()
+      .from(legalCorpusProvisions)
+      .where(
+        and(
+          eq(legalCorpusProvisions.snapshotId, input.snapshotId),
+          eq(legalCorpusProvisions.collection, collection),
+          eq(legalCorpusProvisions.act, input.act),
+          eq(legalCorpusProvisions.provision, input.provision),
+        ),
+      )
+      .orderBy(desc(legalCorpusProvisions.effectiveFrom))
+      .limit(50);
+
+    const verified = rows
+      .map((row) => mapProvisionRow(row))
+      .filter((m) => createHash('sha256').update(m.text).digest('hex') === m.sha256);
+
+    const pick = (d: string) =>
+      verified.find((v) => isEffectiveOnDecisionDate(v, d, true)) ?? null;
+    return { from: pick(fromDate), to: pick(toDate) };
+  }
+
+  /**
    * Streams provisions of a snapshot in bounded keyset-paginated pages (O(N), no OFFSET drift)
    * without loading the full legal corpus into RAM.
    */

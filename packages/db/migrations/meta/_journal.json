@@ -344,6 +344,13 @@
       "when": 1792651000000,
       "tag": "0049_legal_corpus_edition_staging",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1792652000000,
+      "tag": "0050_legal_research_notes",
+      "breakpoints": true
     }
   ]
 }
