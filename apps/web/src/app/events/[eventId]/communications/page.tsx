@@ -103,10 +103,16 @@ export default function CommunicationsPage() {
       ? `outbound-${crypto.randomUUID()}`
       : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+  const folderRequest = useRef(0);
+  const currentFolder = useRef('');
+  currentFolder.current = JSON.stringify([eventId, activeView, searchQuery, page]);
   const loadFolder = useCallback(
     async (folder: CommunicationFolder, q: string, targetPage: number) => {
+      const key = JSON.stringify([eventId, folder, q, targetPage]);
+      if (key !== currentFolder.current) return;
+      const request = ++folderRequest.current;
       const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || request !== folderRequest.current || key !== currentFolder.current) return;
       if (res.ok && res.data) {
         setThreads(res.data.items);
         setUnreadCount(res.data.unreadCount);
