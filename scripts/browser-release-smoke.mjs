@@ -1531,6 +1531,102 @@ try{
       await noticeActor.context.close();
     }
   }
+  // Synthetic communications only: capture every write and never forward it.
+  {
+    const actor=await login(fixture.adminEmail);
+    const comm=actor.page;
+    const prefix=base+'/api/events/'+fixture.event+'/communications/';
+    const matches=url=>url.href.startsWith(prefix);
+    const idA='00000000-0000-4000-8000-000000000181';
+    const idB='00000000-0000-4000-8000-000000000182';
+    const linkA='00000000-0000-4000-8000-000000000183';
+    const linkB='00000000-0000-4000-8000-000000000184';
+    const timestamp='2026-01-01T12:00:00.000Z';
+    const summaries=[idA,idB].map((threadId,i)=>({
+      threadId,draftMessageId:null,subject:'Synthetic thread '+(i===0?'A':'B'),
+      preview:'Synthetic browser fixture',status:'SENT',senderName:'Fixture sender',
+      recipientSummary:['Fixture recipient'],messageCount:1,unread:false,archived:false,lastMessageAt:timestamp,
+    }));
+    const detail=id=>{
+      const row=summaries.find(t=>t.threadId===id);
+      assert.ok(row);
+      return {threadId:id,subject:row.subject,archived:false,messages:[{
+        id,threadId:id,status:'SENT',senderUserId:id,senderName:'Fixture sender',
+        subject:row.subject,body:'Synthetic read-only message',recipients:[],links:[],
+        sentAt:timestamp,createdAt:timestamp,updatedAt:timestamp,
+      }]};
+    };
+    let releaseB, arrivedB;
+    const bGate=new Promise(resolve=>{releaseB=resolve;});
+    const bStarted=new Promise(resolve=>{arrivedB=resolve;});
+    let delayB=true, failB=false;
+    const writes=[];
+    const route=async requestRoute=>{
+      const request=requestRoute.request();
+      const path=new URL(request.url()).pathname.split('/communications/')[1];
+      if(request.method()==='POST'&&path.endsWith('/reply')){
+        writes.push({path,body:request.postDataJSON()});
+        return requestRoute.fulfill({json:detail(path.split('/')[1])});
+      }
+      if(request.method()!=='GET')return requestRoute.fulfill({status:403,json:{message:'Unexpected synthetic write'}});
+      if(path==='directory')return requestRoute.fulfill({json:{
+        users:[],units:[],attachableResources:[linkA,linkB].map((id,i)=>({
+          id,resourceType:'CASE',label:'Fixture link '+(i===0?'A':'B'),href:'/events/'+fixture.event+'/cases/'+id,
+        })),canSendOutboundEmail:false,smtpAvailable:false,smtpMode:'disabled',
+      }});
+      if(path==='threads')return requestRoute.fulfill({json:{items:summaries,unreadCount:0,
+        folderCounts:{inbox:2,unread:0,sent:2,drafts:0,archived:0},page:1,limit:20,total:2,hasMore:false}});
+      if(path==='threads/'+idA)return requestRoute.fulfill({json:detail(idA)});
+      if(path==='threads/'+idB){
+        if(delayB){arrivedB();await bGate;}
+        if(failB)return requestRoute.fulfill({status:503,json:{message:'Synthetic thread read unavailable'}});
+        return requestRoute.fulfill({json:detail(idB)});
+      }
+      return requestRoute.fulfill({status:404,json:{message:'Unknown synthetic route'}});
+    };
+    await comm.route(matches,route);
+    try {
+      await comm.waitForURL(/\/admin(?:\/|$)/);
+      await comm.goto(base+'/events/'+fixture.event+'/communications');
+      const a=comm.getByRole('button',{name:/Synthetic thread A/});
+      const b=comm.getByRole('button',{name:/Synthetic thread B/});
+      const reply=comm.getByPlaceholder('Write a reply…',{exact:true});
+      const send=comm.getByRole('button',{name:'Send reply',exact:true});
+      const links=comm.locator('select:has(option[value="'+linkA+'"])');
+      await a.click();
+      await reply.fill('Private draft for A only');
+      await links.selectOption(linkA);
+      await b.click();
+      await bStarted;
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await send.count(),0,'old reply controls must disappear while new thread is loading');
+      assert.equal(writes.length,0);
+      delayB=false;releaseB();
+      await comm.getByRole('heading',{name:'Synthetic thread B',exact:true}).waitFor();
+      assert.equal(await reply.inputValue(),'','A draft must not appear in B');
+      await reply.fill('Reply to B only');
+      await links.selectOption(linkB);
+      const response=comm.waitForResponse(r=>r.url()===prefix+'threads/'+idB+'/reply'&&r.request().method()==='POST');
+      await send.click();
+      assert.equal((await response).status(),200);
+      assert.deepEqual(writes,[{path:'threads/'+idB+'/reply',body:{body:'Reply to B only',linkedResourceIds:[linkB]}}]);
+      await a.click();
+      await comm.getByRole('heading',{name:'Synthetic thread A',exact:true}).waitFor();
+      assert.equal(await reply.inputValue(),'Private draft for A only');
+      await comm.getByText('Fixture link A',{exact:true}).waitFor();
+      failB=true;
+      const failure=comm.waitForResponse(r=>r.url()===prefix+'threads/'+idB&&r.status()===503);
+      await b.click();await failure;
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await send.count(),0,'failed B read must not expose A reply actions');
+      assert.equal(writes.length,1,'no additional synthetic write');
+      console.log('Communications reply target/body/links isolation verified; no real messages sent.');
+    } finally {
+      releaseB();
+      await comm.unroute(matches,route);
+      await actor.context.close();
+    }
+  }
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
   console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
 }finally{await browser.close();}
