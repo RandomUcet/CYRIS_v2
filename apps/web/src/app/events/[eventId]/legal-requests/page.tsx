@@ -21,6 +21,14 @@ const emptyCopy = {
   pl: { newRequest: 'Nowy wniosek', close: 'Zamknij formularz', filtered: 'Brak pasujących wniosków', adjust: 'Wyczyść filtry lub zmień wyszukiwanie.', clear: 'Wyczyść filtry', empty: 'Nie ma jeszcze wniosków', createHint: 'Aby złożyć wniosek, wybierz tutaj otwartą sprawę sądową.', readHint: 'Tutaj pojawią się wnioski, do których masz dostęp.' },
 } as const;
 
+const casePickerCopy = {
+  cs: { more: 'Načíst další spisy', nextHint: 'Zatím nebyl načten žádný otevřený soudní spis. Načtěte další spisy.', retry: 'Zkusit znovu', error: 'Spisy se nepodařilo načíst.' },
+  en: { more: 'Load more cases', nextHint: 'No open judicial case has loaded yet. Load more cases.', retry: 'Try again', error: 'Unable to load cases.' },
+  de: { more: 'Weitere Akten laden', nextHint: 'Bisher wurde keine offene Gerichtsakte geladen. Laden Sie weitere Akten.', retry: 'Erneut versuchen', error: 'Die Akten konnten nicht geladen werden.' },
+  pl: { more: 'Wczytaj więcej spraw', nextHint: 'Nie wczytano jeszcze żadnej otwartej sprawy. Wczytaj więcej spraw.', retry: 'Spróbuj ponownie', error: 'Nie udało się wczytać spraw.' },
+} as const;
+const CASE_PAGE_SIZE = 20;
+
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
   const {currentUser,viewAs}=useAuth();
@@ -31,21 +39,40 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const {hasPermission,viewAs,loading:authLoading}=useAuth();
   const mayRead=hasPermission('court.request.read',eventId);
   const mayCreate=!viewAs&&mayRead&&hasPermission('court.request.create',eventId)&&hasPermission('court.read',eventId);
-  const [composer,setComposer]=useState(false),[caseId,setCaseId]=useState(''),[cases,setCases]=useState<CourtCaseListItemDto[]|null>(null),[caseError,setCaseError]=useState('');
+  const [composer,setComposer]=useState(false),[caseId,setCaseId]=useState(''),[cases,setCases]=useState<CourtCaseListItemDto[]|null>(null);
+  const [caseError,setCaseError]=useState(false),[caseLoading,setCaseLoading]=useState(false);
+  const [casePage,setCasePage]=useState(1),[hasMoreCases,setHasMoreCases]=useState(false);
+  const [caseRetry,setCaseRetry]=useState(0);
   const composeRegion = useRef<HTMLElement>(null);
   const composeToggle = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
-  const openComposer = () => { setCaseId(''); setComposer(true); };
+  const openComposer = () => {
+    setCaseId(''); setCases(null); setCasePage(1); setHasMoreCases(false);
+    setCaseError(false); setCaseLoading(true); setComposer(true);
+  };
   const closeComposer = () => { setComposer(false); setCaseId(''); composeToggle.current?.focus(); };
   useEffect(() => {
     if (composer && mayCreate) composeRegion.current?.focus();
   }, [composer, mayCreate]);
-  useEffect(()=>{
-    if(!composer||!mayCreate)return;
-    let alive=true;setCases(null);setCaseError('');
-    void apiClient.getCourtCases(eventId).then(result=>{if(!alive)return;if(!result.ok||!result.data)throw Error(result.error||'Unable to load cases');setCases(result.data.filter(row=>row.status!=='CLOSED'));}).catch(()=>{if(alive)setCaseError('Unable to load cases');});
-    return()=>{alive=false;};
-  },[composer,mayCreate,eventId]);
+  useEffect(() => {
+    if (!composer || !mayCreate) return;
+    let active = true;
+    setCaseLoading(true);
+    setCaseError(false);
+    void apiClient.listCourtCases(eventId, { page: casePage, limit: CASE_PAGE_SIZE }).then(result => {
+      if (!active) return;
+      if (!result.ok || !result.data || result.data.page !== casePage) throw new Error('Unable to load case page');
+      const { items, total, page, limit } = result.data;
+      const open = items.filter(row => row.eventId === eventId && row.status !== 'CLOSED');
+      setCases(previous => Array.from(new Map([...(casePage === 1 ? [] : previous ?? []), ...open].map(row => [row.id, row])).values()));
+      setHasMoreCases(items.length > 0 && page * limit < total);
+    }).catch(() => {
+      if (active) setCaseError(true);
+    }).finally(() => {
+      if (active) setCaseLoading(false);
+    });
+    return () => { active = false; };
+  }, [composer, mayCreate, eventId, casePage, caseRetry]);
   const cs=locale==='cs', tr=(c:string,e:string)=>cs?c:e;
   const display=(value:string)=>legalRequestLabel(locale,value);
   const [requests,setRequests]=useState<InboxRequest[]>([]);
@@ -70,7 +97,9 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   },[eventId,refresh,authLoading,mayRead]);
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
-  const copy = locale === 'cs' || locale === 'de' || locale === 'pl' ? emptyCopy[locale] : emptyCopy.en;
+  const copyLocale = locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
+  const copy = emptyCopy[copyLocale];
+  const picker = casePickerCopy[copyLocale];
   const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
   const clearFilters = () => {
     setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
@@ -94,10 +123,14 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
       </header>
       {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
-        <label><span id="legal-request-case-label">{tr('Soudní spis','Judicial case')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
-        {caseError&&<p role="alert">{tr('Spisy se nepodařilo načíst. Zavřete a znovu otevřete formulář.','Unable to load cases. Close and reopen the form.')}</p>}
-        {!cases&&!caseError&&<p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
-        {cases?.length===0&&<p>{tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>}
+        <label><span id="legal-request-case-label">{tr('Soudní spis','Judicial case')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases?.length}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
+        {caseError && <p role="alert">{picker.error} <button type="button" className="btn btn-secondary" onClick={() => { setCaseLoading(true); setCaseRetry(v => v + 1); }}>{picker.retry}</button></p>}
+        {caseLoading && <p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
+        {cases?.length===0 && !caseLoading && !caseError && (
+          hasMoreCases ? <p>{picker.nextHint}</p>
+            : <p>{tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>
+        )}
+        {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
         {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={()=>setRefresh(v=>v+1)}/>}
       </section>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'16px 0'}}>

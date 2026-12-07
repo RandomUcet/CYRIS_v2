@@ -880,11 +880,37 @@ try{
     await legalInbox.goto(eventRoot+'/legal-requests');
     const empty=legalInbox.locator('.legal-inbox-empty');
     await empty.getByText('No requests yet',{exact:true}).waitFor();
-    await empty.getByRole('button',{name:'New request',exact:true}).click();
+    const caseListUrl=apiRoot+'/court';
+    const pageUrl=url=>url.origin+url.pathname===caseListUrl&&url.searchParams.has('page');
+    const casePages=[];
+    let pageTwoAttempts=0;
+    const mockCasePages=route=>{
+      assert.equal(route.request().method(),'GET');
+      const number=Number(new URL(route.request().url()).searchParams.get('page'));
+      casePages.push(number);
+      if(number===1){
+        const closed=Array.from({length:20},(_,i)=>({...legal,id:'closed-case-'+i,eventId:fixture.event,title:'Closed fixture '+i,status:'CLOSED'}));
+        return route.fulfill({json:{items:closed,total:21,page:1,limit:20}});
+      }
+      assert.equal(number,2);
+      if(++pageTwoAttempts===1)return route.fulfill({status:503,json:{message:'Temporary page failure'}});
+      return route.fulfill({json:{items:[{...legal,eventId:fixture.event,status:'OPEN'}],total:21,page:2,limit:20}});
+    };
+    await legalInbox.route(pageUrl,mockCasePages);
     const composer=legalInbox.getByRole('region',{name:'New request',exact:true});
-    await composer.waitFor();
-    await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
-    await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+    try {
+      await empty.getByRole('button',{name:'New request',exact:true}).click();
+      await composer.waitFor();
+      await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
+      await composer.getByText('No open judicial case has loaded yet. Load more cases.',{exact:true}).waitFor();
+      await composer.getByRole('button',{name:'Load more cases',exact:true}).click();
+      const caseLoadError=composer.getByRole('alert').filter({hasText:'Unable to load cases.'});
+      await caseLoadError.getByRole('button',{name:'Try again',exact:true}).click();
+      await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+      assert.deepEqual(casePages,[1,2,2],'retry the failed page without restarting the list');
+    } finally {
+      await legalInbox.unroute(pageUrl,mockCasePages);
+    }
     const subject='Synthetic inbox evidence request';
     await composer.getByLabel('Subject',{exact:true}).fill(subject);
     await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
