@@ -750,6 +750,35 @@ skipWithoutVerifiedDatabase(
       assert.equal(deliveries[0]!.userId, bobId);
       assert.equal(deliveries[0]!.deliveryProvenance, 'SEND_TIME_SNAPSHOT');
 
+      // Expiration during the mandatory start audit must not begin SMTP.
+      // The persisted dispatch is deliberately expired before the first send,
+      // without waiting for any heartbeat or relying on timer ordering.
+      const auditBeforeExpiredStart = audit.record.bind(audit);
+      const smtpBeforeExpiredStart = smtpCalls;
+      audit.record = async (params) => {
+        const result = await auditBeforeExpiredStart(params);
+        if (params.action === 'communication.outbound_email.started' && params.resourceId) {
+          await db.update(outboundEmailDispatches)
+            .set({attemptLeaseExpiresAt: new Date(Date.now() - 60_000)})
+            .where(eq(outboundEmailDispatches.id, params.resourceId));
+        }
+        return result;
+      };
+      try {
+        const expiredBeforeTransport = await service.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Expired before first transport',
+          noticeText: 'An expired lease must never start SMTP.',
+          confirmNoConfidentialData: true,
+        });
+        assert.equal(expiredBeforeTransport.status, 'UNKNOWN');
+        assert.equal(expiredBeforeTransport.canRetry, false);
+        assert.equal(smtpCalls, smtpBeforeExpiredStart);
+      } finally {
+        audit.record = auditBeforeExpiredStart;
+      }
+
       // 5. Active SENDING vs Interrupted QUEUED quiescence (two independent service replicas!)
       let releaseSlowSmtp!: () => void;
       let slowSmtpStarted!: () => void;
