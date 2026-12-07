@@ -156,6 +156,24 @@ Addressed all release blockers from Lead's independent review of `0fb9d63` (whic
     - **20 users recovery (`20s`, `read:5, write:5, worker:5, polling:5`, same processes):** `390/390` (`0.00%` error, p95 `158.78 ms`, `0` pending / `0` failed outbox, drain `3.04 s`).
 - **Remaining Gates:** Exact-head hosted CI on final PR `#226` head, Lead review & merge to `main`, post-merge `main` CI 3/3 PASS & `v2.7.0` release workflow publication, external infrastructure acceptance (physical DGX Spark, clean Ubuntu 24.04 target host install/upgrade/R2 recovery, HTTPS trust `SEC-UX-01`, authorized production SMTP relay, live LDAP/OIDC, Polygon telemetry), and Owner product sign-off. See [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md).
 
+## Final Targeted Stabilization (7 December 2026 — Antigravity)
+
+Integrated Lead `#244` (`37d0c47`, CI **3/3 PASS**) and `#245` (`77718cb`, CI **3/3 PASS**) cleanly onto `integration/27-product-recovery-consolidated` (prior head `cc55954` passed hosted CI [`47918849669`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47918849669) **3/3 GREEN PASS** across all 7 published Docker image baselines `2.4.22`–`2.6.0`), and resolved the remaining cross-replica quiescence gap in frozen final runtime SHA **`6a42f1b52772a3e9666d746b16290016ddba13e3`** (`6a42f1b`, version `2.7.0`):
+
+- **Cross-replica quiescence & explicit dead-owner recovery (`6a42f1b`):**
+  - Blocked ordinary `reconcileOutboundEmail()` for **all** token-owned `QUEUED` dispatches (`attempt_token IS NOT NULL`) both in service validation and in the atomic SQL predicate (`status <> 'QUEUED' OR attempt_token IS NULL`), so lease expiration alone can never cause premature peer reconciliation while a remote SMTP transport remains unsettled.
+  - Preserved direct reconciliation for legacy tokenless `QUEUED` (`attempt_token IS NULL`), `UNKNOWN`, and `QUARANTINED` dispatches.
+  - Added explicit Platform Administrator dead-owner recovery (`POST /events/:eventId/communications/outbound-email/:dispatchId/recover-interrupted`, `PLATFORM_MANAGE` only) requiring exact `confirmedOwnerId`, `confirmProcessTerminated: true`, and an audited verification note (>= 8 chars), rejecting live owning replicas and unexpired leases, and transitioning conservatively to non-retryable `UNKNOWN` (`communication.outbound_email.dead_owner_recovered`) before ordinary operator reconciliation.
+  - Updated concurrent regression tests (`#6`, `#6b`, `#9`) to prove peer reconciliation is rejected after lease expiry both before heartbeat cancellation and while the aborted transport is still unwinding, and succeeds only after settlement to `UNKNOWN`.
+- **Exact Isolated Acceptance on Frozen Final Runtime SHA `6a42f1b`:**
+  - `node scripts/check-version.mjs`: **PASS (`CYRIS 2.7.0 — 8 manifests consistent`)**; `pnpm build && pnpm typecheck`: **7/7 PASS**; `git diff --check`: **PASS**.
+  - Targeted Communications/SMTP/`#245`/Cross-Replica Quiescence suite: **6/6 PASS / 0 FAIL / 0 SKIP**.
+  - Full `scripts/run-tests.mjs` (real PG 16 + Redis 7 + S3/Silo + Typesense 27.1 + all 4 populated schema upgrades `2.4.22`/`2.5.1`/`2.5.2`/`2.6.0 -> 0053`): **797 PASS / 0 FAIL / 2 SKIP** (committed cross-service retention `retention-finish.test.ts` on `/cyris_retention_committed`: **1 PASS / 0 FAIL**; remaining 1 skip is Linux-only root permission check in `verify-ubuntu-acceptance.test.mjs`).
+  - `@cyris/worker` (real PG + live Typesense, sequential): **26 PASS / 0 FAIL / 0 SKIP**; `deploy/tests/test_cyrisctl.py`: **31 PASS / 0 FAIL** (**855 PASS / 0 FAIL** combined).
+  - Official `scripts/browser-release-smoke.mjs` (real Chromium + Typesense reindex): **PASS — 56 screenshots captured, 0 JS errors**.
+  - Preserved `#242` balanced sustained 100-user (`21,705/21,705`, `0.00%` error) & 200-user overload/recovery evidence from prior runtime `403bf43` (benchmarked hot paths unchanged by `#244`/`#245`/`6a42f1b`).
+- **Publication Control:** Because `deploy/VERSION` is `2.7.0`, merging PR `#226` into `main` automatically triggers `.github/workflows/release.yml` (which reruns reusable CI before publishing `v2.7.0`). Do **not** merge, tag manually, or publish without explicit Lead and Owner publication authorization after exact-head PR `#226` CI completes **3/3 GREEN**. See [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md).
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |
