@@ -108,6 +108,8 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
   const copyLocale = locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
+  const tr4 = (c: string, e: string, d: string, p: string) =>
+    copyLocale === 'cs' ? c : copyLocale === 'de' ? d : copyLocale === 'pl' ? p : e;
   const copy = emptyCopy[copyLocale];
   const picker = casePickerCopy[copyLocale];
   const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
@@ -115,22 +117,24 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
     searchField.current?.focus();
   };
-  if(authLoading)return <AppShell><p role="status">{tr('Načítám…','Loading…')}</p></AppShell>;
-  if(!mayRead)return <AppShell><p role="alert">{tr('Přístup k žádostem není povolen.','Request access denied.')}</p></AppShell>;
-  return <AppShell title={tr('Žádosti o důkazy a posudky','Evidence and expert requests')} breadcrumbs={[{label:tr('Operativa','Operations'),href:'/events/'+eventId+'/overview'},
-    {label:tr('Právní spolupráce','Legal collaboration')}]}>
+  if(authLoading)return <AppShell><p role="status">{tr4('Načítám…','Loading…','Wird geladen…','Ładowanie…')}</p></AppShell>;
+  if(!mayRead)return <AppShell><p role="alert">{tr4('Přístup k žádostem není povolen.','Request access denied.','Zugriff auf Anfragen verweigert.','Brak dostępu do wniosków.')}</p></AppShell>;
+  return <AppShell title={tr4('Žádosti o důkazy a posudky','Evidence and expert requests','Beweis- und Gutachtenanfragen','Wnioski o dowody i opinie')} breadcrumbs={[{label:tr4('Operativa','Operations','Betrieb','Operacje'),href:'/events/'+eventId+'/overview'},
+    {label:tr4('Právní spolupráce','Legal collaboration','Rechtliche Zusammenarbeit','Współpraca prawna')}]}>
     <div className="legal-inbox-workspace">
       <header style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap',justifyContent:'space-between'}}>
         <div>
           <h2 style={{display:'flex',gap:9,alignItems:'center',fontSize:16}}><FileText size={22}/>
-            {tr('Žádosti státního zástupce a soudu','Prosecution and court requests')}</h2>
-          <p>{tr('Důkazy, posudky, zprávy a dokumenty napříč soudními spisy.',
-          'Evidence, expert opinions, reports and documents across judicial cases.')}</p>
+            {tr4('Žádosti státního zástupce a soudu','Prosecution and court requests','Anfragen von Staatsanwaltschaft und Gericht','Wnioski prokuratury i sądu')}</h2>
+          <p>{tr4('Důkazy, posudky, zprávy a dokumenty napříč soudními spisy.',
+          'Evidence, expert opinions, reports and documents across judicial cases.',
+          'Beweise, Gutachten, Berichte und Dokumente über Gerichtsakten hinweg.',
+          'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
-        <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr('Právní rešerše','Legal research')}</Link>}
+        <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
         {mayCreate&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : openComposer}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
-          onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
+          onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
       </header>
       {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
         <form className="legal-inbox-actions" role="search" aria-label={picker.searchLabel} style={{ marginBottom: 12 }}

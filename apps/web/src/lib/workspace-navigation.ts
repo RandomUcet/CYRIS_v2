@@ -8,6 +8,7 @@ const cs: Record<string,string> = {
   "Identity & access": "Uživatelé a přístupy",
   "System & operations": "Systém a provoz",
   "Help & support": "Pomoc a podpora",
+  "Messages": "Zprávy",
   "Support": "Podpora",
   "Module availability": "Dostupnost modulů",
   "Service status": "Stav služeb",
@@ -246,10 +247,52 @@ const cs: Record<string,string> = {
   "No briefings or tactical advisories have been delivered to your operational unit yet.": "Vaše jednotka zatím neobdržela žádné brífinky ani upozornění."
 };
 // Static product vocabulary; never pass user-generated content here.
+const de: Record<string,string> = {
+  "Work & overview": "Arbeit & Übersicht",
+  "My Work": "Meine Aufgaben",
+  "Messages": "Nachrichten",
+  "Help & support": "Hilfe & Support",
+  "Service status": "Dienststatus",
+  "Support": "Support",
+  "Team displays": "Team-Ansichten",
+  "Module availability": "Modulverfügbarkeit",
+  "System health": "Systemstatus",
+  "Legal": "Rechtsbereich",
+  "Laboratory": "Labor",
+  "Laboratory queue": "Laborwarteschlange",
+  "Forensics queue": "Forensik-Warteschlange",
+  "Digital forensics": "Digitale Forensik",
+  "Command & control": "Führung & Steuerung",
+  "Exercise administration": "Einsatzverwaltung",
+  "Identity & access": "Identität & Zugriff",
+  "System & operations": "System & Betrieb",
+};
+const pl: Record<string,string> = {
+  "Work & overview": "Praca i przegląd",
+  "My Work": "Moja praca",
+  "Messages": "Wiadomości",
+  "Help & support": "Pomoc i wsparcie",
+  "Service status": "Status usług",
+  "Support": "Wsparcie",
+  "Team displays": "Ekrany zespołów",
+  "Module availability": "Dostępność modułów",
+  "System health": "Stan systemu",
+  "Legal": "Sprawy prawne",
+  "Laboratory": "Laboratorium",
+  "Laboratory queue": "Kolejka laboratorium",
+  "Forensics queue": "Kolejka kryminalistyki",
+  "Digital forensics": "Kryminalistyka cyfrowa",
+  "Command & control": "Dowodzenie i kontrola",
+  "Exercise administration": "Administracja operacji",
+  "Identity & access": "Tożsamość i dostęp",
+  "System & operations": "System i działanie",
+};
 const legacyKeys:Record<string,string>={Overview:'nav.adminOverview',Command:'nav.command',Operations:'nav.operations',Tasks:'nav.tasks',Incidents:'nav.incidents',Registry:'nav.registry',Cases:'nav.cases',Evidence:'nav.evidence',Medical:'nav.medical',Court:'nav.court',Scenario:'nav.scenario',Evaluation:'nav.evaluation',Briefings:'nav.briefings',Documents:'nav.documents',Timeline:'nav.timeline',Administration:'nav.administration',Settings:'nav.settings',Events:'nav.events','Platform overview':'nav.adminOverview','Units & Teams':'nav.units','Users & Access':'nav.users','Roles & Perms':'nav.roles','Audit Log':'nav.audit','Identity Providers':'nav.identity','Integrations & AI':'nav.integrations','Chemical Analysis':'nav.laboratory','Forensics / Technical':'nav.forensics'};
 export const workspaceLabel=(locale:SupportedLocale,label:string)=>{
   if(locale==='cs')return cs[label]??label;
   if(locale==='en')return label;
+  if(locale==='de'&&de[label])return de[label]!;
+  if(locale==='pl'&&pl[label])return pl[label]!;
   return legacyKeys[label]?translate(locale,legacyKeys[label]!):label;
 };
 export function activeWorkspaceHref(hrefs: readonly string[], pathname: string, search: string): string | undefined {
