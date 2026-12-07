@@ -61,6 +61,38 @@ try{
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1600,height:1000});
+    const eventListUrl=base+'/api/events';
+    const projectLifecycle=async route=>{
+      assert.equal(route.request().method(),'GET');
+      const response=await route.fetch();
+      if(!response.ok())return route.fulfill({response});
+      const events=await response.json();
+      const seed=events.find(event=>event.id===fixture.event);
+      assert.ok(seed);
+      return route.fulfill({response,json:[...events,
+        {...seed,id:'00000000-0000-4000-8000-000000000075',status:'PREPARATION',name:'Příprava Říčního štábu',slug:'fixture-prep-river'},
+        {...seed,id:'00000000-0000-4000-8000-000000000076',status:'CLOSED',name:'Closed bridge fixture',slug:'fixture-closed-bridge'},
+      ]});
+    };
+    await page.route(eventListUrl,projectLifecycle);
+    try {
+      await page.reload();
+      const preparation=operations.getByText('Příprava Říčního štábu',{exact:true});
+      const closed=operations.getByText('Closed bridge fixture',{exact:true});
+      await preparation.waitFor();
+      await filters.getByRole('button',{name:'Preparation',exact:true}).click();
+      await closed.waitFor({state:'hidden'});
+      await search.fill('ricniho  stabu');
+      await preparation.waitFor();
+      await search.fill('');
+      await filters.getByRole('button',{name:'Closed',exact:true}).click();
+      await closed.waitFor();
+      await preparation.waitFor({state:'hidden'});
+      await allFilter.click();
+    } finally {
+      await page.unroute(eventListUrl,projectLifecycle);
+    }
+    await page.reload();
     await controlLink.click();
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();

@@ -32,6 +32,10 @@ import { canAccessAdminRoute } from '@/lib/admin-route-guard';
 import styles from './admin-overview.module.css';
 import {
   DEPENDENCY_KEYS,
+  OPERATION_FILTERS,
+  filterAdminOperations,
+  operationFilterLabels,
+  type OperationFilter,
   buildPlatformAlerts,
   formatUptime,
   getAdminCopy,
@@ -48,8 +52,6 @@ const adminLinks = [
   { href: '/admin/settings/integrations', icon: Cpu, titleKey: 'nav.integrations', descriptionKey: 'workspace.admin.integrations' },
   { href: '/admin/audit', icon: ClipboardCheck, titleKey: 'nav.audit', descriptionKey: 'admin.overview.audit' },
 ];
-
-type OpsFilter = 'ALL' | 'ACTIVE' | 'DRAFT' | 'ARCHIVED';
 
 type TelemetryState = {
   health: HealthResponse | null;
@@ -91,7 +93,7 @@ export default function AdminOverviewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [opsQuery, setOpsQuery] = useState('');
-  const [opsFilter, setOpsFilter] = useState<OpsFilter>('ALL');
+  const [opsFilter, setOpsFilter] = useState<OperationFilter>('ALL');
 
   const requestTicket = useRef(0);
   const operationsSearch = useRef<HTMLInputElement>(null);
@@ -145,12 +147,8 @@ export default function AdminOverviewPage() {
   }
 
   const ordered = [...events].sort((a, b) => Number(b.id === selectedEvent?.id) - Number(a.id === selectedEvent?.id));
-  const filteredEvents = ordered.filter(event => {
-    if (opsFilter !== 'ALL' && event.status !== opsFilter) return false;
-    const needle = opsQuery.trim().toLowerCase();
-    if (!needle) return true;
-    return [event.name, event.slug, event.status].join(' ').toLowerCase().includes(needle);
-  });
+  const operationLabels = operationFilterLabels(copy);
+  const filteredEvents = filterAdminOperations(ordered, opsFilter, opsQuery, operationLabels);
 
   const alerts = telemetry.checkedAt
     ? buildPlatformAlerts({
@@ -239,7 +237,7 @@ export default function AdminOverviewPage() {
                 <span className={styles.badgeNeutral}>{filteredEvents.length}/{events.length}</span>
               </div>
               <div className={styles.filterChips} role="group" aria-label={copy.filterOperationsAria}>
-                {(['ALL', 'ACTIVE', 'DRAFT', 'ARCHIVED'] as const).map(status => (
+                {OPERATION_FILTERS.map(status => (
                   <button
                     key={status}
                     type="button"
@@ -247,13 +245,7 @@ export default function AdminOverviewPage() {
                     className={opsFilter === status ? styles.chipActive : styles.chip}
                     onClick={() => setOpsFilter(status)}
                   >
-                    {status === 'ALL'
-                      ? copy.filterAll
-                      : status === 'ACTIVE'
-                        ? copy.filterActive
-                        : status === 'DRAFT'
-                          ? copy.filterDraft
-                          : copy.filterArchived}
+                    {operationLabels[status]}
                   </button>
                 ))}
               </div>

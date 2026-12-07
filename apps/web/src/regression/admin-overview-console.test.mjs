@@ -128,3 +128,24 @@ test('admin overview keeps critical alerts above operations and detailed telemet
   assert.ok(alerts >= 0 && alerts < operations);
   assert.ok(operations < tools && tools < telemetry);
 });
+
+
+test('operation filters cover all lifecycle stages and search accents, status and slug', async () => {
+  const { getAdminCopy, OPERATION_FILTERS, operationFilterLabels, filterAdminOperations } = await loadCopyModule();
+  const statusList=['DRAFT','PREPARATION','ACTIVE','CLOSED','ARCHIVED'];
+  const records=statusList.map(status=>({status,name:'Říční štáb',slug:'river-'+status.toLowerCase()}));
+  assert.deepEqual([...OPERATION_FILTERS].sort(),['ALL',...statusList].sort());
+  for(const locale of ['cs','en','de','pl']){
+    const labels=operationFilterLabels(getAdminCopy(locale));
+    for(const status of statusList){
+      assert.ok(labels[status]);
+      assert.deepEqual(filterAdminOperations(records,status,'',labels).map(r=>r.status),[status]);
+    }
+  }
+  const labels=operationFilterLabels(getAdminCopy('cs'));
+  assert.deepEqual(filterAdminOperations(records,'ALL','  ricni priprava ',labels).map(r=>r.status),['PREPARATION']);
+  assert.deepEqual(filterAdminOperations(records,'ALL','river-closed stab',labels).map(r=>r.status),['CLOSED']);
+  assert.deepEqual(filterAdminOperations(records,'ACTIVE','priprava',labels),[]);
+  const future = {status:'FUTURE_STATE',name:'Future fixture',slug:'future'};
+  assert.deepEqual(filterAdminOperations([...records,future],'ALL','future_state',labels),[future]);
+});

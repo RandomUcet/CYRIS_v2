@@ -1,4 +1,7 @@
-import type { AIProviderResponse, HealthResponse, LegalCorpusAdminStatus, ReadinessResponse } from '@cyris/contracts';
+import type { AIProviderResponse, EventStatus, HealthResponse, LegalCorpusAdminStatus, ReadinessResponse } from '@cyris/contracts';
+
+export type OperationFilter = 'ALL' | EventStatus;
+export const OPERATION_FILTERS = ['ALL', 'ACTIVE', 'PREPARATION', 'DRAFT', 'CLOSED', 'ARCHIVED'] as const satisfies readonly OperationFilter[];
 
 export type AdminLocale = 'cs' | 'en' | 'de' | 'pl';
 export type DepKey = 'postgres' | 'redis' | 'typesense' | 'storage' | 'mail';
@@ -75,7 +78,9 @@ type AdminCopy = {
   clearOperationsFilters: string;
   filterAll: string;
   filterActive: string;
+  filterPreparation: string;
   filterDraft: string;
+  filterClosed: string;
   filterArchived: string;
   noMatchingOperations: string;
   dataPrepAction: string;
@@ -129,7 +134,9 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     clearOperationsFilters: 'Zrušit filtry',
     filterAll: 'Vše',
     filterActive: 'Aktivní',
+    filterPreparation: 'Příprava',
     filterDraft: 'Koncept',
+    filterClosed: 'Ukončené',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Žádná operace neodpovídá filtru.',
     dataPrepAction: 'Příprava dat',
@@ -181,7 +188,9 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     clearOperationsFilters: 'Clear filters',
     filterAll: 'All',
     filterActive: 'Active',
+    filterPreparation: 'Preparation',
     filterDraft: 'Draft',
+    filterClosed: 'Closed',
     filterArchived: 'Archived',
     noMatchingOperations: 'No operations match the filter.',
     dataPrepAction: 'Data prep',
@@ -233,7 +242,9 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     clearOperationsFilters: 'Filter zurücksetzen',
     filterAll: 'Alle',
     filterActive: 'Aktiv',
+    filterPreparation: 'Vorbereitung',
     filterDraft: 'Entwurf',
+    filterClosed: 'Abgeschlossen',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Keine Einsätze entsprechen dem Filter.',
     dataPrepAction: 'Datenaufbereitung',
@@ -285,7 +296,9 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     clearOperationsFilters: 'Wyczyść filtry',
     filterAll: 'Wszystkie',
     filterActive: 'Aktywne',
+    filterPreparation: 'Przygotowanie',
     filterDraft: 'Szkic',
+    filterClosed: 'Zakończone',
     filterArchived: 'Archiwum',
     noMatchingOperations: 'Żadna operacja nie spełnia filtra.',
     dataPrepAction: 'Przygotowanie danych',
@@ -379,4 +392,27 @@ export function buildPlatformAlerts(params: {
   }
 
   return alerts;
+}
+
+
+export function operationFilterLabels(copy: AdminCopy): Record<OperationFilter, string> {
+  return {
+    ALL: copy.filterAll, ACTIVE: copy.filterActive, PREPARATION: copy.filterPreparation,
+    DRAFT: copy.filterDraft, CLOSED: copy.filterClosed, ARCHIVED: copy.filterArchived,
+  };
+}
+
+const normalizeOperationSearch = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+export function filterAdminOperations<T extends { name: string; slug: string; status: string }>(
+  events: readonly T[], filter: OperationFilter, query: string, labels: Record<OperationFilter, string>,
+): T[] {
+  const tokens = normalizeOperationSearch(query).trim().split(/\s+/).filter(Boolean);
+  return events.filter(event => {
+    if (filter !== 'ALL' && event.status !== filter) return false;
+    if (!tokens.length) return true;
+    const statusLabel = Object.hasOwn(labels, event.status) ? labels[event.status as OperationFilter] : '';
+    const haystack = normalizeOperationSearch([event.name, event.slug, event.status, statusLabel].join(' '));
+    return tokens.every(token => haystack.includes(token));
+  });
 }
