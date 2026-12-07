@@ -528,22 +528,26 @@ export class CommunicationsService {
       .where(and(eq(internalMessages.threadId, threadId), eq(internalMessages.eventId, eventId)))
       .orderBy(asc(internalMessages.createdAt));
 
-    const visibleMsgs = msgs.filter((m) => m.msg.status === 'SENT' || m.msg.senderUserId === user.id);
-    if (visibleMsgs.length === 0) throw new ForbiddenException('Thread access denied');
-
-    const msgIds = visibleMsgs.map((m) => m.msg.id);
-    const [recipRows, linkRows] = await Promise.all([
-      this.db.client.select().from(internalMessageRecipients).where(inArray(internalMessageRecipients.messageId, msgIds)),
-      this.db.client.select().from(internalMessageLinks).where(inArray(internalMessageLinks.messageId, msgIds)),
-    ]);
-
-    const myRecipRows = recipRows.filter(
-      (r) =>
-        (r.recipientType === 'USER' && r.recipientId === user.id) ||
-        (r.recipientType === 'UNIT' && unitIds.includes(r.recipientId)),
-    );
-    const isParticipant = visibleMsgs.some((m) => m.msg.senderUserId === user.id) || myRecipRows.length > 0;
-    if (!isParticipant) throw new ForbiddenException('You are not a participant in this thread');
+    // Thread membership is not permission to read every message in that thread.
+    // Author-only drafts and individual sent-message audiences are evaluated first.
+    const candidates=msgs.filter(m=>m.msg.status==='SENT'||m.msg.senderUserId===user.id);
+    if(!candidates.length)throw new ForbiddenException('Thread access denied');
+    const candidateIds=candidates.map(m=>m.msg.id);
+    const audience=await this.db.client.select().from(internalMessageRecipients)
+      .where(and(eq(internalMessageRecipients.eventId,eventId),inArray(internalMessageRecipients.messageId,candidateIds)));
+    const isMyRecipient=(r:typeof internalMessageRecipients.$inferSelect)=>
+      (r.recipientType==='USER'&&r.recipientId===user.id)||
+      (r.recipientType==='UNIT'&&unitIds.includes(r.recipientId));
+    const receivedIds=new Set(audience.filter(isMyRecipient).map(r=>r.messageId));
+    const visibleMsgs=candidates.filter(m=>m.msg.senderUserId===user.id||
+      (m.msg.status==='SENT'&&receivedIds.has(m.msg.id)));
+    if(!visibleMsgs.length)throw new ForbiddenException('You are not a participant in this thread');
+    const visibleIds=new Set(visibleMsgs.map(m=>m.msg.id));
+    const recipRows=audience.filter(r=>visibleIds.has(r.messageId));
+    const linkRows=await this.db.client.select().from(internalMessageLinks)
+      .where(and(eq(internalMessageLinks.eventId,eventId),inArray(internalMessageLinks.messageId,[...visibleIds])));
+    const sentIds=new Set(visibleMsgs.filter(m=>m.msg.status==='SENT').map(m=>m.msg.id));
+    const myRecipRows=recipRows.filter(r=>sentIds.has(r.messageId)&&isMyRecipient(r));
 
     // Mark direct user receipts as read
     const unreadDirectIds = myRecipRows
@@ -605,7 +609,7 @@ export class CommunicationsService {
     }));
 
     const archived = myRecipRows.length > 0 && myRecipRows.every((r) => r.folder === 'ARCHIVED');
-    return { threadId: thread.id, subject: thread.subject, archived, messages };
+    return { threadId: thread.id, subject: visibleMsgs[0]!.msg.subject, archived, messages };
   }
 
   async createMessage(

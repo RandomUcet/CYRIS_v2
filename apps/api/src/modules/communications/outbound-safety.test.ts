@@ -9,6 +9,8 @@ test('partial group acceptance cannot be retried as a wholly failed batch',async
 });
 test('only all definitive failures are retryable, and unknown or thrown outcome stops batch',async()=>{
   assert.equal((await attemptOutboundBatch(['a','b'],async()=>({outcome:'failed'}))).status,'FAILED');
+  assert.equal((await attemptOutboundBatch(['a','b'],async()=>({outcome:'retry',reason:'dns'}))).status,'FAILED');
+  assert.deepEqual(await attemptOutboundBatch(['a','b'],async to=>to==='a'?{outcome:'accepted'}:{outcome:'retry',reason:'dns'}),{status:'UNKNOWN',lastError:'partial_delivery'});
   assert.equal((await attemptOutboundBatch(['a','b'],async()=>({outcome:'accepted'}))).status,'ACCEPTED');
   let calls=0;
   assert.equal((await attemptOutboundBatch(['a','b'],async()=>{calls++;return {outcome:'unknown'};})).status,'UNKNOWN');

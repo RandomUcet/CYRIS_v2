@@ -17,6 +17,8 @@ import {
   cases,
   auditEvents,
   internalThreads,
+  internalMessages,
+  internalMessageRecipients,
   outboundEmailDispatches,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
@@ -185,6 +187,27 @@ skipWithoutVerifiedDatabase(
       await service.setThreadArchived(eventId, bob, draftThread.threadId, true);
       const bobArchived = await service.listThreads(eventId, bob, 'ARCHIVED');
       assert.equal(bobArchived.items.length, 1);
+
+      // Same thread, distinct audience: neither recipient may see messages
+      // addressed exclusively to the other, including subject and link metadata.
+      const privateId=generateId();
+      await tx.insert(internalMessages).values({
+        id:privateId,threadId:draftThread.threadId,eventId,senderUserId:aliceId,
+        status:'SENT',subject:'Restricted EXCON follow-up',body:'EXCON-only message body',
+        sentAt:new Date(),
+      });
+      await tx.insert(internalMessageRecipients).values({
+        id:generateId(),messageId:privateId,eventId,recipientType:'USER',recipientId:exconId,folder:'INBOX',
+      });
+      const bobAfter=await service.getThread(eventId,bob,draftThread.threadId);
+      assert.equal(bobAfter.messages.length,2);
+      assert.ok(!JSON.stringify(bobAfter).includes('EXCON-only'));
+      assert.ok(!JSON.stringify(bobAfter).includes('Restricted EXCON follow-up'));
+      const exconOnly=await service.getThread(eventId,excon,draftThread.threadId);
+      assert.deepEqual(exconOnly.messages.map(m=>m.id),[privateId]);
+      assert.equal(exconOnly.subject,'Restricted EXCON follow-up');
+      assert.ok(!JSON.stringify(exconOnly).includes('CASE-0042'));
+      assert.equal((await service.getThread(eventId,alice,draftThread.threadId)).messages.length,3);
 
       // 6. Authorized Outbound Email: ordinary participant denied (403)
       await assert.rejects(

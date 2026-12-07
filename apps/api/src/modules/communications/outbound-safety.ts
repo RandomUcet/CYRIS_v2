@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 
-type DeliveryResult={outcome:'accepted'|'failed'|'unknown';reason?:string};
+import type { SmtpDeliveryResult } from '../mail/mail.service.js';
+type DeliveryResult=SmtpDeliveryResult;
 type BatchResult={status:'ACCEPTED'|'FAILED'|'UNKNOWN';lastError:string|null};
 
 // Bind retry to the original audience and delivery mode. Ordering is immaterial.
