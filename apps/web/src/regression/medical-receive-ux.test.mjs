@@ -49,7 +49,7 @@ test('medical detail hides stale actions during failed or pending loads and rese
 test('every existing Czech medical dialog label has a German and Polish counterpart', () => {
   const cs = source.slice(source.indexOf('const medicalDialogTranslations'),source.indexOf('const medicalDialogAdditionalTranslations'));
   const extra = source.slice(source.indexOf('const medicalDialogAdditionalTranslations'),source.indexOf('export default function MedicalDetailPage'));
-  const keys = [...cs.matchAll(/^\\s*"([^"]+)":/gm)].map(match=>match[1]);
+  const keys = [...cs.matchAll(/^\s*"([^"]+)":/gm)].map(match=>match[1]);
   assert.ok(keys.length > 40);
   for (const key of keys) assert.ok(extra.includes(JSON.stringify(key) + ': {de:'),key);
   assert.ok(source.includes('medicalDialogAdditionalTranslations[value]?.[locale]'));
