@@ -103,6 +103,7 @@ type CopyTable = {
   loadingHistory: string;
   historyUnavailable: string;
   noFilterMatches: string;
+  clearHistoryFilters: string;
   noDatasetsYet: string;
   inspectAction: string;
   hideDetailAction: string;
@@ -258,6 +259,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     loadingHistory: 'Načítám historii…',
     historyUnavailable: 'Historie není dostupná',
     noFilterMatches: 'Žádné dávky neodpovídají filtru.',
+    clearHistoryFilters: 'Zrušit filtry',
     noDatasetsYet: 'Zatím nebyla vytvořena žádná dávka.',
     inspectAction: 'Detail',
     hideDetailAction: 'Skrýt detail',
@@ -416,6 +418,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     loadingHistory: 'Loading history…',
     historyUnavailable: 'History unavailable',
     noFilterMatches: 'No batches match the current filter.',
+    clearHistoryFilters: 'Clear filters',
     noDatasetsYet: 'No datasets generated yet.',
     inspectAction: 'Details',
     hideDetailAction: 'Hide details',
@@ -574,6 +577,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     loadingHistory: 'Verlauf wird geladen…',
     historyUnavailable: 'Verlauf nicht verfügbar',
     noFilterMatches: 'Keine Datensätze entsprechen dem Filter.',
+    clearHistoryFilters: 'Filter zurücksetzen',
     noDatasetsYet: 'Noch keine Datensätze erstellt.',
     inspectAction: 'Details',
     hideDetailAction: 'Details ausblenden',
@@ -732,6 +736,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     loadingHistory: 'Ładowanie historii…',
     historyUnavailable: 'Historia niedostępna',
     noFilterMatches: 'Brak partii spełniających filtr.',
+    clearHistoryFilters: 'Wyczyść filtry',
     noDatasetsYet: 'Nie wygenerowano jeszcze żadnych partii.',
     inspectAction: 'Szczegóły',
     hideDetailAction: 'Ukryj szczegóły',

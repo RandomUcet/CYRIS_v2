@@ -27,3 +27,11 @@ export function createDraftPollHealth() {
     recordSuccess: () => { consecutiveFailures = 0; },
   };
 }
+
+/** Active background jobs remain stored as drafts until publication. */
+export function scenarioBatchHistoryStatus(batch: { status: string; generation?: { state: string } | null }) {
+  if (batch.status === 'DRAFT' && (batch.generation?.state === 'QUEUED' || batch.generation?.state === 'RUNNING')) {
+    return 'GENERATING';
+  }
+  return batch.status;
+}

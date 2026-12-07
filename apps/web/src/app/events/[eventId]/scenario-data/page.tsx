@@ -12,7 +12,7 @@ import type {
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { createDraftPollHealth, draftProgress, formatElapsed } from '@/lib/scenario-draft-progress';
+import { createDraftPollHealth, draftProgress, formatElapsed, scenarioBatchHistoryStatus } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
@@ -99,6 +99,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
+  const historySearch = useRef<HTMLInputElement>(null);
   const [generating, setGenerating] = useState(false);
   const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -326,10 +327,12 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
 
   const view = draft ?? preview;
   const progress = draft ? draftProgress(draft.prepared ?? 0, total(draft.configuration)) : null;
+  const historyQueryNormalized = historyQuery.trim().toLowerCase();
+  const hasHistoryFilters = historyFilter !== 'ALL' || historyQueryNormalized !== '';
   const history = batches.filter(
     batch =>
-      (historyFilter === 'ALL' || batch.status === historyFilter) &&
-      [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQuery.trim().toLowerCase()),
+      (historyFilter === 'ALL' || scenarioBatchHistoryStatus(batch) === historyFilter) &&
+      [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQueryNormalized),
   );
   const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
   const jobUpdatedAt = draft?.generation?.updatedAt;
@@ -870,6 +873,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               <div className={styles.historyToolbar}>
                 <input
                   type="search"
+                  ref={historySearch}
                   className={styles.historySearch}
                   aria-label={copy.findDataset}
                   value={historyQuery}
@@ -892,7 +896,22 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               {historyError && <p className={styles.alertBox} role="alert">{historyError}</p>}
               {historyLoading && <p className={styles.emptyText} role="status">{copy.loadingHistory}</p>}
               {!historyLoading && !historyError && history.length === 0 && (
-                <p className={styles.emptyText}>{batches.length ? copy.noFilterMatches : copy.noDatasetsYet}</p>
+                <>
+                  <p className={styles.emptyText}>{batches.length && hasHistoryFilters ? copy.noFilterMatches : copy.noDatasetsYet}</p>
+                  {hasHistoryFilters && (
+                    <button
+                      type="button"
+                      className={styles.ghostBtn}
+                      onClick={() => {
+                        setHistoryQuery('');
+                        setHistoryFilter('ALL');
+                        historySearch.current?.focus();
+                      }}
+                    >
+                      {copy.clearHistoryFilters}
+                    </button>
+                  )}
+                </>
               )}
 
               <div className={styles.batchList}>

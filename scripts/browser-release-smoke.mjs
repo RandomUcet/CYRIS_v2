@@ -138,7 +138,10 @@ try{
       generation:{state:'RUNNING',attempts:1,updatedAt:timestamp,pauseRequested:false},
     };
     let detailReads=0,recovered=false,preparedAfterRecovery=3;
-    const batchRoute=route=>route.fulfill({json:[draft]});
+    const batchRoute=route=>{
+      assert.equal(route.request().method(),'GET');
+      return route.fulfill({json:[draft]});
+    };
     const draftRoute=route=>{
       assert.equal(route.request().method(),'GET');
       if(++detailReads>1&&!recovered){
@@ -152,6 +155,20 @@ try{
     await page.route(detailUrl,draftRoute);
     try{
       await page.reload();
+      const batchStatus=history.getByRole('combobox',{name:'Status',exact:true});
+      const batchSearch=history.getByRole('searchbox',{name:'Find',exact:true});
+      const currentBatch=history.getByText('BROWSER-DRAFT-01',{exact:true});
+      await currentBatch.waitFor();
+      await batchStatus.selectOption('GENERATING');
+      assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
+      await batchStatus.selectOption('DRAFT');
+      await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
+      await batchSearch.fill('not present');
+      await history.getByRole('button',{name:'Clear filters',exact:true}).click();
+      await currentBatch.waitFor();
+      assert.equal(await batchStatus.inputValue(),'ALL');
+      assert.equal(await batchSearch.inputValue(),'');
+      assert.equal(await batchSearch.evaluate(el=>document.activeElement===el),true);
       await history.getByRole('button',{name:'Open draft',exact:true}).click();
       const progress=page.getByRole('progressbar',{name:'Generation progress'});
       const notice=page.getByText('Could not refresh progress. Showing the last known values. Retrying automatically.',{exact:true});
