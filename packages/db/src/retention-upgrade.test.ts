@@ -79,7 +79,7 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
     await client`INSERT INTO users(id,email,display_name) VALUES(${recipient},${recipient+'@example.invalid'},'Migration recipient')`;
     const [recipientMembership]=await client`INSERT INTO event_memberships(id,event_id,user_id,status) VALUES(gen_random_uuid(),${a},${recipient},'ACTIVE') RETURNING id`;
     assert.ok(recipientMembership);
-    await client`INSERT INTO membership_unit_assignments(membership_id,unit_id) VALUES(${recipientMembership.id},${unit})`;
+    await client`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${recipientMembership.id},${unit})`;
     for(const id of [directMsg,unitMsg,mixedMsg]){
       const thread=randomUUID();
       await client`INSERT INTO internal_threads(id,event_id,subject,created_by_user_id) VALUES(${thread},${a},'Legacy mail',${user})`;
