@@ -306,6 +306,52 @@ try{
     await csSections.getByRole('button',{name:'LDAP účty',exact:true}).waitFor();
     assert.ok(await csSections.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'section navigation must wrap on mobile');
     await page.screenshot({path:join(output,'admin-section-navigation-cs-mobile.png'),fullPage:true});
+    // Read-only browser projection of a canonical grant: never change fixture permissions.
+    const rolesUrl=base+'/api/events/'+fixture.event+'/roles';
+    const catalogResponse=await admin.request.get(rolesUrl);
+    assert.ok(catalogResponse.ok());
+    const catalog=await catalogResponse.json();
+    const stock=(catalog.data??catalog).find(role=>role.slug==='laboratory-worker');
+    assert.equal(stock?.name,'Laboratory Worker');
+    const rosterUrl=base+'/api/events/'+fixture.event+'/memberships';
+    const projectStockRole=async route=>{
+      const response=await route.fetch();
+      if(!response.ok())return route.fulfill({response});
+      const json=await response.json();
+      const roster=json.data??json;
+      const member=roster.find(row=>row.id===fixture.membership);
+      assert.ok(member);
+      member.roles.push({id:stock.id,name:stock.name,unitId:null});
+      await route.fulfill({response,json});
+    };
+    await page.route(rosterUrl,projectStockRole);
+    try {
+      await page.setViewportSize({width:1440,height:1000});
+      await page.goto(base+'/admin/users');
+      await page.getByRole('combobox',{name:'Vybrat operaci',exact:true}).selectOption(fixture.event);
+      const row=page.getByRole('row').filter({hasText:fixture.participantEmail});
+      await row.getByText('Laboratorní pracovník',{exact:true}).waitFor();
+      await row.getByText('Browser participant',{exact:true}).waitFor();
+      const search=page.getByRole('textbox',{name:'Hledat účastníka, tým nebo roli',exact:true});
+      await search.fill('no matching browser role');
+      await row.waitFor({state:'hidden'});
+      await search.fill('laboratorni pracovnik');
+      await row.waitFor({state:'visible'});
+      await search.fill('no matching browser role');
+      await row.waitFor({state:'hidden'});
+      await search.fill('laboratory worker');
+      await row.waitFor({state:'visible'});
+      await row.locator('summary').click();
+      await row.getByRole('button',{name:'Spravovat role',exact:true}).click();
+      const manager=page.getByRole('dialog',{name:'Role účastníka',exact:true});
+      await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
+      await page.screenshot({path:join(output,'admin-roster-localized-role-cs.png'),fullPage:true});
+      await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
+      await manager.waitFor({state:'hidden'});
+    } finally {
+      await page.unroute(rosterUrl,projectStockRole);
+      await page.setViewportSize({width:390,height:844});
+    }
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
