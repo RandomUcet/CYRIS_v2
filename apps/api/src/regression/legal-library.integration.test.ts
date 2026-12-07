@@ -68,8 +68,8 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    const snapshotId='fixture-'+generateId(),officialId=generateId();
    const text='Synthetic legal corpus test fixture only, not a real statute.';
    const digest=createHash('sha256').update(text).digest('hex');
-   await tx.insert(legalCorpusSnapshots).values({id:snapshotId,collection:'CZ_STATUTE',sourceChannel:'ESBIRKA_SPARQL',sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:digest,normalizedSha256:digest,status:'ACTIVE',provisionCount:1,actCount:1,versionCount:1,activatedAt:new Date()});
-   await tx.insert(legalCorpusProvisions).values({snapshotId,id:officialId,collection:'CZ_STATUTE',act:'99998/2026',actTitle:'Synthetic fixture only',provision:'§ 123',heading:'Synthetic fixture',text,effectiveFrom:'2026-07-01',effectiveTo:'2027-01-01',sourceUrl:'https://e-sbirka.gov.cz/',eliUri:'fixture',versionUri:'fixture',versionType:'KONSOL',sha256:digest,sourceChannel:'ESBIRKA_SPARQL',capturedAt:new Date(),informativeNotice:'Test fixture'});
+   await tx.insert(legalCorpusSnapshots).values({id:snapshotId,collection:'CZ_STATUTE',sourceChannel:'ESBIRKA_SPARQL',sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:digest,normalizedSha256:digest,status:'ACTIVE',scopeDate:'2026-07-01',provisionCount:1,actCount:1,versionCount:1,activatedAt:new Date()});
+   await tx.insert(legalCorpusProvisions).values({snapshotId,id:officialId,collection:'CZ_STATUTE',act:'99998/2026',actTitle:'Synthetic fixture only',provision:'§ 123',heading:'Synthetic fixture',text,effectiveFrom:'2026-06-01',effectiveTo:'2027-01-01',sourceUrl:'https://e-sbirka.gov.cz/',eliUri:'fixture',versionUri:'fixture',versionType:'KONSOL',sha256:digest,sourceChannel:'ESBIRKA_SPARQL',capturedAt:new Date(),informativeNotice:'Test fixture'});
    await tx.insert(legalCorpusSyncState).values({collection:'CZ_STATUTE',searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}).onConflictDoUpdate({target:legalCorpusSyncState.collection,set:{searchIndexStatus:'READY',searchIndexSyncedSnapshotId:snapshotId}});
    let indexCalls=0,indexDown=false;
    const secretError='private case query or search credential must not persist';
@@ -88,7 +88,14 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    await assert.rejects(scopedService.research(eventId,denied,request),ForbiddenException);
    await assert.rejects(scopedService.research(other,legalReader,request),ForbiddenException);
    assert.equal(indexCalls,0,'denied requests must not query index');
-   await assert.rejects(scopedService.research(eventId,legalReader,{...request,asOf:'2026-06-30'}),BadRequestException);
+   assert.equal((await scopedService.search(eventId,legalReader,'','2026-06-30')).officialScopeDate,'2026-07-01');
+   await assert.rejects(scopedService.research(eventId,legalReader,{...request,asOf:'2026-06-30'}),error=>{
+    if(!(error instanceof BadRequestException))return false;
+    const body=error.getResponse() as {code?:string;officialScopeDate?:string};
+    return body.code==='LEGAL_CORPUS_DATE_OUTSIDE_COVERAGE'&&body.officialScopeDate==='2026-07-01';
+   });
+   assert.equal(indexCalls,0,'outside-date requests must not query an otherwise ready index');
+   assert.equal(calls,4,'no verified sources means no model dispatch');
    const global=await scopedService.research(eventId,legalReader,request);
    assert.equal(global.sources[0]?.origin,'OFFICIAL_GLOBAL_CORPUS');
    assert.equal(global.sources[0]?.snapshotId,snapshotId);
@@ -98,7 +105,8 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    assert.equal(global.sources.length,1);
    assert.equal(global.retrieval?.engine,'TYPESENSE');
    assert.equal(global.retrieval?.degraded,false);
-   assert.equal(indexCalls,2);
+   assert.equal(global.retrieval?.officialScopeDate,'2026-07-01');
+   assert.equal(indexCalls,1);
    assert.equal((await tx.select().from(legalLibrary).where(eq(legalLibrary.id,officialId))).length,0);
    await assert.rejects(scopedService.research(eventId,legalReader,{...request,sourceIds:[officialId],autoSources:false}),BadRequestException);
    assert.equal(calls,5);
@@ -107,7 +115,7 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    assert.equal(fallback.retrieval?.engine,'POSTGRES_FALLBACK');
    assert.equal(fallback.retrieval?.degraded,true);
    assert.equal(fallback.sources[0]?.text,text);
-   assert.equal(indexCalls,3);
+   assert.equal(indexCalls,2);
    assert.equal(calls,6);
    const [state]=await tx.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
    assert.equal(state?.searchIndexStatus,'DEGRADED');
@@ -118,6 +126,11 @@ skipWithoutVerifiedDatabase('legal library uses effective dates and isolated cit
    await repo.markSearchQueryDegraded('CZ_STATUTE',snapshotId);
    const [repair]=await tx.select().from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
    assert.equal(repair?.searchIndexStatus,'REINDEXING','late failure must not overwrite an ongoing repair');
+   cited=first.id;
+   const outsideWithLocal=await scopedService.research(eventId,legalReader,{...request,question:'Find the 99999/2026 provision',asOf:'2026-06-30'});
+   assert.equal(outsideWithLocal.sources[0]?.origin,'EXERCISE_CURATED_OVERRIDE');
+   assert.equal(outsideWithLocal.retrieval?.officialScopeDate,'2026-07-01');
+   assert.equal(indexCalls,2);
    throw rollback;
   }),err=>err===rollback);
  }finally{await closeDatabaseConnection();}

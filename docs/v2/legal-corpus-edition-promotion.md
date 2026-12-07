@@ -1,0 +1,13 @@
+# Same-date activation of staged legal editions
+
+`PostgresLegalCorpusRepository.promoteEditionStaging` consumes a complete one-act staging plan under the collection lease. In one PostgreSQL transaction, it validates the pinned snapshot and its activation UUID, copies unaffected provisions into a new snapshot, replaces the planned edition keys and verifies the stored candidate checksum. It checks official edition identities and non-overlapping intervals independently of provision numbers. Every core act must remain effective on the original verified day. This operation is bounded to 50,000 provisions, counting the base snapshot and staged provisions together.
+
+A successful activation retains the original snapshot as its rollback target. Repeating the request returns the current published snapshot without another activation. PostgreSQL serves the new snapshot while the index is degraded. The existing dated worker repairs the Typesense index under the collection lease. Rollback restores the parent snapshot and assigns it a new activation UUID, so a staging plan pinned to the former activation is stale.
+
+## Isolated verification
+
+The starting snapshot contained 5,353 provisions across 11 core acts, verified for 6 December 2026. A complete checkpoint held 574 provisions for each of the January and November 2026 editions of the Czech Criminal Procedure Code (`141/1961`). Promotion created a new snapshot with 5,927 provisions across 12 editions and 11 core acts. Exact retrieval of § 1 for the original day resolved to the November edition in PostgreSQL and a separate local Typesense index. An inquiry dated 31 October returned zero official provisions, even though the January edition was retained in the snapshot. Rollback restored the original checksum and 5,353 provisions, and the original checkpoint was rejected on replay. [Official source](https://opendata.eselpoint.gov.cz/sparql)
+
+The isolated PostgreSQL integration test uses two captured Charter editions and checks incomplete staging, lease ownership, unaffected provision identity, unchanged verified coverage, repeat activation and rollback. The edition tests also cover an act that expires on the verified day and overlapping official editions. [Worker integration test](../../apps/worker/src/legal-corpus/legal-corpus-sync.integration.test.ts) · [Edition validation tests](../../packages/db/src/legal-corpus/edition-promotion.test.ts)
+
+Activation is an internal repository operation. Scheduled collection and publication of additional verified dates require an all-act workflow that can recover from interruption and verify complete coverage before widening retrieval.

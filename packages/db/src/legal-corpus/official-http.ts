@@ -199,6 +199,7 @@ export interface BoundedFetchOptions {
   readonly maxRetries?: number;
   readonly expectedContentTypes?: readonly string[];
   readonly fetchImpl?: typeof fetch;
+  readonly signal?: AbortSignal;
 }
 
 export interface BoundedFetchResult {
@@ -296,6 +297,7 @@ export async function fetchOfficialResourceBounded(
   const initialHost = assertAllowedOfficialUrl(url, options.allowedHosts).hostname.toLowerCase();
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    options.signal?.throwIfAborted();
     try {
       let currentUrl = assertAllowedOfficialUrl(url, options.allowedHosts).toString();
       let redirects = 0;
@@ -316,11 +318,12 @@ export async function fetchOfficialResourceBounded(
           requestHeaders[k] = v;
         }
 
+        const timeout = AbortSignal.timeout(timeoutMs);
         const response = await fetchImpl(currentUrl, {
           method: 'GET',
           redirect: 'manual',
           headers: requestHeaders,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
         });
 
         if (response.status >= 300 && response.status < 400) {
@@ -398,6 +401,7 @@ export async function fetchOfficialResourceBounded(
         };
       }
     } catch (error) {
+      options.signal?.throwIfAborted();
       if (error instanceof OfficialSourcePolicyError) {
         throw error;
       }

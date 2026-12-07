@@ -47,10 +47,11 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
     await client`INSERT INTO audit_events(id,event_id,actor_type,action,category,metadata) VALUES(${audit},${a},'SYSTEM','upgrade.fixture','administration','{"fixture":true}'::jsonb)`;
     const before=await client`SELECT to_jsonb(e) AS event,to_jsonb(a) AS audit,to_jsonb(d) AS document FROM events e JOIN audit_events a ON a.event_id=e.id JOIN documents d ON d.event_id=e.id WHERE e.id=${a}`;
     const membershipBefore=await client`SELECT to_jsonb(m) AS membership FROM event_memberships m WHERE user_id=${user} ORDER BY id`;
-    // Populate actual pre-0047 schema before running the final migration.
+    // Populate the actual pre-0047 schema even after subsequent migrations are added.
     let legacy: {ids:string[]; target:string; absent:string; acl:string; before:unknown} | undefined;
-    if(baseline.version==='2.5.2' && journal.entries.at(-1)?.tag==='0047_court_disclosures'){
-      const prefix=journal.entries.slice(0,-1);
+    const disclosuresIndex=journal.entries.findIndex(entry=>entry.tag==='0047_court_disclosures');
+    if(baseline.version==='2.5.2' && disclosuresIndex>=baseline.count){
+      const prefix=journal.entries.slice(0,disclosuresIndex);
       await writeFile(join(temp,'meta','_journal.json'),JSON.stringify({...journal,entries:prefix}));
       for(const entry of prefix.slice(baseline.count))await copyFile(join(folder,entry.tag+'.sql'),join(temp,entry.tag+'.sql'));
       await migrate(db,{migrationsFolder:temp});

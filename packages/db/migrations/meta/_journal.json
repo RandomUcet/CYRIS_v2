@@ -330,6 +330,20 @@
       "when": 1792649000000,
       "tag": "0047_court_disclosures",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1792650000000,
+      "tag": "0048_legal_corpus_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1792651000000,
+      "tag": "0049_legal_corpus_edition_staging",
+      "breakpoints": true
     }
   ]
 }

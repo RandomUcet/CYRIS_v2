@@ -267,6 +267,7 @@ export class CyrisApiClient {
 
   analyzeOperationalDiagnostics(input:DiagnosticAnalysisInput){return this.postJson<DiagnosticAnalysisResult>('/admin/diagnostics/analyze',input);}
   getLegalCorpusStatus(){return this.fetchJson<import('@cyris/contracts').LegalCorpusAdminStatus>('/admin/legal-corpus');}
+  queueLegalCorpusBootstrap(input:import('@cyris/contracts').LegalCorpusBootstrap){return this.postJson<import('@cyris/contracts').LegalCorpusBootstrapReceipt>('/admin/legal-corpus/bootstrap',input);}
   controlLegalCorpus(input:import('@cyris/contracts').LegalCorpusControl){return this.postJson<{paused:boolean}>('/admin/legal-corpus/control',input);}
   runMaintenanceCheck(action:'API_STATUS'|'DEPENDENCY_CHECK'){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
   async getReadiness(): Promise<{ ok: boolean; data?: ReadinessResponse; error?: string }> {
@@ -838,7 +839,7 @@ export class CyrisApiClient {
     return { ok: false, error: 'Failed to fetch' };
   }
 
-  private async postJson<T>(path: string, payload: unknown): Promise<{ ok: boolean; data?: T; error?: string; status?: number }> {
+  private async postJson<T, ErrorDetails=never>(path: string, payload: unknown, decodeError?: (body:unknown)=>ErrorDetails|undefined): Promise<{ ok: boolean; data?: T; error?: string; status?: number; errorDetails?:ErrorDetails }> {
     try {
       const res = await this.request(`${this.baseUrl}${path}`, {
         method: 'POST',
@@ -848,7 +849,8 @@ export class CyrisApiClient {
       });
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { message?: string };
-        return { ok: false, status: res.status, error: errJson.message || `HTTP ${res.status}` };
+        const errorDetails=decodeError?.(errJson);
+        return { ok: false, status: res.status, error: errJson.message || `HTTP ${res.status}`,...(errorDetails===undefined?{}:{errorDetails}) };
       }
       const data = (await res.json()) as T;
       return { ok: true, data };
@@ -1296,7 +1298,13 @@ export class CyrisApiClient {
   searchLegalLibrary(eventId:string,q:string,asOf:string,signal?:AbortSignal){return this.fetchJson<LegalSearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library?'+new URLSearchParams({q,asOf}),signal);}
   addLegalSource(eventId:string,input:LegalSourceInput){return this.postJson<LegalSource>('/events/'+encodeURIComponent(eventId)+'/legal-library',input);}
   importLegalSources(eventId:string,sources:LegalSourceInput[]){return this.postJson<{inserted:number;unchanged:number}>('/events/'+encodeURIComponent(eventId)+'/legal-library/bulk',{sources});}
-  researchLegalLibrary(eventId:string,input:LegalResearchInput){return this.postJson<LegalResearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library/research',input);}
+  async researchLegalLibrary(eventId:string,input:LegalResearchInput){
+    const {LegalResearchCoverageErrorSchema}=await import('@cyris/contracts');
+    return this.postJson<LegalResearchResult,import('@cyris/contracts').LegalResearchCoverageError>('/events/'+encodeURIComponent(eventId)+'/legal-library/research',input,body=>{
+      const parsed=LegalResearchCoverageErrorSchema.safeParse(body);
+      return parsed.success?parsed.data:undefined;
+    });
+  }
   async getCourtCases(eventId: string) {
     const res = await this.listCourtCases(eventId);
     return { ok: res.ok, data: res.data?.items, error: res.error };

@@ -4,19 +4,26 @@ import type { CyrisDatabase } from '../client.js';
 import {
   legalCorpusProvisions,
   legalCorpusSnapshots,
+  legalCorpusEditionStagingPlans,
+  legalCorpusStagedEditions,
   legalCorpusStagedBatches,
   legalCorpusSyncJobs,
   legalCorpusSyncState,
 } from '../schema/legal-corpus.js';
 import {
+  ActNumberSchema,
   CYRIS_CORE_STATUTES,
   LegalDateSchema,
   NormalizedLegalProvisionSchema,
   type LegalCollectionKind,
   type LegalSourceChannel,
   type NormalizedLegalProvision,
+  type RawFetchedCorpusBatch,
   type SourceAvailabilityStatus,
 } from './types.js';
+import {MAX_OFFICIAL_EDITION_HEADERS,planOfficialEditionRefresh,type OfficialEditionHeader,type OfficialEditionWindow} from './edition-refresh.js';
+import {MAX_STAGED_EDITIONS_PER_PLAN,MAX_STAGED_PLAN_BYTES,validateStagedEditionBody,type EditionStagingCheckpoint} from './edition-staging.js';
+import {MAX_DATED_PROMOTION_PROVISIONS,verifyDatedCoreEditions,type DatedCorpusEdition} from './edition-promotion.js';
 import {canonicalProvisionRecord,validateCorpusProvisions} from './staging-store.js';
 import {
   isEffectiveOnDecisionDate,
@@ -30,7 +37,10 @@ export class LegalCorpusPromotionFenceError extends Error {
     this.name='LegalCorpusPromotionFenceError';
   }
 }
-export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL';
+export type SyncJobMode = 'CORE_BOOTSTRAP' | 'FULL_CORPUS' | 'INCREMENTAL' | 'DATED_BOOTSTRAP';
+type CorpusTransaction = Parameters<Parameters<CyrisDatabase['transaction']>[0]>[0];
+type CorpusSyncJob = typeof legalCorpusSyncJobs.$inferSelect;
+const DATED_BOOTSTRAP_RUNNABLE = ['PENDING', 'RUNNING', 'PAUSED'];
 export type SyncJobStatus =
   | 'PENDING'
   | 'RUNNING'
@@ -91,6 +101,7 @@ export interface CorpusAdminDiagnostics {
     readonly activatedAt: string | null;
     readonly ageHours: number;
     readonly stale: boolean;
+    readonly scopeDate: string | null;
   } | null;
   readonly counts: {
     readonly acts: number;
@@ -138,6 +149,7 @@ export interface PersistentQueryResult {
   readonly snapshotId: string | null;
   readonly snapshotActivatedAt: string | null;
   readonly decisionDate: string;
+  readonly scopeDate?: string;
   readonly collection: LegalCollectionKind;
   readonly provisions: readonly NormalizedLegalProvision[];
   readonly totalCandidates: number;
@@ -216,6 +228,93 @@ export class PostgresLegalCorpusRepository {
       .insert(legalCorpusSyncState)
       .values({ collection })
       .onConflictDoNothing({ target: legalCorpusSyncState.collection });
+  }
+
+  /** Queue or retry the exact date under the same collection lock used by promotion. */
+  async queueDatedBootstrap(tx: CorpusTransaction, inputDate: string) {
+    const scopeDate = LegalDateSchema.parse(inputDate);
+    const collection = 'CZ_STATUTE';
+    await tx.insert(legalCorpusSyncState).values({ collection }).onConflictDoNothing();
+    const [state] = await tx.select({
+      leaseActive: sql<boolean>`coalesce(${legalCorpusSyncState.leaseExpiresAt}>clock_timestamp(),false)`,
+    }).from(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection, collection)).for('update');
+    const [active] = await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots)
+      .where(and(eq(legalCorpusSnapshots.collection, collection), eq(legalCorpusSnapshots.status, 'ACTIVE'))).limit(1);
+    if (active) return { status: 'ACTIVE_SNAPSHOT' } as const;
+
+    const [existing] = await tx.select().from(legalCorpusSyncJobs).where(and(
+      eq(legalCorpusSyncJobs.collection, collection), eq(legalCorpusSyncJobs.mode, 'DATED_BOOTSTRAP'),
+      inArray(legalCorpusSyncJobs.status, [...DATED_BOOTSTRAP_RUNNABLE, 'FAILED']),
+    )).limit(1);
+    if (existing && existing.scopeDate === scopeDate && existing.status !== 'FAILED') {
+      return { status: 'ALREADY_QUEUED', reference: existing.id, scopeDate } as const;
+    }
+    if (state?.leaseActive) return { status: 'ACTIVE_LEASE' } as const;
+    if (existing && existing.status !== 'FAILED') return { status: 'DIFFERENT_DATE_QUEUED' } as const;
+    if (existing?.scopeDate === scopeDate && !existing.targetSnapshotId) {
+      await tx.update(legalCorpusSyncJobs).set({ status:'PENDING', lastError:null, completedAt:null, updatedAt:sql`clock_timestamp()` })
+        .where(eq(legalCorpusSyncJobs.id, existing.id));
+      return { status: 'QUEUED', reference: existing.id, scopeDate } as const;
+    }
+    if (existing) {
+      // Retain the previous staged evidence under its original date and job ID.
+      await tx.update(legalCorpusSyncJobs).set({ status:'CANCELLED', updatedAt:sql`clock_timestamp()` })
+        .where(eq(legalCorpusSyncJobs.id, existing.id));
+    }
+    const reference = randomUUID();
+    await tx.insert(legalCorpusSyncJobs).values({
+      id:reference, collection, channel:'ESBIRKA_SPARQL', mode:'DATED_BOOTSTRAP', status:'PENDING', scopeDate,
+      requestedActsJson:[...CYRIS_CORE_STATUTES].sort(), totalActs:CYRIS_CORE_STATUTES.length,
+    });
+    return { status: 'QUEUED', reference, scopeDate } as const;
+  }
+
+  private async findDatedBootstrap(client: Pick<CyrisDatabase,'select'>): Promise<CorpusSyncJob | undefined> {
+    const [job] = await client.select().from(legalCorpusSyncJobs).where(and(
+      eq(legalCorpusSyncJobs.collection,'CZ_STATUTE'), eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),
+      inArray(legalCorpusSyncJobs.status,DATED_BOOTSTRAP_RUNNABLE),
+    )).limit(1);
+    return job;
+  }
+
+  async hasQueuedDatedBootstrap(): Promise<boolean> {
+    const [queued]=await this.db.select({id:legalCorpusSyncJobs.id}).from(legalCorpusSyncJobs)
+      .innerJoin(legalCorpusSyncState,eq(legalCorpusSyncState.collection,legalCorpusSyncJobs.collection)).where(and(
+        eq(legalCorpusSyncJobs.collection,'CZ_STATUTE'),eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),
+        inArray(legalCorpusSyncJobs.status,DATED_BOOTSTRAP_RUNNABLE),eq(legalCorpusSyncState.paused,false),
+        or(isNull(legalCorpusSyncState.leaseExpiresAt),lte(legalCorpusSyncState.leaseExpiresAt,sql`clock_timestamp()`)),
+      )).limit(1);
+    return Boolean(queued);
+  }
+
+  async claimDatedBootstrap(leaseOwner: string): Promise<{job:CorpusSyncJob;resumed:boolean}|null> {
+    const collection = 'CZ_STATUTE';
+    return this.db.transaction(async tx => {
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      const job = await this.findDatedBootstrap(tx);
+      if (!job) return null;
+      const [active] = await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots)
+        .where(and(eq(legalCorpusSnapshots.collection, collection), eq(legalCorpusSnapshots.status, 'ACTIVE'))).limit(1);
+      if (active) {
+        await tx.update(legalCorpusSyncJobs).set({status:'CANCELLED',lastError:'An active snapshot already exists',completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`})
+          .where(eq(legalCorpusSyncJobs.id,job.id));
+        return null;
+      }
+      await tx.update(legalCorpusSyncJobs).set({status:'RUNNING',updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncJobs.id,job.id));
+      await tx.update(legalCorpusSyncState).set({activeJobId:job.id,updatedAt:sql`clock_timestamp()`}).where(eq(legalCorpusSyncState.collection,collection));
+      await this.lockPromotionFence(tx,collection,leaseOwner);
+      return {job,resumed:job.completedActCount>0||job.status!=='PENDING'};
+    });
+  }
+
+  async failDatedBootstrap(jobId: string, leaseOwner: string, lastError: string): Promise<void> {
+    await this.db.transaction(async tx => {
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      await this.assertActiveSyncJob(tx,'CZ_STATUTE',jobId);
+      await tx.update(legalCorpusSyncJobs).set({status:'FAILED',lastError,cursorJson:{},completedAt:sql`clock_timestamp()`,updatedAt:sql`clock_timestamp()`})
+        .where(and(eq(legalCorpusSyncJobs.id,jobId),eq(legalCorpusSyncJobs.mode,'DATED_BOOTSTRAP'),eq(legalCorpusSyncJobs.status,'RUNNING')));
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+    });
   }
 
   /**
@@ -518,7 +617,7 @@ export class PostgresLegalCorpusRepository {
   async startOrResumeSyncJob(input: {
     readonly collection: LegalCollectionKind;
     readonly channel: LegalSourceChannel;
-    readonly mode: SyncJobMode;
+    readonly mode: Exclude<SyncJobMode,'DATED_BOOTSTRAP'>;
     readonly requestedActs: readonly string[];
     readonly forceNew?: boolean;
     readonly leaseOwner?:string;
@@ -786,6 +885,9 @@ export class PostgresLegalCorpusRepository {
     const [size]=await this.db.select({bytes:sql<string>`coalesce(sum(octet_length(${legalCorpusStagedBatches.provisionsJson}::text)),0)::text`}).from(legalCorpusStagedBatches).where(eq(legalCorpusStagedBatches.jobId,input.jobId));
     const base=input.appendToSnapshotId?await this.getActiveSnapshot(input.collection):null;
     if(input.appendToSnapshotId&&base?.id!==input.appendToSnapshotId)throw Error('Active corpus changed before delta preparation');
+    if(base?.scopeDate)throw Error('Date-scoped snapshots require a version-aware expansion');
+    const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
+    const scopeDate=job?.scopeDate??null;
     if(Number(size?.bytes??0)>64*1024*1024)throw Error('Staged corpus exceeds bounded promotion memory budget');
     const batches = await this.db
       .select()
@@ -811,7 +913,6 @@ export class PostgresLegalCorpusRepository {
     }
 
     if(base){
-      const [job]=await this.db.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).limit(1);
       const incomingActs=new Set(provisions.map(p=>p.act));
       const requested=new Set(job?.requestedActsJson??[]);
       const completed=new Set(job?.completedActsJson??[]);
@@ -833,8 +934,9 @@ export class PostgresLegalCorpusRepository {
       warnings,
       metrics: input.metrics,
       preserveExistingActs:true,
+      scopeDate,
       // A resumed job may contain older staged data; use the oldest batch timestamp.
-      fullRefreshAt:batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
+      fullRefreshAt:!scopeDate&&batches.length?new Date(Math.min(...batches.map(b=>b.createdAt.getTime()))).toISOString():undefined,
       leaseOwner:input.leaseOwner,
       expectedActiveSnapshotId:input.appendToSnapshotId,
       jobId:input.jobId,
@@ -859,6 +961,7 @@ export class PostgresLegalCorpusRepository {
     readonly leaseOwner?:string;
     readonly expectedActiveSnapshotId?:string;
     readonly jobId?:string;
+    readonly scopeDate?:string|null;
   }): Promise<PersistentPromotionResult> {
     await this.ensureSyncState(input.collection);
 
@@ -870,6 +973,20 @@ export class PostgresLegalCorpusRepository {
           `Provision ${p.act} ${p.provision} has collection "${p.collection}" != "${input.collection}"`,
       );
     const allErrors = [...validation.errors, ...collectionErrors];
+    if(input.scopeDate){
+      if(!input.jobId||!input.leaseOwner)throw Error('Date-scoped activation requires an owned bootstrap job');
+      const date=LegalDateSchema.parse(input.scopeDate);
+      const editions=new Map<string,string>();
+      for(const provision of input.provisions){
+        const previous=editions.get(provision.act);
+        if(provision.sourceChannel!=='ESBIRKA_SPARQL'||!isEffectiveOnDecisionDate(provision,date,false)||
+           (previous!==undefined&&previous!==provision.versionUri)){
+          allErrors.push('Date-scoped bootstrap requires one verified effective official edition per core act');
+          break;
+        }
+        editions.set(provision.act,provision.versionUri);
+      }
+    }
     const now = new Date();
     const entropy = randomBytes(3).toString('hex');
     const snapshotId = `snap_${now.toISOString().replace(/[:.]/g, '-')}_${validation.normalizedSha256.slice(0, 8)}_${entropy}`;
@@ -881,7 +998,10 @@ export class PostgresLegalCorpusRepository {
       const [job]=await tx.select().from(legalCorpusSyncJobs).where(eq(legalCorpusSyncJobs.id,input.jobId)).for('update');
       if(!job||job.status!=='RUNNING'||job.collection!==input.collection||job.channel!==input.channel||state?.activeJobId!==job.id)
         throw Error('Full import job is no longer active');
+      if(job.scopeDate!==(input.scopeDate??null))throw Error('Snapshot date does not match the owned bootstrap job');
       const acts=new Set(input.provisions.map(p=>p.act));
+      if(input.scopeDate&&(acts.size!==CYRIS_CORE_STATUTES.length||CYRIS_CORE_STATUTES.some(act=>!acts.has(act))))
+        throw Error('Date-scoped bootstrap requires the complete core act set');
       if(!job.requestedActsJson.length||job.completedActCount!==job.totalActs||
          job.requestedActsJson.length!==acts.size||job.requestedActsJson.some(act=>!acts.has(act)||!job.completedActsJson.includes(act)))
         throw Error('Full import checkpoint is incomplete or inconsistent');
@@ -912,6 +1032,7 @@ export class PostgresLegalCorpusRepository {
           .limit(1);
         previousActiveId = active?.id ?? null;
         if(input.expectedActiveSnapshotId&&previousActiveId!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+        if(input.scopeDate&&previousActiveId)throw Error('Date-scoped bootstrap requires an empty corpus');
 
         await tx.insert(legalCorpusSnapshots).values({
           id: snapshotId,
@@ -924,6 +1045,7 @@ export class PostgresLegalCorpusRepository {
           actCount: 0,
           versionCount: 0,
           status: 'REJECTED',
+          scopeDate: input.scopeDate,
           parentSnapshotId: previousActiveId,
           warningsJson: [...(input.warnings ?? []), ...allErrors].slice(0, 100),
           metricsJson: input.metrics ?? {},
@@ -978,6 +1100,7 @@ export class PostgresLegalCorpusRepository {
         .limit(1);
 
       if(input.expectedActiveSnapshotId&&active?.id!==input.expectedActiveSnapshotId)throw Error('Active corpus changed before delta activation');
+      if(input.scopeDate&&active)throw Error('Date-scoped bootstrap requires an empty corpus');
 
       // Worker refreshes must not shrink coverage, including when another replica
       // promoted a larger snapshot between planning and acquiring the lease.
@@ -1023,6 +1146,7 @@ export class PostgresLegalCorpusRepository {
         actCount,
         versionCount,
         status: 'STAGED',
+        scopeDate: input.scopeDate,
         parentSnapshotId: active?.id ?? null,
         warningsJson: [...(input.warnings ?? [])].slice(0, 200),
         metricsJson: input.metrics ?? {},
@@ -1030,36 +1154,7 @@ export class PostgresLegalCorpusRepository {
       });
 
       for (let i = 0; i < input.provisions.length; i += insertBatchSize) {
-        const chunk = input.provisions.slice(i, i + insertBatchSize);
-        await tx.insert(legalCorpusProvisions).values(
-          chunk.map((p) => ({
-            snapshotId,
-            id: p.id,
-            collection: p.collection,
-            act: p.act,
-            actTitle: p.actTitle,
-            provision: p.provision,
-            heading: p.heading,
-            text: p.text,
-            effectiveFrom: p.effectiveFrom,
-            effectiveTo: p.effectiveTo,
-            sourceInclusiveEffectiveTo: p.sourceInclusiveEffectiveTo,
-            sourceUrl: p.sourceUrl,
-            eliUri: p.eliUri,
-            versionUri: p.versionUri,
-            versionType: p.versionType,
-            repealed: p.repealed,
-            repealDate: p.repealDate,
-            amendmentRefsJson: [...p.amendmentRefs],
-            crossReferenceIdsJson: [...p.crossReferenceIds],
-            hierarchyPath: p.hierarchyPath,
-            sortOrderHex: p.sortOrderHex,
-            sha256: p.sha256,
-            sourceChannel: p.sourceChannel,
-            capturedAt: new Date(p.capturedAt),
-            informativeNotice: p.informativeNotice,
-          })),
-        );
+        await this.insertSnapshotProvisions(tx,snapshotId,input.provisions.slice(i,i+insertBatchSize));
       }
 
       if (active) {
@@ -1135,26 +1230,9 @@ export class PostgresLegalCorpusRepository {
         rawSha256:input.rawSha256,normalizedSha256:'0'.repeat(64),provisionCount,actCount,versionCount,
         status:'STAGED',parentSnapshotId:base.id,warningsJson:[...input.warnings].slice(0,200),metricsJson:input.metrics??{},createdAt:now,
       });
-      await tx.execute(sql`
-        insert into legal_corpus_provisions (
-          snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
-          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
-          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
-        )
-        select ${snapshotId},id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
-          source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
-          amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
-        from legal_corpus_provisions where snapshot_id=${base.id}
-      `);
+      await this.copySnapshotProvisions(tx,base.id,snapshotId);
       for(let i=0;i<input.provisions.length;i+=200){
-        await tx.insert(legalCorpusProvisions).values(input.provisions.slice(i,i+200).map(p=>({
-          snapshotId,id:p.id,collection:p.collection,act:p.act,actTitle:p.actTitle,provision:p.provision,
-          heading:p.heading,text:p.text,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,
-          sourceInclusiveEffectiveTo:p.sourceInclusiveEffectiveTo,sourceUrl:p.sourceUrl,eliUri:p.eliUri,
-          versionUri:p.versionUri,versionType:p.versionType,repealed:p.repealed,repealDate:p.repealDate,
-          amendmentRefsJson:[...p.amendmentRefs],crossReferenceIdsJson:[...p.crossReferenceIds],hierarchyPath:p.hierarchyPath,
-          sortOrderHex:p.sortOrderHex,sha256:p.sha256,sourceChannel:p.sourceChannel,capturedAt:new Date(p.capturedAt),informativeNotice:p.informativeNotice,
-        })));
+        await this.insertSnapshotProvisions(tx,snapshotId,input.provisions.slice(i,i+200));
       }
       const normalizedSha256=await this.verifyStoredSnapshot(tx,{id:snapshotId,collection:input.collection,provisionCount},true);
       // Recheck the live lease after copying/verification, not just before it.
@@ -1169,6 +1247,32 @@ export class PostgresLegalCorpusRepository {
       await this.lockPromotionFence(tx,input.collection,input.leaseOwner);
       return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount,versionCount,normalizedSha256,validationErrors:[]} satisfies PersistentPromotionResult;
     });
+  }
+
+  private async copySnapshotProvisions(tx:CorpusTransaction,baseId:string,snapshotId:string,omit?:{act:string;versions:string[]}):Promise<void>{
+    await tx.execute(sql`
+      insert into legal_corpus_provisions (
+        snapshot_id,id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+        source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+        amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+      )
+      select ${snapshotId},id,collection,act,act_title,provision,heading,text,effective_from,effective_to,
+        source_inclusive_effective_to,source_url,eli_uri,version_uri,version_type,repealed,repeal_date,
+        amendment_refs_json,cross_reference_ids_json,hierarchy_path,sort_order_hex,sha256,source_channel,captured_at,informative_notice
+      from legal_corpus_provisions where snapshot_id=${baseId}
+      ${omit?sql`and (act<>${omit.act} or ${notInArray(legalCorpusProvisions.versionUri,omit.versions)})`:sql``}
+    `);
+  }
+
+  private async insertSnapshotProvisions(tx:CorpusTransaction,snapshotId:string,provisions:readonly NormalizedLegalProvision[]):Promise<void>{
+    await tx.insert(legalCorpusProvisions).values(provisions.map(p=>({
+      snapshotId,id:p.id,collection:p.collection,act:p.act,actTitle:p.actTitle,provision:p.provision,
+      heading:p.heading,text:p.text,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,
+      sourceInclusiveEffectiveTo:p.sourceInclusiveEffectiveTo,sourceUrl:p.sourceUrl,eliUri:p.eliUri,
+      versionUri:p.versionUri,versionType:p.versionType,repealed:p.repealed,repealDate:p.repealDate,
+      amendmentRefsJson:[...p.amendmentRefs],crossReferenceIdsJson:[...p.crossReferenceIds],hierarchyPath:p.hierarchyPath,sortOrderHex:p.sortOrderHex,
+      sha256:p.sha256,sourceChannel:p.sourceChannel,capturedAt:new Date(p.capturedAt),informativeNotice:p.informativeNotice,
+    })));
   }
 
   /** Verify a persisted snapshot without materializing its provision rows.
@@ -1276,7 +1380,7 @@ export class PostgresLegalCorpusRepository {
 
       await tx
         .update(legalCorpusSnapshots)
-        .set({ status: 'ACTIVE', activatedAt: now })
+        .set({ status: 'ACTIVE', activatedAt: now, activationId: randomUUID() })
         .where(eq(legalCorpusSnapshots.id, parent.id));
 
       await tx
@@ -1329,6 +1433,236 @@ export class PostgresLegalCorpusRepository {
     return active ?? null;
   }
 
+  /** Read headers from the pinned immutable snapshot without loading any provision text. */
+  async readOfficialEditionHeaders(input:{
+    readonly snapshotId:string;
+    readonly act:string;
+    readonly from:string;
+    readonly through:string;
+  }):Promise<readonly OfficialEditionHeader[]>{
+    const act=ActNumberSchema.parse(input.act);
+    const from=LegalDateSchema.parse(input.from);
+    const through=LegalDateSchema.parse(input.through);
+    if(from>through)throw Error('Edition window starts after its end date');
+
+    const rows=await this.db.selectDistinct({
+      versionUri:legalCorpusProvisions.versionUri,effectiveFrom:legalCorpusProvisions.effectiveFrom,effectiveTo:legalCorpusProvisions.effectiveTo,
+    }).from(legalCorpusProvisions).innerJoin(legalCorpusSnapshots,eq(legalCorpusSnapshots.id,legalCorpusProvisions.snapshotId)).where(and(
+      eq(legalCorpusProvisions.snapshotId,input.snapshotId),eq(legalCorpusProvisions.collection,'CZ_STATUTE'),
+      eq(legalCorpusProvisions.act,act),eq(legalCorpusProvisions.versionType,'KONSOL'),eq(legalCorpusProvisions.sourceChannel,'ESBIRKA_SPARQL'),
+      inArray(legalCorpusSnapshots.status,['ACTIVE','VALIDATED','ROLLED_BACK']),lte(legalCorpusProvisions.effectiveFrom,through),
+      or(isNull(legalCorpusProvisions.effectiveTo),gt(legalCorpusProvisions.effectiveTo,from)),
+    )).orderBy(asc(legalCorpusProvisions.effectiveFrom),asc(legalCorpusProvisions.versionUri)).limit(MAX_OFFICIAL_EDITION_HEADERS+1);
+    if(rows.length>MAX_OFFICIAL_EDITION_HEADERS)throw Error('Stored edition window exceeds the bounded header count');
+    if(new Set(rows.map(row=>row.versionUri)).size!==rows.length)throw Error('Stored statutory edition intervals are inconsistent');
+    return rows.map(row=>({act,...row}));
+  }
+
+  /** Freeze the plan before downloading any edition bodies. The caller owns the sync lease. */
+  async prepareEditionStaging(input:{
+    readonly baseSnapshotId:string;
+    readonly baseActivationId:string;
+    readonly window:OfficialEditionWindow;
+    readonly leaseOwner:string;
+  }):Promise<{id:string;resumed:boolean}>{
+    const {baseSnapshotId,baseActivationId,window,leaseOwner}=input;
+    const {act,from,through,rawSha256}=window;
+    if(!/^[a-f0-9]{64}$/.test(rawSha256)||window.editions.length>MAX_OFFICIAL_EDITION_HEADERS){
+      throw Error('Edition staging requires the bounded official header window and checksum');
+    }
+    const officialWindow={...window,editions:window.editions.map(edition=>({...edition}))};
+    const known=await this.readOfficialEditionHeaders({snapshotId:baseSnapshotId,act,from,through});
+    const plan=planOfficialEditionRefresh(officialWindow,known);
+    if(plan.status!=='READY'||plan.candidates.length===0||plan.candidates.length>MAX_STAGED_EDITIONS_PER_PLAN){
+      throw Error('A verified edition staging plan must contain between one and four edition keys');
+    }
+    const [number,year]=ActNumberSchema.parse(act).split('/');
+    for(const {edition} of plan.candidates){
+      if(edition.act!==act||edition.versionUri!==`/eli/cz/sb/${year}/${number}/${edition.effectiveFrom}`||
+         !LegalDateSchema.safeParse(edition.effectiveFrom).success||edition.effectiveFrom>through||
+         (edition.effectiveTo!==null&&(!LegalDateSchema.safeParse(edition.effectiveTo).success||
+          edition.effectiveTo<=edition.effectiveFrom||edition.effectiveTo<=from))){
+        throw Error('Planned edition does not match the official act or date window');
+      }
+    }
+    const keys=plan.candidates.map(({edition,reason})=>[edition.versionUri,edition.effectiveFrom,edition.effectiveTo,reason]);
+    const requestSha256=createHash('sha256').update(JSON.stringify([baseSnapshotId,baseActivationId,act,from,through,rawSha256,keys])).digest('hex');
+
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      await this.assertEditionStagingBase(tx,baseSnapshotId,baseActivationId);
+      const [previous]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.collection,'CZ_STATUTE')).limit(1);
+      if(previous?.requestSha256===requestSha256)return {id:previous.id,resumed:true};
+      if(previous?.baseSnapshotId===baseSnapshotId&&previous.baseActivationId===baseActivationId){
+        throw Error('A different edition staging plan already exists for this active snapshot');
+      }
+      // Staged candidates from a superseded activation cannot be published. Keep their base snapshot intact.
+      if(previous)await tx.delete(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,previous.id));
+      const id=randomUUID();
+      await tx.insert(legalCorpusEditionStagingPlans).values({id,collection:'CZ_STATUTE',baseSnapshotId,baseActivationId,act,from,through,headerSha256:rawSha256,requestSha256});
+      await tx.insert(legalCorpusStagedEditions).values(plan.candidates.map(({edition,reason})=>({
+        planId:id,versionUri:edition.versionUri,effectiveFrom:edition.effectiveFrom,effectiveTo:edition.effectiveTo,reason,
+      })));
+      await this.lockPromotionFence(tx,'CZ_STATUTE',leaseOwner);
+      return {id,resumed:false};
+    });
+  }
+
+  /** Persist one verified edition without adding it to the active or searchable corpus. */
+  async stageOfficialEdition(input:{planId:string;leaseOwner:string;batch:RawFetchedCorpusBatch}):Promise<'STAGED'|'ALREADY_STAGED'>{
+    const body=validateStagedEditionBody(input.batch);
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,'CZ_STATUTE',input.leaseOwner);
+      const [plan]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,input.planId)).limit(1);
+      if(!plan)throw Error('Edition staging plan no longer exists');
+      await this.assertEditionStagingBase(tx,plan.baseSnapshotId,plan.baseActivationId);
+      const key=and(eq(legalCorpusStagedEditions.planId,plan.id),eq(legalCorpusStagedEditions.versionUri,body.versionUri));
+      const [edition]=await tx.select({
+        effectiveFrom:legalCorpusStagedEditions.effectiveFrom,effectiveTo:legalCorpusStagedEditions.effectiveTo,
+        verifiedAt:legalCorpusStagedEditions.verifiedAt,rawSha256:legalCorpusStagedEditions.rawSha256,
+        normalizedSha256:legalCorpusStagedEditions.normalizedSha256,
+      }).from(legalCorpusStagedEditions).where(key).limit(1);
+      if(!edition||plan.act!==body.act||edition.effectiveFrom!==body.effectiveFrom||edition.effectiveTo!==body.effectiveTo){
+        throw Error('Retrieved edition does not match the frozen staging plan');
+      }
+      if(edition.verifiedAt){
+        if(edition.rawSha256===body.rawSha256&&edition.normalizedSha256===body.normalizedSha256)return 'ALREADY_STAGED';
+        throw Error('A different body is already staged for this edition');
+      }
+      const [total]=await tx.select({bytes:sql<number>`coalesce(sum(${legalCorpusStagedEditions.payloadBytes}),0)::int`})
+        .from(legalCorpusStagedEditions).where(eq(legalCorpusStagedEditions.planId,plan.id));
+      if((total?.bytes??0)+body.payloadBytes>MAX_STAGED_PLAN_BYTES)throw Error('Edition staging plan exceeds its payload limit');
+      await tx.update(legalCorpusStagedEditions).set({
+        rawSha256:body.rawSha256,normalizedSha256:body.normalizedSha256,provisionCount:body.provisions.length,
+        payloadBytes:body.payloadBytes,provisionsJson:body.provisions,verifiedAt:sql`clock_timestamp()`,
+      }).where(key);
+      await this.lockPromotionFence(tx,'CZ_STATUTE',input.leaseOwner);
+      return 'STAGED';
+    });
+  }
+
+  async getEditionStagingCheckpoint(planId?:string):Promise<EditionStagingCheckpoint|null>{
+    const rows=await this.db.select({
+      id:legalCorpusEditionStagingPlans.id,baseSnapshotId:legalCorpusEditionStagingPlans.baseSnapshotId,
+      baseActivationId:legalCorpusEditionStagingPlans.baseActivationId,act:legalCorpusEditionStagingPlans.act,
+      from:legalCorpusEditionStagingPlans.from,through:legalCorpusEditionStagingPlans.through,headerSha256:legalCorpusEditionStagingPlans.headerSha256,
+      baseIsActive:sql<boolean>`(${legalCorpusSnapshots.status}='ACTIVE' and ${legalCorpusSnapshots.activationId}=${legalCorpusEditionStagingPlans.baseActivationId})`,
+      reason:legalCorpusStagedEditions.reason,versionUri:legalCorpusStagedEditions.versionUri,effectiveFrom:legalCorpusStagedEditions.effectiveFrom,
+      effectiveTo:legalCorpusStagedEditions.effectiveTo,rawSha256:legalCorpusStagedEditions.rawSha256,normalizedSha256:legalCorpusStagedEditions.normalizedSha256,
+      provisionCount:legalCorpusStagedEditions.provisionCount,verifiedAt:legalCorpusStagedEditions.verifiedAt,
+    }).from(legalCorpusEditionStagingPlans)
+      .innerJoin(legalCorpusSnapshots,eq(legalCorpusSnapshots.id,legalCorpusEditionStagingPlans.baseSnapshotId))
+      .innerJoin(legalCorpusStagedEditions,eq(legalCorpusStagedEditions.planId,legalCorpusEditionStagingPlans.id))
+      .where(planId?eq(legalCorpusEditionStagingPlans.id,planId):eq(legalCorpusEditionStagingPlans.collection,'CZ_STATUTE'))
+      .orderBy(asc(legalCorpusStagedEditions.effectiveFrom),asc(legalCorpusStagedEditions.versionUri)).limit(MAX_STAGED_EDITIONS_PER_PLAN+1);
+    if(rows.length>MAX_STAGED_EDITIONS_PER_PLAN)throw Error('Stored edition staging checkpoint exceeds the key limit');
+    const first=rows[0];
+    if(!first)return null;
+    const editions=rows.map(({act,reason,versionUri,effectiveFrom,effectiveTo,rawSha256,normalizedSha256,provisionCount,verifiedAt})=>({
+      act,reason,versionUri,effectiveFrom,effectiveTo,rawSha256,normalizedSha256,provisionCount,verifiedAt:verifiedAt?.toISOString()??null,
+    }));
+    const {id,baseSnapshotId,baseActivationId,act,from,through,headerSha256,baseIsActive}=first;
+    return {id,baseSnapshotId,baseActivationId,act,from,through,headerSha256,editions,baseIsActive,complete:editions.every(edition=>edition.verifiedAt!==null)};
+  }
+
+  private async assertEditionStagingBase(tx:CorpusTransaction,snapshotId:string,activationId:string):Promise<void>{
+    const [active]=await tx.select({id:legalCorpusSnapshots.id}).from(legalCorpusSnapshots).where(and(
+      eq(legalCorpusSnapshots.collection,'CZ_STATUTE'),eq(legalCorpusSnapshots.status,'ACTIVE'),
+      eq(legalCorpusSnapshots.id,snapshotId),eq(legalCorpusSnapshots.activationId,activationId),
+    )).limit(1);
+    if(!active)throw Error('Edition staging no longer matches the active snapshot activation');
+  }
+
+  /** Activate complete one-act staging while retaining the verified date of the current scoped snapshot. */
+  async promoteEditionStaging(input:{planId:string;leaseOwner:string}):Promise<PersistentPromotionResult>{
+    const collection='CZ_STATUTE';
+    return this.db.transaction(async tx=>{
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      const [base]=await tx.select().from(legalCorpusSnapshots).where(and(
+        eq(legalCorpusSnapshots.collection,collection),eq(legalCorpusSnapshots.status,'ACTIVE'),
+      )).limit(1);
+      if(!base?.scopeDate)throw Error('Edition promotion requires an active date-scoped corpus');
+      const unchanged:PersistentPromotionResult={status:'UNCHANGED',snapshotId:base.id,previousSnapshotId:base.id,provisionCount:base.provisionCount,
+        actCount:base.actCount,versionCount:base.versionCount,normalizedSha256:base.normalizedSha256,validationErrors:[]};
+      if(base.metricsJson.editionStagingPlanId===input.planId)return unchanged;
+
+      const [plan]=await tx.select().from(legalCorpusEditionStagingPlans).where(eq(legalCorpusEditionStagingPlans.id,input.planId)).limit(1);
+      if(!plan)throw Error('Edition staging plan no longer exists');
+      await this.assertEditionStagingBase(tx,plan.baseSnapshotId,plan.baseActivationId);
+      if(!CYRIS_CORE_STATUTES.some(act=>act===plan.act))throw Error('Edition promotion is limited to the original core acts');
+      const editions=await tx.select({
+        versionUri:legalCorpusStagedEditions.versionUri,effectiveFrom:legalCorpusStagedEditions.effectiveFrom,
+        effectiveTo:legalCorpusStagedEditions.effectiveTo,rawSha256:legalCorpusStagedEditions.rawSha256,
+        normalizedSha256:legalCorpusStagedEditions.normalizedSha256,provisionCount:legalCorpusStagedEditions.provisionCount,
+        verifiedAt:legalCorpusStagedEditions.verifiedAt,
+      }).from(legalCorpusStagedEditions).where(eq(legalCorpusStagedEditions.planId,plan.id))
+        .orderBy(asc(legalCorpusStagedEditions.effectiveFrom),asc(legalCorpusStagedEditions.versionUri)).limit(MAX_STAGED_EDITIONS_PER_PLAN+1);
+      if(!editions.length||editions.length>MAX_STAGED_EDITIONS_PER_PLAN||editions.some(edition=>edition.verifiedAt===null)){
+        throw Error('Every planned edition must be verified before activation');
+      }
+      const stagedCount=editions.reduce((sum,edition)=>sum+(edition.provisionCount??0),0);
+      if(base.provisionCount+stagedCount>MAX_DATED_PROMOTION_PROVISIONS)throw Error('Dated edition promotion exceeds the provision limit');
+      await this.verifyStoredSnapshot(tx,base);
+      verifyDatedCoreEditions(await this.readDatedEditionHeaders(tx,base.id),base.scopeDate);
+
+      const snapshotId=`snap_${new Date().toISOString().replace(/[:.]/g,'-')}_${randomBytes(8).toString('hex')}`;
+      const rawSha256=createHash('sha256').update(JSON.stringify([base.rawSha256,plan.headerSha256,...editions.map(edition=>edition.rawSha256)])).digest('hex');
+      const metricsJson={...base.metricsJson,editionStagingPlanId:plan.id,editionStagingHeaderSha256:plan.headerSha256};
+      await tx.insert(legalCorpusSnapshots).values({
+        id:snapshotId,collection,sourceChannel:base.sourceChannel,sourceEndpoint:base.sourceEndpoint,scopeDate:base.scopeDate,
+        parentSnapshotId:base.id,status:'STAGED',rawSha256,normalizedSha256:'0'.repeat(64),metricsJson,warningsJson:base.warningsJson,
+      });
+      await this.copySnapshotProvisions(tx,base.id,snapshotId,{act:plan.act,versions:editions.map(edition=>edition.versionUri)});
+      for(const edition of editions){
+        const [row]=await tx.select({provisions:legalCorpusStagedEditions.provisionsJson}).from(legalCorpusStagedEditions).where(and(
+          eq(legalCorpusStagedEditions.planId,plan.id),eq(legalCorpusStagedEditions.versionUri,edition.versionUri),
+        )).limit(1);
+        if(!row?.provisions||row.provisions.length!==edition.provisionCount)throw Error('Staged edition provision count changed before activation');
+        const provisions=row.provisions.map(provision=>NormalizedLegalProvisionSchema.parse(provision));
+        const validation=validateCorpusProvisions(provisions);
+        if(!validation.valid||validation.normalizedSha256!==edition.normalizedSha256||provisions.some(provision=>
+          provision.collection!==collection||provision.sourceChannel!=='ESBIRKA_SPARQL'||provision.versionType!=='KONSOL'||
+          provision.act!==plan.act||provision.versionUri!==edition.versionUri||provision.effectiveFrom!==edition.effectiveFrom||provision.effectiveTo!==edition.effectiveTo,
+        ))throw Error('Staged edition failed integrity verification before activation');
+        for(let i=0;i<provisions.length;i+=200)await this.insertSnapshotProvisions(tx,snapshotId,provisions.slice(i,i+200));
+      }
+
+      const headers=await this.readDatedEditionHeaders(tx,snapshotId);
+      verifyDatedCoreEditions(headers,base.scopeDate);
+      const [counts]=await tx.select({provisions:sql<number>`count(*)::int`}).from(legalCorpusProvisions)
+        .where(eq(legalCorpusProvisions.snapshotId,snapshotId));
+      const provisionCount=counts?.provisions??0;
+      const normalizedSha256=await this.verifyStoredSnapshot(tx,{id:snapshotId,collection,provisionCount},true);
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      if(normalizedSha256===base.normalizedSha256){
+        await tx.delete(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.id,snapshotId));
+        return unchanged;
+      }
+
+      await tx.update(legalCorpusSnapshots).set({status:'VALIDATED'}).where(eq(legalCorpusSnapshots.id,base.id));
+      await tx.update(legalCorpusSnapshots).set({status:'ACTIVE',normalizedSha256,provisionCount,
+        actCount:CYRIS_CORE_STATUTES.length,versionCount:headers.length,activatedAt:sql`clock_timestamp()`,
+      }).where(eq(legalCorpusSnapshots.id,snapshotId));
+      await tx.update(legalCorpusSyncState).set({lastSuccessAt:sql`clock_timestamp()`,lastError:null,searchIndexStatus:'DEGRADED',updatedAt:sql`clock_timestamp()`})
+        .where(eq(legalCorpusSyncState.collection,collection));
+      await this.lockPromotionFence(tx,collection,input.leaseOwner);
+      return {status:'PROMOTED',snapshotId,previousSnapshotId:base.id,provisionCount,actCount:CYRIS_CORE_STATUTES.length,
+        versionCount:headers.length,normalizedSha256,validationErrors:[]};
+    });
+  }
+
+  private async readDatedEditionHeaders(tx:CorpusTransaction,snapshotId:string):Promise<readonly DatedCorpusEdition[]>{
+    const limit=MAX_OFFICIAL_EDITION_HEADERS*CYRIS_CORE_STATUTES.length;
+    const headers=await tx.selectDistinct({
+      act:legalCorpusProvisions.act,versionUri:legalCorpusProvisions.versionUri,effectiveFrom:legalCorpusProvisions.effectiveFrom,
+      effectiveTo:legalCorpusProvisions.effectiveTo,versionType:legalCorpusProvisions.versionType,sourceChannel:legalCorpusProvisions.sourceChannel,
+      repealed:legalCorpusProvisions.repealed,repealDate:legalCorpusProvisions.repealDate,
+    }).from(legalCorpusProvisions).where(eq(legalCorpusProvisions.snapshotId,snapshotId))
+      .orderBy(asc(legalCorpusProvisions.act),asc(legalCorpusProvisions.effectiveFrom),asc(legalCorpusProvisions.versionUri)).limit(limit+1);
+    if(headers.length>limit)throw Error('Dated snapshot exceeds its edition-header limit');
+    return headers;
+  }
+
   /**
    * Authoritatively fetches specific provision IDs from an immutable snapshot by primary key
    * while enforcing decision-date effectiveness and SHA-256 text integrity.
@@ -1350,6 +1684,9 @@ export class PostgresLegalCorpusRepository {
           eq(legalCorpusProvisions.snapshotId, input.snapshotId),
           eq(legalCorpusProvisions.collection, input.collection),
           inArray(legalCorpusProvisions.id, [...input.ids]),
+          sql`exists (select 1 from ${legalCorpusSnapshots}
+            where ${legalCorpusSnapshots.id}=${legalCorpusProvisions.snapshotId}
+              and (${legalCorpusSnapshots.scopeDate} is null or ${legalCorpusSnapshots.scopeDate}=${decisionDate}::date))`,
         ),
       );
 
@@ -1395,6 +1732,7 @@ export class PostgresLegalCorpusRepository {
     readonly activeSnapshotActivatedAt: string | null;
     readonly searchIndexStatus: SearchIndexStatus;
     readonly inSyncWithActive: boolean;
+    readonly scopeDate: string | null;
   }> {
     const [active, stateRows] = await Promise.all([
       this.getActiveSnapshot(collection),
@@ -1411,6 +1749,7 @@ export class PostgresLegalCorpusRepository {
     return {
       activeSnapshotId: active?.id ?? null,
       activeSnapshotActivatedAt: active?.activatedAt?.toISOString() ?? null,
+      scopeDate: active?.scopeDate ?? null,
       searchIndexStatus: (state?.searchIndexStatus ?? 'UNAVAILABLE') as SearchIndexStatus,
       inSyncWithActive: Boolean(active && state?.syncedSnapshotId === active.id),
     };
@@ -1509,6 +1848,15 @@ export class PostgresLegalCorpusRepository {
       };
     }
 
+    const coverage=active.scopeDate?{scopeDate:active.scopeDate}:{};
+    if(active.scopeDate&&active.scopeDate!==decisionDate){
+      return {
+        ...coverage,
+        snapshotId:active.id,snapshotActivatedAt:active.activatedAt?.toISOString()??null,decisionDate,collection,
+        provisions:[],totalCandidates:0,failClosedReason:'The requested date is outside verified official corpus coverage',
+      };
+    }
+
     const parsedCitations = parseCzechLegalCitations(input.question);
     const queryTerms = [...new Set(tokenizeCzechLegalText(input.question))].slice(
       0,
@@ -1517,6 +1865,7 @@ export class PostgresLegalCorpusRepository {
 
     if (parsedCitations.length === 0 && queryTerms.length === 0) {
       return {
+        ...coverage,
         snapshotId: active.id,
         snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
         decisionDate,
@@ -1622,6 +1971,7 @@ export class PostgresLegalCorpusRepository {
 
     if (candidateRows.length === 0) {
       return {
+        ...coverage,
         snapshotId: active.id,
         snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
         decisionDate,
@@ -1700,6 +2050,7 @@ export class PostgresLegalCorpusRepository {
     }
 
     return {
+      ...coverage,
       snapshotId: active.id,
       snapshotActivatedAt: active.activatedAt?.toISOString() ?? null,
       decisionDate,
@@ -1832,6 +2183,7 @@ export class PostgresLegalCorpusRepository {
             activatedAt: active.activatedAt?.toISOString() ?? null,
             ageHours: ageHours ?? 0,
             stale,
+            scopeDate: active.scopeDate,
           }
         : null,
       counts: {
