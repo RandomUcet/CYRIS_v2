@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diagnoseRun, formatAnnotations, inspectReleaseAssets, REQUIRED_RELEASE_ASSETS } from './release-doctor.mjs';
+import { diagnoseRun, formatAnnotations, inspectReleaseAssets, inspectPublishedRelease, REQUIRED_RELEASE_ASSETS } from './release-doctor.mjs';
 
 const run = (conclusion = 'failure', status = 'completed', name = 'CI') => ({ conclusion, status, name });
 const job = (conclusion, runner_name = '', steps = []) => ({ name: 'validate', conclusion, runner_name, steps });
@@ -78,4 +78,27 @@ test('release doctor caps external annotation lengths before printing', () => {
   assert.equal(formatted.length,10);
   assert.equal(formatted[0].title.length,200);
   assert.equal(formatted[0].message.length,2000);
+});
+
+test('explicit release audit checks exact stable identity, uploaded sizes and SHA-256 metadata', () => {
+  const complete = {
+    tag_name: 'v2.7.0', draft: false, prerelease: false,
+    assets: REQUIRED_RELEASE_ASSETS.map(name => ({
+      name, state: 'uploaded', size: 100, digest: 'sha256:' + 'a'.repeat(64),
+    })),
+  };
+  assert.deepEqual(inspectPublishedRelease(complete, 'v2.7.0'), {
+    complete: true, identityMatches: true, missing: [], invalid: [],
+  });
+  for (const bad of [{...complete, draft: true}, {...complete, prerelease: true}, {...complete, tag_name: 'v2.6.0'}]) {
+    assert.equal(inspectPublishedRelease(bad, 'v2.7.0').complete, false);
+  }
+  for (const changes of [{digest: null}, {digest: 'sha256:bad'}, {size: 0}, {state: 'new'}]) {
+    const bad = {...complete, assets: [{...complete.assets[0], ...changes}, ...complete.assets.slice(1)]};
+    assert.deepEqual(inspectPublishedRelease(bad, 'v2.7.0').invalid, ['release-manifest.json']);
+    assert.equal(inspectPublishedRelease(bad, 'v2.7.0').complete, false);
+  }
+  assert.equal(inspectPublishedRelease({...complete, assets: [...complete.assets, complete.assets[0]]}, 'v2.7.0').complete, false);
+  assert.deepEqual(inspectPublishedRelease({...complete, assets: complete.assets.slice(1)}, 'v2.7.0').missing, ['release-manifest.json']);
+  assert.equal(inspectPublishedRelease(null, 'v2.7.0').complete, false);
 });
