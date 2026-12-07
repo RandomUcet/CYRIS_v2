@@ -67,8 +67,45 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
       const history=await client`SELECT to_jsonb(a) AS row FROM audit_events a WHERE id IN ${client(ids)} ORDER BY id`;
       legacy={ids,target,absent,acl,before:history};
     }
+    // Populate genuine pre-0052 internal mail, not post-migration rows.
+    const commsIndex=journal.entries.findIndex(entry=>entry.tag==='0052_communications_maturity');
+    assert.ok(commsIndex>=baseline.count);
+    const commsPrefix=journal.entries.slice(0,commsIndex);
+    await writeFile(join(temp,'meta','_journal.json'),JSON.stringify({...journal,entries:commsPrefix}));
+    for(const entry of commsPrefix.slice(baseline.count))await copyFile(join(folder,entry.tag+'.sql'),join(temp,entry.tag+'.sql'));
+    await migrate(db,{migrationsFolder:temp});
+    const directMsg=randomUUID(),unitMsg=randomUUID(),mixedMsg=randomUUID(),recipient=randomUUID();
+    await client`INSERT INTO users(id,email,display_name) VALUES(${recipient},${recipient+'@example.invalid'},'Migration recipient')`;
+    const [recipientMembership]=await client`INSERT INTO event_memberships(id,event_id,user_id,status) VALUES(gen_random_uuid(),${a},${recipient},'ACTIVE') RETURNING id`;
+    assert.ok(recipientMembership);
+    await client`INSERT INTO membership_unit_assignments(membership_id,unit_id) VALUES(${recipientMembership.id},${unit})`;
+    for(const id of [directMsg,unitMsg,mixedMsg]){
+      const thread=randomUUID();
+      await client`INSERT INTO internal_threads(id,event_id,subject,created_by_user_id) VALUES(${thread},${a},'Legacy mail',${user})`;
+      await client`INSERT INTO internal_messages(id,thread_id,event_id,sender_user_id,subject,body,sent_at) VALUES(${id},${thread},${a},${user},'Legacy mail','Legacy body',now())`;
+    }
+    await client`INSERT INTO internal_message_recipients(id,message_id,event_id,recipient_type,recipient_id,folder,read_at) VALUES
+      (gen_random_uuid(),${directMsg},${a},'USER',${recipient},'ARCHIVED',now()),
+      (gen_random_uuid(),${unitMsg},${a},'UNIT',${unit},'INBOX',null),
+      (gen_random_uuid(),${mixedMsg},${a},'USER',${user},'INBOX',null),
+      (gen_random_uuid(),${mixedMsg},${a},'UNIT',${unit},'INBOX',null)`;
     await migrate(db,{migrationsFolder:folder});
     await migrate(db,{migrationsFolder:folder});
+    const migratedMessages=await client`SELECT id,audience_snapshot_status,audience_snapshotted FROM internal_messages WHERE id IN (${directMsg},${unitMsg},${mixedMsg})`;
+    const byId=new Map(migratedMessages.map(row=>[row.id,row]));
+    assert.equal(byId.get(directMsg)?.audience_snapshot_status,'DIRECT_ONLY_MIGRATED');
+    assert.equal(byId.get(unitMsg)?.audience_snapshot_status,'UNVERIFIED_LEGACY');
+    assert.equal(byId.get(mixedMsg)?.audience_snapshot_status,'DIRECT_ONLY_MIGRATED');
+    assert.equal(byId.get(unitMsg)?.audience_snapshotted,false);
+    assert.equal(byId.get(mixedMsg)?.audience_snapshotted,false);
+    const migratedDeliveries=await client`SELECT message_id,user_id,delivery_provenance,folder,read_at FROM internal_message_user_deliveries WHERE message_id IN (${directMsg},${unitMsg},${mixedMsg})`;
+    assert.equal(migratedDeliveries.length,2);
+    assert.ok(migratedDeliveries.every(row=>row.delivery_provenance==='DIRECT_RECIPIENT_BACKFILL'));
+    const direct=migratedDeliveries.find(row=>row.message_id===directMsg);
+    assert.equal(direct?.user_id,recipient);
+    assert.equal(direct?.folder,'ARCHIVED');
+    assert.ok(direct?.read_at);
+    assert.equal(migratedDeliveries.find(row=>row.message_id===mixedMsg)?.user_id,user);
     if(legacy){
       const imported=await client`SELECT id,history_only,revoked_at FROM court_disclosures WHERE id IN ${client(legacy.ids)} ORDER BY id`;
       assert.deepEqual(imported.map(r=>r.id).sort(),[legacy.ids[0],legacy.ids[1],legacy.ids[3]].sort());
