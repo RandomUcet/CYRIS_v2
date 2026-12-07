@@ -272,6 +272,7 @@ export class MedicalService {
           incidentId: dto.incidentId,
           hasLinkedPerson: Boolean(dto.personId),
         },
+        txClient: tx,
       });
 
       // 6. Activity
@@ -359,6 +360,11 @@ export class MedicalService {
       if (!locked || locked.eventId !== existing.eventId) {
         throw new NotFoundException('Medical encounter no longer belongs to the requested exercise');
       }
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_UPDATE, tx);
+      if (isTeamChange) {
+        await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_TRANSFER, tx);
+        await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_READ, tx);
+      }
       if (locked.assignedUnitId !== existing.assignedUnitId) {
         throw new ConflictException('Medical unit was changed concurrently; refresh and try again');
       }
@@ -422,6 +428,7 @@ export class MedicalService {
       const [existing] = await tx.select().from(medicalEncounters)
         .where(eq(medicalEncounters.id, encounterId)).limit(1).for('update');
       if (!existing) throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_TRIAGE, tx);
       if (['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(existing.status)) {
         throw new ConflictException('Transferred or finalized medical records cannot be triaged');
       }
@@ -532,6 +539,7 @@ export class MedicalService {
       const [existing] = await tx.select().from(medicalEncounters)
         .where(eq(medicalEncounters.id, encounterId)).limit(1).for('update');
       if (!existing) throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_INTERVENE, tx);
       if (['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(existing.status)) {
         throw new ConflictException('Receive a transferred patient before interventions; finalized encounters cannot be changed');
       }
@@ -593,6 +601,8 @@ export class MedicalService {
       const [encounter] = await tx.select().from(medicalEncounters)
         .where(eq(medicalEncounters.id, encounterId)).limit(1).for('update');
       if (!encounter) throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_INTERVENE, tx);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_READ, tx);
       if (encounter.status !== 'TRANSFERRED') {
         throw new ConflictException('Only a transferred patient can be received into active medical care');
       }
@@ -646,6 +656,7 @@ export class MedicalService {
       const [existing] = await tx.select().from(medicalEncounters)
         .where(eq(medicalEncounters.id, encounterId)).limit(1).for('update');
       if (!existing) throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_INTERVENE, tx);
       if (!['RECEIVED','TRIAGED','UNDER_CARE'].includes(existing.status)) {
         throw new ConflictException('Only an active patient can be stabilized; receive transfers first');
       }
@@ -738,6 +749,8 @@ export class MedicalService {
       if (!locked || locked.eventId !== existing.eventId) {
         throw new NotFoundException('Medical encounter no longer belongs to this exercise');
       }
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_TRANSFER, tx);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_READ, tx);
       if (locked.assignedUnitId !== existing.assignedUnitId || locked.status !== existing.status) {
         throw new ConflictException('Medical handoff was changed concurrently; refresh and retry');
       }
@@ -837,6 +850,7 @@ export class MedicalService {
       const [existing] = await tx.select().from(medicalEncounters)
         .where(eq(medicalEncounters.id,encounterId)).limit(1).for('update');
       if (!existing) throw new NotFoundException(`Medical encounter '${encounterId}' not found`);
+      await this.resourceAccessService.assertCanAccessResource(user, encounterId, Permissions.MEDICAL_CLOSE, tx);
       if (['TRANSFERRED','CLOSED','DECEASED'].includes(existing.status)) {
         throw new ConflictException('Transferred patients must be received before closing; finalized records cannot be closed again');
       }
