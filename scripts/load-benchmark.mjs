@@ -218,11 +218,28 @@ export function parseConfig(env) {
 }
 
 export function selectBenchmarkActors(actors, profile, users) {
-  const selected = profile === 'mixed' ? actors : actors.filter((actor) => actor.profile === profile);
-  if (!Number.isInteger(users) || users < 1 || users > 200 || selected.length < users) {
+  if (!Number.isInteger(users) || users < 1 || users > 200) {
     throw Error('Insufficient synthetic actors for requested benchmark profile');
   }
-  return selected.slice(0, users);
+  if (profile !== 'mixed') {
+    const selected = actors.filter((actor) => actor.profile === profile);
+    if (selected.length < users) throw Error('Insufficient synthetic actors for requested benchmark profile');
+    return selected.slice(0, users);
+  }
+  // Preserve the canonical seeder's round-robin workload even if a valid
+  // fixture is reordered or grouped by profile when restored.
+  const groups = new Map(BENCHMARK_PROFILES.map((key) => [
+    key, actors.filter((actor) => actor.profile === key),
+  ]));
+  const selected = [];
+  for (let i = 0; i < users; i++) {
+    const actor = groups.get(BENCHMARK_PROFILES[i % BENCHMARK_PROFILES.length])[
+      Math.floor(i / BENCHMARK_PROFILES.length)
+    ];
+    if (!actor) throw Error('Insufficient synthetic actors for requested benchmark profile');
+    selected.push(actor);
+  }
+  return selected;
 }
 
 export function planBenchmarkRequest({ profile, actor, eventPath, iteration }) {
@@ -1025,6 +1042,9 @@ export async function runBenchmark(env = process.env) {
       const deadline = start + seconds * 1000;
       const samples = [];
       const actors = selectBenchmarkActors(fixture.actors, config.profile, users);
+      const actorCounts = Object.fromEntries(BENCHMARK_PROFILES.map((profile) => [
+        profile, actors.filter((actor) => actor.profile === profile).length,
+      ]));
       await Promise.all(
         actors.map(async (actor, index) => {
           let iteration = index;
@@ -1070,6 +1090,7 @@ export async function runBenchmark(env = process.env) {
       );
       return {
         elapsedSeconds: round2(elapsed),
+        actorCounts,
         samples,
         overall: summarize(samples, elapsed),
         profiles,
@@ -1180,6 +1201,7 @@ export async function runBenchmark(env = process.env) {
         repeatRecords.push({
           repeat,
           elapsedSeconds: measured.elapsedSeconds,
+          actorCounts: measured.actorCounts,
           writeBudget: {
             warmup: warmupWriteBudget,
             measurement: measuredWriteBudget,
@@ -1228,6 +1250,7 @@ export async function runBenchmark(env = process.env) {
             repeats: config.repeats,
             ...measured.overall,
             profiles: measured.profiles,
+            actorCounts: measured.actorCounts,
             outboxDelta: computeOutboxDelta(measuredOutboxBefore, measuredOutboxAfter),
             writeBudget: measuredWriteBudget,
             drainSeconds: drain.drainSeconds,

@@ -287,6 +287,22 @@ test('validates deterministic mixed-role fixture and refuses invalid or shared w
   assert.throws(() => validateBenchmarkFixture(duplicateTarget), /Invalid or expiring synthetic fixture/);
 });
 
+test('mixed benchmark remains balanced for a valid profile-grouped fixture', () => {
+  const fixture = fixtureForProfileTests();
+  const grouped = BENCHMARK_PROFILES.flatMap((profile) =>
+    fixture.actors.filter((actor) => actor.profile === profile)
+  );
+  assert.equal(validateBenchmarkFixture({...fixture, actors: grouped}).actors, grouped);
+  for (const [users, expected] of [[50, [13,13,12,12]], [100,[25,25,25,25]], [200,[50,50,50,50]]]) {
+    const selected = selectBenchmarkActors(grouped, 'mixed', users);
+    assert.deepEqual(BENCHMARK_PROFILES.map((profile) => selected.filter((actor) => actor.profile === profile).length), expected);
+    assert.deepEqual(selected, selectBenchmarkActors(fixture.actors, 'mixed', users));
+    assert.equal(new Set(selected.map((actor) => actor.id)).size, users);
+  }
+  assert.throws(() => selectBenchmarkActors(grouped.filter((actor) => actor.profile !== 'worker'), 'mixed', 100),
+    /Insufficient synthetic actors/);
+});
+
 test('plans read, update, outbox-worker, and polling requests only inside the synthetic event', () => {
   const fixture = fixtureForProfileTests();
   const reader = fixture.actors.find((actor) => actor.profile === 'read');
