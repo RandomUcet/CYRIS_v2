@@ -17,6 +17,8 @@ import type {
 } from '@cyris/contracts';
 import styles from './Briefings.module.css';
 
+type ReceiptKind = 'read' | 'acknowledge';
+
 type BriefingFilter = 'all' | 'unread' | 'ack_pending' | 'acknowledged';
 
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
@@ -54,7 +56,8 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const actionLock = useRef(false);
-  const [action, setAction] = useState<{ deliveryId: string; kind: 'read' | 'acknowledge' } | null>(null);
+  const [action, setAction] = useState<{ deliveryId: string; kind: ReceiptKind } | null>(null);
+  const [confirmedReceipts, setConfirmedReceipts] = useState<ReadonlyMap<string, ReceiptKind>>(() => new Map());
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [filter, setFilter] = useState<BriefingFilter>('all');
   const [query, setQuery] = useState('');
@@ -71,6 +74,17 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         if (res.ok && res.data) {
           const nextData = res.data;
           setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
+          setConfirmedReceipts(previous => {
+            if (!previous.size) return previous;
+            const next = new Map(previous);
+            for (const briefing of [...nextData.newBriefings, ...nextData.earlierBriefings]) {
+              const pending = next.get(briefing.deliveryId);
+              if ((pending === 'read' && briefing.readAt) || (pending === 'acknowledge' && briefing.acknowledgedAt)) {
+                next.delete(briefing.deliveryId);
+              }
+            }
+            return next.size === previous.size ? previous : next;
+          });
           setLastUpdatedAt(new Date().toISOString());
           setLoadError(null);
           return true;
@@ -135,8 +149,9 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
     if (mountedRef.current && !quiet) setLoading(false);
   }, []);
 
-  const runBriefingAction = async (deliveryId: string, kind: 'read' | 'acknowledge') => {
-    if (readOnly || actionLock.current) return;
+  const runBriefingAction = async (deliveryId: string, kind: ReceiptKind) => {
+    const confirmed = confirmedReceipts.get(deliveryId);
+    if (readOnly || actionLock.current || confirmed === kind || confirmed === 'acknowledge') return;
     actionLock.current = true;
     setAction({ deliveryId, kind });
     setActionError(null);
@@ -148,8 +163,11 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         ? await apiClient.markBriefingRead(eventId, deliveryId)
         : await apiClient.acknowledgeBriefing(eventId, deliveryId);
       if (!mountedRef.current) return;
-      if (result.ok) await loadBriefings(true);
-      else setActionError(result.error ? fallback + ': ' + result.error : fallback);
+      if (result.ok) {
+        // The API has saved the receipt. Don't make the user repeat it if the list refresh fails.
+        setConfirmedReceipts(previous => new Map(previous).set(deliveryId, kind));
+        await loadBriefings(true);
+      } else setActionError(result.error ? fallback + ': ' + result.error : fallback);
     } catch {
       if (mountedRef.current) setActionError(fallback);
     } finally {
@@ -158,19 +176,25 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
     }
   };
 
-  const rawNew = briefingsData?.newBriefings ?? [];
-  const rawEarlier = briefingsData?.earlierBriefings ?? [];
+  const listedNew = briefingsData?.newBriefings ?? [];
+  const rawNew = listedNew.filter(b => !confirmedReceipts.has(b.deliveryId));
+  const rawEarlier = [
+    ...listedNew.filter(b => confirmedReceipts.has(b.deliveryId)),
+    ...(briefingsData?.earlierBriefings ?? []),
+  ];
+  const isAcknowledged = (b: ParticipantBriefing) =>
+    Boolean(b.acknowledgedAt) || confirmedReceipts.get(b.deliveryId) === 'acknowledge';
   const allCount = rawNew.length + rawEarlier.length;
   const ackPendingCount = [...rawNew, ...rawEarlier].filter(
-    (b) => b.requiresAcknowledgement && !b.acknowledgedAt
+    (b) => b.requiresAcknowledgement && !isAcknowledged(b)
   ).length;
-  const ackDoneCount = [...rawNew, ...rawEarlier].filter((b) => Boolean(b.acknowledgedAt)).length;
+  const ackDoneCount = [...rawNew, ...rawEarlier].filter(isAcknowledged).length;
 
   const needle = query.trim().toLowerCase();
   const matches = (b: ParticipantBriefing, isNew: boolean) => {
     if (filter === 'unread' && !isNew) return false;
-    if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !b.acknowledgedAt)) return false;
-    if (filter === 'acknowledged' && !b.acknowledgedAt) return false;
+    if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !isAcknowledged(b))) return false;
+    if (filter === 'acknowledged' && !isAcknowledged(b)) return false;
     if (!needle) return true;
     return `${b.injectNumber} ${b.title} ${b.content ?? ''}`.toLowerCase().includes(needle);
   };
@@ -350,6 +374,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                     eventId={eventId}
                     isNew
                     readOnly={readOnly}
+                    acknowledged={isAcknowledged(b)}
                     actionsDisabled={action !== null}
                     activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
                     onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
@@ -375,6 +400,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                     eventId={eventId}
                     isNew={false}
                     readOnly={readOnly}
+                    acknowledged={isAcknowledged(b)}
                     actionsDisabled={action !== null}
                     activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
                     onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
@@ -395,6 +421,7 @@ function BriefingItemCard({
   eventId,
   isNew,
   readOnly,
+  acknowledged,
   actionsDisabled,
   activeAction,
   onMarkRead,
@@ -404,8 +431,9 @@ function BriefingItemCard({
   eventId: string;
   isNew: boolean;
   readOnly: boolean;
+  acknowledged: boolean;
   actionsDisabled: boolean;
-  activeAction: 'read' | 'acknowledge' | null;
+  activeAction: ReceiptKind | null;
   onMarkRead: () => void;
   onAcknowledge: () => void;
 }) {
@@ -424,8 +452,8 @@ function BriefingItemCard({
             <span className={styles.pillNew}>{tr('NOVÉ', 'NEW', 'NEU', 'NOWE')}</span>
           )}
           {briefing.requiresAcknowledgement && (
-            <span className={briefing.acknowledgedAt ? styles.pillAckDone : styles.pillAckPending}>
-              {briefing.acknowledgedAt
+            <span className={acknowledged ? styles.pillAckDone : styles.pillAckPending}>
+              {acknowledged
                 ? tr('POTVRZENO', 'ACKNOWLEDGED', 'BESTÄTIGT', 'POTWIERDZONE')
                 : tr(
                     'VYŽADUJE POTVRZENÍ',
@@ -439,7 +467,7 @@ function BriefingItemCard({
 
         {!readOnly && (
           <div className={styles.cardActions}>
-            {briefing.requiresAcknowledgement && !briefing.acknowledgedAt && (
+            {briefing.requiresAcknowledgement && !acknowledged && (
               <button
                 type="button"
                 disabled={actionsDisabled}

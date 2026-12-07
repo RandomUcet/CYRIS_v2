@@ -315,6 +315,7 @@ try{
       ackAttempts++;
       if(ackAttempts===1)return route.fulfill({status:503,json:{message:'Receipt service is temporarily unavailable'}});
       acknowledged=true;
+      failList=true;
       return route.fulfill({json:{success:true}});
     };
     await page.route(briefsUrl,listBriefs);
@@ -339,8 +340,17 @@ try{
       await refreshError.waitFor({state:'hidden'});
       assert.equal(await receiptError.isVisible(),true);
       await ack.click();
+      await refreshError.waitFor();
       await card.getByText('ACKNOWLEDGED',{exact:true}).waitFor();
+      assert.equal(await ack.count(),0,'saved receipt cannot be submitted again during a list outage');
+      assert.equal(await card.getByRole('button',{name:'Mark read',exact:true}).count(),0);
+      await page.getByRole('button',{name:'Acknowledged (1)',exact:true}).click();
+      await card.waitFor();
       await receiptError.waitFor({state:'hidden'});
+      failList=false;
+      await refreshError.getByRole('button',{name:'Retry',exact:true}).click();
+      await refreshError.waitFor({state:'hidden'});
+      await card.getByText('ACKNOWLEDGED',{exact:true}).waitFor();
       assert.equal(ackAttempts,2);
     } finally {
       await page.unroute(ackUrl,acknowledge);
