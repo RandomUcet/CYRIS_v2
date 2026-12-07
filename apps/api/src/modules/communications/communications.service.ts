@@ -1461,6 +1461,41 @@ export class CommunicationsService {
     );
   }
 
+  /** Validate only the linked message, without opening the thread or marking anything read. */
+  private async assertOutboundMessageLink(eventId: string, user: AuthenticatedUser, messageId: string): Promise<void> {
+    await this.assertEventParticipant(eventId, user);
+    const [message] = await this.db.client.select({
+      senderUserId: internalMessages.senderUserId,
+      audienceSnapshotted: internalMessages.audienceSnapshotted,
+    }).from(internalMessages).where(and(
+      eq(internalMessages.id, messageId),
+      eq(internalMessages.eventId, eventId),
+      eq(internalMessages.status, 'SENT'),
+    )).limit(1);
+    // Use the same response for missing, foreign, draft and inaccessible messages.
+    const unavailable = () => new ForbiddenException('Linked message is not available to the sender in this operation');
+    if (!message) throw unavailable();
+    if (message.senderUserId === user.id) return;
+    const [delivery] = await this.db.client.select({id: internalMessageUserDeliveries.id})
+      .from(internalMessageUserDeliveries).where(and(
+        eq(internalMessageUserDeliveries.messageId, messageId),
+        eq(internalMessageUserDeliveries.eventId, eventId),
+        eq(internalMessageUserDeliveries.userId, user.id),
+      )).limit(1);
+    if (delivery) return;
+    if (!message.audienceSnapshotted) {
+      const [legacy] = await this.db.client.select({id: internalMessageRecipients.id})
+        .from(internalMessageRecipients).where(and(
+          eq(internalMessageRecipients.messageId, messageId),
+          eq(internalMessageRecipients.eventId, eventId),
+          eq(internalMessageRecipients.recipientType, 'USER'),
+          eq(internalMessageRecipients.recipientId, user.id),
+        )).limit(1);
+      if (legacy) return;
+    }
+    throw unavailable();
+  }
+
   async sendOutboundEmail(
     eventId: string,
     user: AuthenticatedUser,
@@ -1470,6 +1505,7 @@ export class CommunicationsService {
       throw new ForbiddenException('Authorized outbound email permission required');
     }
     const ev = await this.assertEventWritable(eventId);
+    if (input.linkedMessageId) await this.assertOutboundMessageLink(eventId, user, input.linkedMessageId);
     const targets = await this.resolveOutboundTargets(eventId, input.recipientType, input.recipientId);
     const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
     if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
@@ -1615,6 +1651,7 @@ export class CommunicationsService {
       throw new ConflictException('Maximum delivery attempts reached');
     }
 
+    if (existing.messageId) await this.assertOutboundMessageLink(eventId, user, existing.messageId);
     const recipientType = existing.recipientUserId ? 'USER' : 'UNIT';
     const recipientId = existing.recipientUserId ?? existing.recipientUnitId;
     if (!recipientId) throw new ConflictException('Original recipient reference is no longer available');
