@@ -1,6 +1,7 @@
 import {
   Injectable,
   Optional,
+  OnApplicationShutdown,
   ForbiddenException,
   ConflictException,
   BadRequestException,
@@ -54,6 +55,7 @@ import { RateLimitService } from '../auth/rate-limit.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 
 const MAX_OUTBOUND_ATTEMPTS = 3;
+const DEFAULT_OUTBOUND_LEASE_MS = 30_000;
 
 function escapeLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -80,7 +82,11 @@ function hrefForResource(eventId: string, resourceType: string, id: string): str
 }
 
 @Injectable()
-export class CommunicationsService {
+export class CommunicationsService implements OnApplicationShutdown {
+  private readonly instanceId = `api-${generateId().slice(0, 12)}`;
+  private readonly activeAttemptTokens = new Set<string>();
+  private readonly outboundLeaseMs = DEFAULT_OUTBOUND_LEASE_MS;
+
   constructor(
     private readonly db: DatabaseService,
     private readonly auth: AuthorizationService,
@@ -90,6 +96,30 @@ export class CommunicationsService {
     private readonly config: ConfigService,
     @Optional() private readonly rateLimit?: RateLimitService,
   ) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.activeAttemptTokens.size === 0) return;
+    const tokens = [...this.activeAttemptTokens];
+    this.activeAttemptTokens.clear();
+    try {
+      await this.db.client
+        .update(outboundEmailDispatches)
+        .set({
+          attemptLeaseExpiresAt: new Date(Date.now() - 1000),
+          lastError: sql`COALESCE(${outboundEmailDispatches.lastError}, 'process_shutdown_interrupted')`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(outboundEmailDispatches.status, 'QUEUED'),
+            inArray(outboundEmailDispatches.attemptToken, tokens),
+            isNull(outboundEmailDispatches.reconciledAt),
+          ),
+        );
+    } catch {
+      // Shutdown is best-effort; expired leases also surface interrupted dispatches after restart.
+    }
+  }
 
   private async assertEventParticipant(eventId: string, user: AuthenticatedUser): Promise<{ unitIds: string[] }> {
     const isPlatformAdmin = await this.auth.authorize({
@@ -242,6 +272,7 @@ export class CommunicationsService {
           userId,
           sourceUnitId,
           folder: 'INBOX',
+          deliveryProvenance: 'SEND_TIME_SNAPSHOT',
           readAt: null,
           createdAt: now,
         })),
@@ -957,6 +988,7 @@ export class CommunicationsService {
         subject: input.subject,
         body: input.body,
         audienceSnapshotted: status === 'SENT',
+        audienceSnapshotStatus: status === 'SENT' ? 'VERIFIED_SEND_TIME' : 'UNVERIFIED_LEGACY',
         sentAt: status === 'SENT' ? now : null,
         createdAt: now,
         updatedAt: now,
@@ -1117,7 +1149,13 @@ export class CommunicationsService {
     await this.db.client.transaction(async (tx) => {
       const [claimed]=await tx
         .update(internalMessages)
-        .set({ status: 'SENT', audienceSnapshotted: true, sentAt: now, updatedAt: now })
+        .set({
+          status: 'SENT',
+          audienceSnapshotted: true,
+          audienceSnapshotStatus: 'VERIFIED_SEND_TIME',
+          sentAt: now,
+          updatedAt: now,
+        })
         .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
           eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
           eq(internalMessages.updatedAt,draft.updatedAt)))
@@ -1217,6 +1255,7 @@ export class CommunicationsService {
         subject: sentMessages[0]!.subject,
         body: input.body,
         audienceSnapshotted: true,
+        audienceSnapshotStatus: 'VERIFIED_SEND_TIME',
         sentAt: now,
         createdAt: now,
         updatedAt: now,
@@ -1393,12 +1432,102 @@ export class CommunicationsService {
     return this.mapOutboundDispatch(row.dispatch, row.senderName, reconciledByName);
   }
 
+  private isOutboundAttemptActive(
+    dispatch: Pick<
+      typeof outboundEmailDispatches.$inferSelect,
+      'status' | 'attemptToken' | 'attemptLeaseExpiresAt'
+    >,
+    nowMs = Date.now(),
+  ): boolean {
+    if (dispatch.status !== 'QUEUED') return false;
+    if (dispatch.attemptToken && this.activeAttemptTokens.has(dispatch.attemptToken)) return true;
+    return dispatch.attemptLeaseExpiresAt !== null && dispatch.attemptLeaseExpiresAt.getTime() > nowMs;
+  }
+
+  private async executeLeasedOutboundAttempt(params: {
+    dispatchId: string;
+    eventId: string;
+    attempt: number;
+    attemptToken: string;
+    deliveryTargets: readonly string[];
+    subjectSummary: string;
+    emailBody: string;
+  }): Promise<{ status: 'ACCEPTED' | 'FAILED' | 'UNKNOWN'; lastError: string | null; applied: boolean }> {
+    const { dispatchId, eventId, attempt, attemptToken, deliveryTargets, subjectSummary, emailBody } = params;
+    this.activeAttemptTokens.add(attemptToken);
+    const renewIntervalMs = Math.max(100, Math.floor(this.outboundLeaseMs / 3));
+    const timer = setInterval(() => {
+      void this.db.client
+        .update(outboundEmailDispatches)
+        .set({
+          attemptLeaseExpiresAt: sql`NOW() + (${this.outboundLeaseMs} * interval '1 millisecond')`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(outboundEmailDispatches.id, dispatchId),
+            eq(outboundEmailDispatches.eventId, eventId),
+            eq(outboundEmailDispatches.status, 'QUEUED'),
+            eq(outboundEmailDispatches.attemptCount, attempt),
+            eq(outboundEmailDispatches.attemptToken, attemptToken),
+            isNull(outboundEmailDispatches.reconciledAt),
+          ),
+        )
+        .catch(() => {
+          // Best-effort heartbeat; if lost or fenced, completion CAS protects the row.
+        });
+    }, renewIntervalMs);
+    timer.unref?.();
+
+    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN';
+    let lastError: string | null;
+    try {
+      const outcome = await attemptOutboundBatch(deliveryTargets, (to) =>
+        this.mail.sendAuthorizedCommunication({
+          to,
+          subject: `[CYRIS] ${subjectSummary}`,
+          text: emailBody,
+        }),
+      );
+      finalStatus = outcome.status;
+      lastError = outcome.lastError;
+    } finally {
+      clearInterval(timer);
+      this.activeAttemptTokens.delete(attemptToken);
+    }
+
+    const [updated] = await this.db.client
+      .update(outboundEmailDispatches)
+      .set({
+        status: finalStatus,
+        lastError,
+        attemptLeaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(outboundEmailDispatches.id, dispatchId),
+          eq(outboundEmailDispatches.eventId, eventId),
+          eq(outboundEmailDispatches.status, 'QUEUED'),
+          eq(outboundEmailDispatches.attemptCount, attempt),
+          eq(outboundEmailDispatches.attemptToken, attemptToken),
+          isNull(outboundEmailDispatches.reconciledAt),
+        ),
+      )
+      .returning({ id: outboundEmailDispatches.id });
+
+    return { status: finalStatus, lastError, applied: Boolean(updated) };
+  }
+
   private mapOutboundDispatch(
     dispatch: typeof outboundEmailDispatches.$inferSelect,
     senderName: string,
     reconciledByName: string | null,
   ): OutboundEmailDispatchRecord {
     const status = dispatch.status as OutboundEmailDispatchRecord['status'];
+    const activeSending = this.isOutboundAttemptActive(dispatch);
+    const deliveryState: OutboundEmailDispatchRecord['deliveryState'] =
+      status === 'QUEUED' ? (activeSending ? 'SENDING' : 'INTERRUPTED') : status;
     return {
       id: dispatch.id,
       eventId: dispatch.eventId,
@@ -1407,11 +1536,14 @@ export class CommunicationsService {
       subjectSummary: dispatch.subjectSummary,
       noticeText: dispatch.noticeText,
       status,
+      deliveryState,
       attemptCount: dispatch.attemptCount,
+      attemptLeaseExpiresAt: dispatch.attemptLeaseExpiresAt?.toISOString() ?? null,
       lastError: dispatch.lastError,
       canRetry: status === 'FAILED' && dispatch.attemptCount < MAX_OUTBOUND_ATTEMPTS && dispatch.reconciledAt === null,
       canReconcile:
-        (status === 'QUEUED' || status === 'UNKNOWN' || status === 'QUARANTINED') && dispatch.reconciledAt === null,
+        dispatch.reconciledAt === null &&
+        (status === 'UNKNOWN' || status === 'QUARANTINED' || (status === 'QUEUED' && !activeSending)),
       idempotencyKey: dispatch.idempotencyKey ?? null,
       reconciledAt: dispatch.reconciledAt?.toISOString() ?? null,
       reconciledByName,
@@ -1551,6 +1683,7 @@ export class CommunicationsService {
     }
 
     const id = generateId();
+    const attemptToken = generateId();
     const now = new Date();
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, input.noticeText);
     try {
@@ -1567,6 +1700,9 @@ export class CommunicationsService {
         noticeText: input.noticeText,
         status: 'QUEUED',
         attemptCount: 1,
+        attemptOwnerId: this.instanceId,
+        attemptToken,
+        attemptLeaseExpiresAt: sql`NOW() + (${this.outboundLeaseMs} * interval '1 millisecond')`,
         lastError: null,
         lastAttemptAt: now,
         idempotencyKey,
@@ -1590,22 +1726,25 @@ export class CommunicationsService {
       throw err;
     }
 
-    // Persist the attempt before touching SMTP. QUEUED is deliberately not retryable:
-    // a process crash after relay acceptance cannot safely establish delivery status.
+    // Persist leased ownership before touching SMTP. QUEUED is never auto-retried,
+    // and reconciliation is blocked while the live attempt lease remains active.
     await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
       category:'communication',resourceType:'outbound_email_dispatch',resourceId:id,
-      metadata:{attempt:1,recipientCount:deliveryTargets.length,hasIdempotencyKey:Boolean(idempotencyKey)}});
-    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
-      to,subject:`[CYRIS] ${input.subjectSummary}`,text:emailBody,
-    }));
-    await this.db.client.update(outboundEmailDispatches)
-      .set({status:finalStatus,lastError,updatedAt:new Date()})
-      .where(and(eq(outboundEmailDispatches.id,id),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,1)));
+      metadata:{attempt:1,attemptOwnerId:this.instanceId,recipientCount:deliveryTargets.length,hasIdempotencyKey:Boolean(idempotencyKey)}});
+    const { status: finalStatus, lastError, applied } = await this.executeLeasedOutboundAttempt({
+      dispatchId: id,
+      eventId,
+      attempt: 1,
+      attemptToken,
+      deliveryTargets,
+      subjectSummary: input.subjectSummary,
+      emailBody,
+    });
 
     await this.audit.record({
       eventId,
       actorUserId: user.id,
-      action: 'communication.outbound_email.dispatched',
+      action: applied ? 'communication.outbound_email.dispatched' : 'communication.outbound_email.fenced_late_completion',
       category: 'communication',
       resourceType: 'outbound_email_dispatch',
       resourceId: id,
@@ -1614,6 +1753,7 @@ export class CommunicationsService {
         recipientCount: targets.mailboxes.length,
         status: finalStatus,
         lastError,
+        applied,
       },
     });
 
@@ -1669,9 +1809,19 @@ export class CommunicationsService {
     });
     const now=new Date();
     const attempt=existing.attemptCount+1;
+    const attemptToken=generateId();
     // A single atomic claim must win before any external side effect.
     const [claimed]=await this.db.client.update(outboundEmailDispatches)
-      .set({status:'QUEUED',attemptCount:attempt,lastError:null,lastAttemptAt:now,updatedAt:now})
+      .set({
+        status:'QUEUED',
+        attemptCount:attempt,
+        attemptOwnerId:this.instanceId,
+        attemptToken,
+        attemptLeaseExpiresAt:sql`NOW() + (${this.outboundLeaseMs} * interval '1 millisecond')`,
+        lastError:null,
+        lastAttemptAt:now,
+        updatedAt:now,
+      })
       .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.eventId,eventId),
         eq(outboundEmailDispatches.status,'FAILED'),eq(outboundEmailDispatches.attemptCount,existing.attemptCount),
         isNull(outboundEmailDispatches.reconciledAt)))
@@ -1679,22 +1829,25 @@ export class CommunicationsService {
     if(!claimed)throw new ConflictException('Dispatch has already been claimed or changed');
     await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
       category:'communication',resourceType:'outbound_email_dispatch',resourceId:dispatchId,
-      metadata:{attempt,recipientCount:deliveryTargets.length}});
-    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
-      to,subject:`[CYRIS] ${existing.subjectSummary}`,text:emailBody,
-    }));
-    await this.db.client.update(outboundEmailDispatches)
-      .set({status:finalStatus,lastError,updatedAt:new Date()})
-      .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,attempt)));
+      metadata:{attempt,attemptOwnerId:this.instanceId,recipientCount:deliveryTargets.length}});
+    const { status: finalStatus, lastError, applied } = await this.executeLeasedOutboundAttempt({
+      dispatchId,
+      eventId,
+      attempt,
+      attemptToken,
+      deliveryTargets,
+      subjectSummary: existing.subjectSummary,
+      emailBody,
+    });
 
     await this.audit.record({
       eventId,
       actorUserId: user.id,
-      action: 'communication.outbound_email.retried',
+      action: applied ? 'communication.outbound_email.retried' : 'communication.outbound_email.fenced_late_completion',
       category: 'communication',
       resourceType: 'outbound_email_dispatch',
       resourceId: dispatchId,
-      metadata: { attempt: existing.attemptCount + 1, status: finalStatus, lastError },
+      metadata: { attempt: existing.attemptCount + 1, status: finalStatus, lastError, applied },
     });
 
     return (await this.getOutboundDispatchById(eventId, dispatchId))!;
@@ -1722,8 +1875,12 @@ export class CommunicationsService {
     if (!['QUEUED', 'UNKNOWN', 'QUARANTINED'].includes(existing.status)) {
       throw new ConflictException('Only interrupted (QUEUED), ambiguous (UNKNOWN), or quarantined dispatches can be reconciled');
     }
+    if (this.isOutboundAttemptActive(existing)) {
+      throw new ConflictException('Outbound delivery attempt is still actively in progress; wait until it finishes or fails before reconciling');
+    }
 
     const now = new Date();
+    const previousDeliveryState = existing.status === 'QUEUED' ? 'INTERRUPTED' : existing.status;
     await this.db.client.transaction(async (tx) => {
       const [claimed] = await tx
         .update(outboundEmailDispatches)
@@ -1732,6 +1889,11 @@ export class CommunicationsService {
           reconciledByUserId: user.id,
           reconciliationResolution: input.resolution,
           reconciliationNote: input.note,
+          attemptToken: null,
+          attemptLeaseExpiresAt: null,
+          ...(existing.status === 'QUEUED'
+            ? { lastError: sql`COALESCE(${outboundEmailDispatches.lastError}, 'interrupted_attempt')` }
+            : {}),
           updatedAt: now,
         })
         .where(
@@ -1741,11 +1903,18 @@ export class CommunicationsService {
             isNull(outboundEmailDispatches.reconciledAt),
             eq(outboundEmailDispatches.status, existing.status),
             eq(outboundEmailDispatches.attemptCount, existing.attemptCount),
+            existing.status === 'QUEUED'
+              ? sql`(${outboundEmailDispatches.attemptLeaseExpiresAt} IS NULL OR ${outboundEmailDispatches.attemptLeaseExpiresAt} <= NOW())`
+              : sql`true`,
           ),
         )
         .returning({ id: outboundEmailDispatches.id });
       if (!claimed) {
-        throw new ConflictException('Outbound email dispatch changed or was already reconciled');
+        throw new ConflictException(
+          existing.status === 'QUEUED'
+            ? 'Outbound delivery attempt is still actively in progress or already changed'
+            : 'Outbound email dispatch changed or was already reconciled',
+        );
       }
 
       await this.audit.record({
@@ -1758,6 +1927,7 @@ export class CommunicationsService {
         txClient: tx,
         metadata: {
           previousStatus: existing.status,
+          previousDeliveryState,
           resolution: input.resolution,
           noteLength: input.note.length,
         },

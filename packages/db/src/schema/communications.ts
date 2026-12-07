@@ -59,6 +59,9 @@ export const internalMessages = pgTable(
     subject: varchar('subject', { length: 200 }).notNull(),
     body: text('body').notNull(),
     audienceSnapshotted: boolean('audience_snapshotted').notNull().default(false),
+    audienceSnapshotStatus: varchar('audience_snapshot_status', { length: 32 })
+      .notNull()
+      .default('UNVERIFIED_LEGACY'),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -71,6 +74,10 @@ export const internalMessages = pgTable(
     statusCheck: check(
       'internal_messages_status_chk',
       sql`${t.status} IN ('DRAFT', 'SENT')`,
+    ),
+    audienceSnapshotStatusCheck: check(
+      'internal_messages_audience_snapshot_status_chk',
+      sql`${t.audienceSnapshotStatus} IN ('VERIFIED_SEND_TIME', 'DIRECT_ONLY_MIGRATED', 'UNVERIFIED_LEGACY')`,
     ),
     threadCreatedIdx: index('internal_messages_thread_created_idx').on(
       t.threadId,
@@ -137,6 +144,9 @@ export const internalMessageUserDeliveries = pgTable(
       onDelete: 'set null',
     }),
     folder: varchar('folder', { length: 16 }).notNull().default('INBOX'),
+    deliveryProvenance: varchar('delivery_provenance', { length: 32 })
+      .notNull()
+      .default('SEND_TIME_SNAPSHOT'),
     readAt: timestamp('read_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -146,6 +156,10 @@ export const internalMessageUserDeliveries = pgTable(
     folderCheck: check(
       'internal_message_user_deliveries_folder_chk',
       sql`${t.folder} IN ('INBOX', 'ARCHIVED')`,
+    ),
+    provenanceCheck: check(
+      'internal_message_user_deliveries_provenance_chk',
+      sql`${t.deliveryProvenance} IN ('SEND_TIME_SNAPSHOT', 'DIRECT_RECIPIENT_BACKFILL')`,
     ),
     msgUserUnique: uniqueIndex('internal_message_user_deliveries_msg_user_uidx').on(
       t.messageId,
@@ -212,6 +226,9 @@ export const outboundEmailDispatches = pgTable(
     noticeText: text('notice_text').notNull(),
     status: varchar('status', { length: 16 }).notNull().default('QUEUED'),
     attemptCount: integer('attempt_count').notNull().default(0),
+    attemptOwnerId: varchar('attempt_owner_id', { length: 64 }),
+    attemptToken: uuid('attempt_token'),
+    attemptLeaseExpiresAt: timestamp('attempt_lease_expires_at', { withTimezone: true }),
     lastError: varchar('last_error', { length: 120 }),
     lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
     idempotencyKey: varchar('idempotency_key', { length: 128 }),
@@ -242,6 +259,10 @@ export const outboundEmailDispatches = pgTable(
     eventCreatedIdx: index('outbound_email_dispatches_event_created_idx').on(
       t.eventId,
       t.createdAt,
+    ),
+    statusLeaseIdx: index('outbound_email_dispatches_status_lease_idx').on(
+      t.status,
+      t.attemptLeaseExpiresAt,
     ),
     eventIdempotencyUidx: uniqueIndex('outbound_email_dispatches_event_idempotency_uidx')
       .on(t.eventId, t.idempotencyKey)

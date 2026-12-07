@@ -53,9 +53,12 @@ export interface CommunicationsCopy {
   statusFailed: string;
   statusUnknown: string;
   statusQueued: string;
+  statusSending: string;
+  statusInterrupted: string;
   statusQuarantined: string;
   outboundQuarantinedNotice: string;
   outboundQueuedNotice: string;
+  outboundSendingNotice: string;
   reconcileButton: string;
   reconcileResolutionLabel: string;
   reconcileNoteLabel: string;
@@ -132,9 +135,12 @@ const CS: CommunicationsCopy = {
   statusFailed: 'Selhalo',
   statusUnknown: 'Nejistý stav',
   statusQueued: 'Ve frontě',
+  statusSending: 'Odesílá se',
+  statusInterrupted: 'Přerušeno',
   statusQuarantined: 'Karanténa (obnova)',
   outboundQuarantinedNotice: 'Zpráva byla po obnově ze zálohy umístěna do karantény proti opětovnému odeslání. Ověřte doručení a proveďte vypořádání.',
-  outboundQueuedNotice: 'Doručení nebylo dokončeno nebo bylo přerušeno. Před dalším odesláním proveďte vypořádání stavu.',
+  outboundQueuedNotice: 'Doručení bylo přerušeno (např. při restartu služby). Ověřte doručení a proveďte vypořádání stavu.',
+  outboundSendingNotice: 'Odesílání právě probíhá s aktivním zámkem pokusu. Vypořádání je blokováno do dokončení nebo přerušení.',
   reconcileButton: 'Vypořádat stav',
   reconcileResolutionLabel: 'Výsledek ověření',
   reconcileNoteLabel: 'Poznámka operátora (auditováno)',
@@ -211,9 +217,12 @@ const EN: CommunicationsCopy = {
   statusFailed: 'Failed',
   statusUnknown: 'Unknown',
   statusQueued: 'Queued',
+  statusSending: 'Sending',
+  statusInterrupted: 'Interrupted',
   statusQuarantined: 'Quarantined (restore)',
   outboundQuarantinedNotice: 'Quarantined during backup restore to prevent replaying historical email. Verify delivery and reconcile before sending a new notice.',
-  outboundQueuedNotice: 'Delivery is still in flight or was interrupted. Reconcile before creating a replacement dispatch.',
+  outboundQueuedNotice: 'Delivery attempt was interrupted before completion. Verify relay status and reconcile before creating a replacement dispatch.',
+  outboundSendingNotice: 'Delivery attempt is actively in progress under an active lease. Reconciliation is blocked until it finishes or is interrupted.',
   reconcileButton: 'Reconcile',
   reconcileResolutionLabel: 'Verification outcome',
   reconcileNoteLabel: 'Operator note (audited)',
@@ -291,9 +300,12 @@ const DE: CommunicationsCopy = {
   statusFailed: 'Fehlgeschlagen',
   statusUnknown: 'Unklar',
   statusQueued: 'Warteschlange',
+  statusSending: 'Wird gesendet',
+  statusInterrupted: 'Unterbrochen',
   statusQuarantined: 'Quarantäne (Wiederherstellung)',
   outboundQuarantinedNotice: 'Nach Sicherungswiederherstellung unter Quarantäne gestellt, um doppelten Versand zu verhindern. Vor Neuversand abklären.',
-  outboundQueuedNotice: 'Zustellung läuft noch oder wurde unterbrochen. Vor Ersatzversand abklären.',
+  outboundQueuedNotice: 'Zustellversuch wurde vor Abschluss unterbrochen. Status prüfen und vor Ersatzversand abklären.',
+  outboundSendingNotice: 'Zustellversuch läuft aktiv mit gültiger Sperre. Abklärung ist bis zum Abschluss oder Abbruch gesperrt.',
   reconcileButton: 'Abklären',
   reconcileResolutionLabel: 'Prüfergebnis',
   reconcileNoteLabel: 'Notiz des Operators (protokolliert)',
@@ -371,9 +383,12 @@ const PL: CommunicationsCopy = {
   statusFailed: 'Błąd',
   statusUnknown: 'Niepewny',
   statusQueued: 'W kolejce',
+  statusSending: 'Wysyłanie',
+  statusInterrupted: 'Przerwano',
   statusQuarantined: 'Kwarantanna (odtworzenie)',
   outboundQuarantinedNotice: 'Wiadomość poddana kwarantannie po odtworzeniu kopii zapasowej, aby zapobiec powieleniu. Zweryfikuj i rozlicz przed kolejną wysyłką.',
-  outboundQueuedNotice: 'Doręczenie w toku lub przerwane. Rozlicz status przed wysłaniem nowej wiadomości.',
+  outboundQueuedNotice: 'Próba doręczenia została przerwana przed zakończeniem. Zweryfikuj i rozlicz status przed kolejną wysyłką.',
+  outboundSendingNotice: 'Wysyłka jest aktywnie w toku z ważną dzierżawą. Rozliczenie jest zablokowane do zakończenia lub przerwania.',
   reconcileButton: 'Rozlicz status',
   reconcileResolutionLabel: 'Wynik weryfikacji',
   reconcileNoteLabel: 'Notatka operatora (audytowana)',

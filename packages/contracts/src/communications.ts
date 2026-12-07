@@ -150,6 +150,14 @@ export type CommunicationThreadListResponse = {
   hasMore: boolean;
 };
 
+export type OutboundEmailDeliveryState =
+  | 'SENDING'
+  | 'INTERRUPTED'
+  | 'ACCEPTED'
+  | 'FAILED'
+  | 'UNKNOWN'
+  | 'QUARANTINED';
+
 export type OutboundEmailDispatchRecord = {
   id: string;
   eventId: string;
@@ -158,7 +166,9 @@ export type OutboundEmailDispatchRecord = {
   subjectSummary: string;
   noticeText: string;
   status: 'QUEUED' | 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'QUARANTINED';
+  deliveryState: OutboundEmailDeliveryState;
   attemptCount: number;
+  attemptLeaseExpiresAt: string | null;
   lastError: string | null;
   canRetry: boolean;
   canReconcile: boolean;

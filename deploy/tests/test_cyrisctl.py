@@ -145,6 +145,8 @@ class Operations(unittest.TestCase):
         self.assertIn("public.outbound_email_dispatches", sql_text)
         self.assertIn("status='QUARANTINED'", sql_text)
         self.assertIn("quarantine_reason='restored_snapshot'", sql_text)
+        self.assertIn("attempt_lease_expires_at=NULL", sql_text)
+        self.assertIn("attempt_token=NULL", sql_text)
         self.assertIn("WHERE status IN ('QUEUED','FAILED')", sql_text)
 
     def test_failed_email_quarantine_restores_previous_database_before_resuming_api(self):

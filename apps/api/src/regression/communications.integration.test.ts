@@ -733,13 +733,228 @@ skipWithoutVerifiedDatabase(
       assert.equal(new Set(idemRace.map((r) => r.id)).size, 1);
       assert.equal(smtpCalls, smtpBeforeIdemRace + 1);
 
-      // Verify per-user deliveries table was populated for the sent draft
+      // Verify per-user deliveries table was populated for the sent draft with verified provenance
       const deliveries = await db
         .select()
         .from(internalMessageUserDeliveries)
         .where(eq(internalMessageUserDeliveries.messageId, draft1Id));
       assert.equal(deliveries.length, 1);
       assert.equal(deliveries[0]!.userId, bobId);
+      assert.equal(deliveries[0]!.deliveryProvenance, 'SEND_TIME_SNAPSHOT');
+
+      // 5. Active SENDING vs Interrupted QUEUED quiescence (two independent service replicas!)
+      let releaseSlowSmtp!: () => void;
+      let slowSmtpStarted!: () => void;
+      const slowStartedPromise = new Promise<void>((resolve) => {
+        slowSmtpStarted = resolve;
+      });
+      const slowBlockingMail = {
+        summary: () => ({ mode: 'capture', notificationsEnabled: true, testRecipientConfigured: true }),
+        sendAuthorizedCommunication: async () => {
+          slowSmtpStarted();
+          await new Promise<void>((resolve) => {
+            releaseSlowSmtp = resolve;
+          });
+          return { outcome: 'accepted' as const };
+        },
+      };
+      const replicaA = new CommunicationsService(
+        provider,
+        auth,
+        audit,
+        access,
+        slowBlockingMail as any,
+        fakeConfig as any,
+      );
+      const replicaB = new CommunicationsService(
+        provider,
+        auth,
+        audit,
+        access,
+        fakeMail as any,
+        fakeConfig as any,
+      );
+
+      const inFlightPromise = replicaA.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'In-flight active lease notice',
+        noticeText: 'Must not be reconciled while live SMTP attempt is active.',
+        confirmNoConfidentialData: true,
+      });
+      await slowStartedPromise;
+
+      // Both replica A and independent replica B MUST see deliveryState=SENDING and canReconcile=false
+      const listFromReplicaB = await replicaB.listOutboundDispatches(eventId, excon);
+      const activeRow = listFromReplicaB.find((d) => d.subjectSummary === 'In-flight active lease notice');
+      assert.ok(activeRow, 'Expected in-flight QUEUED row to be durably persisted before SMTP completes');
+      assert.equal(activeRow!.status, 'QUEUED');
+      assert.equal(activeRow!.deliveryState, 'SENDING');
+      assert.equal(activeRow!.canReconcile, false);
+      assert.ok(activeRow!.attemptLeaseExpiresAt !== null);
+
+      // Reconcile from BOTH replica A and replica B MUST be rejected (409 Conflict)
+      await assert.rejects(
+        replicaA.reconcileOutboundEmail(eventId, excon, activeRow!.id, {
+          resolution: 'DISMISSED',
+          note: 'Premature reconciliation from owning replica must fail.',
+        }),
+        ConflictException,
+      );
+      await assert.rejects(
+        replicaB.reconcileOutboundEmail(eventId, excon, activeRow!.id, {
+          resolution: 'DISMISSED',
+          note: 'Premature reconciliation from peer replica must fail.',
+        }),
+        ConflictException,
+      );
+
+      // Release live SMTP -> completes cleanly to ACCEPTED with cleared lease!
+      releaseSlowSmtp();
+      const finishedInFlight = await inFlightPromise;
+      assert.equal(finishedInFlight.status, 'ACCEPTED');
+      assert.equal(finishedInFlight.deliveryState, 'ACCEPTED');
+      assert.equal(finishedInFlight.attemptLeaseExpiresAt, null);
+
+      // 6. Crashed / expired-lease QUEUED row -> surfaces as INTERRUPTED, reconciles atomically, fences late zombie completion!
+      const crashedDispatchId = generateId();
+      const crashedToken = generateId();
+      await db.insert(outboundEmailDispatches).values({
+        id: crashedDispatchId,
+        eventId,
+        senderUserId: exconId,
+        recipientUserId: bobId,
+        recipientLabel: 'Race Bob',
+        recipientHash: 'c'.repeat(64),
+        subjectSummary: 'Crashed process queued dispatch',
+        noticeText: 'Simulated crashed worker with expired lease.',
+        status: 'QUEUED',
+        attemptCount: 1,
+        attemptOwnerId: 'api-dead-instance',
+        attemptToken: crashedToken,
+        attemptLeaseExpiresAt: new Date(Date.now() - 15_000),
+        lastAttemptAt: new Date(Date.now() - 45_000),
+      });
+      const listWithCrashed = await replicaB.listOutboundDispatches(eventId, excon);
+      const crashedView = listWithCrashed.find((d) => d.id === crashedDispatchId)!;
+      assert.equal(crashedView.status, 'QUEUED');
+      assert.equal(crashedView.deliveryState, 'INTERRUPTED');
+      assert.equal(crashedView.canReconcile, true);
+
+      const reconciledCrashed = await replicaB.reconcileOutboundEmail(eventId, excon, crashedDispatchId, {
+        resolution: 'CONFIRMED_NOT_DELIVERED',
+        note: 'Verified relay received no DATA after worker crash.',
+      });
+      assert.equal(reconciledCrashed.reconciliationResolution, 'CONFIRMED_NOT_DELIVERED');
+      assert.equal(reconciledCrashed.canReconcile, false);
+
+      // Simulate a zombie late completion carrying the old crashedToken -> MUST match 0 rows!
+      const zombieUpdated = await db
+        .update(outboundEmailDispatches)
+        .set({ status: 'ACCEPTED', attemptLeaseExpiresAt: null })
+        .where(
+          and(
+            eq(outboundEmailDispatches.id, crashedDispatchId),
+            eq(outboundEmailDispatches.status, 'QUEUED'),
+            eq(outboundEmailDispatches.attemptCount, 1),
+            eq(outboundEmailDispatches.attemptToken, crashedToken),
+            sql`${outboundEmailDispatches.reconciledAt} IS NULL`,
+          ),
+        )
+        .returning({ id: outboundEmailDispatches.id });
+      assert.equal(zombieUpdated.length, 0);
+
+      // 7. Graceful shutdown quiescence: active attempt on shutdown immediately becomes INTERRUPTED for peer/restarted instance!
+      let releaseShutdownSmtp!: () => void;
+      let shutdownSmtpStarted!: () => void;
+      const shutdownStartedPromise = new Promise<void>((resolve) => {
+        shutdownSmtpStarted = resolve;
+      });
+      const shutdownMail = {
+        summary: () => ({ mode: 'capture', notificationsEnabled: true, testRecipientConfigured: true }),
+        sendAuthorizedCommunication: async () => {
+          shutdownSmtpStarted();
+          await new Promise<void>((resolve) => {
+            releaseShutdownSmtp = resolve;
+          });
+          return { outcome: 'accepted' as const };
+        },
+      };
+      const shuttingDownReplica = new CommunicationsService(
+        provider,
+        auth,
+        audit,
+        access,
+        shutdownMail as any,
+        fakeConfig as any,
+      );
+      const shutdownFlight = shuttingDownReplica.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'Graceful shutdown interrupted notice',
+        noticeText: 'Shutdown must expire active lease for safe post-restart reconciliation.',
+        confirmNoConfidentialData: true,
+      });
+      await shutdownStartedPromise;
+      await shuttingDownReplica.onApplicationShutdown();
+      const postShutdownRow = (await replicaB.listOutboundDispatches(eventId, excon)).find(
+        (d) => d.subjectSummary === 'Graceful shutdown interrupted notice',
+      )!;
+      assert.equal(postShutdownRow.deliveryState, 'INTERRUPTED');
+      assert.equal(postShutdownRow.canReconcile, true);
+      assert.equal(postShutdownRow.lastError, 'process_shutdown_interrupted');
+      releaseShutdownSmtp();
+      await shutdownFlight;
+
+      // 8. Legacy audience migration provenance: UNVERIFIED_LEGACY UNIT message MUST fail closed!
+      const legacyUnitId = generateId();
+      await db.insert(organizationalUnits).values({
+        id: legacyUnitId,
+        eventId,
+        name: 'Legacy Unit',
+        slug: `legacy-unit-${legacyUnitId.slice(0, 8)}`,
+      });
+      await db.insert(membershipUnitAssignments).values({
+        membershipId: bobMemberId,
+        unitId: legacyUnitId,
+      });
+      const legacyThreadId = generateId();
+      const legacyMsgId = generateId();
+      await db.insert(internalThreads).values({
+        id: legacyThreadId,
+        eventId,
+        subject: 'Pre-snapshot legacy team message',
+        createdByUserId: aliceId,
+      });
+      await db.insert(internalMessages).values({
+        id: legacyMsgId,
+        threadId: legacyThreadId,
+        eventId,
+        senderUserId: aliceId,
+        status: 'SENT',
+        subject: 'Pre-snapshot legacy team message',
+        body: 'Must NEVER be exposed via current/migration-time unit membership!',
+        audienceSnapshotted: false,
+        audienceSnapshotStatus: 'UNVERIFIED_LEGACY',
+        sentAt: new Date(),
+      });
+      await db.insert(internalMessageRecipients).values({
+        id: generateId(),
+        messageId: legacyMsgId,
+        eventId,
+        recipientType: 'UNIT',
+        recipientId: legacyUnitId,
+        folder: 'INBOX',
+      });
+      const bobActor = { id: bobId, status: 'ACTIVE', email: `${bobId}@example.invalid`, displayName: 'Race Bob' } as any;
+      // Bob is an active member of legacyUnitId right now, yet MUST be denied access (fail-closed)!
+      await assert.rejects(service.getThread(eventId, bobActor, legacyThreadId), ForbiddenException);
+      assert.ok(
+        !(await service.listThreads(eventId, bobActor, 'INBOX')).items.some((t) => t.threadId === legacyThreadId),
+      );
+      // Original sender Alice still retains access
+      const aliceLegacy = await service.getThread(eventId, alice, legacyThreadId);
+      assert.equal(aliceLegacy.messages.length, 1);
     } finally {
       await db.delete(outboundEmailDispatches).where(eq(outboundEmailDispatches.eventId, eventId));
       await db.delete(internalThreads).where(eq(internalThreads.eventId, eventId));

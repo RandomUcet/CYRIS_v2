@@ -23,8 +23,9 @@ CREATE INDEX IF NOT EXISTS "internal_message_user_deliveries_event_user_folder_i
 CREATE INDEX IF NOT EXISTS "internal_message_user_deliveries_thread_user_idx"
   ON "internal_message_user_deliveries" ("thread_id", "user_id");
 
--- Backfill per-user deliveries for existing SENT messages: direct USER recipients first,
--- then currently active UNIT members for team-addressed messages.
+-- Backfill per-user deliveries ONLY for verified direct USER recipients of existing SENT messages.
+-- Never invent historical team membership from migration-time unit assignments: legacy UNIT-addressed
+-- messages without a verified send-time snapshot remain audience_snapshotted = false (fail-closed).
 INSERT INTO "internal_message_user_deliveries" (
   "id", "message_id", "thread_id", "event_id", "user_id", "source_unit_id", "folder", "read_at", "created_at"
 )
@@ -45,33 +46,14 @@ WHERE m."status" = 'SENT'
   AND r."recipient_type" = 'USER'
 ON CONFLICT ("message_id", "user_id") DO NOTHING;
 
-INSERT INTO "internal_message_user_deliveries" (
-  "id", "message_id", "thread_id", "event_id", "user_id", "source_unit_id", "folder", "read_at", "created_at"
-)
-SELECT
-  gen_random_uuid(),
-  m."id",
-  m."thread_id",
-  m."event_id",
-  em."user_id",
-  r."recipient_id",
-  r."folder",
-  r."read_at",
-  r."created_at"
-FROM "internal_message_recipients" r
-JOIN "internal_messages" m ON m."id" = r."message_id"
-JOIN "membership_unit_assignments" mua ON mua."unit_id" = r."recipient_id"
-JOIN "event_memberships" em ON em."id" = mua."membership_id"
-  AND em."event_id" = m."event_id"
-  AND em."status" = 'ACTIVE'
-JOIN "users" u ON u."id" = em."user_id" AND u."status" = 'ACTIVE'
-WHERE m."status" = 'SENT'
-  AND r."recipient_type" = 'UNIT'
-ON CONFLICT ("message_id", "user_id") DO NOTHING;
-
-UPDATE "internal_messages"
+UPDATE "internal_messages" m
 SET "audience_snapshotted" = true
-WHERE "status" = 'SENT' AND "audience_snapshotted" = false;
+WHERE m."status" = 'SENT'
+  AND m."audience_snapshotted" = false
+  AND NOT EXISTS (
+    SELECT 1 FROM "internal_message_recipients" r
+    WHERE r."message_id" = m."id" AND r."recipient_type" = 'UNIT'
+  );
 
 ALTER TABLE "outbound_email_dispatches"
   ADD COLUMN IF NOT EXISTS "idempotency_key" varchar(128),

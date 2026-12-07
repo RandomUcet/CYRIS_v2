@@ -525,22 +525,24 @@ export default function CommunicationsPage() {
                       <strong className={styles.subject}>{d.subjectSummary}</strong>
                       <span
                         className={
-                          d.status === 'ACCEPTED'
+                          d.deliveryState === 'ACCEPTED'
                             ? styles.badgeOk
-                            : d.status === 'FAILED' || d.status === 'QUARANTINED'
+                            : d.deliveryState === 'FAILED' || d.deliveryState === 'QUARANTINED'
                               ? styles.badgeErr
                               : styles.badgeWarn
                         }
                       >
-                        {d.status === 'ACCEPTED'
+                        {d.deliveryState === 'ACCEPTED'
                           ? copy.statusAccepted
-                          : d.status === 'FAILED'
+                          : d.deliveryState === 'FAILED'
                             ? copy.statusFailed
-                            : d.status === 'UNKNOWN'
+                            : d.deliveryState === 'UNKNOWN'
                               ? copy.statusUnknown
-                              : d.status === 'QUARANTINED'
+                              : d.deliveryState === 'QUARANTINED'
                                 ? copy.statusQuarantined
-                                : copy.statusQueued}
+                                : d.deliveryState === 'SENDING'
+                                  ? copy.statusSending
+                                  : copy.statusInterrupted}
                       </span>
                     </div>
                     <div className={styles.meta}>
@@ -548,13 +550,16 @@ export default function CommunicationsPage() {
                       {copy.attemptsLabel(d.attemptCount)}
                     </div>
                     <p className={styles.messageBody}>{d.noticeText}</p>
-                    {d.status === 'UNKNOWN' && !d.reconciledAt && (
+                    {d.deliveryState === 'UNKNOWN' && !d.reconciledAt && (
                       <p className={styles.meta}>{copy.outboundUnknownNotice}</p>
                     )}
-                    {d.status === 'QUARANTINED' && !d.reconciledAt && (
+                    {d.deliveryState === 'QUARANTINED' && !d.reconciledAt && (
                       <p className={styles.meta}>{copy.outboundQuarantinedNotice}</p>
                     )}
-                    {d.status === 'QUEUED' && !d.reconciledAt && (
+                    {d.deliveryState === 'SENDING' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundSendingNotice}</p>
+                    )}
+                    {d.deliveryState === 'INTERRUPTED' && !d.reconciledAt && (
                       <p className={styles.meta}>{copy.outboundQueuedNotice}</p>
                     )}
                     {d.reconciledAt && (

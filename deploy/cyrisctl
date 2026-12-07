@@ -1085,6 +1085,14 @@ BEGIN
   IF to_regclass('public.outbound_email_dispatches') IS NOT NULL THEN
     IF EXISTS (
       SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='outbound_email_dispatches' AND column_name='attempt_lease_expires_at'
+    ) THEN
+      UPDATE public.outbound_email_dispatches
+      SET status='QUARANTINED', last_error='restored_snapshot', quarantined_at=NOW(), quarantine_reason='restored_snapshot',
+          attempt_owner_id=NULL, attempt_token=NULL, attempt_lease_expires_at=NULL, updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    ELSIF EXISTS (
+      SELECT 1 FROM information_schema.columns
       WHERE table_schema='public' AND table_name='outbound_email_dispatches' AND column_name='quarantined_at'
     ) THEN
       UPDATE public.outbound_email_dispatches
