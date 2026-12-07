@@ -174,6 +174,15 @@ Integrated Lead `#244` (`37d0c47`, CI **3/3 PASS**) and `#245` (`77718cb`, CI **
   - Preserved `#242` balanced sustained 100-user (`21,705/21,705`, `0.00%` error) & 200-user overload/recovery evidence from prior runtime `403bf43` (benchmarked hot paths unchanged by `#244`/`#245`/`6a42f1b`).
 - **Publication Control:** Because `deploy/VERSION` is `2.7.0`, merging PR `#226` into `main` automatically triggers `.github/workflows/release.yml` (which reruns reusable CI before publishing `v2.7.0`). Do **not** merge, tag manually, or publish without explicit Lead and Owner publication authorization after exact-head PR `#226` CI completes **3/3 GREEN**. See [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md).
 
+## Overnight Communications Integration & Final 2.7.0 Candidate Freeze (8 December 2026 — Antigravity)
+
+Integrated the verified combined Dot `#247` + Lead `#248` Communications thread/reply-isolation chain (`b9cda58966ffe364b6613a6685e2cc857bc7641e`, hosted CI [`47945697788`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47945697788) **3/3 GREEN PASS** across `validate` `147070696590`, `upgrade-images` `147070696738` covering all 7 published baselines `2.4.22`–`2.6.0`, and `independent-recovery` `147075953933`) cleanly into `integration/27-product-recovery-consolidated` (PR `#226`) via fast-forward, preserving both contributor histories and zero duplicate commits.
+
+- **Exact 3-file runtime delta above `9590a04` (CI [`47923460244`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47923460244) 3/3 GREEN):** `apps/web/src/app/events/[eventId]/communications/page.tsx` (event- and thread-scoped unsent reply drafts & links, stale folder/thread response guards, hidden old reply controls during delayed/failed thread fetches), `scripts/browser-communications-thread-order.mjs`, and `scripts/browser-release-smoke.mjs` (both isolated Chromium communications regressions verified PASS in actual hosted validate job `147070696590`).
+- **Local verification on `b9cda58`:** `node scripts/check-version.mjs` (`CYRIS 2.7.0 — 8 manifests consistent`), `pnpm build && pnpm typecheck` (7/7 PASS), `deploy/tests/test_cyrisctl.py` (31/31 PASS), `git diff --check` (PASS).
+- **Preserved prior runtime evidence (accurately attributed):** `#242` balanced sustained 100-user (`21,705/21,705`, `0.00%` error, max p95 `205.37 ms`) & 200-user overload/20-user recovery measured on `403bf43`; 855/855 local isolated real-service automated suite on `6a42f1b` (identical API/DB/worker runtime). Optional PR `#246` remains deferred to a future maintenance update.
+- **Freeze & Publication Control:** Candidate frozen at `b9cda58` + this release documentation commit. No further code edits, no merge to `main`, no manual tag, no Release dispatch, and no external mail or production mutation until explicit Owner and Lead publication authorization. See [`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md).
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |
