@@ -38,3 +38,9 @@
 .split{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}.queue{min-width:0}.split[data-detail=true]{grid-template-columns:minmax(0,1fr) minmax(290px,32%)}.split .detail{border-top:0;border-inline-start:1px solid var(--border-default);min-width:0}.split .detail dl{grid-template-columns:minmax(0,1fr)}.table button:focus-visible,.detail button:focus-visible{outline:2px solid var(--border-focus);outline-offset:3px}.table td button{min-height:32px}.buttons{flex-wrap:wrap}@media(max-width:1050px){.split[data-detail=true]{grid-template-columns:minmax(0,1fr)}.split .detail{border-inline-start:0;border-top:1px solid var(--border-default)}}@media(max-width:700px){.filters :is(input,select,button),.generator :is(input,select,button),.detail button,.pagination button{min-height:44px}}
 
 .sourceLine{font-size:12px;color:var(--text-secondary);margin:0 0 8px;overflow-wrap:anywhere}
+
+.sourceFilter,.detailActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.sourceFilter p{font-size:13px;margin:0;min-width:0;overflow-wrap:anywhere}
+.sourceFilter code,.detailActions button{overflow-wrap:anywhere}
+.detailActions{margin-block-end:14px}
+@media(max-width:700px){.sourceFilter button{min-height:44px}}

@@ -1,5 +1,6 @@
 import {Injectable,ForbiddenException,NotFoundException,ConflictException} from '@nestjs/common';
 import {and,desc,eq,isNull,sql} from 'drizzle-orm';
+import {alias} from 'drizzle-orm/pg-core';
 import {
   jsocSyntheticLogs,events,eventMemberships,MembershipStatus,
   membershipUnitAssignments,organizationalUnits,unitCapabilities
@@ -50,8 +51,15 @@ export class JsocService {
   }
   async list(eventId:string,user:AuthenticatedUser,query:JsocLogQuery):Promise<JsocLogPage>{
     const canGenerate=await this.access(eventId,user);
+    const anchor=alias(jsocSyntheticLogs,'jsoc_source_anchor');
+    // Resolve the log source within this event. Foreign and missing records both yield no matches.
+    const sameSource=query.sourceRecordId?eq(jsocSyntheticLogs.source,
+      this.db.select({source:anchor.source}).from(anchor)
+        .where(and(eq(anchor.id,query.sourceRecordId),eq(anchor.eventId,eventId))),
+    ):undefined;
     const where=and(
       eq(jsocSyntheticLogs.eventId,eventId),
+      sameSource,
       query.category?eq(jsocSyntheticLogs.category,query.category):undefined,
       query.severity?eq(jsocSyntheticLogs.severity,query.severity):undefined,
       query.search?sql`(${jsocSyntheticLogs.source} ilike ${'%'+query.search+'%'} or ${jsocSyntheticLogs.message} ilike ${'%'+query.search+'%'} or ${jsocSyntheticLogs.scenario} ilike ${'%'+query.search+'%'})`:undefined
