@@ -94,7 +94,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr('Obnovit','Refresh')}</button></div>
       </header>
       {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
-        <label>{tr('Soudní spis','Judicial case')}<select className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
+        <label><span id="legal-request-case-label">{tr('Soudní spis','Judicial case')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
         {caseError&&<p role="alert">{tr('Spisy se nepodařilo načíst. Zavřete a znovu otevřete formulář.','Unable to load cases. Close and reopen the form.')}</p>}
         {!cases&&!caseError&&<p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
         {cases?.length===0&&<p>{tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>}

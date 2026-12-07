@@ -884,7 +884,7 @@ try{
     const composer=legalInbox.getByRole('region',{name:'New request',exact:true});
     await composer.waitFor();
     await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
-    await composer.getByLabel('Judicial case',{exact:true}).selectOption(legal.id);
+    await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
     const subject='Synthetic inbox evidence request';
     await composer.getByLabel('Subject',{exact:true}).fill(subject);
     await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
