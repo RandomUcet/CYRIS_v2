@@ -3,13 +3,15 @@
 import React, { useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { useEvent } from '@/contexts/EventContext';
+import { overviewCopy } from '@/lib/overview-copy';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { RefreshCw, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import type { CatchMeUpResponse, CatchMeUpPeriodValue } from '@cyris/contracts';
 
 export function CatchMeUpWidget() {
   const { selectedEventId } = useEvent();
-  const { formatTime } = usePreferences();
+  const { formatTime, locale } = usePreferences();
+  const copy = overviewCopy(locale);
   const [period, setPeriod] = useState<CatchMeUpPeriodValue>('LAST_2_HOURS');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +29,10 @@ export function CatchMeUpWidget() {
         setBriefing(res.data);
         setExpanded(true);
       } else {
-        setError(res.error || 'Failed to generate operational briefing');
+        setError(res.error || copy('briefingError'));
       }
     } catch (err: unknown) {
-      setError((err as Error).message || 'Connection error');
+      setError((err as Error).message || copy('connectionError'));
     } finally {
       setLoading(false);
     }
@@ -46,15 +48,17 @@ export function CatchMeUpWidget() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '6px 12px',
           fontSize: '11px',
           color: 'var(--text-muted)',
           padding: '6px 0',
           borderBottom: '1px solid var(--border-subtle)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <span>
-            {lastTimeStr ? `Last briefing: ${lastTimeStr}` : 'Ambient operational briefing'}
+            {lastTimeStr ? `${copy('lastBriefing')}: ${lastTimeStr}` : copy('briefing')}
           </span>
           {briefing && (
             <button
@@ -72,14 +76,15 @@ export function CatchMeUpWidget() {
                 padding: 0,
               }}
             >
-              {expanded ? 'Hide summary' : 'Show summary'}
+              {expanded ? copy('hide') : copy('show')}
               {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
             </button>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <select
+            aria-label={copy('period')}
             value={period}
             onChange={(e) => {
               const val = e.target.value as CatchMeUpPeriodValue;
@@ -95,9 +100,9 @@ export function CatchMeUpWidget() {
               color: 'var(--text-secondary)',
             }}
           >
-            <option value="LAST_2_HOURS">Last 2 Hours</option>
-            <option value="TODAY">Today</option>
-            <option value="LAST_LOGIN">Since Last Login</option>
+            <option value="LAST_2_HOURS">{copy('lastTwoHours')}</option>
+            <option value="TODAY">{copy('today')}</option>
+            <option value="LAST_LOGIN">{copy('sinceLogin')}</option>
           </select>
 
           <button
@@ -118,7 +123,7 @@ export function CatchMeUpWidget() {
             }}
           >
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
-            {loading ? 'Briefing…' : 'Catch me up'}
+            {loading ? copy('generating') : copy('generate')}
           </button>
         </div>
       </div>
@@ -174,7 +179,7 @@ export function CatchMeUpWidget() {
                   marginBottom: '6px',
                 }}
               >
-                Operational Highlights ({briefing.items.length})
+                {copy('highlights')} ({briefing.items.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {briefing.items.map((item, idx) => (

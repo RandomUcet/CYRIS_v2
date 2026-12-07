@@ -1,0 +1,58 @@
+type Labels = readonly [en: string, cs: string, de: string, pl: string];
+
+const strings = {
+  overview: ["Overview", "Přehled", "Übersicht", "Przegląd"],
+  operation: ["Operation", "Operace", "Einsatz", "Operacja"],
+  administration: ["Platform administration", "Správa platformy", "Plattformverwaltung", "Administracja platformą"],
+  operator: ["Operation participant", "Účastník operace", "Einsatzteilnehmer", "Uczestnik operacji"],
+  loading: ["Loading operation overview…", "Načítám přehled operace…", "Einsatzübersicht wird geladen…", "Wczytywanie przeglądu operacji…"],
+  incidents: ["Active incidents", "Aktivní incidenty", "Aktive Vorfälle", "Aktywne incydenty"],
+  allIncidents: ["All incidents", "Všechny incidenty", "Alle Vorfälle", "Wszystkie incydenty"],
+  analysis: ["Analysis requests", "Žádosti o analýzu", "Analyseanfragen", "Wnioski o analizę"],
+  allRequests: ["All requests", "Všechny žádosti", "Alle Anfragen", "Wszystkie wnioski"],
+  determinations: ["Recent findings", "Nedávné závěry", "Aktuelle Ergebnisse", "Ostatnie ustalenia"],
+  noDeterminations: ["No completed findings yet.", "Zatím žádné dokončené závěry.", "Noch keine abgeschlossenen Ergebnisse.", "Brak zakończonych ustaleń."],
+  evidence: ["Evidence in custody", "Zajištěné důkazy", "Sichergestellte Beweismittel", "Zabezpieczone dowody"],
+  allEvidence: ["All evidence", "Všechny důkazy", "Alle Beweismittel", "Wszystkie dowody"],
+  stored: ["Stored at", "Uložení", "Aufbewahrung", "Miejsce przechowywania"],
+  timeline: ["Full timeline", "Celá časová osa", "Vollständiger Zeitverlauf", "Pełna oś czasu"],
+  noActivity: ["No operational activity recorded yet.", "Zatím nebyla zaznamenána žádná operační aktivita.", "Noch keine Einsatzaktivität erfasst.", "Nie zarejestrowano jeszcze aktywności operacyjnej."],
+  lastBriefing: ["Last briefing", "Poslední brífink", "Letztes Briefing", "Ostatnia odprawa"],
+  briefing: ["Operational briefing", "Operační brífink", "Einsatzbriefing", "Odprawa operacyjna"],
+  hide: ["Hide summary", "Skrýt shrnutí", "Zusammenfassung ausblenden", "Ukryj podsumowanie"],
+  show: ["Show summary", "Zobrazit shrnutí", "Zusammenfassung anzeigen", "Pokaż podsumowanie"],
+  period: ["Briefing period", "Období brífinku", "Zeitraum des Briefings", "Okres odprawy"],
+  lastTwoHours: ["Last 2 hours", "Poslední 2 hodiny", "Letzte 2 Stunden", "Ostatnie 2 godziny"],
+  today: ["Today", "Dnes", "Heute", "Dzisiaj"],
+  sinceLogin: ["Since last login", "Od posledního přihlášení", "Seit der letzten Anmeldung", "Od ostatniego logowania"],
+  generate: ["Catch me up", "Co se změnilo", "Auf den neuesten Stand bringen", "Co się zmieniło"],
+  generating: ["Preparing briefing…", "Připravuji brífink…", "Briefing wird vorbereitet…", "Przygotowywanie odprawy…"],
+  briefingError: ["Unable to prepare the briefing.", "Brífink se nepodařilo připravit.", "Das Briefing konnte nicht erstellt werden.", "Nie udało się przygotować odprawy."],
+  connectionError: ["Connection error.", "Chyba připojení.", "Verbindungsfehler.", "Błąd połączenia."],
+  highlights: ["Operational highlights", "Hlavní události", "Wichtige Einsatzereignisse", "Najważniejsze zdarzenia"],
+} satisfies Record<string, Labels>;
+
+const activityLabels = {
+  "task.created": ["Task created", "Úkol vytvořen", "Aufgabe erstellt", "Utworzono zadanie"],
+  "document.created": ["Document created", "Dokument vytvořen", "Dokument erstellt", "Utworzono dokument"],
+  "lab.requested": ["Analysis requested", "Analýza vyžádána", "Analyse angefordert", "Zlecono analizę"],
+  "lab.reassigned": ["Analysis reassigned", "Analýza přeřazena", "Analyse neu zugewiesen", "Przydzielono analizę ponownie"],
+  "briefing.delivered": ["Briefing delivered", "Brífink doručen", "Briefing zugestellt", "Dostarczono odprawę"],
+  "briefing.acknowledged": ["Briefing acknowledged", "Brífink potvrzen", "Briefing bestätigt", "Potwierdzono odprawę"],
+  "resource.assigned": ["Record assigned", "Záznam přiřazen", "Datensatz zugewiesen", "Przydzielono rekord"],
+  "court.case.created": ["Judicial case opened", "Soudní spis založen", "Gerichtsakte eröffnet", "Otwarto sprawę sądową"],
+} satisfies Record<string, Labels>;
+
+const languageIndex = (locale: string) => locale === 'cs' ? 1 : locale === 'de' ? 2 : locale === 'pl' ? 3 : 0;
+
+export function overviewCopy(locale: string) {
+  const index = languageIndex(locale);
+  return (key: keyof typeof strings) => strings[key][index];
+}
+
+/** Translate known system codes without modifying stored values or guessing unknown labels. */
+export function overviewActivityLabel(locale: string, value: string) {
+  return Object.hasOwn(activityLabels, value)
+    ? activityLabels[value as keyof typeof activityLabels][languageIndex(locale)]
+    : value;
+}

@@ -294,6 +294,23 @@ try{
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+    const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
+    const overviewActivity=route=>route.fulfill({status:200,json:{items:[{
+      id:'overview-history-fixture',occurredAt:'2026-04-04T10:00:00Z',activityType:'task.created',
+      title:'Operator entered fixture text',summary:'Unchanged historical record',
+    }]}});
+    await page.route(overviewTimeline,overviewActivity);
+    try {
+      await page.goto(base+'/events/'+fixture.event+'/overview');
+      await page.getByText('Aktivní incidenty',{exact:true}).waitFor();
+      const periods=page.getByRole('combobox',{name:'Období brífinku',exact:true});
+      await periods.getByRole('option',{name:'Poslední 2 hodiny',exact:true}).waitFor({state:'attached'});
+      await page.getByText('Úkol vytvořen',{exact:true}).waitFor();
+      await page.getByText('Operator entered fixture text',{exact:true}).waitFor();
+      await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
+    } finally {
+      await page.unroute(overviewTimeline,overviewActivity);
+    }
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }

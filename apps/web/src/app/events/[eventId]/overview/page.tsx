@@ -2,7 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useState, useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
@@ -13,15 +13,16 @@ import { StatusBadge, PriorityBadge, RecordIdentifier } from '@/components/commo
 import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
+import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
 import { UnitCapabilityKeys } from '@cyris/contracts';
 
 export default function OverviewPage() {
   const params = useParams();
-  const router = useRouter();
   const eventId = params['eventId'] as string;
-  const { selectedEvent, workspace, loadingWorkspace } = useEvent();
+  const { selectedEvent, workspace } = useEvent();
   const { isPlatformAdmin } = useAuth();
-  const { formatTime, t } = usePreferences();
+  const { formatTime, locale, t } = usePreferences();
+  const copy = overviewCopy(locale);
 
   const [loading, setLoading] = useState(true);
   const [incidents, setIncidents] = useState<any[]>([]);
@@ -103,11 +104,11 @@ export default function OverviewPage() {
   const unitContextStr = workspace?.unitNames && workspace.unitNames.length > 0
     ? workspace.unitNames.join(' · ')
     : isPlatformAdmin
-    ? 'Platform Administration'
-    : 'Exercise Operator';
+    ? copy('administration')
+    : copy('operator');
 
   return (
-    <AppShell breadcrumbs={[{ label: 'Overview' }]}>
+    <AppShell breadcrumbs={[{ label: copy('overview') }]}>
       <div className={workStyles.page}>
         {/* Clean Operational Page Context (No decorative KPI boxes) */}
         <header className={workStyles.overviewHeader}>
@@ -115,7 +116,7 @@ export default function OverviewPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span className="cyris-signal-marker" />
               <h1>
-                {selectedEvent?.name ?? 'Cybertron Exercise'}
+                {selectedEvent?.name ?? copy('operation')}
               </h1>
               {selectedEvent&&<StatusBadge status={selectedEvent.status} />}
             </div>
@@ -132,7 +133,7 @@ export default function OverviewPage() {
         <CatchMeUpWidget />
 
         {loading ? (
-          <LoadingState message="Resolving operational briefing..." />
+          <LoadingState message={copy('loading')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
             {/* 1. INVESTIGATION SECTION (If user has investigation capability or platform admin) */}
@@ -191,13 +192,13 @@ export default function OverviewPage() {
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
-                    Active Incidents
+                    {copy('incidents')}
                   </span>
                   <Link
                     href={`/events/${eventId}/incidents`}
                     style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                   >
-                    All Incidents <ArrowRight size={11} />
+                    {copy('allIncidents')} <ArrowRight size={11} />
                   </Link>
                 </div>
 
@@ -236,13 +237,13 @@ export default function OverviewPage() {
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
-                    Analysis / Work Queue
+                    {copy('analysis')}
                   </span>
                   <Link
                     href={`/events/${eventId}/lab`}
                     style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                   >
-                    All Requests <ArrowRight size={11} />
+                    {copy('allRequests')} <ArrowRight size={11} />
                   </Link>
                 </div>
 
@@ -284,14 +285,14 @@ export default function OverviewPage() {
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
-                    Recent Determinations
+                    {copy('determinations')}
                   </span>
                 </div>
 
                 <div className="workspace-sheet">
                   {completedLabRequests.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                      No completed determinations in current session.
+                      {copy('noDeterminations')}
                     </div>
                   ) : (
                     completedLabRequests.map((lab) => (
@@ -323,13 +324,13 @@ export default function OverviewPage() {
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
-                    Secured Evidence Register
+                    {copy('evidence')}
                   </span>
                   <Link
                     href={`/events/${eventId}/evidence`}
                     style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                   >
-                    All Evidence <ArrowRight size={11} />
+                    {copy('allEvidence')} <ArrowRight size={11} />
                   </Link>
                 </div>
 
@@ -353,7 +354,7 @@ export default function OverviewPage() {
                             {ev.title}
                           </div>
                           <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {ev.kind} {ev.storageLocation ? `· Stored: ${ev.storageLocation}` : ''}
+                            {ev.kind} {ev.storageLocation ? `· ${copy('stored')}: ${ev.storageLocation}` : ''}
                           </div>
                         </div>
                         <StatusBadge status={ev.status} />
@@ -375,14 +376,14 @@ export default function OverviewPage() {
                   href={`/events/${eventId}/timeline`}
                   style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                 >
-                  Full Timeline <ArrowRight size={11} />
+                  {copy('timeline')} <ArrowRight size={11} />
                 </Link>
               </div>
 
               <div className="workspace-sheet">
                 {recentActivity.length === 0 ? (
                   <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                    No operational activities logged yet.
+                    {copy('noActivity')}
                   </div>
                 ) : (
                   recentActivity.map((act) => {
@@ -403,7 +404,7 @@ export default function OverviewPage() {
                           )}
                         </div>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-dim)' }}>
-                          {act.activityType}
+                          {overviewActivityLabel(locale, act.activityType)}
                         </div>
                       </div>
                     );
