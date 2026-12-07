@@ -225,6 +225,13 @@ skipWithoutVerifiedDatabase(
       assert.equal(failed.status, 'FAILED');
       assert.equal(failed.canRetry, true);
 
+      // A retry must not silently target a mailbox changed since the failed attempt.
+      const sentBeforeChangedAddress=sentEmails.length;
+      await tx.update(users).set({email:'changed-'+aliceId+'@example.invalid'}).where(eq(users.id,aliceId));
+      await assert.rejects(service.retryOutboundEmail(eventId,excon,failed.id),ConflictException);
+      assert.equal(sentEmails.length,sentBeforeChangedAddress);
+      await tx.update(users).set({email:`${aliceId}@example.invalid`}).where(eq(users.id,aliceId));
+
       nextOutcome = 'accepted';
       const retried = await service.retryOutboundEmail(eventId, excon, failed.id);
       assert.equal(retried.status, 'ACCEPTED');
