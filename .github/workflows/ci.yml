@@ -172,6 +172,7 @@ jobs:
           docker exec "${{ job.services.postgres.id }}" createdb -U cyris_test -T template0 cyris_upgrade_2422
           docker exec "${{ job.services.postgres.id }}" createdb -U cyris_test -T template0 cyris_upgrade_251
           docker exec "${{ job.services.postgres.id }}" createdb -U cyris_test -T template0 cyris_upgrade_252
+          docker exec "${{ job.services.postgres.id }}" createdb -U cyris_test -T template0 cyris_upgrade_260
           CYRIS_TEST_RETENTION_UPGRADE=true pnpm exec tsx --test packages/db/src/retention-upgrade.test.ts
 
       - name: Real browser release smoke with populated admin and participant
