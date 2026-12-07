@@ -113,6 +113,18 @@ test('medical linked references cannot cross exercise boundaries (isolated Postg
       }
     });
 
+    await t.test('explicit intake into a non-medical team is rejected before allocating a medical number', async () => {
+      // teamA is active and belongs to eventA but has no medical_operations capability.
+      // The service fixture grants create permission; this must fail on the team check,
+      // not on the allocator or a foreign-event/authorization check.
+      await assert.rejects(
+        service.createEncounter(eventA,{
+          assignedUnitId:teamA,triageCategory:'UNKNOWN',visibility:'UNIT',
+        },authUser),
+        (error: unknown) => error instanceof BadRequestException && error.message.includes('active medical team'),
+      );
+    });
+
     await t.test('invalid patient on creation is rejected before allocating a medical number', async () => {
       await assert.rejects(
         service.createEncounter(eventA,{
