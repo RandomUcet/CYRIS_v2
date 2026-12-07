@@ -10,5 +10,6 @@ test('lab metadata refresh does not overwrite the protocol editor',()=>{
   assert.match(source,/receiptChecks\[dispatchId\]/);
   assert.doesNotMatch(source,/receiptNotes\[item\.id\]/);
   assert.equal((source.match(/setReassignReason\(''\);\s*await fetchAnalysisDetails\(true\)/g)||[]).length,2);
-  assert.match(source,/Analysis draft saved\.'\);\s*await fetchAnalysisDetails\(\)/);
+  assert.match(source,/const copy = labDetailCopy\[locale\]/);
+  assert.match(source,/if \(res\.ok\) \{\s*success\(copy\.report\.saved\);\s*await fetchAnalysisDetails\(\)/);
 });
