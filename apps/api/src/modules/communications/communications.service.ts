@@ -1687,40 +1687,44 @@ export class CommunicationsService {
     }
 
     const now = new Date();
-    const [claimed] = await this.db.client
-      .update(outboundEmailDispatches)
-      .set({
-        reconciledAt: now,
-        reconciledByUserId: user.id,
-        reconciliationResolution: input.resolution,
-        reconciliationNote: input.note,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(outboundEmailDispatches.id, dispatchId),
-          eq(outboundEmailDispatches.eventId, eventId),
-          isNull(outboundEmailDispatches.reconciledAt),
-          inArray(outboundEmailDispatches.status, ['QUEUED', 'UNKNOWN', 'QUARANTINED']),
-        ),
-      )
-      .returning({ id: outboundEmailDispatches.id });
-    if (!claimed) {
-      throw new ConflictException('Outbound email dispatch changed or was already reconciled');
-    }
+    await this.db.client.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(outboundEmailDispatches)
+        .set({
+          reconciledAt: now,
+          reconciledByUserId: user.id,
+          reconciliationResolution: input.resolution,
+          reconciliationNote: input.note,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(outboundEmailDispatches.id, dispatchId),
+            eq(outboundEmailDispatches.eventId, eventId),
+            isNull(outboundEmailDispatches.reconciledAt),
+            eq(outboundEmailDispatches.status, existing.status),
+            eq(outboundEmailDispatches.attemptCount, existing.attemptCount),
+          ),
+        )
+        .returning({ id: outboundEmailDispatches.id });
+      if (!claimed) {
+        throw new ConflictException('Outbound email dispatch changed or was already reconciled');
+      }
 
-    await this.audit.record({
-      eventId,
-      actorUserId: user.id,
-      action: 'communication.outbound_email.reconciled',
-      category: 'communication',
-      resourceType: 'outbound_email_dispatch',
-      resourceId: dispatchId,
-      metadata: {
-        previousStatus: existing.status,
-        resolution: input.resolution,
-        noteLength: input.note.length,
-      },
+      await this.audit.record({
+        eventId,
+        actorUserId: user.id,
+        action: 'communication.outbound_email.reconciled',
+        category: 'communication',
+        resourceType: 'outbound_email_dispatch',
+        resourceId: dispatchId,
+        txClient: tx,
+        metadata: {
+          previousStatus: existing.status,
+          resolution: input.resolution,
+          noteLength: input.note.length,
+        },
+      });
     });
 
     return (await this.getOutboundDispatchById(eventId, dispatchId))!;
