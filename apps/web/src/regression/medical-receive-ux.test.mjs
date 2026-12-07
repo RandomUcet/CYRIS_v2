@@ -22,3 +22,16 @@ test('client posts acknowledgement to the event-scoped medical endpoint', () => 
   assert.match(api, /async receiveMedicalEncounter\(/);
   assert.match(api, /\/medical\/\$\{encounterId\}\/receive/);
 });
+
+
+test('measurement and intervention actions reflect clinical state and permissions even in an open dialog', () => {
+  assert.ok(source.includes("const clinicalActionsAvailable = !!encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status)"));
+  for (const permission of ['canObserve', 'canIntervene']) {
+    assert.ok(source.includes('{' + permission + ' && clinicalActionsAvailable && ('));
+    assert.ok(source.includes('if (actionPending || !' + permission + ' || !encounter || !clinicalActionsAvailable) return;'));
+    assert.ok(source.includes('disabled={actionPending || !' + permission + ' || !clinicalActionsAvailable}'));
+  }
+  assert.ok(source.includes('Nejprve potvrďte převzetí pacienta.'));
+  assert.ok(source.includes('Klinické záznamy jsou pouze ke čtení.'));
+  assert.ok(source.includes('aria-labelledby="intervention-dialog-title" aria-busy={actionPending}'));
+});
