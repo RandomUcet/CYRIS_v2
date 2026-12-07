@@ -19,8 +19,17 @@ import { UnitCapabilityKeys } from '@cyris/contracts';
 export default function OverviewPage() {
   const params = useParams();
   const eventId = params['eventId'] as string;
-  const { selectedEvent, workspace } = useEvent();
-  const { isPlatformAdmin } = useAuth();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  return <EventOverview key={scope} eventId={eventId} />;
+}
+
+function EventOverview({ eventId }: { eventId: string }) {
+  const { selectedEvent: contextEvent, workspace: contextWorkspace } = useEvent();
+  const selectedEvent = contextEvent?.id === eventId ? contextEvent : null;
+  const workspace = contextWorkspace?.eventId === eventId ? contextWorkspace : null;
+  const { currentUser, isPlatformAdmin, loading: authLoading } = useAuth();
+  const hasUser = Boolean(currentUser);
   const { formatTime, locale, t } = usePreferences();
   const copy = overviewCopy(locale);
 
@@ -32,7 +41,7 @@ export default function OverviewPage() {
   const [timelineItems, setTimelineItems] = useState<any[]>([]);
 
   useEffect(() => {
-    if (!eventId) return;
+    if (!eventId || authLoading || !hasUser) return;
 
     let active = true;
     const loadOverview = async () => {
@@ -63,7 +72,7 @@ export default function OverviewPage() {
     return () => {
       active = false;
     };
-  }, [eventId]);
+  }, [eventId, authLoading, hasUser]);
 
   // Operational capabilities resolved for the current user in this event
   const caps = workspace?.capabilities ?? [];
@@ -130,7 +139,7 @@ export default function OverviewPage() {
         </header>
 
         {/* Ambient Briefing Trigger Bar */}
-        <CatchMeUpWidget />
+        <CatchMeUpWidget eventId={eventId} />
 
         {loading ? (
           <LoadingState message={copy('loading')} />

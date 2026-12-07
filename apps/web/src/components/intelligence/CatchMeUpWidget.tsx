@@ -1,30 +1,30 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
-import { useEvent } from '@/contexts/EventContext';
 import { overviewCopy } from '@/lib/overview-copy';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { RefreshCw, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import type { CatchMeUpResponse, CatchMeUpPeriodValue } from '@cyris/contracts';
 
-export function CatchMeUpWidget() {
-  const { selectedEventId } = useEvent();
+export function CatchMeUpWidget({ eventId }: { eventId: string }) {
   const { formatTime, locale } = usePreferences();
   const copy = overviewCopy(locale);
   const [period, setPeriod] = useState<CatchMeUpPeriodValue>('LAST_2_HOURS');
   const [loading, setLoading] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [briefing, setBriefing] = useState<CatchMeUpResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
 
   const fetchBriefing = async (selectedPeriod: CatchMeUpPeriodValue = period) => {
-    if (!selectedEventId) return;
+    if (!eventId || inFlight.current) return;
+    inFlight.current = true;
 
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.catchMeUp(selectedEventId, selectedPeriod);
+      const res = await apiClient.catchMeUp(eventId, selectedPeriod);
       if (res.ok && res.data) {
         setBriefing(res.data);
         setExpanded(true);
@@ -32,8 +32,9 @@ export function CatchMeUpWidget() {
         setError(res.error || copy('briefingError'));
       }
     } catch (err: unknown) {
-      setError((err as Error).message || copy('connectionError'));
+      setError(err instanceof Error && err.message ? err.message : copy('connectionError'));
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
@@ -86,6 +87,7 @@ export function CatchMeUpWidget() {
           <select
             aria-label={copy('period')}
             value={period}
+            disabled={loading || !eventId}
             onChange={(e) => {
               const val = e.target.value as CatchMeUpPeriodValue;
               setPeriod(val);
@@ -108,7 +110,7 @@ export function CatchMeUpWidget() {
           <button
             type="button"
             onClick={() => void fetchBriefing()}
-            disabled={loading}
+            disabled={loading || !eventId}
             style={{
               display: 'inline-flex',
               alignItems: 'center',

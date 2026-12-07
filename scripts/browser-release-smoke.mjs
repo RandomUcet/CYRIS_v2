@@ -308,6 +308,37 @@ try{
       await page.getByText('Úkol vytvořen',{exact:true}).waitFor();
       await page.getByText('Operator entered fixture text',{exact:true}).waitFor();
       await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
+      // A paused response verifies the route scope and duplicate-submit guard.
+      // No request reaches a real AI provider.
+      const briefingRoutePattern='**/api/events/*/intelligence/catch-me-up';
+      let releaseBriefing;
+      const waitForRelease=new Promise(resolve=>{releaseBriefing=resolve;});
+      let briefingRequests=0;
+      const mockBriefing=async route=>{
+        briefingRequests++;
+        await waitForRelease;
+        await route.fulfill({status:200,json:{period:'TODAY',status:'DRAFT',briefing:'Synthetic operation briefing',itemCount:0,items:[],model:'fixture',durationMs:1,generatedAt:'2026-04-04T10:00:00Z'}});
+      };
+      await page.route(briefingRoutePattern,mockBriefing);
+      try {
+        const [request]=await Promise.all([
+          page.waitForRequest(r=>r.url().endsWith('/intelligence/catch-me-up')&&r.method()==='POST'),
+          periods.selectOption('TODAY'),
+        ]);
+        assert.equal(request.url(),base+'/api/events/'+fixture.event+'/intelligence/catch-me-up');
+        assert.equal(request.postDataJSON().period,'TODAY');
+        const preparing=page.getByRole('button',{name:'Připravuji brífink…',exact:true});
+        await preparing.waitFor();
+        assert.equal(await preparing.isDisabled(),true);
+        assert.equal(await periods.isDisabled(),true);
+        releaseBriefing();
+        await page.getByText('Synthetic operation briefing',{exact:true}).waitFor();
+        assert.equal(briefingRequests,1);
+        assert.equal(await periods.isEnabled(),true);
+      } finally {
+        releaseBriefing();
+        await page.unroute(briefingRoutePattern,mockBriefing);
+      }
     } finally {
       await page.unroute(overviewTimeline,overviewActivity);
     }
