@@ -12,7 +12,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, type Column } from '@/components/common/DataTable';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
-import { filterRoster, rosterCounts, rosterIdentityLabel, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
+import { filterRoster, rosterCounts, rosterIdentityLabel, rosterRoleLabels, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
 import { roleDisplayName } from '@/lib/role-catalog';
 import { saveViewAs } from '@/lib/view-as';
 import { useAuth } from '@/contexts/AuthContext';
@@ -270,7 +270,14 @@ export default function AdminUsersPage() {
       ).sort((a, b) => a[1].localeCompare(b[1], locale)),
     [scopedMembers, locale]
   );
-  const visible = useMemo(() => filterRoster(scopedMembers, query, status, team), [scopedMembers, query, status, team]);
+  const labelRole = useMemo(
+    () => rosterRoleLabels(locale, canManageRoles ? eventId : undefined, roleCatalog),
+    [locale, canManageRoles, eventId, roleCatalog],
+  );
+  const visible = useMemo(
+    () => filterRoster(scopedMembers, query, status, team, labelRole),
+    [scopedMembers, query, status, team, labelRole],
+  );
 
   const startPreview = async (member: MembershipResponse) => {
     if (!currentEvent || mutationBusy || member.eventId !== currentEvent.id || scopeRef.current !== scope || !rosterReady) return;
@@ -420,7 +427,7 @@ export default function AdminUsersPage() {
             <div className="roster-tags">
               {member.roles.map((role) => (
                 <span key={`${role.id}:${role.unitId ?? ''}`}>
-                  {role.name}
+                  {labelRole(role)}
                   {role.unitId
                     ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? copy.inactiveTeam}`
                     : ''}
@@ -649,7 +656,7 @@ export default function AdminUsersPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)' }}
                 >
                   <div>
-                    <strong>{grant.name}</strong>
+                    <strong>{labelRole(grant)}</strong>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                       {grant.unitId
                         ? roleTarget.units.find((unit) => unit.id === grant.unitId)?.name || copy.inactiveTeamIneffective

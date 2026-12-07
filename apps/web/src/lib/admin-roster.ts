@@ -1,4 +1,5 @@
-import type { MembershipResponse } from '@cyris/contracts';
+import type { MembershipResponse, RoleResponse } from '@cyris/contracts';
+import { roleDisplayName } from './role-catalog';
 
 export type RosterStatus = 'ACTIVE' | 'INACTIVE' | 'ACCOUNT_UNAVAILABLE';
 export type RosterStatusFilter = 'ALL' | RosterStatus;
@@ -21,13 +22,28 @@ function normalize(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
-export function filterRoster<T extends RosterMember>(members: readonly T[], query: string, status: RosterStatusFilter, team: string): T[] {
+type RoleLabel = (role: RosterMember['roles'][number]) => string;
+
+/** Use stable role IDs from the already-authorized catalog, never infer from a name alone. */
+export function rosterRoleLabels(
+  locale: string,
+  eventId: string | undefined,
+  catalog: readonly Pick<RoleResponse, 'id' | 'eventId' | 'slug'>[],
+): RoleLabel {
+  const slugs = new Map(catalog.filter(role => eventId && role.eventId === eventId).map(role => [role.id, role.slug]));
+  return role => {
+    const slug = slugs.get(role.id);
+    return slug ? roleDisplayName(locale, slug, role.name) : role.name;
+  };
+}
+
+export function filterRoster<T extends RosterMember>(members: readonly T[], query: string, status: RosterStatusFilter, team: string, labelRole: RoleLabel = role => role.name): T[] {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   return members.filter(member => {
     if (status !== 'ALL' && rosterStatus(member) !== status) return false;
     if (team === 'NONE' ? member.units.length !== 0 : team !== 'ALL' && !member.units.some(unit => unit.id === team)) return false;
     if(!terms.length)return true;
-    const text = normalize([member.user?.displayName, member.user?.email, ...member.units.map(unit => unit.name), ...member.roles.map(role => role.name)].join(' '));
+    const text = normalize([member.user?.displayName, member.user?.email, ...member.units.map(unit => unit.name), ...member.roles.flatMap(role => [role.name, labelRole(role)])].join(' '));
     return terms.every(term => text.includes(term));
   });
 }

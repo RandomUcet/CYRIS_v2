@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import type { MembershipResponse } from '@cyris/contracts';
-import { filterRoster, rosterCounts, rosterIdentityLabel, rosterStatus } from './admin-roster.js';
+import { filterRoster, rosterCounts, rosterIdentityLabel, rosterRoleLabels, rosterStatus } from './admin-roster.js';
 
 function member(id: string, status: string, accountStatus: string | null, teams: string[]): MembershipResponse {
   return { id, status, user: accountStatus ? { status: accountStatus, displayName: 'Jiří Novák', email: id + '@example.test' } : null,
@@ -52,4 +52,21 @@ test('sensitive roster actions show the same account label without displaying ra
   assert.equal(page.split('rosterIdentityLabel(member.user, copy.unnamedAccount)').length - 1, 4);
   assert.ok(page.includes('rosterIdentityLabel(roleTarget.user, copy.unnamedAccount)'));
   assert.ok(page.includes('rosterIdentityLabel(target.user, copy.unnamedAccount)'));
+});
+
+test('localizes roster grants by same-event catalog ID and searches original and localized labels', () => {
+  const existing = member('alpha', 'ACTIVE', 'ACTIVE', []);
+  const stock = { id: 'template', name: 'Laboratory Worker', unitId: null };
+  const custom = { id: 'custom', name: 'Laboratory Worker', unitId: null };
+  const catalog = [{ id: 'template', slug: 'laboratory-worker', eventId: 'current' }];
+  const labelRole = rosterRoleLabels('cs', 'current', catalog);
+  const a = { ...existing, roles: [stock] };
+  const b = { ...existing, roles: [custom] };
+  assert.equal(labelRole(stock), 'Laboratorní pracovník');
+  assert.equal(labelRole(custom), 'Laboratory Worker');
+  assert.equal(labelRole({ ...stock, name: 'Local shift lead' }), 'Local shift lead');
+  assert.equal(rosterRoleLabels('cs', 'other', catalog)(stock), 'Laboratory Worker');
+  assert.equal(rosterRoleLabels('cs', undefined, catalog)(stock), 'Laboratory Worker');
+  assert.deepEqual(filterRoster([a, b], 'laboratorni pracovnik', 'ALL', 'ALL', labelRole), [a]);
+  assert.deepEqual(filterRoster([a, b], 'laboratory worker', 'ALL', 'ALL', labelRole), [a, b]);
 });
