@@ -3,8 +3,8 @@ import { eq, and, isNull, desc, or, inArray, lte } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { PreferencesService } from '../preferences/preferences.service.js';
 import { InAppNotificationProvider } from './providers/in-app-notification.provider.js';
-import { EmailNotificationProvider } from './providers/email-notification.provider.js';
-import { notifications, users, labAnalyses, forensicAnalyses, medicalEncounters, courtRequests, courtCases, resources, eventMemberships, membershipUnitAssignments, organizationalUnits, evidenceCustodyDispatches, evidence, previewTeamAccounts, events } from '@cyris/db';
+import { NotificationEmailOutboxService, type NotificationEmailPayload } from './notification-email-outbox.service.js';
+import { notifications, users, labAnalyses, forensicAnalyses, medicalEncounters, courtRequests, courtCases, resources, eventMemberships, membershipUnitAssignments, organizationalUnits, evidenceCustodyDispatches, evidence, previewTeamAccounts, events, operationalTasks } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
 import { canRespondToUnit } from '../court/court-recipient-policy.js';
@@ -23,10 +23,7 @@ const analysisNotificationKeys = new Set([
   'lab.request.status', 'lab.assigned', 'forensics.request.status', 'forensics.assigned',
 ]);
 
-type NotificationTransaction = {
-  client: Pick<DatabaseService['client'], 'select' | 'insert'>;
-  afterCommit: (send: () => Promise<void>) => void;
-};
+type NotificationTransaction = Pick<DatabaseService['client'], 'select' | 'insert'>;
 
 @Injectable()
 export class NotificationsService {
@@ -36,7 +33,7 @@ export class NotificationsService {
     private readonly databaseService: DatabaseService,
     private readonly preferencesService: PreferencesService,
     private readonly inAppProvider: InAppNotificationProvider,
-    private readonly emailProvider: EmailNotificationProvider,
+    private readonly emailOutbox: NotificationEmailOutboxService,
     private readonly authorization: AuthorizationService
   ) {}
 
@@ -45,8 +42,11 @@ export class NotificationsService {
    * and multi-provider dispatch (in-app, email).
    */
   async emit(input: CreateNotificationInput, transaction?: NotificationTransaction): Promise<NotificationItem | null> {
-    const db = transaction?.client ?? this.databaseService.client;
+    if (transaction) return this.persist(input, transaction);
+    return this.databaseService.client.transaction((db) => this.persist(input, db));
+  }
 
+  private async persist(input: CreateNotificationInput, db: NotificationTransaction): Promise<NotificationItem | null> {
     // 1. Deduplication check if sourceEventId provided
     if (input.sourceEventId) {
       const [existing] = await db
@@ -81,7 +81,7 @@ export class NotificationsService {
       return null;
     }
 
-    const preferences = await this.preferencesService.getUserPreferences(input.userId, !transaction, db);
+    const preferences = await this.preferencesService.getUserPreferences(input.userId, false, db);
 
     // 3. Evaluate channels and category filters
     const isMandatory = input.isMandatory ?? false;
@@ -104,32 +104,44 @@ export class NotificationsService {
       createdAt: new Date().toISOString(),
     };
 
-    // 4. In-App delivery
-    const context = { userEmail: recipient.email, userLocale: preferences.locale, isMandatory };
-    if (canDeliverInApp) {
-      if (transaction) await this.inAppProvider.persist(notificationItem, db);
-      else await this.inAppProvider.deliver(notificationItem, context);
-    }
-
-    // Save the in-app row so it reappears after restoration. Do not mail details
-    // to a recipient while the originating module is unavailable to them.
-    if (canDeliverEmail) {
-      const send = async () => {
-        try {
-          if (!await this.canShowModule(input.eventId, input.templateKey, input.userId, input.resourceId, input.sourceEventId)) return;
-        } catch (err) {
-          this.logger.warn(`Email delivery skipped because recipient access could not be verified: ${(err as Error).message}`);
-          return;
-        }
-        this.emailProvider.deliver(notificationItem, context).catch((err) => {
-          this.logger.warn(`Email provider background delivery failed: ${err.message}`);
-        });
-      };
-      if (transaction) transaction.afterCommit(send);
-      else await send();
-    }
-
+    if (canDeliverInApp) await this.inAppProvider.persist(notificationItem, db);
+    if (canDeliverEmail) await this.emailOutbox.enqueue(notificationItem, recipient.email, db);
     return notificationItem;
+  }
+
+  async approvedEmail(payload: NotificationEmailPayload): Promise<{ address: string; locale: string } | undefined> {
+    const db = this.databaseService.client;
+    const [user] = await db.select({
+      id: users.id, email: users.email, displayName: users.displayName, status: users.status, testExpiresAt: users.testExpiresAt,
+    }).from(users)
+      .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+      .where(and(eq(users.id, payload.userId), eq(users.status, 'ACTIVE'), isNull(previewTeamAccounts.userId))).limit(1);
+    if (!user || (user.testExpiresAt && user.testExpiresAt <= new Date()) || !this.emailOutbox.matchesMailbox(payload, user.email)) return;
+
+    const { eventId, resourceId, templateKey, sourceEventId } = payload;
+    if (eventId) {
+      const [membership] = await db.select({ status: events.status }).from(eventMemberships)
+        .innerJoin(events, eq(events.id, eventMemberships.eventId))
+        .where(and(eq(eventMemberships.userId, user.id), eq(eventMemberships.eventId, eventId), eq(eventMemberships.status, 'ACTIVE'))).limit(1);
+      if (!membership || ['CLOSED', 'ARCHIVED'].includes(membership.status)) return;
+    }
+
+    const preferences = await this.preferencesService.getUserPreferences(user.id, false);
+    if (preferences.notificationChannels.email === false) return;
+    if (!await this.canShowModule(eventId, templateKey, user.id, resourceId, sourceEventId)) return;
+
+    if (templateKey === 'task.assigned') {
+      if (!eventId || !resourceId) return;
+      const [task] = await db.select({ id: operationalTasks.id }).from(operationalTasks)
+        .where(and(eq(operationalTasks.id, resourceId), eq(operationalTasks.eventId, eventId), eq(operationalTasks.assignedUserId, user.id))).limit(1);
+      if (!task || !await new ResourceAccessService(this.databaseService, this.authorization)
+        .canAccessResource(user, resourceId, Permissions.TASK_READ)) return;
+    } else if (resourceId && !analysisNotificationKeys.has(templateKey)) {
+      // Other resource-backed notification producers currently persist in-app only.
+      return;
+    }
+
+    return { address: user.email, locale: preferences.locale };
   }
 
   /**

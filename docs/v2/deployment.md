@@ -75,9 +75,9 @@ S3_AUDIT_BUCKET=cyris-audit
 S3_ACCESS_KEY=YOUR_MINIO_ACCESS_KEY
 S3_SECRET_KEY=YOUR_MINIO_SECRET_KEY
 
-# 5. Mail Service (Alerts & Invitations)
-SMTP_HOST=localhost
-SMTP_PORT=1025
+# 5. Optional mail relay
+SMTP_MODE=disabled
+SMTP_NOTIFICATIONS_ENABLED=false
 
 # 6. Cryptographic Envelope Root Key (CRITICAL: 256-bit AES-256-GCM Master Key)
 # Must be exactly 32 bytes encoded in Base64 or 64 hex characters.
@@ -91,6 +91,8 @@ pnpm secrets:keygen
 ```
 Copy the printed base64 string into your `.env` file.  
 **CRITICAL**: Never commit `CYRIS_MASTER_KEY` into git or store it in PostgreSQL. Back up this key in your password manager or vault; losing it will render all stored integration secrets unrecoverable.
+
+For encrypted mail delivery and the isolated relay test, follow the [SMTP setup instructions](../../deploy/README.md#optional-smtp-relay). Local development uses Mailpit capture from `.env.example`.
 
 ---
 

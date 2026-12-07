@@ -1,4 +1,4 @@
-import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult} from '@cyris/contracts';
+import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult,MaintenanceAction} from '@cyris/contracts';
 import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated} from '@cyris/contracts';
 import type {ExerciseTeamSetupInput,ExerciseInjectSetupInput} from '@cyris/contracts';
 import type {ExercisePhaseSetupInput} from '@cyris/contracts';
@@ -269,7 +269,7 @@ export class CyrisApiClient {
   getLegalCorpusStatus(){return this.fetchJson<import('@cyris/contracts').LegalCorpusAdminStatus>('/admin/legal-corpus');}
   queueLegalCorpusBootstrap(input:import('@cyris/contracts').LegalCorpusBootstrap){return this.postJson<import('@cyris/contracts').LegalCorpusBootstrapReceipt>('/admin/legal-corpus/bootstrap',input);}
   controlLegalCorpus(input:import('@cyris/contracts').LegalCorpusControl){return this.postJson<{paused:boolean}>('/admin/legal-corpus/control',input);}
-  runMaintenanceCheck(action:'API_STATUS'|'DEPENDENCY_CHECK'){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
+  runMaintenanceCheck(action:MaintenanceAction){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
   async getReadiness(): Promise<{ ok: boolean; data?: ReadinessResponse; error?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}/health/ready`, {

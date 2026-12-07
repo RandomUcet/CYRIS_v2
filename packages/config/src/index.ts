@@ -85,8 +85,8 @@ export function getSanitizedConfig(config: EnvConfig): Record<string, unknown> {
     S3_AUDIT_BUCKET: config.S3_AUDIT_BUCKET,
     S3_ACCESS_KEY: '***REDACTED***',
     S3_SECRET_KEY: '***REDACTED***',
-    SMTP_HOST: config.SMTP_HOST,
-    SMTP_PORT: config.SMTP_PORT,
+    SMTP_MODE: config.SMTP_MODE,
+    SMTP_NOTIFICATIONS_ENABLED: config.SMTP_NOTIFICATIONS_ENABLED,
     CYRIS_MASTER_KEY: '***REDACTED***',
   };
 }
