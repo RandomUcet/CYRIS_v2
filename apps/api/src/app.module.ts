@@ -38,6 +38,7 @@ import { ScenarioDataModule } from './modules/scenario-data/scenario-data.module
 
 import { JsocModule } from './modules/jsoc/jsoc.module.js';
 import { SupportModule } from './modules/support/support.module.js';
+import { CommunicationsModule } from './modules/communications/communications.module.js';
 
 @Module({
   imports: [
@@ -71,6 +72,7 @@ import { SupportModule } from './modules/support/support.module.js';
     DisruptionsModule,
     OperationalHoldsModule,
     SupportModule,
+    CommunicationsModule,
     JsocModule,
     PreferencesModule,
     NotificationsModule,

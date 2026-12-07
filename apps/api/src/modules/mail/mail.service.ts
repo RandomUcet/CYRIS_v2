@@ -79,7 +79,7 @@ export class MailService {
     return this.configService.values.SMTP_NOTIFICATIONS_ENABLED;
   }
 
-  private summary(): Pick<SmtpDiagnostic, 'mode' | 'notificationsEnabled' | 'testRecipientConfigured'> {
+  summary(): Pick<SmtpDiagnostic, 'mode' | 'notificationsEnabled' | 'testRecipientConfigured'> {
     const config = this.configService.values;
     return {
       mode: config.SMTP_MODE,
@@ -128,6 +128,20 @@ export class MailService {
     } catch (error) {
       const result = deliveryFailure(error);
       this.logger.warn(`SMTP notification ${result.outcome} (${result.reason})`);
+      return result;
+    }
+  }
+
+  /** Authorized outbound communication dispatch (gated by caller permission, rate limit & redaction). */
+  async sendAuthorizedCommunication(mail: OutgoingMail): Promise<SmtpDeliveryResult> {
+    if (!this.transporter) return { outcome: 'failed', reason: 'unavailable' };
+    if (!SmtpMailboxSchema.safeParse(mail.to).success) return { outcome: 'failed', reason: 'rejected' };
+    try {
+      await this.dispatch(mail);
+      return { outcome: 'accepted' };
+    } catch (error) {
+      const result = deliveryFailure(error);
+      this.logger.warn(`SMTP authorized communication ${result.outcome} (${result.reason})`);
       return result;
     }
   }

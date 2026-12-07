@@ -50,3 +50,4 @@ export * from './storage-report.js';
 export * from './team-role-profiles.js';
 
 export * from './team-guides.js';
+export * from './communications.js';
