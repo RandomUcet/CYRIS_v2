@@ -1,4 +1,7 @@
-import type { AIProviderResponse, HealthResponse, LegalCorpusAdminStatus, ReadinessResponse } from '@cyris/contracts';
+import type { AIProviderResponse, EventStatus, HealthResponse, LegalCorpusAdminStatus, ReadinessResponse } from '@cyris/contracts';
+
+export type OperationFilter = 'ALL' | EventStatus;
+export const OPERATION_FILTERS = ['ALL', 'ACTIVE', 'PREPARATION', 'DRAFT', 'CLOSED', 'ARCHIVED'] as const satisfies readonly OperationFilter[];
 
 export type AdminLocale = 'cs' | 'en' | 'de' | 'pl';
 export type DepKey = 'postgres' | 'redis' | 'typesense' | 'storage' | 'mail';
@@ -71,11 +74,17 @@ type AdminCopy = {
   alertCorpusIssue: string;
   filterOperationsPlaceholder: string;
   filterOperationsAria: string;
+  searchOperationsAria: string;
+  clearOperationsFilters: string;
   filterAll: string;
   filterActive: string;
+  filterPreparation: string;
   filterDraft: string;
+  filterClosed: string;
   filterArchived: string;
   noMatchingOperations: string;
+  operationsUnavailable: string;
+  retryOperations: string;
   dataPrepAction: string;
   depNames: Record<DepKey, string>;
 };
@@ -123,11 +132,17 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronizace nebo index právního korpusu vyžaduje kontrolu.',
     filterOperationsPlaceholder: 'Filtrovat operace…',
     filterOperationsAria: 'Filtrovat operace',
+    searchOperationsAria: 'Hledat operace',
+    clearOperationsFilters: 'Zrušit filtry',
     filterAll: 'Vše',
     filterActive: 'Aktivní',
+    filterPreparation: 'Příprava',
     filterDraft: 'Koncept',
+    filterClosed: 'Ukončené',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Žádná operace neodpovídá filtru.',
+    operationsUnavailable: 'Operace se nepodařilo načíst.',
+    retryOperations: 'Načíst operace znovu',
     dataPrepAction: 'Příprava dat',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3 úložiště', mail: 'SMTP' },
   },
@@ -173,11 +188,17 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Legal corpus synchronization or search index needs attention.',
     filterOperationsPlaceholder: 'Filter operations…',
     filterOperationsAria: 'Filter operations',
+    searchOperationsAria: 'Search operations',
+    clearOperationsFilters: 'Clear filters',
     filterAll: 'All',
     filterActive: 'Active',
+    filterPreparation: 'Preparation',
     filterDraft: 'Draft',
+    filterClosed: 'Closed',
     filterArchived: 'Archived',
     noMatchingOperations: 'No operations match the filter.',
+    operationsUnavailable: 'Operations could not be loaded.',
+    retryOperations: 'Retry operations',
     dataPrepAction: 'Data prep',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3 Storage', mail: 'SMTP' },
   },
@@ -223,11 +244,17 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronisierung oder Index des Rechtskorpus erfordert Prüfung.',
     filterOperationsPlaceholder: 'Einsätze filtern…',
     filterOperationsAria: 'Einsätze filtern',
+    searchOperationsAria: 'Einsätze suchen',
+    clearOperationsFilters: 'Filter zurücksetzen',
     filterAll: 'Alle',
     filterActive: 'Aktiv',
+    filterPreparation: 'Vorbereitung',
     filterDraft: 'Entwurf',
+    filterClosed: 'Abgeschlossen',
     filterArchived: 'Archiv',
     noMatchingOperations: 'Keine Einsätze entsprechen dem Filter.',
+    operationsUnavailable: 'Die Einsätze konnten nicht geladen werden.',
+    retryOperations: 'Einsätze erneut laden',
     dataPrepAction: 'Datenaufbereitung',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'S3-Speicher', mail: 'SMTP' },
   },
@@ -273,11 +300,17 @@ const COPY: Record<AdminLocale, AdminCopy> = {
     alertCorpusIssue: 'Synchronizacja lub indeks korpusu prawnego wymaga kontroli.',
     filterOperationsPlaceholder: 'Filtruj operacje…',
     filterOperationsAria: 'Filtruj operacje',
+    searchOperationsAria: 'Szukaj operacji',
+    clearOperationsFilters: 'Wyczyść filtry',
     filterAll: 'Wszystkie',
     filterActive: 'Aktywne',
+    filterPreparation: 'Przygotowanie',
     filterDraft: 'Szkic',
+    filterClosed: 'Zakończone',
     filterArchived: 'Archiwum',
     noMatchingOperations: 'Żadna operacja nie spełnia filtra.',
+    operationsUnavailable: 'Nie udało się wczytać operacji.',
+    retryOperations: 'Wczytaj operacje ponownie',
     dataPrepAction: 'Przygotowanie danych',
     depNames: { postgres: 'PostgreSQL', redis: 'Redis', typesense: 'Typesense', storage: 'Magazyn S3', mail: 'SMTP' },
   },
@@ -369,4 +402,27 @@ export function buildPlatformAlerts(params: {
   }
 
   return alerts;
+}
+
+
+export function operationFilterLabels(copy: AdminCopy): Record<OperationFilter, string> {
+  return {
+    ALL: copy.filterAll, ACTIVE: copy.filterActive, PREPARATION: copy.filterPreparation,
+    DRAFT: copy.filterDraft, CLOSED: copy.filterClosed, ARCHIVED: copy.filterArchived,
+  };
+}
+
+const normalizeOperationSearch = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+export function filterAdminOperations<T extends { name: string; slug: string; status: string }>(
+  events: readonly T[], filter: OperationFilter, query: string, labels: Record<OperationFilter, string>,
+): T[] {
+  const tokens = normalizeOperationSearch(query).trim().split(/\s+/).filter(Boolean);
+  return events.filter(event => {
+    if (filter !== 'ALL' && event.status !== filter) return false;
+    if (!tokens.length) return true;
+    const statusLabel = Object.hasOwn(labels, event.status) ? labels[event.status as OperationFilter] : '';
+    const haystack = normalizeOperationSearch([event.name, event.slug, event.status, statusLabel].join(' '));
+    return tokens.every(token => haystack.includes(token));
+  });
 }
