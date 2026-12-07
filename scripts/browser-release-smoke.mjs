@@ -206,7 +206,7 @@ try{
     const recoveredTimestamp=new Date(Date.parse(timestamp)+120000).toISOString();
     const draft={
       id:batchId,eventId:fixture.event,identifier:'BROWSER-DRAFT-01',generatorVersion:1,
-      seed:314,preset:'CUSTOM',status:'DRAFT',source:'SPARK',strategy:'DETAILED',brief:'Browser progress fixture',
+      seed:314,preset:'CUSTOM',status:'DRAFT',source:'SPARK',strategy:'DETAILED',brief:'Říční štáb · Łódź',
       configuration:{persons:4,organisations:0,locations:0,vehicles:0,devices:0,weapons:0},
       counts:null,relationshipCount:0,createdByUserId:null,createdAt:timestamp,startedAt:timestamp,
       completedAt:null,cleanedAt:null,failureMessage:null,prepared:1,
@@ -236,6 +236,12 @@ try{
       await currentBatch.waitFor();
       await batchStatus.selectOption('GENERATING');
       assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
+      await batchSearch.fill('  ricni    lodz 314 ');
+      await currentBatch.waitFor();
+      await batchSearch.fill('ricni 315');
+      await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
+      await batchSearch.fill('');
+      await currentBatch.waitFor();
       await batchStatus.selectOption('DRAFT');
       await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
       await batchSearch.fill('not present');

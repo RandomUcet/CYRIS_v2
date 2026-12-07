@@ -35,3 +35,15 @@ export function scenarioBatchHistoryStatus(batch: { status: string; generation?:
   }
   return batch.status;
 }
+
+/** Match the operator's query against existing history fields, never changing stored content. */
+export function scenarioHistoryMatches(
+  batch: { identifier: string; brief?: string | null; source?: string | null; seed?: number | null },
+  query: string,
+): boolean {
+  const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l');
+  const words = fold(query).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const fields = [batch.identifier, batch.brief, batch.source, batch.seed].map(value => fold(String(value ?? '')));
+  return words.every(word => fields.some(field => field.includes(word)));
+}
