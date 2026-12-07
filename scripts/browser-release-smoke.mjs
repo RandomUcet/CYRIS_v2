@@ -294,6 +294,99 @@ try{
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+    const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
+    const longRecordTitle='HistoricalRecordReference'.repeat(7);
+    let overviewResponse=200;
+    let emptyActivity=false;
+    const overviewActivity=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(overviewResponse!==200)return route.fulfill({status:overviewResponse,json:{message:'Synthetic read error'}});
+      return route.fulfill({status:200,json:{items:emptyActivity?[]:[{
+      id:'overview-history-fixture',occurredAt:'2026-04-04T10:00:00Z',activityType:'task.created',
+      title:'Operator entered fixture text',summary:'Unchanged historical record',
+    },{
+      id:'overview-custom-history-fixture',occurredAt:'2026-04-04T10:05:00Z',activityType:'custom.historical.record',
+      title:longRecordTitle,
+    }]}});
+    };
+    const verifyOverviewLocale=async({locale,incidents,period,recent,activity})=>{
+      await page.goto(base+'/events/'+fixture.event+'/overview');
+      await page.waitForFunction(value=>document.documentElement.lang===value,locale);
+      await page.getByText(incidents,{exact:true}).waitFor();
+      const periods=page.getByRole('combobox',{name:period,exact:true});
+      await periods.getByRole('option',{name:recent,exact:true}).waitFor({state:'attached'});
+      const history=page.getByRole('listitem').filter({hasText:'Operator entered fixture text'});
+      await history.getByText(activity,{exact:true}).waitFor();
+      await history.getByText('Unchanged historical record',{exact:true}).waitFor();
+      const longRecord=page.getByRole('listitem').filter({hasText:longRecordTitle});
+      await longRecord.getByText('custom.historical.record',{exact:true}).waitFor();
+      assert.ok(await longRecord.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'long historical record must stay inside the overview row');
+      return periods;
+    };
+    await page.route(overviewTimeline,overviewActivity);
+    try {
+      const overviewPage=base+'/events/'+fixture.event+'/overview';
+      const noActivity=page.getByText('Zatím nebyla zaznamenána žádná operační aktivita.',{exact:true});
+      const retryActivity=page.getByRole('button',{name:'Načíst aktivitu znovu',exact:true});
+      overviewResponse=403;
+      await page.goto(overviewPage);
+      await page.getByText('Nedávná aktivita není v tomto zobrazení dostupná.',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      assert.equal(await retryActivity.count(),0);
+      overviewResponse=503;
+      await page.reload();
+      await page.getByText('Nedávnou aktivitu se nepodařilo načíst.',{exact:true}).waitFor();
+      await page.getByText('Aktivní incidenty',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      overviewResponse=200;
+      emptyActivity=true;
+      await retryActivity.click();
+      await noActivity.waitFor();
+      emptyActivity=false;
+      const periods=await verifyOverviewLocale({locale:'cs',incidents:'Aktivní incidenty',period:'Období brífinku',recent:'Poslední 2 hodiny',activity:'Úkol vytvořen'});
+      await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
+      // A paused response verifies the route scope and duplicate-submit guard.
+      // No request reaches a real AI provider.
+      const briefingRoutePattern='**/api/events/*/intelligence/catch-me-up';
+      let releaseBriefing;
+      const waitForRelease=new Promise(resolve=>{releaseBriefing=resolve;});
+      let briefingRequests=0;
+      const mockBriefing=async route=>{
+        briefingRequests++;
+        await waitForRelease;
+        await route.fulfill({status:200,json:{period:'TODAY',status:'DRAFT',briefing:'Synthetic operation briefing',itemCount:0,items:[],model:'fixture',durationMs:1,generatedAt:'2026-04-04T10:00:00Z'}});
+      };
+      await page.route(briefingRoutePattern,mockBriefing);
+      try {
+        const [request]=await Promise.all([
+          page.waitForRequest(r=>r.url().endsWith('/intelligence/catch-me-up')&&r.method()==='POST'),
+          periods.selectOption('TODAY'),
+        ]);
+        assert.equal(request.url(),base+'/api/events/'+fixture.event+'/intelligence/catch-me-up');
+        assert.equal(request.postDataJSON().period,'TODAY');
+        const preparing=page.getByRole('button',{name:'Připravuji brífink…',exact:true});
+        await preparing.waitFor();
+        assert.equal(await preparing.isDisabled(),true);
+        assert.equal(await periods.isDisabled(),true);
+        releaseBriefing();
+        await page.getByText('Synthetic operation briefing',{exact:true}).waitFor();
+        assert.equal(briefingRequests,1);
+        assert.equal(await periods.isEnabled(),true);
+      } finally {
+        releaseBriefing();
+        await page.unroute(briefingRoutePattern,mockBriefing);
+      }
+      for(const variant of [
+        {locale:'de',incidents:'Aktive Vorfälle',period:'Zeitraum des Briefings',recent:'Letzte 2 Stunden',activity:'Aufgabe erstellt'},
+        {locale:'pl',incidents:'Aktywne incydenty',period:'Okres odprawy',recent:'Ostatnie 2 godziny',activity:'Utworzono zadanie'},
+        {locale:'en',incidents:'Active incidents',period:'Briefing period',recent:'Last 2 hours',activity:'Task created'},
+      ]){
+        assert.ok((await admin.request.patch(pref,{data:{locale:variant.locale}})).ok());
+        await verifyOverviewLocale(variant);
+      }
+    } finally {
+      await page.unroute(overviewTimeline,overviewActivity);
+    }
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }
