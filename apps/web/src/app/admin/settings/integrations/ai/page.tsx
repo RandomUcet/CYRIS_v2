@@ -141,7 +141,7 @@ export default function AdminAIIntegrationsPage() {
       <RefreshCw size={15} aria-hidden="true" />{t('action.refresh')}
     </button>}>
     <div className={styles.page}>
-      <header className={styles.pageHeader}><h1>{title}</h1><p>{t('ai.settings.description')}</p></header>
+      <header className={styles.pageHeader}><p>{t('ai.settings.description')}</p></header>
       {fetchError && <ErrorState message={fetchError} onRetry={busy ? undefined : loadProviders} />}
       {providers === null && !fetchError && <LoadingState />}
       {providers && <>

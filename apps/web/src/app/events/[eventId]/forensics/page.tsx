@@ -155,12 +155,12 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
 
   const columns: Column<ForensicAnalysisListItemDto>[] = [
     {
-      header: 'Identifier',
+      header: tr('Identifier', 'Identifikátor', 'Kennung', 'Identyfikator'),
       accessor: (row) => <RecordIdentifier value={row.analysisNumber} />,
       width: '120px',
     },
     {
-      header: 'Analysis Type',
+      header: tr('Analysis Type', 'Typ analýzy', 'Analysetyp', 'Typ analizy'),
       accessor: (row) => (
         <span className="badge badge-neutral" style={{ fontSize: '11px', fontFamily: 'monospace' }}>
           {row.analysisType.replace(/_/g, ' ')}
@@ -169,34 +169,34 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
       width: '160px',
     },
     {
-      header: 'Purpose / Focus',
+      header: tr('Purpose / Focus', 'Účel / zaměření', 'Zweck / Fokus', 'Cel / zakres'),
       accessor: (row) => (
         <div>
-          <div style={{ fontWeight: 500, color: 'var(--color-text-bright)' }}>
-            {row.purpose || 'No purpose specified'}
+          <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+            {row.purpose || tr('No purpose specified', 'Účel neuveden', 'Kein Zweck angegeben', 'Nie określono celu')}
           </div>
           {row.conclusion && (
-            <div style={{ fontSize: '12px', color: 'var(--color-text-dim)', marginTop: '2px' }}>
-              Conclusion: {row.conclusion.slice(0, 80)}...
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              {tr('Conclusion', 'Závěr', 'Fazit', 'Wniosek')}: {row.conclusion.slice(0, 80)}...
             </div>
           )}
         </div>
       ),
     },
     {
-      header: 'Priority',
+      header: tr('Priority', 'Priorita', 'Priorität', 'Priorytet'),
       accessor: (row) => <PriorityBadge priority={row.priority} />,
       width: '100px',
     },
     {
-      header: 'Status',
+      header: tr('Status', 'Stav', 'Status', 'Status'),
       accessor: (row) => <StatusBadge status={row.status} />,
       width: '130px',
     },
     {
-      header: 'Requested',
+      header: tr('Requested', 'Zadáno', 'Angefordert', 'Zlecono'),
       accessor: (row) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
+        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
           {formatDate(row.requestedAt)}
         </span>
       ),
@@ -210,7 +210,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
           className="btn btn-secondary btn-sm"
           style={{ padding: '3px 8px' }}
         >
-          View <ArrowRight size={13} style={{ marginLeft: '4px' }} />
+          {tr('View', 'Otevřít', 'Öffnen', 'Otwórz')} <ArrowRight size={13} style={{ marginLeft: '4px' }} />
         </Link>
       ),
       width: '80px',
@@ -220,65 +220,68 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Event', href: `/events/${eventId}/overview` },
-        { label: 'Forensics & Technical Operations', href: `/events/${eventId}/forensics` },
+        { label: tr('Operation', 'Operace', 'Einsatz', 'Operacja'), href: `/events/${eventId}/overview` },
+        { label: tr('Digital forensics', 'Digitální forenzika', 'Digitale Forensik', 'Informatyka śledcza'), href: `/events/${eventId}/forensics` },
       ]}
     >
       <div className={workStyles.page}>
         <header className={workStyles.header}>
-          <div className={workStyles.heading}><h1>{cs?'Digitální forenzní analýza':'Digital forensics'}</h1><p>{cs?'Žádanky, odborné rozbory, přidělení a výsledky.':'Requests, specialist analyses, assignments and results.'}</p></div>
+          <div className={workStyles.heading}>
+            <h1>{tr('Digital forensics', 'Digitální forenzní analýza', 'Digitale Forensik', 'Informatyka śledcza')}</h1>
+            <p>{tr('Requests, specialist analyses, assignments and results.', 'Žádanky, odborné rozbory, přidělení a výsledky.', 'Anfragen, Fachanalysen, Zuweisungen und Ergebnisse.', 'Zlecenia, analizy specjalistyczne, przydziały i wyniki.')}</p>
+          </div>
           <div className={workStyles.actions}>
             <Link href={`/events/${eventId}/forensics/indicators`} className="btn btn-secondary">
               <Hash size={14} style={{ marginRight: '6px' }} />
-              {cs?'Technické indikátory':'Technical indicators'}
+              {tr('Technical indicators', 'Technické indikátory', 'Technische Indikatoren', 'Wskaźniki techniczne')}
             </Link>
-            <button className="btn btn-secondary" onClick={fetchAnalyses} title={cs?'Obnovit žádanky':'Refresh analysis queue'} aria-label={cs?'Obnovit žádanky':'Refresh analysis queue'}>
+            <button className="btn btn-secondary" onClick={fetchAnalyses} title={tr('Refresh analysis queue', 'Obnovit žádanky', 'Warteschlange aktualisieren', 'Odśwież kolejkę')} aria-label={tr('Refresh analysis queue', 'Obnovit žádanky', 'Warteschlange aktualisieren', 'Odśwież kolejkę')}>
               <RefreshCw size={14} />
             </button>
             {canRequest && (
               <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
                 <Plus size={14} style={{ marginRight: '6px' }} />
-                {cs?'Zadat forenzní rozbor':'Request forensic analysis'}
+                {tr('Request forensic analysis', 'Zadat forenzní rozbor', 'Forensische Analyse anfordern', 'Zleć analizę kryminalistyczną')}
               </button>
             )}
           </div>
         </header>
 
-        <div className={workStyles.views} role="group" aria-label={cs?'Pracovní pohled':'Work view'}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={workStyles.view} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?(cs?'Vše dostupné':'All accessible'):value==='requested'?(cs?'Moje žádanky':'My requests'):(cs?'Moje práce a nepřevzaté žádanky týmu':'My work and unclaimed team requests')}</button>)}</div>
+        <div className={workStyles.views} role="group" aria-label={tr('Work view', 'Pracovní pohled', 'Arbeitsansicht', 'Widok pracy')}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={workStyles.view} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?tr('All accessible','Vše dostupné','Alle zugänglichen','Wszystkie dostępne'):value==='requested'?tr('My requests','Moje žádanky','Meine Anfragen','Moje zlecenia'):tr('My work and unclaimed team requests','Moje práce a nepřevzaté žádanky týmu','Meine Arbeit & offene Teamanfragen','Moja praca i nieprzypisane zlecenia zespołu')}</button>)}</div>
         <FilterBar
           searchValue={search}
           onSearchChange={value=>{setSearch(value);setPage(1);}}
-          searchPlaceholder={cs?'Hledat identifikátor, účel nebo typ…':'Search identifier, purpose or type…'}
+          searchPlaceholder={tr('Search identifier, purpose or type…','Hledat identifikátor, účel nebo typ…','Kennung, Zweck oder Typ suchen…','Szukaj identyfikatora, celu lub typu…')}
           filters={[
             {
-              label: 'Status',
+              label: tr('Status', 'Stav', 'Status', 'Status'),
               value: statusFilter,
               options: [
-                { label: 'All Statuses', value: '' },
-                { label: 'Requested', value: 'REQUESTED' },
-                { label: 'Accepted', value: 'ACCEPTED' },
-                { label: 'In Progress', value: 'IN_PROGRESS' },
-                { label: 'Completed', value: 'COMPLETED' },
-                { label: 'Approved', value: 'APPROVED' },
-                { label: 'Rejected', value: 'REJECTED' },
-                { label: 'Cancelled', value: 'CANCELLED' },
+                { label: tr('All Statuses', 'Všechny stavy', 'Alle Status', 'Wszystkie statusy'), value: '' },
+                { label: tr('Requested', 'Zadáno', 'Angefordert', 'Zlecono'), value: 'REQUESTED' },
+                { label: tr('Accepted', 'Přijato', 'Angenommen', 'Przyjęto'), value: 'ACCEPTED' },
+                { label: tr('In Progress', 'Probíhá', 'In Bearbeitung', 'W toku'), value: 'IN_PROGRESS' },
+                { label: tr('Completed', 'Dokončeno', 'Abgeschlossen', 'Zakończono'), value: 'COMPLETED' },
+                { label: tr('Approved', 'Schváleno', 'Freigegeben', 'Zatwierdzono'), value: 'APPROVED' },
+                { label: tr('Rejected', 'Zamítnuto', 'Abgelehnt', 'Odrzucono'), value: 'REJECTED' },
+                { label: tr('Cancelled', 'Zrušeno', 'Storniert', 'Anulowano'), value: 'CANCELLED' },
               ],
               onChange: value=>{setStatusFilter(value);setPage(1);},
             },
             {
-              label: 'Analysis Type',
+              label: tr('Analysis Type', 'Typ analýzy', 'Analysetyp', 'Typ analizy'),
               value: typeFilter,
               options: [
-                { label: 'All Types', value: '' },
-                { label: 'Disk Image', value: 'DISK_IMAGE' },
-                { label: 'File Analysis', value: 'FILE_ANALYSIS' },
-                { label: 'Memory Analysis', value: 'MEMORY_ANALYSIS' },
-                { label: 'Network Analysis', value: 'NETWORK_ANALYSIS' },
-                { label: 'Mobile Device', value: 'MOBILE_DEVICE' },
-                { label: 'Malware Analysis', value: 'MALWARE_ANALYSIS' },
-                { label: 'Log Analysis', value: 'LOG_ANALYSIS' },
-                { label: 'Account Analysis', value: 'ACCOUNT_ANALYSIS' },
-                { label: 'Other', value: 'OTHER' },
+                { label: tr('All Types', 'Všechny typy', 'Alle Typen', 'Wszystkie typy'), value: '' },
+                { label: tr('Disk Image', 'Obraz disku', 'Datenträgerabbild', 'Obraz dysku'), value: 'DISK_IMAGE' },
+                { label: tr('File Analysis', 'Analýza souborů', 'Dateianalyse', 'Analiza plików'), value: 'FILE_ANALYSIS' },
+                { label: tr('Memory Analysis', 'Analýza paměti', 'Speicheranalyse', 'Analiza pamięci'), value: 'MEMORY_ANALYSIS' },
+                { label: tr('Network Analysis', 'Síťová analýza', 'Netzwerkanalyse', 'Analiza sieci'), value: 'NETWORK_ANALYSIS' },
+                { label: tr('Mobile Device', 'Mobilní zařízení', 'Mobilgerät', 'Urządzenie mobilne'), value: 'MOBILE_DEVICE' },
+                { label: tr('Malware Analysis', 'Analýza malwaru', 'Malware-Analyse', 'Analiza złośliwego oprogramowania'), value: 'MALWARE_ANALYSIS' },
+                { label: tr('Log Analysis', 'Analýza logů', 'Protokollanalyse', 'Analiza logów'), value: 'LOG_ANALYSIS' },
+                { label: tr('Account Analysis', 'Analýza účtu', 'Kontoanalyse', 'Analiza konta'), value: 'ACCOUNT_ANALYSIS' },
+                { label: tr('Other', 'Jiné', 'Sonstiges', 'Inne'), value: 'OTHER' },
               ],
               onChange: value=>{setTypeFilter(value);setPage(1);},
             },
@@ -286,22 +289,22 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
         />
 
         {loading ? (
-          <LoadingState message="Loading forensic analyses..." />
+          <LoadingState message={tr('Loading forensic analyses...', 'Načítání forenzních žádanek…', 'Forensische Analysen werden geladen…', 'Wczytywanie analiz kryminalistycznych…')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchAnalyses} />
         ) : filteredAnalyses.length === 0 ? (
           <EmptyState
-            title="No Forensic Analyses Found"
+            title={tr('No Forensic Analyses Found', 'Žádné forenzní žádanky', 'Keine forensischen Analysen gefunden', 'Brak zleceń kryminalistycznych')}
             description={
               search || statusFilter || typeFilter
-                ? 'No analyses match the current filters.'
-                : (cs?'Nemáte žádné dostupné žádanky v tomto zobrazení. Ověřte členství, roli a přidělení s organizátorem.':'No accessible requests in this view. Check membership, role and assignment with the organizer.')
+                ? tr('No analyses match the current filters.', 'Aktuálním filtrům neodpovídají žádné žádanky.', 'Keine Analysen entsprechen den aktuellen Filtern.', 'Żadne analizy nie pasują do bieżących filtrów.')
+                : tr('No accessible requests in this view. Check membership, role and assignment with the organizer.', 'Nemáte žádné dostupné žádanky v tomto zobrazení. Ověřte členství, roli a přidělení s organizátorem.', 'Keine zugänglichen Anfragen in dieser Ansicht. Prüfen Sie Mitgliedschaft, Rolle und Zuweisung.', 'Brak dostępnych zleceń w tym widoku. Zweryfikuj członkostwo, rolę i przydział z organizatorem.')
             }
             action={
               canRequest ? (
                 <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
                   <Plus size={14} style={{ marginRight: '6px' }} />
-                  {cs?'Zadat forenzní rozbor':'Request forensic analysis'}
+                  {tr('Request forensic analysis', 'Zadat forenzní rozbor', 'Forensische Analyse anfordern', 'Zleć analizę kryminalistyczną')}
                 </button>
               ) : undefined
             }
