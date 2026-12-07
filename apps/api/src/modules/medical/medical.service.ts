@@ -187,6 +187,9 @@ export class MedicalService {
 
     // Reject cross-event reference IDs before allocating a MED number or writing any resource.
     await this.assertReferencesInEvent(eventId, dto);
+    // An explicit intake team must meet the same medical capability requirement
+    // as a receiving team during handoff. Never route patient data to a generic unit.
+    if (dto.assignedUnitId) await this.assertMedicalReceivingUnit(eventId, dto.assignedUnitId);
     const owningUnitId = dto.assignedUnitId ?? await this.resolveIntakeUnit(eventId, user.id);
     // A single medical-capable unit is safe to auto-select. Ambiguous/no unit stays
     // owner-only instead of disclosing sensitive patient records to the wrong team.
