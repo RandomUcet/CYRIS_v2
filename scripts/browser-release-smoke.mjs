@@ -1177,6 +1177,82 @@ try{
     assert.ok(legal.id);
     const courtEndpoint=apiRoot+'/court/'+legal.id,courtDetail=eventRoot+'/court/'+legal.id;
     const readCourt=async(context)=>{const response=await context.request.get(courtEndpoint);assert.equal(response.status(),200);const payload=await response.json();return payload.data??payload;};
+    // An authorized prosecutor can start in the empty inbox, file against a
+    // real fixture case, and recover the new request from a no-match filter.
+    const legalInbox=prosecutor.page;
+    await legalInbox.goto(eventRoot+'/legal-requests');
+    const empty=legalInbox.locator('.legal-inbox-empty');
+    await empty.getByText('No requests yet',{exact:true}).waitFor();
+    const caseListUrl=apiRoot+'/court';
+    const pageUrl=url=>url.origin+url.pathname===caseListUrl&&url.searchParams.has('page');
+    const casePages=[];
+    let pageTwoAttempts=0;
+    const mockCasePages=route=>{
+      assert.equal(route.request().method(),'GET');
+      const number=Number(new URL(route.request().url()).searchParams.get('page'));
+      casePages.push(number);
+      if(number===1){
+        const closed=Array.from({length:20},(_,i)=>({...legal,id:'closed-case-'+i,eventId:fixture.event,title:'Closed fixture '+i,status:'CLOSED'}));
+        return route.fulfill({json:{items:closed,total:21,page:1,limit:20}});
+      }
+      assert.equal(number,2);
+      if(++pageTwoAttempts===1)return route.fulfill({status:503,json:{message:'Temporary page failure'}});
+      return route.fulfill({json:{items:[{...legal,eventId:fixture.event,status:'OPEN'}],total:21,page:2,limit:20}});
+    };
+    await legalInbox.route(pageUrl,mockCasePages);
+    const composer=legalInbox.getByRole('region',{name:'New request',exact:true});
+    try {
+      await empty.getByRole('button',{name:'New request',exact:true}).click();
+      await composer.waitFor();
+      await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
+      await composer.getByText('No open judicial case has loaded yet. Load more cases.',{exact:true}).waitFor();
+      await composer.getByRole('button',{name:'Load more cases',exact:true}).click();
+      const caseLoadError=composer.getByRole('alert').filter({hasText:'Unable to load cases.'});
+      await caseLoadError.getByRole('button',{name:'Try again',exact:true}).click();
+      await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+      assert.deepEqual(casePages,[1,2,2],'retry the failed page without restarting the list');
+    } finally {
+      await legalInbox.unroute(pageUrl,mockCasePages);
+    }
+    // Start fresh, then exercise the real ACL-filtered server search instead of paging the mock list.
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    await legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true}).click();
+    const caseSearch=composer.getByRole('searchbox',{name:'Find a judicial case',exact:true});
+    const searchCases=composer.getByRole('button',{name:'Search cases',exact:true});
+    await caseSearch.fill('no matching judicial fixture');
+    await searchCases.click();
+    await composer.getByText('No accessible open judicial case matches the search.',{exact:false}).waitFor();
+    await caseSearch.fill(legalTitle);
+    const [searchedCases]=await Promise.all([
+      legalInbox.waitForResponse(r=>pageUrl(new URL(r.url()))&&new URL(r.url()).searchParams.get('q')===legalTitle),
+      searchCases.click(),
+    ]);
+    assert.ok(searchedCases.ok());
+    assert.equal(new URL(searchedCases.url()).searchParams.get('page'),'1');
+    assert.equal(new URL(searchedCases.url()).searchParams.get('limit'),'20');
+    await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+    assert.equal(await caseSearch.isDisabled(),true,'search cannot discard an open case-specific form');
+    const subject='Synthetic inbox evidence request';
+    await composer.getByLabel('Subject',{exact:true}).fill(subject);
+    await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
+    const [filed]=await Promise.all([
+      legalInbox.waitForResponse(r=>r.url()===courtEndpoint+'/requests'&&r.request().method()==='POST'),
+      composer.getByRole('button',{name:'File request',exact:true}).click(),
+    ]);
+    assert.equal(filed.status(),201);
+    await composer.getByText(subject,{exact:true}).waitFor();
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    const composerToggle=legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true});
+    assert.equal(await composerToggle.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    const search=legalInbox.getByRole('searchbox',{name:'Search',exact:true});
+    await search.fill('no matching fixture request');
+    await empty.getByText('No matching requests',{exact:true}).waitFor();
+    await empty.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.screenshot({path:join(output,'legal-inbox-filed-request.png'),fullPage:true});
     const charge={title:'Synthetic exercise charge',description:'Synthetic role separation fixture'};
     assert.equal((await prosecutor.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),201);
     assert.equal((await judicial.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),403);
