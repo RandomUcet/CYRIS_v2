@@ -363,7 +363,7 @@ jobs:
             done
           } > "$evidence_dir/identity.txt"
           printf 'baseline\tduration_seconds\tstatus\n' > "$evidence_dir/rehearsals.tsv"
-          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5; do
+          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0; do
             started=$SECONDS
             result=0
             sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" || result=$?
