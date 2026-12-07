@@ -530,6 +530,76 @@ try{
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
   }
+  // Render canonical stored templates in every supported locale and search by localized text.
+  try {
+    await page.setViewportSize({width:1440,height:1000});
+    for (const [locale, searchLabel, phrase] of [
+      ['en','Search roles','Processes laboratory work'],
+      ['cs','Hledat role','Zpracovává laboratorní práci'],
+      ['de','Rollen suchen','Bearbeitet Laboraufträge'],
+      ['pl','Szukaj ról','Realizuje prace laboratoryjne'],
+    ]) {
+      assert.ok((await admin.request.patch(pref,{data:{locale}})).ok());
+      await page.goto(base+'/admin/roles');
+      await page.waitForFunction(expected=>document.documentElement.lang===expected,locale);
+      await page.locator('#admin-role-exercise').selectOption(fixture.event);
+      const stock=page.getByRole('row').filter({has:page.getByText('laboratory-worker',{exact:true})});
+      const custom=page.getByRole('row').filter({has:page.getByText('Browser participant',{exact:true})});
+      await stock.getByText(phrase,{exact:false}).waitFor();
+      await custom.getByText('Browser custom role description',{exact:true}).waitFor();
+      const search=page.getByRole('textbox',{name:searchLabel,exact:true});
+      await search.fill(phrase);
+      await custom.waitFor({state:'hidden'});
+      assert.equal(await stock.isVisible(),true,'translated description remains searchable in '+locale);
+      await search.clear();
+      await custom.waitFor({state:'visible'});
+      if(locale==='en') {
+        const scope=page.getByRole('button',{name:'Assigned records',exact:true});
+        await scope.click();
+        await custom.waitFor({state:'hidden'});
+        await search.fill('no matching catalog role');
+        const clear=page.getByRole('button',{name:'Clear filters',exact:true});
+        await clear.click();
+        await custom.waitFor({state:'visible'});
+        assert.equal(await scope.getAttribute('aria-pressed'),'false');
+        assert.equal(await search.inputValue(),'');
+        assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+        const requester=page.getByRole('row').filter({has:page.getByText('laboratory-requester',{exact:true})});
+        const catalog=page.getByRole('region',{name:'Role catalog',exact:true});
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'Operation',exact:true}).click();
+        await requester.getByRole('button',{name:'Permissions (1)',exact:true}).click();
+        const filteredMatrix=catalog.getByRole('region',{name:/Permissions \(1\) · Operation$/});
+        await filteredMatrix.getByText('lab.request',{exact:true}).waitFor();
+        assert.equal(await filteredMatrix.getByText('lab.read',{exact:true}).count(),0);
+        await search.fill('lab.read');
+        await requester.waitFor({state:'hidden'});
+        await search.clear();
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'All',exact:true}).click();
+        const fullMatrix=catalog.getByRole('region',{name:/Permissions \(2\)$/});
+        await fullMatrix.getByText('lab.read',{exact:true}).waitFor();
+        await fullMatrix.getByText('lab.request',{exact:true}).waitFor();
+      }
+      if(locale==='cs') {
+        await search.fill('zpracovava laboratorni praci');
+        await custom.waitFor({state:'hidden'});
+        assert.equal(await stock.isVisible(),true);
+        await search.clear();
+        await custom.waitFor({state:'visible'});
+        await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
+        await page.setViewportSize({width:390,height:844});
+        const catalogRegion=page.getByRole('region',{name:'Katalog rolí',exact:true});
+        await stock.getByRole('button',{name:/^Oprávnění \(\d+\)$/}).click();
+        const matrix=catalogRegion.getByRole('region',{name:/^Laboratorní pracovník · Oprávnění/});
+        await matrix.waitFor();
+        await matrix.getByText('lab.read',{exact:true}).waitFor();
+        assert.ok(await catalogRegion.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'role catalog must fit the viewport with permission details open');
+        await page.screenshot({path:join(output,'admin-role-catalog-cs-mobile-open.png'),fullPage:true});
+        await page.setViewportSize({width:1440,height:1000});
+      }
+    }
+  } finally {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
   {
