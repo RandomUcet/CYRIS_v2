@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import {
   getDbClient,
@@ -17,6 +17,8 @@ import {
   cases,
   auditEvents,
   internalThreads,
+  internalMessages,
+  internalMessageRecipients,
   outboundEmailDispatches,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
@@ -156,6 +158,7 @@ skipWithoutVerifiedDatabase(
         saveAsDraft: true,
       });
       assert.equal(draftThread.messages[0]!.status, 'DRAFT');
+      await assert.rejects(service.replyToThread(eventId,alice,draftThread.threadId,{body:'Draft only',linkedResourceIds:[]}),ConflictException);
 
       // Bob cannot see Alice's unsent draft
       await assert.rejects(service.getThread(eventId, bob, draftThread.threadId), ForbiddenException);
@@ -167,6 +170,11 @@ skipWithoutVerifiedDatabase(
       assert.equal(sentThread.messages[0]!.status, 'SENT');
       assert.equal(sentThread.messages[0]!.links[0]!.accessible, true);
       assert.match(sentThread.messages[0]!.links[0]!.label, /CASE-0042/);
+      const sentId=sentThread.messages[0]!.id;
+      await assert.rejects(service.updateDraft(eventId,alice,sentId,{body:'Do not overwrite sent message'}),NotFoundException);
+      await assert.rejects(service.deleteDraft(eventId,alice,sentId),NotFoundException);
+      await assert.rejects(service.sendDraft(eventId,alice,sentId),NotFoundException);
+      assert.equal((await service.getThread(eventId,alice,draftThread.threadId)).messages[0]!.body,'Updated message body referencing CASE-0042.');
 
       // 4. Bob reads thread in inbox: restricted Police case link MUST be redacted (no title leak!)
       const bobInbox = await service.listThreads(eventId, bob, 'INBOX');
@@ -185,6 +193,40 @@ skipWithoutVerifiedDatabase(
       await service.setThreadArchived(eventId, bob, draftThread.threadId, true);
       const bobArchived = await service.listThreads(eventId, bob, 'ARCHIVED');
       assert.equal(bobArchived.items.length, 1);
+
+      // Same thread, distinct audience: neither recipient may see messages
+      // addressed exclusively to the other, including subject and link metadata.
+      const privateId=generateId();
+      await tx.insert(internalMessages).values({
+        id:privateId,threadId:draftThread.threadId,eventId,senderUserId:aliceId,
+        status:'SENT',subject:'Restricted EXCON follow-up',body:'EXCON-only message body',
+        sentAt:new Date(),
+      });
+      await tx.insert(internalMessageRecipients).values({
+        id:generateId(),messageId:privateId,eventId,recipientType:'USER',recipientId:exconId,folder:'INBOX',
+      });
+      const bobAfter=await service.getThread(eventId,bob,draftThread.threadId);
+      assert.equal(bobAfter.messages.length,2);
+      assert.ok(!JSON.stringify(bobAfter).includes('EXCON-only'));
+      assert.ok(!JSON.stringify(bobAfter).includes('Restricted EXCON follow-up'));
+      const exconOnly=await service.getThread(eventId,excon,draftThread.threadId);
+      assert.deepEqual(exconOnly.messages.map(m=>m.id),[privateId]);
+      assert.equal(exconOnly.subject,'Restricted EXCON follow-up');
+      assert.ok(!JSON.stringify(exconOnly).includes('CASE-0042'));
+      assert.equal((await service.getThread(eventId,alice,draftThread.threadId)).messages.length,3);
+
+      // Recipient membership may change after a draft has been saved.
+      const revoked=await service.createMessage(eventId,alice,{
+        subject:'Recipient revoked before send',body:'Must remain a draft',
+        recipients:[{type:'USER',id:bobId}],linkedResourceIds:[],saveAsDraft:true,
+      });
+      const revokedId=revoked.messages[0]!.id;
+      await tx.update(eventMemberships).set({status:'INACTIVE'}).where(eq(eventMemberships.id,bobMemberId));
+      await assert.rejects(service.sendDraft(eventId,alice,revokedId),BadRequestException);
+      const [stillDraft]=await tx.select({status:internalMessages.status}).from(internalMessages).where(eq(internalMessages.id,revokedId));
+      assert.equal(stillDraft?.status,'DRAFT');
+      await tx.update(eventMemberships).set({status:'ACTIVE'}).where(eq(eventMemberships.id,bobMemberId));
+      await service.deleteDraft(eventId,alice,revokedId);
 
       // 6. Authorized Outbound Email: ordinary participant denied (403)
       await assert.rejects(
@@ -224,6 +266,13 @@ skipWithoutVerifiedDatabase(
       });
       assert.equal(failed.status, 'FAILED');
       assert.equal(failed.canRetry, true);
+
+      // A retry must not silently target a mailbox changed since the failed attempt.
+      const sentBeforeChangedAddress=sentEmails.length;
+      await tx.update(users).set({email:'changed-'+aliceId+'@example.invalid'}).where(eq(users.id,aliceId));
+      await assert.rejects(service.retryOutboundEmail(eventId,excon,failed.id),ConflictException);
+      assert.equal(sentEmails.length,sentBeforeChangedAddress);
+      await tx.update(users).set({email:`${aliceId}@example.invalid`}).where(eq(users.id,aliceId));
 
       nextOutcome = 'accepted';
       const retried = await service.retryOutboundEmail(eventId, excon, failed.id);

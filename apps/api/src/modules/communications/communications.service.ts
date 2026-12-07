@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
+import { outboundRecipientFingerprint, attemptOutboundBatch } from './outbound-safety.js';
 import {
   events,
   users,
@@ -134,6 +134,7 @@ export class CommunicationsService {
     const unique = new Map<string, CommunicationRecipientRef>();
     for (const r of recipients) unique.set(`${r.type}:${r.id}`, r);
     const deduped = [...unique.values()];
+    if(!deduped.length||deduped.length>25)throw new BadRequestException('Select between 1 and 25 recipients');
     const userIds = deduped.filter((r) => r.type === 'USER').map((r) => r.id);
     const unitIds = deduped.filter((r) => r.type === 'UNIT').map((r) => r.id);
 
@@ -141,10 +142,12 @@ export class CommunicationsService {
       const members = await this.db.client
         .select({ userId: eventMemberships.userId })
         .from(eventMemberships)
+        .innerJoin(users,eq(users.id,eventMemberships.userId))
         .where(
           and(
             eq(eventMemberships.eventId, eventId),
             eq(eventMemberships.status, 'ACTIVE'),
+            eq(users.status,'ACTIVE'),
             inArray(eventMemberships.userId, userIds),
           ),
         );
@@ -159,6 +162,7 @@ export class CommunicationsService {
         .where(
           and(
             eq(organizationalUnits.eventId, eventId),
+            isNull(organizationalUnits.archivedAt),
             inArray(organizationalUnits.id, unitIds),
           ),
         );
@@ -528,22 +532,26 @@ export class CommunicationsService {
       .where(and(eq(internalMessages.threadId, threadId), eq(internalMessages.eventId, eventId)))
       .orderBy(asc(internalMessages.createdAt));
 
-    const visibleMsgs = msgs.filter((m) => m.msg.status === 'SENT' || m.msg.senderUserId === user.id);
-    if (visibleMsgs.length === 0) throw new ForbiddenException('Thread access denied');
-
-    const msgIds = visibleMsgs.map((m) => m.msg.id);
-    const [recipRows, linkRows] = await Promise.all([
-      this.db.client.select().from(internalMessageRecipients).where(inArray(internalMessageRecipients.messageId, msgIds)),
-      this.db.client.select().from(internalMessageLinks).where(inArray(internalMessageLinks.messageId, msgIds)),
-    ]);
-
-    const myRecipRows = recipRows.filter(
-      (r) =>
-        (r.recipientType === 'USER' && r.recipientId === user.id) ||
-        (r.recipientType === 'UNIT' && unitIds.includes(r.recipientId)),
-    );
-    const isParticipant = visibleMsgs.some((m) => m.msg.senderUserId === user.id) || myRecipRows.length > 0;
-    if (!isParticipant) throw new ForbiddenException('You are not a participant in this thread');
+    // Thread membership is not permission to read every message in that thread.
+    // Author-only drafts and individual sent-message audiences are evaluated first.
+    const candidates=msgs.filter(m=>m.msg.status==='SENT'||m.msg.senderUserId===user.id);
+    if(!candidates.length)throw new ForbiddenException('Thread access denied');
+    const candidateIds=candidates.map(m=>m.msg.id);
+    const audience=await this.db.client.select().from(internalMessageRecipients)
+      .where(and(eq(internalMessageRecipients.eventId,eventId),inArray(internalMessageRecipients.messageId,candidateIds)));
+    const isMyRecipient=(r:typeof internalMessageRecipients.$inferSelect)=>
+      (r.recipientType==='USER'&&r.recipientId===user.id)||
+      (r.recipientType==='UNIT'&&unitIds.includes(r.recipientId));
+    const receivedIds=new Set(audience.filter(isMyRecipient).map(r=>r.messageId));
+    const visibleMsgs=candidates.filter(m=>m.msg.senderUserId===user.id||
+      (m.msg.status==='SENT'&&receivedIds.has(m.msg.id)));
+    if(!visibleMsgs.length)throw new ForbiddenException('You are not a participant in this thread');
+    const visibleIds=new Set(visibleMsgs.map(m=>m.msg.id));
+    const recipRows=audience.filter(r=>visibleIds.has(r.messageId));
+    const linkRows=await this.db.client.select().from(internalMessageLinks)
+      .where(and(eq(internalMessageLinks.eventId,eventId),inArray(internalMessageLinks.messageId,[...visibleIds])));
+    const sentIds=new Set(visibleMsgs.filter(m=>m.msg.status==='SENT').map(m=>m.msg.id));
+    const myRecipRows=recipRows.filter(r=>sentIds.has(r.messageId)&&isMyRecipient(r));
 
     // Mark direct user receipts as read
     const unreadDirectIds = myRecipRows
@@ -605,7 +613,7 @@ export class CommunicationsService {
     }));
 
     const archived = myRecipRows.length > 0 && myRecipRows.every((r) => r.folder === 'ARCHIVED');
-    return { threadId: thread.id, subject: thread.subject, archived, messages };
+    return { threadId: thread.id, subject: visibleMsgs[0]!.msg.subject, archived, messages };
   }
 
   async createMessage(
@@ -709,16 +717,20 @@ export class CommunicationsService {
       ? await this.validateLinkedResources(eventId, user, input.linkedResourceIds)
       : null;
 
-    const now = new Date();
+    const now = new Date(Math.max(Date.now(),draft.updatedAt.getTime()+1));
     await this.db.client.transaction(async (tx) => {
-      await tx
+      const [claimed]=await tx
         .update(internalMessages)
         .set({
           ...(input.subject !== undefined ? { subject: input.subject } : {}),
           ...(input.body !== undefined ? { body: input.body } : {}),
           updatedAt: now,
         })
-        .where(eq(internalMessages.id, messageId));
+        .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+        .returning({id:internalMessages.id});
+      if(!claimed)throw new ConflictException('Draft changed; reopen before editing');
       if (input.subject !== undefined) {
         await tx
           .update(internalThreads)
@@ -776,12 +788,26 @@ export class CommunicationsService {
     if (!draft) throw new NotFoundException('Draft message not found');
     if (draft.senderUserId !== user.id) throw new ForbiddenException('Only the draft author may send it');
 
-    const now = new Date();
+    // Revalidate the actual persisted draft audience and attachments before
+    // sending. A changed draft revision cannot use this validation result.
+    const [savedRecipients,savedLinks]=await Promise.all([
+      this.db.client.select().from(internalMessageRecipients)
+        .where(and(eq(internalMessageRecipients.eventId,eventId),eq(internalMessageRecipients.messageId,messageId))),
+      this.db.client.select().from(internalMessageLinks)
+        .where(and(eq(internalMessageLinks.eventId,eventId),eq(internalMessageLinks.messageId,messageId))),
+    ]);
+    await this.validateRecipients(eventId,savedRecipients.map(r=>({type:r.recipientType as 'USER'|'UNIT',id:r.recipientId})));
+    await this.validateLinkedResources(eventId,user,savedLinks.map(l=>l.resourceId));
+    const now = new Date(Math.max(Date.now(),draft.updatedAt.getTime()+1));
     await this.db.client.transaction(async (tx) => {
-      await tx
+      const [claimed]=await tx
         .update(internalMessages)
         .set({ status: 'SENT', sentAt: now, updatedAt: now })
-        .where(eq(internalMessages.id, messageId));
+        .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+        .returning({id:internalMessages.id});
+      if(!claimed)throw new ConflictException('Draft changed; reopen before sending');
       await tx
         .update(internalThreads)
         .set({ lastMessageAt: now })
@@ -818,7 +844,12 @@ export class CommunicationsService {
     if (!draft) throw new NotFoundException('Draft message not found');
     if (draft.senderUserId !== user.id) throw new ForbiddenException('Only the draft author may delete it');
 
-    await this.db.client.delete(internalMessages).where(eq(internalMessages.id, messageId));
+    const [deleted]=await this.db.client.delete(internalMessages)
+      .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+      .returning({id:internalMessages.id});
+    if(!deleted)throw new ConflictException('Draft changed; reopen before deleting');
     return { deleted: true };
   }
 
@@ -833,8 +864,10 @@ export class CommunicationsService {
     const linkedIds = await this.validateLinkedResources(eventId, user, input.linkedResourceIds);
 
     // Reply addresses the original sender & recipients (excluding self when others exist)
+    const sentMessages=existing.messages.filter(m=>m.status==='SENT');
+    if(!sentMessages.length)throw new ConflictException('Send the draft before replying');
     const allTargets = new Map<string, CommunicationRecipientRef>();
-    for (const msg of existing.messages) {
+    for (const msg of sentMessages) {
       if (msg.senderUserId !== user.id) {
         allTargets.set(`USER:${msg.senderUserId}`, { type: 'USER', id: msg.senderUserId });
       }
@@ -848,6 +881,7 @@ export class CommunicationsService {
       allTargets.set(`USER:${user.id}`, { type: 'USER', id: user.id });
     }
 
+    const replyTargets=await this.validateRecipients(eventId,[...allTargets.values()]);
     const now = new Date();
     const messageId = generateId();
     await this.db.client.transaction(async (tx) => {
@@ -857,14 +891,14 @@ export class CommunicationsService {
         eventId,
         senderUserId: user.id,
         status: 'SENT',
-        subject: existing.subject,
+        subject: sentMessages[0]!.subject,
         body: input.body,
         sentAt: now,
         createdAt: now,
         updatedAt: now,
       });
       await tx.insert(internalMessageRecipients).values(
-        [...allTargets.values()].map((r) => ({
+        replyTargets.map((r) => ({
           id: generateId(),
           messageId,
           eventId,
@@ -1044,37 +1078,14 @@ export class CommunicationsService {
     }
 
     const targets = await this.resolveOutboundTargets(eventId, input.recipientType, input.recipientId);
-    const recipientHash = createHash('sha256')
-      .update(`${input.recipientType}:${input.recipientId}:${targets.mailboxes.join(',')}`)
-      .digest('hex');
+    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
+    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
+    const recipientHash = outboundRecipientFingerprint(input.recipientType,input.recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets);
 
     const id = generateId();
     const now = new Date();
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, input.noticeText);
-    const captureRecipient =
-      this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
-
-    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' = 'ACCEPTED';
-    let lastError: string | null = null;
-    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
-
-    for (const to of deliveryTargets) {
-      const result = await this.mail.sendAuthorizedCommunication({
-        to,
-        subject: `[CYRIS] ${input.subjectSummary}`,
-        text: emailBody,
-      });
-      if (result.outcome === 'unknown') {
-        finalStatus = 'UNKNOWN';
-        lastError = result.reason ?? 'connection';
-        break;
-      }
-      if (result.outcome !== 'accepted') {
-        finalStatus = 'FAILED';
-        lastError = result.reason ?? 'unavailable';
-      }
-    }
-
     await this.db.client.insert(outboundEmailDispatches).values({
       id,
       eventId,
@@ -1086,13 +1097,25 @@ export class CommunicationsService {
       recipientHash,
       subjectSummary: input.subjectSummary,
       noticeText: input.noticeText,
-      status: finalStatus,
+      status: 'QUEUED',
       attemptCount: 1,
-      lastError,
+      lastError: null,
       lastAttemptAt: now,
       createdAt: now,
       updatedAt: now,
     });
+
+    // Persist the attempt before touching SMTP. QUEUED is deliberately not retryable:
+    // a process crash after relay acceptance cannot safely establish delivery status.
+    await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
+      category:'communication',resourceType:'outbound_email_dispatch',resourceId:id,
+      metadata:{attempt:1,recipientCount:deliveryTargets.length}});
+    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
+      to,subject:`[CYRIS] ${input.subjectSummary}`,text:emailBody,
+    }));
+    await this.db.client.update(outboundEmailDispatches)
+      .set({status:finalStatus,lastError,updatedAt:new Date()})
+      .where(and(eq(outboundEmailDispatches.id,id),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,1)));
 
     await this.audit.record({
       eventId,
@@ -1144,40 +1167,33 @@ export class CommunicationsService {
 
     const targets = await this.resolveOutboundTargets(eventId, recipientType, recipientId);
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, existing.noticeText);
-    const captureRecipient =
-      this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
     const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
-
-    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' = 'ACCEPTED';
-    let lastError: string | null = null;
-    for (const to of deliveryTargets) {
-      const result = await this.mail.sendAuthorizedCommunication({
-        to,
-        subject: `[CYRIS] ${existing.subjectSummary}`,
-        text: emailBody,
-      });
-      if (result.outcome === 'unknown') {
-        finalStatus = 'UNKNOWN';
-        lastError = result.reason ?? 'connection';
-        break;
-      }
-      if (result.outcome !== 'accepted') {
-        finalStatus = 'FAILED';
-        lastError = result.reason ?? 'unavailable';
-      }
+    if(outboundRecipientFingerprint(recipientType,recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets)!==existing.recipientHash){
+      throw new ConflictException('Recipient or delivery configuration changed; review and create a new dispatch');
     }
-
-    const now = new Date();
-    await this.db.client
-      .update(outboundEmailDispatches)
-      .set({
-        status: finalStatus,
-        attemptCount: existing.attemptCount + 1,
-        lastError,
-        lastAttemptAt: now,
-        updatedAt: now,
-      })
-      .where(eq(outboundEmailDispatches.id, dispatchId));
+    if(this.rateLimit)await this.rateLimit.enforceLimit({
+      bucket:'communication-outbound-email',subject:eventId,maxAttempts:10,windowSeconds:300,
+    });
+    const now=new Date();
+    const attempt=existing.attemptCount+1;
+    // A single atomic claim must win before any external side effect.
+    const [claimed]=await this.db.client.update(outboundEmailDispatches)
+      .set({status:'QUEUED',attemptCount:attempt,lastError:null,lastAttemptAt:now,updatedAt:now})
+      .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.eventId,eventId),
+        eq(outboundEmailDispatches.status,'FAILED'),eq(outboundEmailDispatches.attemptCount,existing.attemptCount)))
+      .returning({id:outboundEmailDispatches.id});
+    if(!claimed)throw new ConflictException('Dispatch has already been claimed or changed');
+    await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
+      category:'communication',resourceType:'outbound_email_dispatch',resourceId:dispatchId,
+      metadata:{attempt,recipientCount:deliveryTargets.length}});
+    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
+      to,subject:`[CYRIS] ${existing.subjectSummary}`,text:emailBody,
+    }));
+    await this.db.client.update(outboundEmailDispatches)
+      .set({status:finalStatus,lastError,updatedAt:new Date()})
+      .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,attempt)));
 
     await this.audit.record({
       eventId,
