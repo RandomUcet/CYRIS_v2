@@ -21,15 +21,18 @@ export function notificationDetail(item: Pick<NotificationItem, 'templateKey' | 
   return typeof value === 'string' ? value : '';
 }
 
+const normalizeNoticeSearch = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 /** Filters only the authenticated, event-scoped notifications returned by the API. */
 export function selectNotificationItems<T extends NotificationItem>(
   items: readonly T[], view: NotificationView, query: string, title: (item: T) => string,
 ): T[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const terms = normalizeNoticeSearch(query).trim().split(/\s+/).filter(Boolean);
   return items.filter(item => {
     if (view === 'UNREAD' && item.readAt) return false;
     if (view === 'ATTENTION' && item.severity !== 'ACTION' && item.severity !== 'URGENT') return false;
-    if (!needle) return true;
-    return [title(item), notificationDetail(item), item.type].join(' ').toLocaleLowerCase().includes(needle);
+    if (!terms.length) return true;
+    const searchable = normalizeNoticeSearch([title(item), notificationDetail(item), item.type].join(' '));
+    return terms.every(term => searchable.includes(term));
   });
 }
