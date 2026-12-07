@@ -36,6 +36,23 @@ The isolated composition `320341c` (tree `ff51b1de284b9ebb463df569450a45a3104827
 
 The next disposable composition `ee65cf0` (tree `cf0b8d7ae6cffd66a3f83eed11bc3c1933c29acb`) added the current #209, #213–#215, #216 at `3684670` and the contributor heads #199 `40c8123`, #200 `4f44386` and #212 `e528fde`. It also passed workspace typecheck and package/API/worker builds. These local trees preserve the published `main` and provide an isolated validation point.
 
+## Phase 1 Consolidated Integration Checkpoint (7 December 2026 — Antigravity)
+
+Branch `integration/27-product-recovery-consolidated` branched from live `main` (`56a874681644f0e75d24ae2019ee60e71a219af0`, tag `v2.6.0`) and integrated all 9 Codex development chains (`#203→#207→#208→#213→#218`, `#204→#210`, `#205→#217`, `#206→#215`, `#209`, `#211`, `#214`, `#216`, `#219`) plus all 8 Dot PRs (`#199`, `#200`, `#212`, `#220`, `#221`, `#222`, `#223`, `#224`) without duplicating stacked commits.
+
+- **Migrations & schema:** Linear sequence `0000` through `0049` (`0048_legal_corpus_scope.sql`, `0049_legal_corpus_edition_staging.sql`), zero numbering conflicts.
+- **Integration fix caught by live smoke:** PR `#224`'s notification filter check in `scripts/browser-release-smoke.mjs` referenced the already-closed `admin` page after line 851; isolated it into its own authenticated browser session context while preserving all assertions.
+- **Verified isolated full-stack checks (PostgreSQL 16 + Redis 7 + Typesense 27.1 + Silo S3 + Mailpit + compiled API/Worker/Web):**
+  - `pnpm typecheck` (7/7 packages) & `pnpm build` (7/7 packages including Next.js production build): **PASS**.
+  - `node scripts/run-tests.mjs` against real PostgreSQL + Redis: **763 PASS / 0 FAIL / 18 SKIP**.
+  - Dedicated `@cyris/worker` suites (all 6 files incl. `legal-corpus-sync.integration.test.ts` & `outbox-processor.integration.test.ts`): **PASS (0 FAIL)**.
+  - Populated schema upgrade rehearsals (`2.4.22`, `2.5.1`, `2.5.2 → 0049` with immutable audit): **3/3 PASS**.
+  - `notification-email-outbox.integration.test.ts`: **PASS**.
+  - `python3 -m unittest deploy/tests/test_cyrisctl.py -v`: **30/30 PASS**.
+  - Live Mailpit SMTP capture (`SMTP_MODE=capture`): `SMTP_VERIFY` (`connected`, 23 ms), `SMTP_TEST_SEND` (`accepted`, 17 ms, captured in Mailpit), `SMTP_QUEUE` (`enabled: true`, 0 failed).
+  - Canonical Typesense reindex (`101` projections) + full combined `scripts/browser-release-smoke.mjs` in real Chromium: **PASS (56 screenshots captured, 0 browser JS errors)**.
+- **Remaining non-local limitations (unchanged):** Production relay acceptance, physical DGX Spark throughput, clean Ubuntu 24.04 target host acceptance, live LDAP/OIDC, Polygon telemetry, and installed HTTPS trust (`SEC-UX-01`) remain separate operator-environment checks. Next active phase: Phase 2 Product Maturity (Legal Information System, Internal Communications & Authorized Outbound Email, CYRIS Design System & 4-locale completion).
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |

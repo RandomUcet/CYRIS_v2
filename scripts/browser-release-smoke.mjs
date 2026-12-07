@@ -1463,6 +1463,8 @@ try{
   } finally {await prosecutor.context.close();await judicial.context.close();}
   // Fixture-only notification browsing: use the real panel and send no mutations.
   {
+    const noticeActor=await login(fixture.adminEmail);
+    const noticePage=noticeActor.page;
     const matchesNotice=url=>url.origin===base&&url.pathname==='/api/notifications';
     const timestamp='2026-04-04T10:00:00Z';
     const scopedNotice={
@@ -1478,13 +1480,13 @@ try{
       const scoped=new URL(route.request().url()).searchParams.get('eventId')===fixture.event;
       return route.fulfill({json:{unreadCount:scoped?2:0,newItems:scoped?[scopedNotice,recentInfo]:[],earlierItems:[]}});
     };
-    await page.route(matchesNotice,projectedNotices);
     try {
-      await page.setViewportSize({width:390,height:844});
-      await page.goto(base+'/events/'+fixture.event+'/overview');
-      const trigger=page.getByRole('button',{name:'Open notifications',exact:true});
+      await noticePage.route(matchesNotice,projectedNotices);
+      await noticePage.setViewportSize({width:390,height:844});
+      await noticePage.goto(base+'/events/'+fixture.event+'/overview');
+      const trigger=noticePage.getByRole('button',{name:'Open notifications',exact:true});
       await trigger.click();
-      const panel=page.getByRole('dialog',{name:'NOTIFICATIONS',exact:true});
+      const panel=noticePage.getByRole('dialog',{name:'NOTIFICATIONS',exact:true});
       const search=panel.getByRole('searchbox',{name:'Search notifications',exact:true});
       await panel.getByText('Říční štáb',{exact:true}).waitFor();
       await panel.getByRole('button',{name:'Important',exact:true}).click();
@@ -1499,11 +1501,14 @@ try{
       assert.equal(await panel.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
       assert.ok(await search.evaluate(el=>document.activeElement===el),'clearing filters restores focus to notification search');
       assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'mobile notification center fits without horizontal scrolling');
-      await page.screenshot({path:join(output,'notification-center-filter-mobile.png'),fullPage:true});
+      await noticePage.screenshot({path:join(output,'notification-center-filter-mobile.png'),fullPage:true});
       await search.press('Escape');
       await panel.waitFor({state:'hidden'});
       assert.ok(await trigger.evaluate(el=>document.activeElement===el),'Escape restores focus to the notification trigger');
-    } finally {await page.unroute(matchesNotice,projectedNotices);}
+    } finally {
+      await noticePage.unroute(matchesNotice,projectedNotices);
+      await noticeActor.context.close();
+    }
   }
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
   console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
