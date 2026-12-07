@@ -229,13 +229,15 @@ function LegalWorkspace({
     };
   }, []);
 
+  const catalogRequest = useRef(0);
   const loadCatalogAndNotes = useCallback(async () => {
+    const request = ++catalogRequest.current;
     const [catalogRes, notesRes, casesRes] = await Promise.all([
       apiClient.listLegalCatalogActs(eventId, catalogFilter),
       apiClient.listLegalResearchNotes(eventId),
       apiClient.listAttachableLegalCases(eventId),
     ]);
-    if (!aliveRef.current) return;
+    if (!aliveRef.current || request !== catalogRequest.current) return;
     if (catalogRes.ok && catalogRes.data) {
       setActs(catalogRes.data.acts);
       setCoverage(catalogRes.data.coverage);
@@ -689,7 +691,10 @@ function LegalWorkspace({
                   <input
                     type="search"
                     value={catalogFilter}
-                    onChange={(e) => setCatalogFilter(e.target.value)}
+                    onChange={(e) => {
+                      catalogRequest.current++;
+                      setCatalogFilter(e.target.value);
+                    }}
                     placeholder={copy.catalogFilterPlaceholder}
                     aria-label={copy.catalogFilterPlaceholder}
                   />
