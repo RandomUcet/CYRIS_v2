@@ -30,7 +30,6 @@ export interface ExconOpsCopy {
   holdsDeliveryNote: string;
   manageAvailability: string;
   needsAttention: string;
-  noAttentionItems: string;
   clockPauseConfirm: string;
   clockResumeConfirm: string;
   clockChangeFailed: string;
@@ -47,9 +46,6 @@ export interface ExconOpsCopy {
   teamsAndMembersLabel: string;
   teamsWord: string;
   accountsWord: string;
-  runSheetLink: string;
-  dataPrepLink: string;
-  broadcastsLink: string;
   tabFeedLabel: string;
   tabUpcomingInjects: string;
   tabScheduledMessages: string;
@@ -124,7 +120,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     holdsDeliveryNote: 'Automatické odesílání respektuje aktivní blokace.',
     manageAvailability: 'Spravovat dostupnost',
     needsAttention: 'Vyžaduje pozornost',
-    noAttentionItems: 'Žádné otevřené položky ve sledovaných oblastech.',
     clockPauseConfirm: 'Pozastavit operační čas a automatické vydávání vstupů?',
     clockResumeConfirm: 'Obnovit operační čas a automatické vydávání vstupů?',
     clockChangeFailed: 'Změna času se nezdařila.',
@@ -141,9 +136,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     teamsAndMembersLabel: 'Týmy a členství',
     teamsWord: 'týmů',
     accountsWord: 'účtů',
-    runSheetLink: 'Režie scénáře',
-    dataPrepLink: 'Příprava dat',
-    broadcastsLink: 'Zprávy účastníkům',
     tabFeedLabel: 'Provozní fronty EXCON',
     tabUpcomingInjects: 'Nejbližší vstupy',
     tabScheduledMessages: 'Plánované zprávy',
@@ -222,7 +214,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     holdsDeliveryNote: 'Automatic deliveries respect active holds.',
     manageAvailability: 'Manage availability',
     needsAttention: 'Needs attention',
-    noAttentionItems: 'No outstanding items in monitored categories.',
     clockPauseConfirm: 'Pause operational time and automatic releases?',
     clockResumeConfirm: 'Resume operational time and automatic releases?',
     clockChangeFailed: 'Clock change failed.',
@@ -239,9 +230,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     teamsAndMembersLabel: 'Teams & memberships',
     teamsWord: 'teams',
     accountsWord: 'accounts',
-    runSheetLink: 'Run sheet',
-    dataPrepLink: 'Data prep',
-    broadcastsLink: 'Broadcasts',
     tabFeedLabel: 'EXCON live operational queues',
     tabUpcomingInjects: 'Next injects',
     tabScheduledMessages: 'Scheduled messages',
@@ -320,7 +308,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     holdsDeliveryNote: 'Automatische Zustellungen beachten aktive Sperren.',
     manageAvailability: 'Verfügbarkeit verwalten',
     needsAttention: 'Erfordert Aufmerksamkeit',
-    noAttentionItems: 'Keine offenen Punkte in den überwachten Bereichen.',
     clockPauseConfirm: 'Einsatzzeit und automatische Auslösung pausieren?',
     clockResumeConfirm: 'Einsatzzeit und automatische Auslösung fortsetzen?',
     clockChangeFailed: 'Zeitänderung fehlgeschlagen.',
@@ -337,9 +324,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     teamsAndMembersLabel: 'Teams & Konten',
     teamsWord: 'Teams',
     accountsWord: 'Konten',
-    runSheetLink: 'Regieplan',
-    dataPrepLink: 'Datenaufbereitung',
-    broadcastsLink: 'Meldungen',
     tabFeedLabel: 'EXCON-Betriebswarteschlangen',
     tabUpcomingInjects: 'Nächste Einspielungen',
     tabScheduledMessages: 'Geplante Meldungen',
@@ -418,7 +402,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     holdsDeliveryNote: 'Automatyczne wysyłki uwzględniają aktywne blokady.',
     manageAvailability: 'Zarządzaj dostępnością',
     needsAttention: 'Wymaga uwagi',
-    noAttentionItems: 'Brak otwartych pozycji w monitorowanych obszarach.',
     clockPauseConfirm: 'Wstrzymać czas operacyjny i automatyczne wydawanie zdarzeń?',
     clockResumeConfirm: 'Wznowić czas operacyjny i automatyczne wydawanie zdarzeń?',
     clockChangeFailed: 'Zmiana zegara nie powiodła się.',
@@ -435,9 +418,6 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     teamsAndMembersLabel: 'Zespoły i konta',
     teamsWord: 'zespołów',
     accountsWord: 'kont',
-    runSheetLink: 'Harmonogram',
-    dataPrepLink: 'Przygotowanie danych',
-    broadcastsLink: 'Komunikaty',
     tabFeedLabel: 'Kolejki operacyjne EXCON',
     tabUpcomingInjects: 'Najbliższe zdarzenia',
     tabScheduledMessages: 'Zaplanowane komunikaty',
