@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
+import { buildForensicReportPatch, blocksForensicChildMutation } from './forensic-draft';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
 import { RecordTabs, TabItem } from '@/components/common/RecordTabs';
@@ -134,6 +135,9 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const reportDirty=!!analysis&&canWork&&(methodology!==(analysis.methodology??'')||findingsText!==(analysis.findings??'')||conclusion!==(analysis.conclusion??''));
   useUnsavedChangesGuard(reportDirty);
   const handoffBlocked=reportDirty||savingOverview||actionLoading||findingSubmitting||acqSubmitting;
+  const mutationBusy=savingOverview||actionLoading||handoffSaving||findingSubmitting||acqSubmitting;
+  const childMutationBlocked=blocksForensicChildMutation(canWork,reportDirty,mutationBusy);
+  const openReportDraft=()=>setActiveTab('overview');
 
   async function openHandoff(){
     if(!canReassign||handoffBlocked||handoffLoading)return;
@@ -218,7 +222,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   }, [analysisId, activeTab]);
 
   const handleUpdateStatus = async (status: string) => {
-    if(actionLoading||savingOverview)return;
+    if(mutationBusy)return;
     if(status==='COMPLETED'&&!conclusion.trim()){setActiveTab('overview');fail(tr('Před dokončením vyplňte závěr reportu.','Enter the report conclusion before completing.'));return;}
     setActionMessage(null);setActionLoading(true);
     try {
@@ -241,13 +245,12 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
 
   const handleSaveOverview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!canWork||savingOverview||actionLoading)return;
+    if(!canWork||mutationBusy||!analysis||!reportDirty)return;
+    const patch=buildForensicReportPatch(analysis,{methodology,findings:findingsText,conclusion});
     setActionMessage(null);setSavingOverview(true);
     try {
       const res = await apiClient.updateForensicAnalysis(eventId, analysisId, {
-        methodology: methodology.trim() || undefined,
-        findings: findingsText.trim() || undefined,
-        conclusion: conclusion.trim() || undefined,
+        ...patch,
       });
       if (res.ok && res.data) {
         setAnalysis(res.data);
@@ -265,6 +268,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
 
   const handleCreateFinding = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(childMutationBlocked)return;
     if (!findingForm.title.trim() || !findingForm.description.trim()) {
       setFindingError(tr('Název a popis zjištění jsou povinné.', 'Title and description are required.'));
       return;
@@ -287,7 +291,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           description: '',
           confidence: 'CONFIRMED',
         });
-        fetchAnalysisDetails();
+        await fetchAnalysisDetails();
       } else {
         setFindingError(res.error || tr('Zjištění se nepodařilo uložit.', 'Failed to add finding.'));
       }
@@ -300,6 +304,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
 
   const handleCreateAcquisition = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(childMutationBlocked)return;
     setAcqSubmitting(true);
     setAcqError(null);
     try {
@@ -319,7 +324,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
         setShowAcquisitionModal(false);
         setAcqError(null);
         setAcquisitionForm(form=>({...form,source:''}));
-        fetchAnalysisDetails();
+        await fetchAnalysisDetails();
       } else {
         setAcqError(res.error || tr('Záznam akvizice se nepodařilo uložit.', 'Failed to add acquisition record.'));
       }
@@ -416,7 +421,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <button
                   className="btn btn-primary"
                   onClick={() => handleUpdateStatus('ACCEPTED')}
-                  disabled={actionLoading||handoffSaving}
+                  disabled={mutationBusy}
                 >
                   <Check size={14} style={{ marginRight: '6px' }} />
                   Accept Analysis Request
@@ -426,7 +431,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <button
                   className="btn btn-primary"
                   onClick={() => handleUpdateStatus('IN_PROGRESS')}
-                  disabled={actionLoading||handoffSaving}
+                  disabled={mutationBusy}
                 >
                   <Play size={14} style={{ marginRight: '6px' }} />
                   Start Examination
@@ -436,7 +441,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <button
                   className="btn btn-primary"
                   onClick={() => handleUpdateStatus('COMPLETED')}
-                  disabled={actionLoading||handoffSaving}
+                  disabled={mutationBusy}
                 >
                   <CheckCircle2 size={14} style={{ marginRight: '6px' }} />
                   Complete Analysis
@@ -446,7 +451,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <button
                   className="btn btn-primary"
                   onClick={() => handleUpdateStatus('APPROVED')}
-                  disabled={actionLoading||handoffSaving}
+                  disabled={mutationBusy}
                   style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
                 >
                   <Award size={14} style={{ marginRight: '6px' }} />
@@ -490,6 +495,11 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           onChange={(t) => setActiveTab(t as any)}
         />
 
+        {reportDirty&&(activeTab==='findings'||activeTab==='acquisitions')&&<div role="status" className="card" style={{padding:12,marginTop:12,display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+          <span>{locale==='cs'?'Nejprve uložte rozepsaný protokol. Přidání záznamu obnovuje detail analýzy.':locale==='de'?'Speichern Sie zuerst den Berichtsentwurf. Neue Einträge laden die Analysedetails neu.':locale==='pl'?'Najpierw zapisz wersję roboczą raportu. Dodanie wpisu odświeża szczegóły analizy.':'Save the report draft before adding a record. Adding a record refreshes analysis details.'}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={openReportDraft}>{locale==='cs'?'Přejít k protokolu':locale==='de'?'Zum Bericht':locale==='pl'?'Przejdź do raportu':'Open report'}</button>
+        </div>}
+
         {/* Tab Content */}
         <div style={{ marginTop: '16px' }}>
           {/* TAB 1: OVERVIEW */}
@@ -520,7 +530,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                           value={methodology}
                           onChange={(e) => setMethodology(e.target.value)}
                           placeholder="e.g. Write blocker acquisition, Volatility 3 memory triage, Autopsy keyword indexing..."
-                          disabled={!canWork||handoffSaving}
+                          disabled={!canWork||mutationBusy}
                         />
                       </div>
 
@@ -532,7 +542,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                           value={findingsText}
                           onChange={(e) => setFindingsText(e.target.value)}
                           placeholder="Summary of detected user artifacts, deleted files, network beacons, or malware signatures..."
-                          disabled={!canWork||handoffSaving}
+                          disabled={!canWork||mutationBusy}
                         />
                       </div>
 
@@ -544,13 +554,13 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                           value={conclusion}
                           onChange={(e) => setConclusion(e.target.value)}
                           placeholder="Final opinion of the forensic examiner regarding authenticity, intent, and timeline consistency..."
-                          disabled={!canWork||handoffSaving}
+                          disabled={!canWork||mutationBusy}
                         />
                       </div>
 
                       {canWork && (
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <button type="submit" className="btn btn-secondary" disabled={savingOverview||!canWork||handoffSaving}>
+                          <button type="submit" className="btn btn-secondary" disabled={!canWork||mutationBusy||!reportDirty}>
                             {savingOverview ? 'Saving...' : 'Save Overview Notes'}
                           </button>
                         </div>
@@ -693,7 +703,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   </p>
                 </div>
                 {analysis.status !== 'APPROVED' && (
-                  <button className="btn btn-primary" disabled={!canWork||handoffSaving} onClick={() => setShowFindingModal(true)}>
+                  <button className="btn btn-primary" disabled={childMutationBlocked} onClick={() => setShowFindingModal(true)}>
                     <Plus size={14} style={{ marginRight: '6px' }} />
                     Add Finding
                   </button>
@@ -743,7 +753,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   description="Examiners can record granular findings, file correlations, and persistence mechanisms."
                   action={
                     analysis.status !== 'APPROVED' ? (
-                      <button className="btn btn-primary btn-sm" disabled={!canWork||handoffSaving} onClick={() => setShowFindingModal(true)}>
+                      <button className="btn btn-primary btn-sm" disabled={childMutationBlocked} onClick={() => setShowFindingModal(true)}>
                         <Plus size={14} style={{ marginRight: '6px' }} />
                         Add Finding
                       </button>
@@ -766,7 +776,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                     Cryptographic image verification, tool versions, and external storage pointers.
                   </p>
                 </div>
-                <button className="btn btn-primary" disabled={!canWork||handoffSaving} onClick={() => setShowAcquisitionModal(true)}>
+                <button className="btn btn-primary" disabled={childMutationBlocked} onClick={() => setShowAcquisitionModal(true)}>
                   <Plus size={14} style={{ marginRight: '6px' }} />
                   Record Acquisition
                 </button>
@@ -841,7 +851,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   title="No Forensic Acquisitions Recorded"
                   description="Record physical or logical image hashes, external storage references, and acquisition tools."
                   action={
-                    <button className="btn btn-primary btn-sm" disabled={!canWork||handoffSaving} onClick={() => setShowAcquisitionModal(true)}>
+                    <button className="btn btn-primary btn-sm" disabled={childMutationBlocked} onClick={() => setShowAcquisitionModal(true)}>
                       <Plus size={14} style={{ marginRight: '6px' }} />
                       Record Acquisition
                     </button>
@@ -931,6 +941,8 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <h3 className="modal-title">Record Forensic Finding</h3>
                 <button
                   className="btn btn-ghost btn-sm"
+                  type="button" disabled={findingSubmitting}
+                  aria-label={tr('Zavřít','Close')}
                   onClick={() => setShowFindingModal(false)}
                   style={{ padding: '4px' }}
                 >
@@ -1019,7 +1031,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   >
                     Cancel
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={findingSubmitting}>
+                  <button type="submit" className="btn btn-primary" disabled={childMutationBlocked}>
                     {findingSubmitting ? 'Recording...' : 'Record Finding'}
                   </button>
                 </div>
@@ -1036,6 +1048,8 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 <h3 className="modal-title">Record Forensic Acquisition</h3>
                 <button
                   className="btn btn-ghost btn-sm"
+                  type="button" disabled={acqSubmitting}
+                  aria-label={tr('Zavřít','Close')}
                   onClick={() => setShowAcquisitionModal(false)}
                   style={{ padding: '4px' }}
                 >
@@ -1159,7 +1173,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   >
                     Cancel
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={acqSubmitting}>
+                  <button type="submit" className="btn btn-primary" disabled={childMutationBlocked}>
                     {acqSubmitting ? 'Saving...' : 'Save Acquisition Record'}
                   </button>
                 </div>
