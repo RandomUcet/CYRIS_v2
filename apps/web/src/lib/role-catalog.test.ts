@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,permissionDisplay} from './role-catalog.js';
+import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionDisplay} from './role-catalog.js';
 test('empty roles are explicitly unprivileged, not mislabelled Standard',()=>{
   assert.deepEqual(roleScopes([]),[]);
   assert.deepEqual(rolePermissionKeys([]),[]);
@@ -36,4 +36,10 @@ test('canonical role descriptions localize without touching custom labels or tex
   assert.equal(display('cs', 'laboratory-worker', 'Laboratory Worker', 'Locally edited text'), 'Locally edited text');
   assert.equal(roleDisplayDescription('cs', 'laboratory-worker', 'Laboratory Worker', null), null);
   assert.equal(display('cs', '__proto__'), original);
+});
+
+test('role catalog search accepts unaccented input without rewriting display labels', () => {
+  const label = 'Laboratorní pracovník';
+  assert.equal(roleSearchText(label), roleSearchText('  LABORATORNI PRACOVNIK  '));
+  assert.equal(roleSearchText(''), '');
 });

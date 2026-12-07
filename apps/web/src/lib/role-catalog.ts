@@ -10,6 +10,10 @@ export function rolePermissionKeys(entries:readonly RolePermissionEntry[]|null|u
   return Array.from(new Set((entries??[]).map(entry=>entry.permissionKey))).sort();
 }
 
+export function roleSearchText(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+}
+
 type Labels=readonly [string,string,string,string];
 const choose=(locale:string,v:Labels)=>v[locale==='cs'?0:locale==='de'?2:locale==='pl'?3:1];
 const stock:Record<string,{original:string;label:Labels}>={

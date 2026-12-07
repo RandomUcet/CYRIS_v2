@@ -11,7 +11,7 @@ import { TeamRoleReview } from '@/components/admin/TeamRoleReview';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
-import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, permissionDisplay } from '@/lib/role-catalog';
+import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, permissionDisplay } from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 const ALL_SCOPES = ['ALL', 'PLATFORM', 'EVENT', 'UNIT', 'OWN', 'ASSIGNED'] as const;
@@ -34,8 +34,20 @@ export default function AdminRolesPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const searchField = useRef<HTMLInputElement>(null);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('ALL');
   const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    setQuery('');
+    setScopeFilter('ALL');
+  }, [currentEvent?.id]);
+
+  function clearFilters() {
+    setQuery('');
+    setScopeFilter('ALL');
+    searchField.current?.focus();
+  }
 
   useEffect(() => {
     let alive = true;
@@ -82,7 +94,7 @@ export default function AdminRolesPage() {
   }, [records]);
 
   const matching = useMemo(() => {
-    const text = query.trim().toLocaleLowerCase();
+    const text = roleSearchText(query);
     return records.filter((r) => {
       if (scopeFilter !== 'ALL' && !roleScopes(r.permissions).includes(scopeFilter)) return false;
       if (!text) return true;
@@ -96,11 +108,12 @@ export default function AdminRolesPage() {
         ...rolePermissionKeys(r.permissions).map((key) => permissionDisplay(locale, key)),
         ...roleScopes(r.permissions),
         ...roleScopes(r.permissions).map((scope) => t('roles.scope.' + scope)),
-      ].some((part) => part.toLocaleLowerCase().includes(text));
+      ].some((part) => roleSearchText(part).includes(text));
     });
   }, [records, query, scopeFilter, t, locale]);
 
   const allLabel = locale === 'cs' ? 'Vše' : locale === 'de' ? 'Alle' : locale === 'pl' ? 'Wszystkie' : 'All';
+  const clearLabel = locale === 'cs' ? 'Vymazat filtry' : locale === 'de' ? 'Filter zurücksetzen' : locale === 'pl' ? 'Wyczyść filtry' : 'Clear filters';
   const updatedLabel = locale === 'cs' ? 'Aktualizováno' : locale === 'de' ? 'Aktualisiert' : locale === 'pl' ? 'Zaktualizowano' : 'Updated';
 
   return (
@@ -114,7 +127,7 @@ export default function AdminRolesPage() {
             </div>
           </div>
           <div className={layout.actions}>
-            {lastLoadedAt && (
+            {lastLoadedAt && loadedEvent === currentEvent?.id && (
               <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                 {updatedLabel}: {formatTime(lastLoadedAt)}
               </small>
@@ -193,6 +206,7 @@ export default function AdminRolesPage() {
               <label>
                 <Search size={15} aria-hidden="true" />
                 <input
+                  ref={searchField}
                   value={query}
                   maxLength={120}
                   onChange={(e) => setQuery(e.target.value)}
@@ -233,7 +247,7 @@ export default function AdminRolesPage() {
           ) : records.length === 0 ? (
             <EmptyState icon={<ShieldOff size={25} />} title={t('roles.noRoles')} description={t('roles.noRolesHelp')} />
           ) : matching.length === 0 ? (
-            <EmptyState icon={<Search size={25} />} title={t('roles.noMatch')} description={t('roles.noMatchHelp')} />
+            <EmptyState icon={<Search size={25} />} title={t('roles.noMatch')} description={t('roles.noMatchHelp')} actionLabel={clearLabel} onAction={clearFilters} />
           ) : (
             <section className={styles.tableWrap} tabIndex={0} aria-label={t('roles.catalog')}>
               <table>

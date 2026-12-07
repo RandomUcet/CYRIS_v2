@@ -320,7 +320,24 @@ try{
       assert.equal(await stock.isVisible(),true,'translated description remains searchable in '+locale);
       await search.clear();
       await custom.waitFor({state:'visible'});
+      if(locale==='en') {
+        const scope=page.getByRole('button',{name:'Assigned records',exact:true});
+        await scope.click();
+        await custom.waitFor({state:'hidden'});
+        await search.fill('no matching catalog role');
+        const clear=page.getByRole('button',{name:'Clear filters',exact:true});
+        await clear.click();
+        await custom.waitFor({state:'visible'});
+        assert.equal(await scope.getAttribute('aria-pressed'),'false');
+        assert.equal(await search.inputValue(),'');
+        assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+      }
       if(locale==='cs') {
+        await search.fill('zpracovava laboratorni praci');
+        await custom.waitFor({state:'hidden'});
+        assert.equal(await stock.isVisible(),true);
+        await search.clear();
+        await custom.waitFor({state:'visible'});
         await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
         await page.setViewportSize({width:390,height:844});
         const catalogRegion=page.getByRole('region',{name:'Katalog rolí',exact:true});
