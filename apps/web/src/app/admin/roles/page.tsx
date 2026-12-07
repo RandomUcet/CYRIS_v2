@@ -11,7 +11,7 @@ import { TeamRoleReview } from '@/components/admin/TeamRoleReview';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
-import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, permissionDisplay } from '@/lib/role-catalog';
+import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, permissionsWithinScope, permissionDisplay } from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 const ALL_SCOPES = ['ALL', 'PLATFORM', 'EVENT', 'UNIT', 'OWN', 'ASSIGNED'] as const;
@@ -96,18 +96,21 @@ export default function AdminRolesPage() {
   const matching = useMemo(() => {
     const text = roleSearchText(query);
     return records.filter((r) => {
-      if (scopeFilter !== 'ALL' && !roleScopes(r.permissions).includes(scopeFilter)) return false;
+      const grants = permissionsWithinScope(r.permissions, scopeFilter);
+      if (scopeFilter !== 'ALL' && grants.length === 0) return false;
       if (!text) return true;
+      const permissionKeys = rolePermissionKeys(grants);
+      const scopes = roleScopes(grants);
       return [
         r.name,
         r.slug,
         r.description ?? '',
         roleDisplayDescription(locale, r.slug, r.name, r.description) ?? '',
         roleDisplayName(locale, r.slug, r.name),
-        ...rolePermissionKeys(r.permissions),
-        ...rolePermissionKeys(r.permissions).map((key) => permissionDisplay(locale, key)),
-        ...roleScopes(r.permissions),
-        ...roleScopes(r.permissions).map((scope) => t('roles.scope.' + scope)),
+        ...permissionKeys,
+        ...permissionKeys.map((key) => permissionDisplay(locale, key)),
+        ...scopes,
+        ...scopes.map((scope) => t('roles.scope.' + scope)),
       ].some((part) => roleSearchText(part).includes(text));
     });
   }, [records, query, scopeFilter, t, locale]);
@@ -261,7 +264,8 @@ export default function AdminRolesPage() {
                 <tbody>
                   {matching.map((role) => {
                     const scopes = roleScopes(role.permissions);
-                    const permissions = rolePermissionKeys(role.permissions);
+                    const grants = permissionsWithinScope(role.permissions, scopeFilter);
+                    const permissions = rolePermissionKeys(grants);
                     const open = expanded === role.id;
                     const description = roleDisplayDescription(locale, role.slug, role.name, role.description);
                     return (
@@ -312,11 +316,12 @@ export default function AdminRolesPage() {
                                 aria-label={
                                   roleDisplayName(locale, role.slug, role.name) +
                                   ' · ' +
-                                  t('roles.permissions', { count: permissions.length })
+                                  t('roles.permissions', { count: permissions.length }) +
+                                  (scopeFilter === 'ALL' ? '' : ' · ' + t('roles.scope.' + scopeFilter))
                                 }
                               >
                                 <div className={styles.matrixGrid}>
-                                  {[...role.permissions]
+                                  {[...grants]
                                     .sort(
                                       (a, b) =>
                                         a.permissionKey.localeCompare(b.permissionKey) ||

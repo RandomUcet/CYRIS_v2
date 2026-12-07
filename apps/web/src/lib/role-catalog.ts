@@ -10,6 +10,11 @@ export function rolePermissionKeys(entries:readonly RolePermissionEntry[]|null|u
   return Array.from(new Set((entries??[]).map(entry=>entry.permissionKey))).sort();
 }
 
+/** Filter only the catalog view; the underlying grants are never modified. */
+export function permissionsWithinScope(entries: readonly RolePermissionEntry[], scope: string): readonly RolePermissionEntry[] {
+  return scope === 'ALL' ? entries : entries.filter(grant => grant.scope === scope);
+}
+
 export function roleSearchText(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }

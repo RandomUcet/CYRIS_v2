@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionDisplay} from './role-catalog.js';
+import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionsWithinScope,permissionDisplay} from './role-catalog.js';
 test('empty roles are explicitly unprivileged, not mislabelled Standard',()=>{
   assert.deepEqual(roleScopes([]),[]);
   assert.deepEqual(rolePermissionKeys([]),[]);
@@ -42,4 +42,16 @@ test('role catalog search accepts unaccented input without rewriting display lab
   const label = 'Laboratorní pracovník';
   assert.equal(roleSearchText(label), roleSearchText('  LABORATORNI PRACOVNIK  '));
   assert.equal(roleSearchText(''), '');
+});
+
+test('scope filter displays and counts only granted permissions at the selected scope', () => {
+  const view = [
+    {permissionKey:'lab.request',scope:'EVENT' as const},
+    {permissionKey:'lab.read',scope:'OWN' as const},
+  ];
+  assert.deepEqual(rolePermissionKeys(permissionsWithinScope(view, 'EVENT')), ['lab.request']);
+  assert.deepEqual(rolePermissionKeys(permissionsWithinScope(view, 'OWN')), ['lab.read']);
+  assert.deepEqual(permissionsWithinScope(view, 'UNIT'), []);
+  assert.equal(permissionsWithinScope(view, 'ALL'), view);
+  assert.equal(view.length, 2);
 });

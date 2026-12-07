@@ -331,6 +331,20 @@ try{
         assert.equal(await scope.getAttribute('aria-pressed'),'false');
         assert.equal(await search.inputValue(),'');
         assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+        const requester=page.getByRole('row').filter({has:page.getByText('laboratory-requester',{exact:true})});
+        const catalog=page.getByRole('region',{name:'Role catalog',exact:true});
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'Operation',exact:true}).click();
+        await requester.getByRole('button',{name:'Permissions (1)',exact:true}).click();
+        const filteredMatrix=catalog.getByRole('region',{name:/Permissions \(1\) · Operation$/});
+        await filteredMatrix.getByText('lab.request',{exact:true}).waitFor();
+        assert.equal(await filteredMatrix.getByText('lab.read',{exact:true}).count(),0);
+        await search.fill('lab.read');
+        await requester.waitFor({state:'hidden'});
+        await search.clear();
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'All',exact:true}).click();
+        const fullMatrix=catalog.getByRole('region',{name:/Permissions \(2\)$/});
+        await fullMatrix.getByText('lab.read',{exact:true}).waitFor();
+        await fullMatrix.getByText('lab.request',{exact:true}).waitFor();
       }
       if(locale==='cs') {
         await search.fill('zpracovava laboratorni praci');
