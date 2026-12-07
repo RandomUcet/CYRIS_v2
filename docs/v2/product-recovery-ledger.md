@@ -68,6 +68,40 @@ Implemented directly on `integration/27-product-recovery-consolidated` (PR `#226
   - Populated schema upgrades (`2.4.22`, `2.5.1`, `2.5.2 → 0051` preserving immutable audit): **3/3 PASS**.
   - Full real-PostgreSQL + Redis regression suite (`node scripts/run-tests.mjs`): **765 PASS / 0 FAIL / 18 SKIP (783 total)** including `legal-information-system.integration.test.ts`, `communications.integration.test.ts`, and `retention-relational-plan.test.ts`.
   - Real Chromium + live Mailpit end-to-end acceptance: browsable acts, historical version diff, saved note with verified citation attached to `CRT-0001`, draft→send→reply internal messaging, ordinary-participant outbound-email hiding, live Mailpit outbound email capture (`[CYRIS] Výzva ke kontrole interní pošty CYRIS`), and zero horizontal overflow on 390px mobile (`de` & `pl`) with 0 JS errors.
+  - Hosted CI on PR `#226` (`f3136925`): **3/3 PASS** (`validate`, `upgrade-images`, `independent-recovery`, run `47840029571`).
+
+## Phase 3 Consolidation & Product Maturity Checkpoint (7 December 2026 — Antigravity)
+
+Consolidated all verified Lead and Dot follow-ups onto `integration/27-product-recovery-consolidated` (PR `#226`) and matured Communications, Legal Information System, and operational workspace quality:
+
+- **Verified PRs consolidated cleanly (all 3/3 hosted CI PASS before merge):**
+  - Lead `#231` (`fcffce85`) — outbound email safety, durable `QUEUED` persistence before SMTP, CAS retry claim, mixed partial acceptance -> `UNKNOWN`, fingerprint binding, message-level visibility, draft CAS integrity.
+  - Lead `#225` (`873bc937`), `#227` (`5f0b83f9`), `#228` (`2004d6f0`) — forensic request recovery, technical indicator verification, forensic report draft integrity.
+  - Lead medical chain `#229 → #230` (`641e9f4b`) → `#232` (`679c949`) → `#233` (`a45a6ac`) → `#234` (`018c3b0`, CI `47890283210` 3/3 PASS) — medical intake recovery, server-side medical unit guard, atomic clinical observations & transactional intake audit, under-lock ACL rechecks, clinical action state guards, stale-load isolation, and complete 4-locale dialog coverage.
+  - Dot `#224` (`f5d7eb8c`) — reconciled test-only notification filter smoke delta without duplicating browser smoke coverage.
+- **Phase 3.1 — Communications Architecture Maturity (migration `0052_communications_maturity.sql`):**
+  - Added `internal_message_user_deliveries` (with idempotent backfill & `audience_snapshotted` flag, registered in `retention-relational-plan.ts`) for per-user read/archive independence on team-addressed (`UNIT`) messages and immutable historical unit audience snapshots at send time.
+  - Added durable outbound `idempotencyKey` with partial unique index `(event_id, idempotency_key)` and payload-mismatch conflict rejection (`409`).
+  - Added operator reconciliation (`POST /events/:eventId/communications/outbound-email/:dispatchId/reconcile`) for `QUEUED`/`UNKNOWN`/`QUARANTINED` deliveries with mandatory note and immutable audit (`communication.outbound_email.reconciled`), never auto-resending.
+  - Extended `deploy/cyrisctl` `RESTORE_EMAIL_QUARANTINE` (and `test_cyrisctl.py`) to quarantine `QUEUED`/`FAILED` `outbound_email_dispatches` rows to `QUARANTINED` (`restored_snapshot`) before `api` starts after backup restoration.
+  - Replaced global 500-row cap with true DB-scoped SQL pagination (`page`, `limit`, `total`, `hasMore`) and exact per-user `folderCounts` / `unreadCount`.
+  - Upgraded 4-locale (`cs`/`en`/`de`/`pl`) Communications UI with live folder counts, pagination, inline draft editing, client idempotency keys, and operator reconciliation controls.
+  - Added real multi-connection concurrent PostgreSQL race tests (`sendDraft` x2, `updateDraft` vs `deleteDraft`, `retryOutboundEmail` x3 CAS, `sendOutboundEmail` x3 identical `idempotencyKey`).
+- **Phase 3.2 — Legal Information System Elevation:**
+  - Exposed `crossReferenceIds`, `coverageKind`, and safe `syncStatus` on coverage/provision API responses.
+  - Added collapsible hierarchical Table of Contents with smooth section jump & quick jump-to-section, safe JSX matched-term highlighting, legal effectiveness badges (`Effective`/`Historical`/`Repealed`), clickable cross-reference / related-provisions navigation, and explicit bounded-corpus + official-source sync health notices across all 4 locales.
+- **Phase 3.3 — Workspace Polish:**
+  - Localized `timeline` and `evidence` lab-request actions across `cs`/`en`/`de`/`pl`, aligned `timeline` to canonical CSS design tokens, removed duplicate `<h1>` heading on `timeline`, and removed unnecessary participant-facing exercise wording from `loading.tsx` and `timeline/page.tsx`.
+- **Verified Phase 3 isolated full-stack evidence:**
+  - `pnpm build` (7/7 packages) & `pnpm typecheck` (7/7 packages): **PASS**.
+  - Full `node scripts/run-tests.mjs` (real PG + Redis): **772 PASS / 0 FAIL / 18 SKIP** (18 skipped require optional MinIO/Typesense/multi-replica env gates); targeted exact-HEAD real-PG API suites incl. concurrency races & `#232`: **14/14 PASS**; web medical regressions incl. `#233` & `#234`: **PASS**.
+  - `@cyris/worker` (real PG + live Typesense): **26/26 PASS / 0 FAIL / 0 SKIP**.
+  - Populated schema upgrades (`2.4.22`, `2.5.1`, `2.5.2 → 0052` preserving immutable audit): **3/3 PASS**.
+  - `python3 -m unittest deploy/tests/test_cyrisctl.py -v`: **31/31 PASS**.
+  - Canonical Typesense setup & reindex (`101` projections) + full combined `scripts/browser-release-smoke.mjs`: **PASS (56 screenshots, 0 browser JS errors)**.
+  - Phase 3 real Chromium + live Mailpit acceptance: Legal TOC/highlight/cross-ref/bounded-notice (`cs` 1440px, `de` 390px zero overflow), Communications inline draft edit + quarantine reconciliation + live Mailpit SMTP capture (`cs` 1440px, `pl` 390px zero overflow), and localized Operational Timeline (`cs` 1440px) — **5/5 journeys PASS, 0 JS errors, all screenshots visually inspected**.
+  - Hosted CI on checkpoint `330e6b5` (run `47891208041`): `validate` **PASS** (subsequent final merge of `#234` + visual polish triggers fresh exact-head CI on PR `#226`).
+  - **Unchanged external gates:** physical DGX Spark throughput, clean Ubuntu 24.04 target host installation/recovery, production SMTP relay, live LDAP/OIDC, Polygon telemetry, installed HTTPS trust (`SEC-UX-01`), and owner acceptance remain external to local/CI verification.
 
 ## Recovery queue
 

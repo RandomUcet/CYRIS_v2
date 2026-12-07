@@ -175,22 +175,17 @@ export default function EventTimelinePage() {
           }}
         >
           <div>
-            <h1
+            <p
               style={{
                 margin: 0,
-                fontSize: '20px',
-                fontWeight: 700,
-                color: 'var(--text-primary)',
+                fontSize: '13px',
+                color: 'var(--text-secondary)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                letterSpacing: '-0.01em',
               }}
             >
-              <Clock size={20} color="var(--accent-primary)" />
-              {copy.title}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--text-secondary)' }}>
+              <Clock size={16} color="var(--accent-primary)" />
               {copy.subtitle}
             </p>
           </div>

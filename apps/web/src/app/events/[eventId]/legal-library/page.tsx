@@ -101,11 +101,10 @@ function extractRelatedRefs(p: LegalProvisionRecord): ParsedLegalRef[] {
   return refs;
 }
 
-function effectivenessKind(p: LegalProvisionRecord, asOf: string): 'REPEALED' | 'HISTORICAL' | 'EFFECTIVE' {
+function effectivenessKind(p: LegalProvisionRecord, _asOf: string): 'REPEALED' | 'HISTORICAL' | 'EFFECTIVE' {
   if (p.repealed) return 'REPEALED';
   const today = todayIsoDate();
   if (p.effectiveTo !== null && p.effectiveTo <= today) return 'HISTORICAL';
-  if (asOf < today) return 'HISTORICAL';
   return 'EFFECTIVE';
 }
 
