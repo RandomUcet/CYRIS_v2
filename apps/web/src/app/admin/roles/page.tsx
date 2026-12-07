@@ -239,10 +239,9 @@ export default function AdminRolesPage() {
               <table>
                 <thead>
                   <tr>
-                    <th>{t('roles.name')}</th>
-                    <th>{t('roles.code')}</th>
-                    <th>{t('roles.scope')}</th>
-                    <th>{t('roles.grants')}</th>
+                    <th scope="col" className={styles.roleColumn}>{t('roles.name')}</th>
+                    <th scope="col">{t('roles.scope')}</th>
+                    <th scope="col">{t('roles.grants')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -256,10 +255,10 @@ export default function AdminRolesPage() {
                         <tr>
                           <td>
                             <strong>{roleDisplayName(locale, role.slug, role.name)}</strong>
+                            <div className={styles.roleCode}>
+                              <span>{t('roles.code')}: </span><code>{role.slug}</code>
+                            </div>
                             {description && <p>{description}</p>}
-                          </td>
-                          <td>
-                            <code className={layout.technicalCode}>{role.slug}</code>
                           </td>
                           <td>
                             <div className={styles.scopes}>
@@ -292,7 +291,7 @@ export default function AdminRolesPage() {
                         </tr>
                         {open && (
                           <tr>
-                            <td colSpan={4} className={styles.expandedCell}>
+                            <td colSpan={3} className={styles.expandedCell}>
                               <section
                                 id={'role-permissions-' + role.id}
                                 className={styles.matrix}

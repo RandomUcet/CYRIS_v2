@@ -320,7 +320,18 @@ try{
       assert.equal(await stock.isVisible(),true,'translated description remains searchable in '+locale);
       await search.clear();
       await custom.waitFor({state:'visible'});
-      if(locale==='cs')await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
+      if(locale==='cs') {
+        await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
+        await page.setViewportSize({width:390,height:844});
+        const catalogRegion=page.getByRole('region',{name:'Katalog rolí',exact:true});
+        await stock.getByRole('button',{name:/^Oprávnění \(\d+\)$/}).click();
+        const matrix=catalogRegion.getByRole('region',{name:/^Laboratorní pracovník · Oprávnění/});
+        await matrix.waitFor();
+        await matrix.getByText('lab.read',{exact:true}).waitFor();
+        assert.ok(await catalogRegion.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'role catalog must fit the viewport with permission details open');
+        await page.screenshot({path:join(output,'admin-role-catalog-cs-mobile-open.png'),fullPage:true});
+        await page.setViewportSize({width:1440,height:1000});
+      }
     }
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
