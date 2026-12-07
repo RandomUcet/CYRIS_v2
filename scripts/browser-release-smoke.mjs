@@ -136,14 +136,14 @@ try{
       completedAt:null,cleanedAt:null,failureMessage:null,prepared:1,
       generation:{state:'RUNNING',attempts:1,updatedAt:timestamp,pauseRequested:false},
     };
-    let detailReads=0,recovered=false;
+    let detailReads=0,recovered=false,preparedAfterRecovery=3;
     const batchRoute=route=>route.fulfill({json:[draft]});
     const draftRoute=route=>{
       assert.equal(route.request().method(),'GET');
       if(++detailReads>1&&!recovered){
         return route.fulfill({status:503,json:{message:'Temporary test outage'}});
       }
-      return route.fulfill({json:recovered?{...draft,prepared:3}:draft});
+      return route.fulfill({json:recovered?{...draft,prepared:preparedAfterRecovery}:draft});
     };
     await page.route(batchUrl,batchRoute);
     await page.route(detailUrl,draftRoute);
@@ -158,6 +158,18 @@ try{
       recovered=true;
       await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
       await notice.waitFor({state:'hidden'});
+
+      // Reload clears in-memory state. Reopening must read the persisted
+      // draft and follow its next increment without submitting a new job.
+      const readsBeforeReload=detailReads;
+      await page.reload();
+      await history.getByRole('button',{name:'Open draft',exact:true}).click();
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
+      assert.ok(detailReads>readsBeforeReload,'reopened draft reads persisted progress');
+      assert.equal(await notice.count(),0,'reopened draft does not inherit the previous outage');
+      preparedAfterRecovery=4;
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===4);
+      await page.screenshot({path:join(output,'scenario-progress-reopened.png'),fullPage:true});
     }finally{
       await page.unroute(detailUrl,draftRoute);
       await page.unroute(batchUrl,batchRoute);
