@@ -32,6 +32,10 @@ import { canAccessAdminRoute } from '@/lib/admin-route-guard';
 import styles from './admin-overview.module.css';
 import {
   DEPENDENCY_KEYS,
+  OPERATION_FILTERS,
+  filterAdminOperations,
+  operationFilterLabels,
+  type OperationFilter,
   buildPlatformAlerts,
   formatUptime,
   getAdminCopy,
@@ -49,8 +53,6 @@ const adminLinks = [
   { href: '/admin/audit', icon: ClipboardCheck, titleKey: 'nav.audit', descriptionKey: 'admin.overview.audit' },
 ];
 
-type OpsFilter = 'ALL' | 'ACTIVE' | 'DRAFT' | 'ARCHIVED';
-
 type TelemetryState = {
   health: HealthResponse | null;
   readiness: ReadinessResponse | null;
@@ -67,7 +69,7 @@ export default function AdminOverviewPage() {
   const activeLocale = resolveAdminLocale(locale);
   const copy = getAdminCopy(activeLocale);
 
-  const { events, selectedEvent, loadingEvents, refreshEvents } = useEvent();
+  const { events, selectedEvent, loadingEvents, eventsLoadError, refreshEvents } = useEvent();
   const { isPlatformAdmin, viewAs, hasPermission } = useAuth();
 
   const access = { isPlatformAdmin, viewAs, hasPermission };
@@ -91,9 +93,10 @@ export default function AdminOverviewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [opsQuery, setOpsQuery] = useState('');
-  const [opsFilter, setOpsFilter] = useState<OpsFilter>('ALL');
+  const [opsFilter, setOpsFilter] = useState<OperationFilter>('ALL');
 
   const requestTicket = useRef(0);
+  const operationsSearch = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!canViewHealth && !canViewIntegrations && !canViewCorpus) return;
@@ -144,12 +147,8 @@ export default function AdminOverviewPage() {
   }
 
   const ordered = [...events].sort((a, b) => Number(b.id === selectedEvent?.id) - Number(a.id === selectedEvent?.id));
-  const filteredEvents = ordered.filter(event => {
-    if (opsFilter !== 'ALL' && event.status !== opsFilter) return false;
-    const needle = opsQuery.trim().toLowerCase();
-    if (!needle) return true;
-    return [event.name, event.slug, event.status].join(' ').toLowerCase().includes(needle);
-  });
+  const operationLabels = operationFilterLabels(copy);
+  const filteredEvents = filterAdminOperations(ordered, opsFilter, opsQuery, operationLabels);
 
   const alerts = telemetry.checkedAt
     ? buildPlatformAlerts({
@@ -228,6 +227,143 @@ export default function AdminOverviewPage() {
             ))}
           </div>
         )}
+
+        {/* Main 2-column Operations & Administration Grid */}
+        <div className={styles.workspaceGrid}>
+          <section className={styles.card} aria-labelledby="admin-operations">
+            <div className={styles.sectionHeading}>
+              <div className={styles.sectionTitleWrap}>
+                <h2 id="admin-operations">{t('admin.overview.eventsTitle')}</h2>
+                {!eventsLoadError && <span className={styles.badgeNeutral}>{filteredEvents.length}/{events.length}</span>}
+              </div>
+              {!eventsLoadError && <div className={styles.filterChips} role="group" aria-label={copy.filterOperationsAria}>
+                {OPERATION_FILTERS.map(status => (
+                  <button
+                    key={status}
+                    type="button"
+                    aria-pressed={opsFilter === status}
+                    className={opsFilter === status ? styles.chipActive : styles.chip}
+                    onClick={() => setOpsFilter(status)}
+                  >
+                    {operationLabels[status]}
+                  </button>
+                ))}
+              </div>}
+            </div>
+
+            {!eventsLoadError && events.length > 0 && (
+              <div className={styles.filterBar}>
+                <input
+                  ref={operationsSearch}
+                  type="search"
+                  className={styles.searchInput}
+                  aria-label={copy.searchOperationsAria}
+                  placeholder={copy.filterOperationsPlaceholder}
+                  value={opsQuery}
+                  onChange={e => setOpsQuery(e.target.value)}
+                />
+              </div>
+            )}
+
+            {loadingEvents ? (
+              <p className={styles.emptyNote} role="status">{t('state.loading')}</p>
+            ) : eventsLoadError ? (
+              <div>
+                <p className={styles.emptyNote} role="alert">{copy.operationsUnavailable}</p>
+                <button type="button" className={styles.actionSecondary} onClick={() => void refreshEvents()}>
+                  {copy.retryOperations}
+                </button>
+              </div>
+            ) : ordered.length === 0 ? (
+              <p className={styles.emptyNote}>{t('admin.dashboard.noContext')}</p>
+            ) : filteredEvents.length === 0 ? (
+              <div>
+                <p className={styles.emptyNote} role="status">{copy.noMatchingOperations}</p>
+                <button
+                  type="button"
+                  className={styles.actionSecondary}
+                  onClick={() => {
+                    setOpsQuery('');
+                    setOpsFilter('ALL');
+                    operationsSearch.current?.focus();
+                  }}
+                >
+                  {copy.clearOperationsFilters}
+                </button>
+              </div>
+            ) : (
+              <ul className={styles.eventList}>
+                {filteredEvents.map(event => (
+                  <li
+                    key={event.id}
+                    className={
+                      event.id === selectedEvent?.id
+                        ? `${styles.eventRow} ${styles.eventRowSelected}`
+                        : styles.eventRow
+                    }
+                  >
+                    <div className={styles.eventInfo}>
+                      <div className={styles.eventTitleLine}>
+                        <strong>{event.name}</strong>
+                        <StatusBadge status={event.status} />
+                        {event.id === selectedEvent?.id && (
+                          <span className={styles.badgeNeutral}>{t('admin.dashboard.selected')}</span>
+                        )}
+                      </div>
+                      <span className={styles.eventSub}>/{event.slug}</span>
+                    </div>
+                    <div className={styles.eventActions}>
+                      {canOperate(event.id) && (
+                        <Link className={styles.actionPrimary} href={`/events/${event.id}/excon`}>
+                          {t('workspace.excon.title')}
+                          <ArrowRight size={13} aria-hidden="true" />
+                        </Link>
+                      )}
+                      {canOperate(event.id) && (
+                        <Link className={styles.actionSecondary} href={`/events/${event.id}/scenario-data`}>
+                          {copy.dataPrepAction}
+                        </Link>
+                      )}
+                      {canAccessAdminRoute(`/admin/events/${event.id}/data`, access) && (
+                        <Link className={styles.actionSecondary} href={`/admin/events/${event.id}/data`}>
+                          {t('admin.dashboard.retention')}
+                        </Link>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className={styles.card} aria-labelledby="admin-tools">
+            <div className={styles.sectionHeading}>
+              <h2 id="admin-tools">{t('admin.overview.administrationTitle')}</h2>
+            </div>
+            <div className={styles.toolGrid}>
+              {links.map(({ href, icon: Icon, titleKey, descriptionKey }) => (
+                <Link className={styles.toolTile} href={href} key={href}>
+                  <Icon size={17} aria-hidden="true" />
+                  <span>
+                    <strong>{t(titleKey)}</strong>
+                    <small>{t(descriptionKey)}</small>
+                  </span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              ))}
+              {canViewHealth && (
+                <Link className={styles.toolTile} href="/admin/health">
+                  <Activity size={17} aria-hidden="true" />
+                  <span>
+                    <strong>{t('workspace.admin.health')}</strong>
+                    <small>{t('workspace.admin.healthDescription')}</small>
+                  </span>
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+          </section>
+        </div>
 
         {/* Separated Infrastructure, Integrations & Background Sync Telemetry */}
         {hasTelemetryStrip && (
@@ -433,128 +569,6 @@ export default function AdminOverviewPage() {
             </div>
           </section>
         )}
-
-        {/* Main 2-column Operations & Administration Grid */}
-        <div className={styles.workspaceGrid}>
-          <section className={styles.card} aria-labelledby="admin-operations">
-            <div className={styles.sectionHeading}>
-              <div className={styles.sectionTitleWrap}>
-                <h2 id="admin-operations">{t('admin.overview.eventsTitle')}</h2>
-                <span className={styles.badgeNeutral}>{filteredEvents.length}/{events.length}</span>
-              </div>
-              <div className={styles.filterChips} role="group" aria-label={copy.filterOperationsAria}>
-                {(['ALL', 'ACTIVE', 'DRAFT', 'ARCHIVED'] as const).map(status => (
-                  <button
-                    key={status}
-                    type="button"
-                    aria-pressed={opsFilter === status}
-                    className={opsFilter === status ? styles.chipActive : styles.chip}
-                    onClick={() => setOpsFilter(status)}
-                  >
-                    {status === 'ALL'
-                      ? copy.filterAll
-                      : status === 'ACTIVE'
-                        ? copy.filterActive
-                        : status === 'DRAFT'
-                          ? copy.filterDraft
-                          : copy.filterArchived}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {events.length > 0 && (
-              <div className={styles.filterBar}>
-                <input
-                  type="search"
-                  className={styles.searchInput}
-                  aria-label={copy.filterOperationsAria}
-                  placeholder={copy.filterOperationsPlaceholder}
-                  value={opsQuery}
-                  onChange={e => setOpsQuery(e.target.value)}
-                />
-              </div>
-            )}
-
-            {loadingEvents ? (
-              <p className={styles.emptyNote} role="status">{t('state.loading')}</p>
-            ) : ordered.length === 0 ? (
-              <p className={styles.emptyNote}>{t('admin.dashboard.noContext')}</p>
-            ) : filteredEvents.length === 0 ? (
-              <p className={styles.emptyNote}>{copy.noMatchingOperations}</p>
-            ) : (
-              <ul className={styles.eventList}>
-                {filteredEvents.map(event => (
-                  <li
-                    key={event.id}
-                    className={
-                      event.id === selectedEvent?.id
-                        ? `${styles.eventRow} ${styles.eventRowSelected}`
-                        : styles.eventRow
-                    }
-                  >
-                    <div className={styles.eventInfo}>
-                      <div className={styles.eventTitleLine}>
-                        <strong>{event.name}</strong>
-                        <StatusBadge status={event.status} />
-                        {event.id === selectedEvent?.id && (
-                          <span className={styles.badgeNeutral}>{t('admin.dashboard.selected')}</span>
-                        )}
-                      </div>
-                      <span className={styles.eventSub}>/{event.slug}</span>
-                    </div>
-                    <div className={styles.eventActions}>
-                      {canOperate(event.id) && (
-                        <Link className={styles.actionPrimary} href={`/events/${event.id}/excon`}>
-                          {t('workspace.excon.title')}
-                          <ArrowRight size={13} aria-hidden="true" />
-                        </Link>
-                      )}
-                      {canOperate(event.id) && (
-                        <Link className={styles.actionSecondary} href={`/events/${event.id}/scenario-data`}>
-                          {copy.dataPrepAction}
-                        </Link>
-                      )}
-                      {canAccessAdminRoute(`/admin/events/${event.id}/data`, access) && (
-                        <Link className={styles.actionSecondary} href={`/admin/events/${event.id}/data`}>
-                          {t('admin.dashboard.retention')}
-                        </Link>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className={styles.card} aria-labelledby="admin-tools">
-            <div className={styles.sectionHeading}>
-              <h2 id="admin-tools">{t('admin.overview.administrationTitle')}</h2>
-            </div>
-            <div className={styles.toolGrid}>
-              {links.map(({ href, icon: Icon, titleKey, descriptionKey }) => (
-                <Link className={styles.toolTile} href={href} key={href}>
-                  <Icon size={17} aria-hidden="true" />
-                  <span>
-                    <strong>{t(titleKey)}</strong>
-                    <small>{t(descriptionKey)}</small>
-                  </span>
-                  <ArrowRight size={14} aria-hidden="true" />
-                </Link>
-              ))}
-              {canViewHealth && (
-                <Link className={styles.toolTile} href="/admin/health">
-                  <Activity size={17} aria-hidden="true" />
-                  <span>
-                    <strong>{t('workspace.admin.health')}</strong>
-                    <small>{t('workspace.admin.healthDescription')}</small>
-                  </span>
-                  <ArrowRight size={14} aria-hidden="true" />
-                </Link>
-              )}
-            </div>
-          </section>
-        </div>
       </div>
     </AppShell>
   );

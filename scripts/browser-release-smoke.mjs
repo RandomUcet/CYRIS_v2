@@ -35,6 +35,25 @@ try{
     assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
     const tools=page.locator('section[aria-labelledby="admin-tools"]');
     await tools.locator('a[href="/admin/health"]').waitFor();
+    const search=operations.getByRole('searchbox',{name:'Search operations',exact:true});
+    const filters=operations.getByRole('group',{name:'Filter operations',exact:true});
+    const allFilter=filters.getByRole('button',{name:'All',exact:true});
+    await filters.getByRole('button',{name:'Archived',exact:true}).click();
+    await search.fill('no-such-operation-browser-fixture');
+    await operations.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await controlLink.waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await allFilter.getAttribute('aria-pressed'),'true');
+    assert.ok(await search.evaluate(el=>document.activeElement===el),'Clearing filters restores focus to search');
+    const telemetry=page.getByRole('region',{name:'Platform infrastructure and background services',exact:true});
+    await telemetry.waitFor();
+    for (const width of [1600,390]) {
+      await page.setViewportSize({width,height:900});
+      const [operationsBox,telemetryBox]=await Promise.all([operations.boundingBox(),telemetry.boundingBox()]);
+      assert.ok(operationsBox && telemetryBox && operationsBox.y + operationsBox.height <= telemetryBox.y,
+        'Operations should appear above detailed infrastructure at '+width+'px');
+    }
+    await page.setViewportSize({width:1600,height:1000});
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-desktop.png'),fullPage:true});
@@ -42,6 +61,62 @@ try{
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1600,height:1000});
+    const eventListUrl=base+'/api/events';
+    const projectLifecycle=async route=>{
+      assert.equal(route.request().method(),'GET');
+      const response=await route.fetch();
+      if(!response.ok())return route.fulfill({response});
+      const events=await response.json();
+      const seed=events.find(event=>event.id===fixture.event);
+      assert.ok(seed);
+      return route.fulfill({response,json:[...events,
+        {...seed,id:'00000000-0000-4000-8000-000000000075',status:'PREPARATION',name:'Příprava Říčního štábu',slug:'fixture-prep-river'},
+        {...seed,id:'00000000-0000-4000-8000-000000000076',status:'CLOSED',name:'Closed bridge fixture',slug:'fixture-closed-bridge'},
+      ]});
+    };
+    await page.route(eventListUrl,projectLifecycle);
+    try {
+      await page.reload();
+      const preparation=operations.getByText('Příprava Říčního štábu',{exact:true});
+      const closed=operations.getByText('Closed bridge fixture',{exact:true});
+      await preparation.waitFor();
+      await filters.getByRole('button',{name:'Preparation',exact:true}).click();
+      await closed.waitFor({state:'hidden'});
+      await search.fill('ricniho  stabu');
+      await preparation.waitFor();
+      await search.fill('');
+      await filters.getByRole('button',{name:'Closed',exact:true}).click();
+      await closed.waitFor();
+      await preparation.waitFor({state:'hidden'});
+      await allFilter.click();
+    } finally {
+      await page.unroute(eventListUrl,projectLifecycle);
+    }
+    let eventsMode='empty';
+    const projectEventList=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(eventsMode==='empty')return route.fulfill({json:[]});
+      if(eventsMode==='error')return route.fulfill({status:503,json:{message:'Synthetic operations list outage'}});
+      return route.continue();
+    };
+    await page.route(eventListUrl,projectEventList);
+    try {
+      const emptyOperations=operations.getByText('No accessible operations.',{exact:true});
+      await page.reload();
+      await emptyOperations.waitFor();
+      eventsMode='error';
+      await page.reload();
+      const outage=operations.getByRole('alert').filter({hasText:'Operations could not be loaded.'});
+      await outage.waitFor();
+      assert.equal(await emptyOperations.count(),0,'failed reads are not empty operation lists');
+      await tools.locator('a[href="/admin/health"]').waitFor();
+      eventsMode='ok';
+      await operations.getByRole('button',{name:'Retry operations',exact:true}).click();
+      await controlLink.waitFor();
+      await outage.waitFor({state:'hidden'});
+    } finally {
+      await page.unroute(eventListUrl,projectEventList);
+    }
     await controlLink.click();
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();

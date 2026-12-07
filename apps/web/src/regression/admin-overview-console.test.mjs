@@ -22,6 +22,9 @@ test('AG-UX02 admin console copy supports cs, en, de, pl and derives honest aler
     assert.ok(c.aiCardTitle.length > 0, `${loc}: aiCardTitle`);
     assert.ok(c.corpusCardTitle.length > 0, `${loc}: corpusCardTitle`);
     assert.ok(c.infraSeparationNote.length > 0, `${loc}: infraSeparationNote`);
+    assert.ok(c.searchOperationsAria && c.clearOperationsFilters, `${loc}: operation search and reset`);
+    assert.notEqual(c.searchOperationsAria, c.filterOperationsAria);
+    assert.ok(c.operationsUnavailable && c.retryOperations);
     for (const dep of ['postgres', 'redis', 'typesense', 'storage', 'mail']) {
       assert.ok(c.depNames[dep], `${loc}: depNames.${dep}`);
     }
@@ -115,4 +118,45 @@ test('AG-UX02 /admin page is valid TSX and preserves authorization, smoke select
   assert.ok(page.includes('/excon'));
   assert.ok(page.includes('/admin/health'));
   assert.ok(!page.includes('/scenario/control'));
+});
+
+test('admin overview keeps critical alerts above operations and detailed telemetry below', () => {
+  const page = read('../app/admin/page.tsx');
+  const alerts = page.indexOf('className={styles.alertStack}');
+  const operations = page.indexOf('aria-labelledby="admin-operations"');
+  const tools = page.indexOf('aria-labelledby="admin-tools"');
+  const telemetry = page.indexOf('className={styles.telemetryBand}');
+  assert.ok(alerts >= 0 && alerts < operations);
+  assert.ok(operations < tools && tools < telemetry);
+});
+
+
+test('operation filters cover all lifecycle stages and search accents, status and slug', async () => {
+  const { getAdminCopy, OPERATION_FILTERS, operationFilterLabels, filterAdminOperations } = await loadCopyModule();
+  const statusList=['DRAFT','PREPARATION','ACTIVE','CLOSED','ARCHIVED'];
+  const records=statusList.map(status=>({status,name:'Říční štáb',slug:'river-'+status.toLowerCase()}));
+  assert.deepEqual([...OPERATION_FILTERS].sort(),['ALL',...statusList].sort());
+  for(const locale of ['cs','en','de','pl']){
+    const labels=operationFilterLabels(getAdminCopy(locale));
+    for(const status of statusList){
+      assert.ok(labels[status]);
+      assert.deepEqual(filterAdminOperations(records,status,'',labels).map(r=>r.status),[status]);
+    }
+  }
+  const labels=operationFilterLabels(getAdminCopy('cs'));
+  assert.deepEqual(filterAdminOperations(records,'ALL','  ricni priprava ',labels).map(r=>r.status),['PREPARATION']);
+  assert.deepEqual(filterAdminOperations(records,'ALL','river-closed stab',labels).map(r=>r.status),['CLOSED']);
+  assert.deepEqual(filterAdminOperations(records,'ACTIVE','priprava',labels),[]);
+  const future = {status:'FUTURE_STATE',name:'Future fixture',slug:'future'};
+  assert.deepEqual(filterAdminOperations([...records,future],'ALL','future_state',labels),[future]);
+});
+
+test('admin operations does not render a failed list as empty and can retry just the list', () => {
+  const page = read('../app/admin/page.tsx');
+  const context = read('../contexts/EventContext.tsx');
+  const failure = page.indexOf(') : eventsLoadError ? (');
+  assert.ok(failure >= 0 && failure < page.indexOf(') : ordered.length === 0 ? ('));
+  assert.ok(page.includes('onClick={() => void refreshEvents()}'));
+  assert.ok(context.includes('if (request !== eventsRequest.current) return;'));
+  assert.ok(context.includes('setEventsLoadError(true)') && context.includes('setEventsLoadError(false)'));
 });
