@@ -1573,7 +1573,7 @@ export class CyrisApiClient {
   async createEvaluationObservation(
     eventId: string,
     payload: CreateEvaluationObservationRequest
-  ): Promise<{ ok: boolean; data?: EvaluationObservationDetail; error?: string }> {
+  ): Promise<{ ok: boolean; data?: EvaluationObservationDetail; error?: string; status?: number }> {
     return this.postJson<EvaluationObservationDetail>(`/events/${eventId}/evaluation/observations`, payload);
   }
 

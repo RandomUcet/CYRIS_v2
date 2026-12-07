@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
+import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -20,19 +22,41 @@ import {
   CheckCircle,
   X,
 } from 'lucide-react';
-import type {
-  EvaluationObjectiveItem,
-  EvaluationObservationItem,
+import {
+  EvaluationObservationRecordTypes,
+  type EvaluationObservationRecordType,
+  type EvaluationObjectiveItem,
+  type EvaluationObservationItem,
 } from '@cyris/contracts';
+import { observationCopy } from './observation-copy';
+import styles from './observations.module.css';
+
+const observationRecordRoutes: Record<EvaluationObservationRecordType, string> = {
+  evidence: 'evidence',
+  incident: 'incidents',
+  operational_task: 'tasks',
+  case: 'cases',
+};
+
+const observationRecordLabels: Record<EvaluationObservationRecordType, string> = {
+  evidence: 'nav.evidence',
+  incident: 'nav.incidents',
+  operational_task: 'nav.tasks',
+  case: 'nav.cases',
+};
+
+type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 
 export default function EvaluationPage() {
   const params = useParams();
   const router = useRouter();
   const pathname = usePathname();
   const eventId = params.eventId as string;
-  const { hasPermission, viewAs } = useAuth();
-  const { formatTime, locale } = usePreferences();
+  const { hasPermission, viewAs, previewInvalid } = useAuth();
+  const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
+  const copy = observationCopy[locale];
+  const formId = useId();
 
   const activeTab = pathname.endsWith('/observations') ? 'OBSERVATIONS' : 'OBJECTIVES';
 
@@ -44,11 +68,9 @@ export default function EvaluationPage() {
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
   const [relatedRecordId, setRelatedRecordId] = useState('');
-  const [observationType, setObservationType] = useState<
-    'NOTE' | 'CRITERION_EVALUATION' | 'SIGNIFICANT_MOMENT' | 'DEFICIENCY' | 'COMMENDATION'
-  >('NOTE');
+  const [relatedRecordType, setRelatedRecordType] = useState<EvaluationObservationRecordType>('evidence');
   const [note, setNote] = useState('');
-  const [result, setResult] = useState<'MET' | 'PARTIALLY_MET' | 'NOT_MET' | 'EXCEEDED' | 'UNOBSERVED'>('MET');
+  const [result, setResult] = useState<ObservationResult>('MET');
   const [score, setScore] = useState<number | ''>('');
   const [savingObservation, setSavingObservation] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -67,6 +89,7 @@ export default function EvaluationPage() {
 
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
+  const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
   const fetchData = async () => {
     setLoading(true);
@@ -92,41 +115,44 @@ export default function EvaluationPage() {
 
   useEffect(() => {
     if (eventId) {
+      setRelatedRecordId('');
       fetchData();
     }
   }, [eventId]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canObserve || savingObservation) return;
     if (!note.trim()) {
-      setSaveError('Observation note is required');
+      setSaveError(copy.missingNote);
       return;
     }
 
     setSavingObservation(true);
+    setSaveSuccess(false);
     setSaveError(null);
     try {
       const res = await apiClient.createEvaluationObservation(eventId, {
         objectiveId: selectedObjectiveId || undefined,
-        relatedResourceId: relatedRecordId.trim() || undefined,
-        observationType,
+        relatedResourceId: relatedRecordId || undefined,
+        observationType: 'NOTE',
         note: note.trim(),
         result: result || undefined,
         score: score !== '' ? Number(score) : undefined,
       });
 
       if (res.ok && res.data) {
+        const saved = res.data;
         setSaveSuccess(true);
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        setTimeout(() => setSaveSuccess(false), 2000);
-        fetchData();
+        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, 50));
       } else {
-        setSaveError(res.error || 'Failed to save observation');
+        setSaveError(res.status === 404 && relatedRecordId ? copy.recordUnavailable : copy.saveError);
       }
-    } catch (err: any) {
-      setSaveError(err.message);
+    } catch {
+      setSaveError(copy.saveError);
     } finally {
       setSavingObservation(false);
     }
@@ -275,7 +301,7 @@ export default function EvaluationPage() {
         ) : error ? (
           <ErrorState message={error} onRetry={fetchData} />
         ) : activeTab === 'OBSERVATIONS' ? (
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '20px' }}>
+          <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
             <div
               style={{
@@ -313,8 +339,10 @@ export default function EvaluationPage() {
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {observations.map((obs) => (
-                    <div
+                  {observations.map((obs) => {
+                    const recordType = EvaluationObservationRecordTypes.find((type) => type === obs.relatedResourceType);
+                    const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
+                    return <div
                       key={obs.id}
                       style={{
                         padding: '14px 16px',
@@ -351,7 +379,7 @@ export default function EvaluationPage() {
                                 color: 'var(--color-text-main)',
                               }}
                             >
-                              {obs.result}
+                              {copy.results[obs.result]}
                             </span>
                           )}
                           {obs.score !== null && obs.score !== undefined && (
@@ -376,20 +404,24 @@ export default function EvaluationPage() {
                         {obs.note}
                       </p>
 
-                      {obs.relatedResourceId && (
-                        <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span>{tr("Related Record:")}</span>
-                          <span style={{ color: 'var(--color-accent-ops)' }}>{obs.relatedResourceId}</span>
+                      {obs.relatedResourceId && recordLabel && (
+                        <div className={styles.recordReference}>
+                          <span>{copy.relatedRecord}</span>
+                          {recordType ? (
+                            <Link href={`/events/${eventId}/${observationRecordRoutes[recordType]}/${obs.relatedResourceId}`}>
+                              {recordLabel}
+                            </Link>
+                          ) : <span>{recordLabel}</span>}
                         </div>
                       )}
-                    </div>
-                  ))}
+                    </div>;
+                  })}
                 </div>
               )}
             </div>
 
             {/* Right Column: Fast Live Observation Form */}
-            <div
+            {canObserve && <div
               style={{
                 backgroundColor: 'var(--color-bg-surface)',
                 border: '1px solid var(--color-border-subtle)',
@@ -402,28 +434,30 @@ export default function EvaluationPage() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderBottom: '1px solid var(--color-border-subtle)', paddingBottom: '10px', marginBottom: '14px' }}>
                 <Eye size={15} style={{ color: 'var(--color-accent-ops)' }} />
                 <h3 style={{ margin: 0, fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-main)' }}>
-                  Fast Live Observation
+                  {copy.heading}
                 </h3>
               </div>
 
               {saveSuccess && (
-                <div style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <CheckCircle size={13} /> Observation recorded successfully!
+                <div role="status" style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <CheckCircle size={13} aria-hidden="true" /> {copy.saved}
                 </div>
               )}
 
               {saveError && (
-                <div style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-danger)', fontSize: '12px' }}>
+                <div role="alert" style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-danger)', fontSize: '12px' }}>
                   {saveError}
                 </div>
               )}
 
               <form onSubmit={handleFastObservationSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '12px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                    Objective
+                  <label htmlFor={`${formId}-objective`} className="field-label">
+                    {copy.objective}
                   </label>
                   <select
+                    id={`${formId}-objective`}
+                    disabled={savingObservation}
                     value={selectedObjectiveId}
                     onChange={(e) => setSelectedObjectiveId(e.target.value)}
                     style={{
@@ -436,7 +470,7 @@ export default function EvaluationPage() {
                       fontSize: '12px',
                     }}
                   >
-                    <option value="">(Optional) General Observation</option>
+                    <option value="">{copy.general}</option>
                     {objectives.map((obj) => (
                       <option key={obj.id} value={obj.id}>
                         {obj.code} — {obj.title}
@@ -446,36 +480,42 @@ export default function EvaluationPage() {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                    Related Record ID (Evidence, Incident, Task, Case...)
-                  </label>
-                  <input
-                    type="text"
-                    value={relatedRecordId}
-                    onChange={(e) => setRelatedRecordId(e.target.value)}
-                    placeholder="e.g. E-0042, INC-0004, TASK-0021"
-                    style={{
-                      width: '100%',
-                      padding: '6px 8px',
-                      backgroundColor: 'var(--color-bg-panel)',
-                      border: '1px solid var(--color-border-subtle)',
-                      borderRadius: 'var(--radius-xs)',
-                      color: 'var(--color-text-main)',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '12px',
+                  <label htmlFor={`${formId}-record-type`} className="field-label">{copy.recordType}</label>
+                  <select
+                    id={`${formId}-record-type`}
+                    className="field-input"
+                    value={relatedRecordType}
+                    disabled={savingObservation}
+                    onChange={(event) => {
+                      setRelatedRecordType(event.target.value as EvaluationObservationRecordType);
+                      setRelatedRecordId('');
                     }}
-                  />
+                  >
+                    {EvaluationObservationRecordTypes.map((type) => (
+                      <option key={type} value={type}>{t(observationRecordLabels[type])}</option>
+                    ))}
+                  </select>
                 </div>
+                <ResourcePicker
+                  eventId={eventId}
+                  types={relatedRecordType}
+                  value={relatedRecordId}
+                  onChange={setRelatedRecordId}
+                  label={copy.optionalRecord}
+                  disabled={savingObservation}
+                />
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                    Observation Note <span style={{ color: 'var(--color-danger)' }}>*</span>
+                  <label htmlFor={`${formId}-note`} className="field-label">
+                    {copy.note} <span aria-hidden="true" style={{ color: 'var(--color-danger)' }}>*</span>
                   </label>
                   <textarea
+                    id={`${formId}-note`}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     rows={4}
-                    placeholder="e.g. Correctly verified image hash before analysis..."
+                    maxLength={10000}
+                    disabled={savingObservation}
                     style={{
                       width: '100%',
                       padding: '6px 8px',
@@ -492,12 +532,14 @@ export default function EvaluationPage() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                      Result Assessment
+                    <label htmlFor={`${formId}-result`} className="field-label">
+                      {copy.result}
                     </label>
                     <select
+                      id={`${formId}-result`}
+                      disabled={savingObservation}
                       value={result}
-                      onChange={(e) => setResult(e.target.value as any)}
+                      onChange={(e) => setResult(e.target.value as ObservationResult)}
                       style={{
                         width: '100%',
                         padding: '6px 8px',
@@ -508,25 +550,24 @@ export default function EvaluationPage() {
                         fontSize: '11px',
                       }}
                     >
-                      <option value="EXCEEDED">{tr("Exceeded")}</option>
-                      <option value="MET">{tr("Met")}</option>
-                      <option value="PARTIALLY_MET">{tr("Partially Met")}</option>
-                      <option value="NOT_MET">{tr("Not Met")}</option>
-                      <option value="UNOBSERVED">{tr("Unobserved")}</option>
+                      {Object.entries(copy.results).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
                     </select>
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                      Score (0-5, Optional)
+                    <label htmlFor={`${formId}-score`} className="field-label">
+                      {copy.score}
                     </label>
                     <input
+                      id={`${formId}-score`}
+                      disabled={savingObservation}
                       type="number"
                       min="0"
                       max="100"
                       value={score}
                       onChange={(e) => setScore(e.target.value ? Number(e.target.value) : '')}
-                      placeholder="e.g. 4"
                       style={{
                         width: '100%',
                         padding: '6px 8px',
@@ -548,10 +589,10 @@ export default function EvaluationPage() {
                   style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '6px' }}
                 >
                   <CheckCircle size={14} />
-                  {savingObservation ? 'Saving...' : 'Save Observation'}
+                  {savingObservation ? copy.saving : copy.save}
                 </button>
               </form>
-            </div>
+            </div>}
           </div>
         ) : (
           /* OBJECTIVES TAB */

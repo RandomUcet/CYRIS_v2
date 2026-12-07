@@ -28,6 +28,9 @@ export const EvaluationObservationType = {
 
 export type EvaluationObservationTypeValue = (typeof EvaluationObservationType)[keyof typeof EvaluationObservationType];
 
+export const EvaluationObservationRecordTypes = ['evidence', 'incident', 'operational_task', 'case'] as const;
+export type EvaluationObservationRecordType = (typeof EvaluationObservationRecordTypes)[number];
+
 /* -------------------------------------------------------------------------- */
 /* Models                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -85,6 +88,8 @@ export const EvaluationObservationItemSchema = z.object({
   scenarioInjectNumber: z.string().optional(),
   relatedResourceId: z.string().uuid().nullable().optional(),
   relatedResourceType: z.string().optional(),
+  relatedResourceTitle: z.string().optional(),
+  relatedResourceIdentifier: z.string().optional(),
   relatedActivityEventId: z.string().uuid().nullable().optional(),
   observationType: z.enum(['NOTE', 'CRITERION_EVALUATION', 'SIGNIFICANT_MOMENT', 'DEFICIENCY', 'COMMENDATION']),
   note: z.string(),
@@ -101,6 +106,12 @@ export const AfterActionReviewResponseSchema = z.object({
   status: z.enum(['DRAFT', 'ACTIVE', 'LOCKED', 'PUBLISHED']),
   objectivesCount: z.number().int().nonnegative(),
   observationsCount: z.number().int().nonnegative(),
+  scoresRecorded: z.number().int().nonnegative().optional(),
+  taskCompletion: z.object({
+    completed: z.number().int().nonnegative(),
+    eligible: z.number().int().nonnegative(),
+    cancelled: z.number().int().nonnegative(),
+  }).nullable().optional(),
   unitSummaries: z.array(
     z.object({
       unitId: z.string().uuid(),

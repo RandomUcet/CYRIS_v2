@@ -4,11 +4,13 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, sql, inArray } from 'drizzle-orm';
+import { eq, and, desc, gt, sql, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
+import { ResourceService } from '../resources/resource.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { canonicalSearchResourceReadPermission } from '../search/search-authz.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evaluationObjectives,
@@ -18,8 +20,12 @@ import {
   organizationalUnits,
   scenarioPhases,
   scenarioInjects,
+  resources,
+  operationalTasks,
+  defaultSearchProjectionRegistry,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
+import { EvaluationObservationRecordTypes, TaskStatus } from '@cyris/contracts';
 import type {
   EvaluationObjectiveItem,
   EvaluationCriterionItem,
@@ -35,11 +41,25 @@ import type {
   EvaluationQueryFilters,
 } from '@cyris/contracts';
 
+// resolveIdentities returns canonical labels for these record types. Other
+// historical link types can still be read when authorized, without fallback IDs.
+const observationIdentityTypes = new Set<string>([
+  ...EvaluationObservationRecordTypes, 'document',
+  'person', 'organisation', 'location', 'vehicle', 'device', 'weapon', 'licence',
+]);
+
+type ObservationRecord = {
+  type: string;
+  title?: string;
+  identifier?: string;
+};
+
 @Injectable()
 export class EvaluationService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly resourceAccessService: ResourceAccessService,
+    private readonly resourceService: ResourceService,
     private readonly authzService: AuthorizationService,
     private readonly auditService: AuditService
   ) {}
@@ -264,6 +284,13 @@ export class EvaluationService {
       throw new BadRequestException('Evaluation for this event is LOCKED. New observations are prohibited.');
     }
 
+    if (dto.relatedResourceId) {
+      const readable = await this.getReadableObservationRecords(eventId, user, [dto.relatedResourceId]);
+      if (!readable.has(dto.relatedResourceId)) {
+        throw new NotFoundException('Related record is unavailable in this event');
+      }
+    }
+
     const obsId = generateId();
     const now = new Date();
 
@@ -436,35 +463,27 @@ export class EvaluationService {
   ): Promise<AfterActionReviewResponse> {
     await this.assertEvaluationPermission(user, eventId, Permissions.EVALUATION_READ);
 
-    const objectives = await this.listObjectives(eventId, {}, user);
-    const observations = await this.listObservations(eventId, { page: 1, limit: 100 }, user);
-
-    // Aggregate by participating unit
-    const unitMap = new Map<string, { unitName: string; count: number; scores: number[] }>();
-
-    for (const obs of observations) {
-      if (obs.targetUnitId && obs.targetUnitName) {
-        let entry = unitMap.get(obs.targetUnitId);
-        if (!entry) {
-          entry = { unitName: obs.targetUnitName, count: 0, scores: [] };
-          unitMap.set(obs.targetUnitId, entry);
-        }
-        entry.count++;
-        if (obs.score !== null && obs.score !== undefined) {
-          entry.scores.push(obs.score);
-        }
-      }
-    }
-
-    const unitSummaries = Array.from(unitMap.entries()).map(([unitId, data]) => ({
-      unitId,
-      unitName: data.unitName,
-      observationsCount: data.count,
-      scoresRecorded: data.scores.length,
-      averageScore: data.scores.length > 0
-        ? Number((data.scores.reduce((a, b) => a + b, 0) / data.scores.length).toFixed(1))
-        : null,
-    }));
+    const [objectives, recentObservations, groups, taskCompletion] = await Promise.all([
+      this.listObjectives(eventId, {}, user),
+      this.listObservations(eventId, { page: 1, limit: 25 }, user),
+      this.db.select({
+        unitId: organizationalUnits.id,
+        unitName: organizationalUnits.name,
+        observationsCount: sql<number>`count(*)::integer`,
+        scoresRecorded: sql<number>`count(${evaluationObservations.score})::integer`,
+        averageScore: sql<number | null>`round(avg(${evaluationObservations.score}), 1)::float8`,
+      }).from(evaluationObservations)
+        .leftJoin(organizationalUnits, and(
+          eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+          eq(organizationalUnits.eventId, evaluationObservations.eventId),
+        ))
+        .where(eq(evaluationObservations.eventId, eventId))
+        .groupBy(organizationalUnits.id, organizationalUnits.name)
+        .orderBy(organizationalUnits.name, organizationalUnits.id),
+      this.getTaskCompletion(eventId, user),
+    ]);
+    const unitSummaries = groups.flatMap(({ unitId, unitName, ...counts }) =>
+      unitId && unitName !== null ? [{ unitId, unitName, ...counts }] : []);
 
     const isLocked = objectives.some((o) => o.status === 'LOCKED');
     const isPublished = objectives.length > 0 && objectives.every((o) => o.status === 'PUBLISHED');
@@ -473,12 +492,60 @@ export class EvaluationService {
       eventId,
       status: isPublished ? 'PUBLISHED' : isLocked ? 'LOCKED' : 'ACTIVE',
       objectivesCount: objectives.length,
-      observationsCount: observations.length,
+      observationsCount: groups.reduce((total, group) => total + group.observationsCount, 0),
+      scoresRecorded: groups.reduce((total, group) => total + group.scoresRecorded, 0),
+      taskCompletion,
       unitSummaries,
       objectives,
-      recentObservations: observations.slice(0, 25),
+      recentObservations,
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  private async getTaskCompletion(eventId: string, user: AuthenticatedUser) {
+    const canRead = await this.authzService.authorize({ user, permission: Permissions.TASK_READ, context: { eventId } }) ||
+      await this.authzService.hasEventCapability({ user, permission: Permissions.TASK_READ, eventId, resourceScopes: ['OWN', 'ASSIGNED'] });
+    if (!canRead || (await this.resourceAccessService.getModuleImpacts(eventId, user)).get('tasks') === 'UNAVAILABLE') {
+      return null;
+    }
+
+    // Keep the task status and ACL reads on one snapshot. Batch IDs to bound the
+    // authorization query size even for a long-running operation.
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`);
+      const counts = { completed: 0, eligible: 0, cancelled: 0 };
+      const batchSize = 250;
+      let afterId: string | undefined;
+      for (;;) {
+        const rows: Array<{ id: string; status: string }> = await tx
+          .select({ id: operationalTasks.id, status: operationalTasks.status })
+          .from(operationalTasks)
+          .innerJoin(resources, eq(resources.id, operationalTasks.id))
+          .where(and(
+            eq(operationalTasks.eventId, eventId), eq(resources.eventId, eventId),
+            inArray(resources.resourceType, ['operational_task', 'task']),
+            afterId ? gt(operationalTasks.id, afterId) : undefined,
+          ))
+          .orderBy(operationalTasks.id)
+          .limit(batchSize);
+        if (rows.length === 0) break;
+        const allowed = await this.resourceAccessService.filterAccessibleResourceIds(
+          user, eventId, rows.map(({ id }) => id), Permissions.TASK_READ, tx,
+        );
+        for (const task of rows) {
+          if (!allowed.has(task.id)) continue;
+          if (task.status === TaskStatus.CANCELLED) {
+            counts.cancelled++;
+          } else {
+            counts.eligible++;
+            if (task.status === TaskStatus.COMPLETED) counts.completed++;
+          }
+        }
+        if (rows.length < batchSize) break;
+        afterId = rows[rows.length - 1]!.id;
+      }
+      return counts;
+    });
   }
 
   /**
@@ -637,7 +704,10 @@ export class EvaluationService {
       .leftJoin(users, eq(evaluationObservations.observerUserId, users.id))
       .leftJoin(evaluationObjectives, eq(evaluationObservations.objectiveId, evaluationObjectives.id))
       .leftJoin(evaluationCriteria, eq(evaluationObservations.criterionId, evaluationCriteria.id))
-      .leftJoin(organizationalUnits, eq(evaluationObservations.targetUnitId, organizationalUnits.id))
+      .leftJoin(organizationalUnits, and(
+        eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+        eq(organizationalUnits.eventId, evaluationObservations.eventId),
+      ))
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(eq(evaluationObservations.id, observationId), eq(evaluationObservations.eventId, eventId)))
       .limit(1);
@@ -645,6 +715,8 @@ export class EvaluationService {
     if (!row) {
       throw new NotFoundException(`Observation '${observationId}' not found in event '${eventId}'`);
     }
+
+    const records = await this.getReadableObservationRecords(eventId, user, [row.obs.relatedResourceId]);
 
     return {
       id: row.obs.id,
@@ -657,12 +729,12 @@ export class EvaluationService {
       objectiveTitle: row.objective?.title,
       criterionId: row.obs.criterionId,
       criterionDescription: row.criterion?.description,
-      targetUnitId: row.obs.targetUnitId,
+      targetUnitId: row.targetUnit?.id ?? null,
       targetUnitName: row.targetUnit?.name,
       targetUserId: row.obs.targetUserId,
       scenarioInjectId: row.obs.scenarioInjectId,
       scenarioInjectNumber: row.inject?.injectNumber,
-      relatedResourceId: row.obs.relatedResourceId,
+      ...this.toObservationRecordFields(row.obs.relatedResourceId, records),
       relatedActivityEventId: row.obs.relatedActivityEventId,
       observationType: row.obs.observationType as any,
       note: row.obs.note,
@@ -710,11 +782,16 @@ export class EvaluationService {
       .leftJoin(users, eq(evaluationObservations.observerUserId, users.id))
       .leftJoin(evaluationObjectives, eq(evaluationObservations.objectiveId, evaluationObjectives.id))
       .leftJoin(evaluationCriteria, eq(evaluationObservations.criterionId, evaluationCriteria.id))
-      .leftJoin(organizationalUnits, eq(evaluationObservations.targetUnitId, organizationalUnits.id))
+      .leftJoin(organizationalUnits, and(
+        eq(evaluationObservations.targetUnitId, organizationalUnits.id),
+        eq(organizationalUnits.eventId, evaluationObservations.eventId),
+      ))
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(...whereConditions))
-      .orderBy(desc(evaluationObservations.observedAt))
+      .orderBy(desc(evaluationObservations.observedAt), desc(evaluationObservations.id))
       .limit(filters.limit || 50);
+
+    const records = await this.getReadableObservationRecords(eventId, user, rows.map(({ obs }) => obs.relatedResourceId));
 
     return rows.map((r) => ({
       id: r.obs.id,
@@ -727,12 +804,12 @@ export class EvaluationService {
       objectiveTitle: r.objective?.title,
       criterionId: r.obs.criterionId,
       criterionDescription: r.criterion?.description,
-      targetUnitId: r.obs.targetUnitId,
+      targetUnitId: r.targetUnit?.id ?? null,
       targetUnitName: r.targetUnit?.name,
       targetUserId: r.obs.targetUserId,
       scenarioInjectId: r.obs.scenarioInjectId,
       scenarioInjectNumber: r.inject?.injectNumber,
-      relatedResourceId: r.obs.relatedResourceId,
+      ...this.toObservationRecordFields(r.obs.relatedResourceId, records),
       relatedActivityEventId: r.obs.relatedActivityEventId,
       observationType: r.obs.observationType as any,
       note: r.obs.note,
@@ -741,5 +818,52 @@ export class EvaluationService {
       createdAt: r.obs.createdAt.toISOString(),
       updatedAt: r.obs.updatedAt.toISOString(),
     }));
+  }
+
+  private async getReadableObservationRecords(
+    eventId: string,
+    user: AuthenticatedUser,
+    resourceIds: readonly (string | null)[],
+  ): Promise<Map<string, ObservationRecord>> {
+    const ids = [...new Set(resourceIds)].filter((id): id is string => id !== null);
+    if (ids.length === 0) return new Map();
+
+    const rows = await this.db.select({ id: resources.id, type: resources.resourceType })
+      .from(resources)
+      .where(and(eq(resources.eventId, eventId), inArray(resources.id, ids)));
+    const recordsByPermission = new Map<PermissionKey, typeof rows>();
+    for (const { id, type: resourceType } of rows) {
+      const permission = canonicalSearchResourceReadPermission(resourceType);
+      if (!permission) continue;
+      const records = recordsByPermission.get(permission) ?? [];
+      records.push({ id, type: defaultSearchProjectionRegistry.resolveCanonicalType(resourceType) });
+      recordsByPermission.set(permission, records);
+    }
+    const allowed = await Promise.all(Array.from(recordsByPermission, async ([permission, records]) => {
+      const readable = await this.resourceAccessService.filterAccessibleResourceIds(
+        user, eventId, records.map(({ id }) => id), permission
+      );
+      return records.filter(({ id }) => readable.has(id));
+    }));
+    const references = allowed.flat();
+    const identities = await this.resourceService.resolveIdentities(
+      references.filter(({ type }) => observationIdentityTypes.has(type)).map(({ id }) => id)
+    );
+    const result = new Map<string, ObservationRecord>();
+    for (const { id, type } of references) {
+      const identity = identities.get(id);
+      result.set(id, { type, title: identity?.title, identifier: identity?.identifier });
+    }
+    return result;
+  }
+
+  private toObservationRecordFields(id: string | null, records: ReadonlyMap<string, ObservationRecord>) {
+    const reference = id ? records.get(id) : undefined;
+    return {
+      relatedResourceId: reference ? id : null,
+      relatedResourceType: reference?.type,
+      relatedResourceTitle: reference?.title,
+      relatedResourceIdentifier: reference?.identifier,
+    };
   }
 }

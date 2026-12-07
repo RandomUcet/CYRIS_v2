@@ -18,7 +18,7 @@ import {
   defaultSearchProjectionRegistry,
   MembershipStatus,
 } from '@cyris/db';
-import { Permissions, PermissionScopes } from '@cyris/shared';
+import { Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
 
 import { privateControlTypes, resourceTypesForModule } from '../disruptions/module-resources.js';
 import { requestModuleImpacts } from '../disruptions/request-impacts.js';
@@ -26,7 +26,7 @@ import { requestModuleImpacts } from '../disruptions/request-impacts.js';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Match the canonical projection's required permission; do not trust stale index metadata.
-const canonicalSearchPermissions = new Map<string, string>([
+const canonicalSearchPermissions = new Map<string, PermissionKey>([
   ['event', Permissions.EVENT_READ],
   ['unit', Permissions.UNIT_READ],
   ['role', Permissions.ROLE_READ],
@@ -48,6 +48,12 @@ const canonicalSearchPermissions = new Map<string, string>([
   ['operational_task', Permissions.TASK_READ],
   ['medical_encounter', Permissions.MEDICAL_READ],
 ]);
+
+export function canonicalSearchResourceReadPermission(resourceType: string): PermissionKey | undefined {
+  const type = defaultSearchProjectionRegistry.resolveCanonicalType(resourceType);
+  if (type === 'event' || type === 'unit' || type === 'role') return undefined;
+  return canonicalSearchPermissions.get(type);
+}
 
 export interface AuthoritativeHitCandidate {
   canonicalId: string;

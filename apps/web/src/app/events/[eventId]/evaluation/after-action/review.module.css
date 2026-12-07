@@ -1,0 +1,138 @@
+.reportBody {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.metric {
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-surface);
+}
+
+.metric h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.metric p {
+  margin: 8px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.metricValues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+
+.metricValues dt {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.metricValues dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.metric th,
+.metric td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.metric th:first-child {
+  width: 50%;
+}
+
+.observationText {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.observationRecord {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.printOnly {
+  display: none;
+}
+
+@media print {
+  :global(body):has(> .printOnly) {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  :global(body):has(> .printOnly) > :not(.printOnly) {
+    display: none !important;
+  }
+
+  .printOnly {
+    display: block;
+  }
+
+  .printOnly :global(.cyris-print-root) {
+    position: static !important;
+  }
+
+  .printOnly .reportBody {
+    display: block;
+    --color-bg-surface: #fff;
+    --color-bg-panel: #f3f5f7;
+    --color-border-subtle: #d5dce4;
+    --color-text-main: #17202d;
+    --color-text-secondary: #3d4d60;
+    --color-text-dim: #566274;
+    --color-accent-ops: #214f7a;
+  }
+
+  .printOnly .reportBody > * {
+    margin-bottom: 12px;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  .printOnly .reportBody h3 {
+    break-after: avoid;
+  }
+
+  .printOnly .metric {
+    color: #17202d;
+    background: white;
+  }
+
+  .printOnly .metric p,
+  .printOnly .metric dt,
+  .printOnly .observationRecord {
+    color: #3d4d60;
+  }
+
+  .printOnly .metric thead {
+    display: table-header-group;
+  }
+
+  .printOnly .metric tr {
+    break-inside: avoid;
+  }
+}
