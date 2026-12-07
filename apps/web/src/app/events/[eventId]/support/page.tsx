@@ -16,10 +16,17 @@ import { getSupportCopy, resolveSupportLocale } from './support-copy';
 import styles from './support.module.css';
 
 type View = { kind: 'home' | 'faq' | 'create' } | { kind: 'thread'; id: string };
-type Filter = 'ALL' | SupportThread['status'];
+type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'ALL' | SupportThread['status'];
 type ReplyDraft = { body: string; edit: number };
 const emptyReply: ReplyDraft = { body: '', edit: 0 };
 const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: '', body: '' };
+
+function matchesFilter(thread: SupportThread, filter: Filter, userId: string): boolean {
+  if (filter === 'ALL') return true;
+  if (filter === 'ACTIVE') return thread.status !== 'RESOLVED';
+  if (filter === 'ASSIGNED_TO_ME') return thread.status !== 'RESOLVED' && thread.assignedToUserId === userId;
+  return thread.status === filter;
+}
 
 export default function SupportPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -37,7 +44,7 @@ export default function SupportPage() {
 }
 
 function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: string; readOnly: boolean }) {
-  const { locale, formatDate, formatTime } = usePreferences();
+  const { locale, formatTime } = usePreferences();
   const loc = resolveSupportLocale(locale);
   const copy = getSupportCopy(loc);
   const assistLang: 'cs' | 'en' = loc === 'cs' ? 'cs' : 'en';
@@ -50,7 +57,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [view, setView] = useState<View>({ kind: 'home' });
   const [page, setPage] = useState(1);
   const selectedId = view.kind === 'thread' ? view.id : undefined;
-  const [filter, setFilter] = useState<Filter>('ALL');
+  const [filter, setFilter] = useState<Filter>('ACTIVE');
   const [category, setCategory] = useState<'ALL' | CreateSupportRequest['category']>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -79,10 +86,12 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       if (pending) return;
       pending = true;
       try {
+        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' ? filter : undefined;
         const response = await apiClient.listSupport(eventId, {
           page,
           threadId: selectedId,
-          status: filter === 'ALL' ? undefined : filter,
+          queue,
+          status: filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'ALL' ? undefined : filter,
           category: category === 'ALL' ? undefined : category,
           q: searchTerm || undefined,
         });
@@ -102,6 +111,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setView((current) => (current.kind === 'home' ? { kind: 'thread', id: firstWaiting.id } : current));
           }
         } else {
+          if (filter === 'ASSIGNED_TO_ME' && response.status === 403) {
+            setInbox(null);
+            setView({ kind: 'home' });
+            setPage(1);
+            setFilter('ACTIVE');
+            return;
+          }
           setLoadError(true);
           if ([401, 403, 404].includes(response.status ?? 0)) {
             setAccessDenied(true);
@@ -159,10 +175,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       .map((thread) => thread.id + ':' + thread.revision)
       .sort()
       .join(',');
-  const visible = threads.filter((thread) => filter === 'ALL' || thread.status === filter);
+  const visible = threads.filter((thread) => matchesFilter(thread, filter, userId));
   const thread = selectedId && inbox?.selectedThread?.id === selectedId ? inbox.selectedThread : undefined;
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
+  const filters: Filter[] = canManage
+    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
+    : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
   const canWrite = Boolean(inbox) && !readOnly && !accessDenied && !loadError;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
@@ -174,7 +193,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   function selectFilter(next: Filter) {
     setPage(1);
     setFilter(next);
-    if (view.kind !== 'thread' || !thread || next === 'ALL' || thread.status === next) return;
+    if (view.kind !== 'thread' || !thread || matchesFilter(thread, next, userId)) return;
     navigate({ kind: 'home' });
   }
   function changeReply(id: string, body: string) {
@@ -192,7 +211,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       setNewRequest(emptyRequest);
       setView((current) => (current.kind === 'create' ? { kind: 'thread', id } : current));
       setPage(1);
-      setFilter('ALL');
+      setFilter('ACTIVE');
       setCategory('ALL');
       setSearchInput('');
       setSearchTerm('');
@@ -248,12 +267,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         assignedToUserId: assigneeId,
         expectedRevision: thread.revision,
       });
-      if (!result.ok) throw new Error(result.error || copy.assignError);
-    } catch (error) {
-      setActionError({
-        target: thread.id,
-        message: error instanceof Error ? error.message : copy.assignError,
-      });
+      if (!result.ok) throw new Error();
+    } catch {
+      setActionError({ target: thread.id, message: copy.assignError });
     } finally {
       setSaving(false);
       refresh();
@@ -290,14 +306,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           ) : (
             lastLoadedAt && (
               <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                {copy.updated}: {formatTime(lastLoadedAt)}
+                {copy.updated} {formatTime(lastLoadedAt)}
               </small>
             )
           )}
           <div className={styles.actions}>
             {canManage && lastLoadedAt && (
               <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                {copy.updated}: {formatTime(lastLoadedAt)}
+                {copy.updated} {formatTime(lastLoadedAt)}
               </small>
             )}
             {!showFaq && (
@@ -310,15 +326,16 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
               <Activity size={15} aria-hidden="true" />
               {copy.serviceStatus}
             </Link>
+            {canManage && canWrite && (
+              <SupportAssist
+                key={'handover/' + assistLang + '/' + waitingSnapshot}
+                eventId={eventId}
+                displayLocale={loc}
+                input={{ action: 'HANDOVER', locale: assistLang }}
+              />
+            )}
           </div>
         </div>
-        {canManage && canWrite && (
-          <SupportAssist
-            key={'handover/' + assistLang + '/' + waitingSnapshot}
-            eventId={eventId}
-            input={{ action: 'HANDOVER', locale: assistLang }}
-          />
-        )}
         {readOnly && <p className={styles.note}>{copy.readOnlyPreview}</p>}
         {loadError && (
           <ErrorState
@@ -336,14 +353,17 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             {inbox && (
               <>
                 <div className="helpdesk-filters" role="group" aria-label={copy.statusFilterAria}>
-                  {(['ALL', 'OPEN', 'ANSWERED', 'RESOLVED'] as const).map((value) => (
+                  {filters.map((value) => (
                     <button
                       type="button"
                       key={value}
                       aria-pressed={filter === value}
                       onClick={() => selectFilter(value)}
                     >
-                      {value === 'ALL' ? copy.allStatuses : copy.statuses[value]}
+                      {value === 'ALL' ? copy.allStatuses
+                        : value === 'ACTIVE' ? copy.activeRequests
+                        : value === 'ASSIGNED_TO_ME' ? copy.assignedToMe
+                        : copy.statuses[value]}
                     </button>
                   ))}
                 </div>
@@ -390,14 +410,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       <small>
                         {canManage && item.requesterName + ' · '}
                         {copy.categories[item.category]}
-                        {canManage && item.assignedToName && ' · ' + item.assignedToName}
+                        {canManage && ' · ' + (item.assignedToName || copy.unassigned)}
                       </small>
                       <span className={styles.threadMeta}>
                         <span className={'support-status ' + item.status.toLowerCase()}>
                           {copy.statuses[item.status]}
                         </span>
                         <time dateTime={item.updatedAt}>
-                          {formatDate(item.updatedAt)} · {formatTime(item.updatedAt)}
+                          {formatTime(item.updatedAt)}
                         </time>
                       </span>
                     </button>
@@ -541,7 +561,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                         {copy.respondersUnavailable}
                       </span>
                     )}
-                    <small>{copy.autoRoutedNote}</small>
+                    {!thread.assignedToUserId && <small>{copy.autoRoutedNote}</small>}
                   </label>
                 )}
                 <div className="helpdesk-messages">
@@ -562,7 +582,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                         </strong>
                         <small>
                           <time dateTime={message.createdAt}>
-                            {formatDate(message.createdAt)} · {formatTime(message.createdAt)}
+                            {formatTime(message.createdAt)}
                           </time>
                         </small>
                       </div>
@@ -592,6 +612,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       <SupportAssist
                         key={[assistLang, thread.id, thread.revision, reply.edit].join('/')}
                         eventId={eventId}
+                        displayLocale={loc}
                         input={{
                           action: 'REPLY',
                           threadId: thread.id,

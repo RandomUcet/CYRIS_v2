@@ -24,6 +24,8 @@ export interface SupportCopy {
   myRequestsHeading: string;
   statusFilterAria: string;
   allStatuses: string;
+  activeRequests: string;
+  assignedToMe: string;
   categoryLabel: string;
   categoryFilterAria: string;
   allCategories: string;
@@ -86,6 +88,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     myRequestsHeading: 'Moje žádosti',
     statusFilterAria: 'Stav žádosti',
     allStatuses: 'Vše',
+    activeRequests: 'Aktivní',
+    assignedToMe: 'Přiřazené mně',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Filtrovat podle kategorie',
     allCategories: 'Všechny kategorie',
@@ -155,6 +159,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     myRequestsHeading: 'My requests',
     statusFilterAria: 'Request status',
     allStatuses: 'All',
+    activeRequests: 'Active',
+    assignedToMe: 'Assigned to me',
     categoryLabel: 'Category',
     categoryFilterAria: 'Filter by category',
     allCategories: 'All categories',
@@ -224,6 +230,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     myRequestsHeading: 'Meine Anfragen',
     statusFilterAria: 'Status der Anfrage',
     allStatuses: 'Alle',
+    activeRequests: 'Aktiv',
+    assignedToMe: 'Mir zugewiesen',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Nach Kategorie filtern',
     allCategories: 'Alle Kategorien',
@@ -293,6 +301,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     myRequestsHeading: 'Moje zgłoszenia',
     statusFilterAria: 'Status zgłoszenia',
     allStatuses: 'Wszystkie',
+    activeRequests: 'Aktywne',
+    assignedToMe: 'Przypisane do mnie',
     categoryLabel: 'Kategoria',
     categoryFilterAria: 'Filtruj według kategorii',
     allCategories: 'Wszystkie kategorie',
