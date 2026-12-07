@@ -11,12 +11,15 @@ case "$baseline" in
   2.5.3) checksum=20b2e5cb5a145fb69c7c622ce722964a0f26072f50a522e9220aa25023fbc000; count=43 ;;
   2.5.4) checksum=ce7a6e66a0a95f9f0c66d17ccbbf469e8829ac0d97a1088036ec84c0a087f78f; count=45 ;;
   2.5.5) checksum=a1e5628b1ce3a3be592397b7cd3939fa6ce97061dc52f36f6d5fb3604268b111; count=45 ;;
+  2.6.0) checksum=35aabdb70d4fd7dbdafad5c4653266c5eca06f1d4b6c74868579c33b0d39befa; count=47 ;;
   *) exit 2 ;;
 esac
 candidate="$(cat VERSION)"
-[[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$candidate" != "$baseline" ]]
+[[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 candidate_count="$(python3 -c 'import json; print(len(json.load(open("packages/db/migrations/meta/_journal.json"))["entries"]))')"
 [[ "$candidate_count" =~ ^[0-9]+$ && "$candidate_count" -ge "$count" ]]
+# Equal version labels are allowed only for a strictly newer schema candidate.
+if [[ "$candidate" == "$baseline" ]]; then [[ "$candidate_count" -gt "$count" ]]; fi
 stage=$(mktemp -d)
 export CYRIS_ETC_DIR="$stage/etc" CYRIS_OPT_DIR="$stage/opt" CYRIS_VAR_DIR="$stage/data" CYRIS_BACKUPS_DIR="$stage/backups"
 export COMPOSE_PROJECT_NAME="upgrade-${GITHUB_RUN_ID:-$$}-${baseline//./-}"
@@ -51,6 +54,27 @@ compose=(docker compose -f "$CYRIS_OPT_DIR/docker-compose.yml" --env-file "$CYRI
 trap '"${compose[@]}" down --remove-orphans && rm -rf -- "$stage"' EXIT
 # Pull immutable baseline images before provisioning the isolated services.
 "${compose[@]}" pull api worker web
+# Record actual immutable image identities, not only the version string.
+declare -A baseline_ids candidate_ids
+different=0
+for role in api worker web; do
+  baseline_ref=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"][sys.argv[2]])' "$CYRIS_OPT_DIR/release-manifest.json" "$role")
+  baseline_ids[$role]=$(docker image inspect --format '{{.Id}}' "$baseline_ref")
+  candidate_ids[$role]=$(docker image inspect --format '{{.Id}}' "cyris-upgrade-candidate-$role:local")
+  if [[ "${baseline_ids[$role]}" != "${candidate_ids[$role]}" ]]; then different=1; fi
+done
+[[ "$different" == 1 ]]
+verify_running_images() {
+  local phase="$1" role cid actual expected
+  for role in api worker web; do
+    cid=$("${compose[@]}" ps -q "$role")
+    [[ -n "$cid" ]]
+    actual=$(docker inspect --format '{{.Image}}' "$cid")
+    if [[ "$phase" == candidate ]]; then expected="${candidate_ids[$role]}"; else expected="${baseline_ids[$role]}"; fi
+    [[ "$actual" == "$expected" ]]
+    printf 'image_identity phase=%s role=%s image=%s\n' "$phase" "$role" "$actual"
+  done
+}
 "${compose[@]}" up -d --wait --wait-timeout 180 postgres redis typesense minio
 "${compose[@]}" run --rm --no-deps -T minio-init
 sql() { "${compose[@]}" exec -T postgres psql -U cyris -d cyris -Atq -v ON_ERROR_STOP=1 -c "$1"; }
@@ -74,6 +98,7 @@ echo before | object pipe
 "${compose[@]}" exec -T redis redis-cli set recovery-check before >/dev/null
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$baseline"
+verify_running_images baseline
 "${compose[@]}" stop api worker web
 sql "insert into outbox_events(id,event_type,payload,status) values
  ('00000000-0000-4000-8000-000000000011','notification.email','{\"fixture\":true}','MAIL_QUEUED'),
@@ -98,6 +123,7 @@ PY
 "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-status.js --json
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$candidate"
+verify_running_images candidate
 [[ $(sql "select to_jsonb(a)::text from audit_events a where id='00000000-0000-4000-8000-000000000002'") == "$before" ]]
 [[ $(object cat) == before ]]
 [[ $("${compose[@]}" exec -T redis redis-cli get recovery-check) == before ]]
@@ -108,6 +134,7 @@ echo after | object pipe
 deploy/cyrisctl restore "${archive[0]}" --force
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$baseline"
+verify_running_images rollback
 [[ $(sql 'select count(*) from drizzle.__drizzle_migrations') == "$count" ]]
 "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-status.js --json
 [[ $(sql "select name from events where slug='upgrade-fixture'") == 'Upgrade fixture' ]]

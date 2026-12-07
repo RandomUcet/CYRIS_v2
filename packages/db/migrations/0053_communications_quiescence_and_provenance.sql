@@ -31,17 +31,40 @@ ALTER TABLE "internal_message_user_deliveries"
     "delivery_provenance" IN ('SEND_TIME_SNAPSHOT', 'DIRECT_RECIPIENT_BACKFILL')
   );
 
--- Classify existing messages honestly:
--- - SENT messages with snapshotted deliveries and no UNIT recipients whose deliveries are direct-only
---   are recorded as DIRECT_ONLY_MIGRATED unless already explicitly marked VERIFIED_SEND_TIME.
--- - Legacy unsnapshotted messages remain UNVERIFIED_LEGACY (fail-closed for UNIT recipients).
+-- This is the first migration that records delivery provenance. Existing rows
+-- cannot establish send-time membership. Supported upgrades from released
+-- versions run the corrected 0052 direct-only backfill before this migration.
+-- Refuse an obsolete development snapshot containing unverifiable team
+-- deliveries instead of silently promoting them or deleting historical data.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM "internal_message_user_deliveries" d
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "internal_message_recipients" r
+      WHERE r."message_id" = d."message_id"
+        AND r."event_id" = d."event_id"
+        AND r."recipient_type" = 'USER'
+        AND r."recipient_id" = d."user_id"
+    )
+  ) THEN
+    RAISE EXCEPTION 'Unverified pre-0053 team deliveries: review unpublished development snapshot offline before upgrading';
+  END IF;
+END $$;
+
+UPDATE "internal_message_user_deliveries"
+SET "delivery_provenance" = 'DIRECT_RECIPIENT_BACKFILL';
+
+-- A direct-only migration is not a verified send-time snapshot, including
+-- mixed USER/UNIT messages with known direct recipients. Team-only legacy
+-- messages remain unverified and are not exposed through current membership.
 UPDATE "internal_messages" m
 SET "audience_snapshot_status" = CASE
-  WHEN m."status" = 'SENT' AND m."audience_snapshotted" = true AND EXISTS (
+  WHEN EXISTS (
     SELECT 1 FROM "internal_message_user_deliveries" d
-    WHERE d."message_id" = m."id" AND d."source_unit_id" IS NOT NULL
-  ) THEN 'VERIFIED_SEND_TIME'
-  WHEN m."status" = 'SENT' AND m."audience_snapshotted" = true THEN 'VERIFIED_SEND_TIME'
+    WHERE d."message_id" = m."id"
+      AND d."event_id" = m."event_id"
+  ) THEN 'DIRECT_ONLY_MIGRATED'
   ELSE 'UNVERIFIED_LEGACY'
 END
-WHERE m."audience_snapshot_status" = 'UNVERIFIED_LEGACY' AND m."status" = 'SENT' AND m."audience_snapshotted" = true;
+WHERE m."status" = 'SENT' AND m."audience_snapshot_status" = 'UNVERIFIED_LEGACY';
