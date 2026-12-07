@@ -68,7 +68,7 @@ export default function ScenarioDataPage() {
 }
 
 function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
-  const { locale, t } = usePreferences();
+  const { locale, t, formatDate, formatTime } = usePreferences();
   const activeLocale = resolveLocale(locale);
   const copy = getScenarioCopy(activeLocale);
 
@@ -332,6 +332,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
       [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQuery.trim().toLowerCase()),
   );
   const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
+  const jobUpdatedAt = draft?.generation?.updatedAt;
   const activeBatches = batches.filter(b => b.generation?.state === 'QUEUED' || b.generation?.state === 'RUNNING');
   const complete = draft?.status === 'DRAFT' && draft.prepared === total(draft.configuration) && !activeJob;
 
@@ -711,6 +712,12 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                       </div>
                       {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
                         <div className={styles.metaRow}><span>{copy.fastZeroNormal}</span></div>
+                      )}
+                      {jobUpdatedAt && Number.isFinite(Date.parse(jobUpdatedAt)) && (
+                        <div className={styles.metaRow}>
+                          <span>{copy.lastJobUpdate}:</span>
+                          <time dateTime={jobUpdatedAt}>{formatDate(jobUpdatedAt)} · {formatTime(jobUpdatedAt)}</time>
+                        </div>
                       )}
                       {activeJob && draft && staleDraftId === draft.id && (
                         <p className={styles.alertBox} role="status">{copy.progressStale}</p>

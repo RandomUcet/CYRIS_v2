@@ -127,7 +127,8 @@ try{
     const batchId='4c38f928-627e-4619-b658-46967e006390';
     const batchUrl=base+'/api/events/'+fixture.event+'/scenario-data/batches';
     const detailUrl=batchUrl+'/'+batchId;
-    const timestamp=new Date().toISOString();
+    const timestamp=new Date(Date.now()-180000).toISOString();
+    const recoveredTimestamp=new Date(Date.parse(timestamp)+120000).toISOString();
     const draft={
       id:batchId,eventId:fixture.event,identifier:'BROWSER-DRAFT-01',generatorVersion:1,
       seed:314,preset:'CUSTOM',status:'DRAFT',source:'SPARK',strategy:'DETAILED',brief:'Browser progress fixture',
@@ -143,7 +144,9 @@ try{
       if(++detailReads>1&&!recovered){
         return route.fulfill({status:503,json:{message:'Temporary test outage'}});
       }
-      return route.fulfill({json:recovered?{...draft,prepared:preparedAfterRecovery}:draft});
+      return route.fulfill({json:recovered
+        ? {...draft,prepared:preparedAfterRecovery,generation:{...draft.generation,updatedAt:recoveredTimestamp}}
+        : draft});
     };
     await page.route(batchUrl,batchRoute);
     await page.route(detailUrl,draftRoute);
@@ -155,9 +158,12 @@ try{
       await notice.waitFor({timeout:20000});
       assert.ok(detailReads>=4,'One opening read and at least three failed progress reads');
       assert.equal(await progress.getAttribute('value'),'1','Outage preserves the last known count');
+      const jobTime=page.getByText('Last saved job update:',{exact:true}).locator('..').locator('time');
+      assert.equal(await jobTime.getAttribute('datetime'),timestamp,'outage keeps the last saved timestamp');
       recovered=true;
       await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
       await notice.waitFor({state:'hidden'});
+      assert.equal(await jobTime.getAttribute('datetime'),recoveredTimestamp,'recovery shows the new stored timestamp');
 
       // Reload clears in-memory state. Reopening must read the persisted
       // draft and follow its next increment without submitting a new job.
