@@ -419,6 +419,29 @@ skipWithoutVerifiedDatabase(
         }),
         ConflictException,
       );
+      // A failed mandatory reconciliation audit must roll back the claim.
+      const originalAudit = audit.record.bind(audit);
+      audit.record = async (params) => {
+        if (params.action === 'communication.outbound_email.reconciled') {
+          throw new Error('Reconciliation audit rollback');
+        }
+        return originalAudit(params);
+      };
+      try {
+        await assert.rejects(service.reconcileOutboundEmail(eventId, excon, unknown.id, {
+          resolution: 'DISMISSED',
+          note: 'Testing rollback on failure of the reconciliation audit.',
+        }), /Reconciliation audit rollback/);
+      } finally {
+        audit.record = originalAudit;
+      }
+      const [afterFailedReconcile] = await tx.select().from(outboundEmailDispatches)
+        .where(eq(outboundEmailDispatches.id, unknown.id));
+      assert.equal(afterFailedReconcile?.status, 'UNKNOWN');
+      assert.equal(afterFailedReconcile?.reconciledAt, null);
+      assert.equal(afterFailedReconcile?.reconciliationResolution, null);
+      assert.equal(afterFailedReconcile?.reconciliationNote, null);
+
       const reconciled = await service.reconcileOutboundEmail(eventId, excon, unknown.id, {
         resolution: 'CONFIRMED_NOT_DELIVERED',
         note: 'Verified with SMTP relay log: connection dropped before DATA acceptance.',
