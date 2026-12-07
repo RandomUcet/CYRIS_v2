@@ -103,6 +103,31 @@ Consolidated all verified Lead and Dot follow-ups onto `integration/27-product-r
   - Hosted CI on checkpoint `330e6b5` (run `47891208041`): `validate` **PASS** (subsequent final merge of `#234` + visual polish triggers fresh exact-head CI on PR `#226`).
   - **Unchanged external gates:** physical DGX Spark throughput, clean Ubuntu 24.04 target host installation/recovery, production SMTP relay, live LDAP/OIDC, Polygon telemetry, installed HTTPS trust (`SEC-UX-01`), and owner acceptance remain external to local/CI verification.
 
+## Phase 4 & 5 Final Acceptance & Release Candidate Checkpoint (7 December 2026 — Antigravity)
+
+Consolidated final contributor PRs (`#235` `d5da96a` CI `47892484155` 3/3 PASS, `#236` `d0467018` CI `47897404450` 3/3 PASS, `#237` `ba33f68`), resolved remaining Communications defects, completed populated multi-role Chromium visual inspection & polish, froze code at **`90b1f0ba3868651591ba470991d5f088122fd68a` (`90b1f0b`)**, executed the full isolated real-service acceptance suite and sustained 100-user / 200-user load benchmarks, and prepared the installable release candidate package in **[`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md)**.
+
+- **Phase 3 checkpoint `5931f6a` hosted CI:** [`47893140368`](https://github.com/RandomUcet/CYRIS_v2/actions/runs/47893140368) **3/3 PASS** (`validate`, `upgrade-images`, `independent-recovery`).
+- **Priority 1 — Remaining Communications Defects (`2869983`, migration `0053_communications_quiescence_and_provenance.sql`):**
+  - Removed unverified migration-time `UNIT` recipient backfill from `0052` (direct `USER` backfill only) and added fail-closed `audience_snapshot_status` (`VERIFIED_SEND_TIME` | `DIRECT_ONLY_MIGRATED` | `UNVERIFIED_LEGACY`) + `delivery_provenance` (`SEND_TIME_SNAPSHOT` | `DIRECT_RECIPIENT_BACKFILL`).
+  - Added durable multi-replica SMTP attempt lease columns (`attempt_owner_id`, `attempt_token`, `attempt_lease_expires_at`), DB-clock lease heartbeat, `OnApplicationShutdown` lease expiration, atomic attempt-token completion fencing, `deliveryState` (`SENDING` vs `INTERRUPTED` vs `ACCEPTED`/`FAILED`/`UNKNOWN`/`QUARANTINED`), `deploy/cyrisctl` `RESTORE_EMAIL_QUARANTINE` lease/token clearing, 4-locale UI states, and multi-connection PostgreSQL concurrency/quiescence/provenance tests.
+- **Priority 2 & 3 — Populated Multi-Role Chromium Audit & Visual Polish (`90b1f0b`):**
+  - Inspected 19 populated screens across all 10 operational areas (`cs`/`de`/`pl`, `1440px` & `390px`): **0 JS errors, 0 HTTP 404s, 0 `undefined`/`NaN`, 0px horizontal overflow**.
+  - Visually inspected 15+ rendered PNGs and fixed 2 real UI defects on `90b1f0b`: removed duplicate visible `<h1>` on `/admin/settings/integrations/ai` and completed 4-locale localization of `/events/[eventId]/forensics`; re-captured and visually verified both fixed Czech screens.
+- **Priority 4 — Complete Isolated Real-Service Acceptance on Frozen Code SHA `90b1f0b`:**
+  - `pnpm typecheck && pnpm build`: **7/7 PASS**; `node scripts/check-version.mjs`: **PASS (`2.6.0` consistent)**; `git diff --check`: **PASS**.
+  - `node scripts/run-tests.mjs` (real PG 16 + Redis 7 + S3/Silo + Typesense 27.1 + 3 populated schema upgrades `2.4.22`/`2.5.1`/`2.5.2 -> 0053`): **794 PASS / 0 FAIL / 2 SKIP** (dedicated committed cross-service retention `retention-finish.test.ts` on `/cyris_retention_committed`: **1 PASS / 0 FAIL**; remaining 1 skip is Linux-only root permission check in `verify-ubuntu-acceptance.test.mjs`).
+  - `@cyris/worker` full suite (real PG + live Typesense, sequential): **26 PASS / 0 FAIL / 0 SKIP**.
+  - `python3 -m unittest deploy/tests/test_cyrisctl.py -v`: **31 PASS / 0 FAIL** (**852 PASS / 0 FAIL** combined isolated automated total).
+  - Official `scripts/browser-release-smoke.mjs` (with canonical Typesense reindex): **PASS — 56 screenshots captured, 0 JS errors**; Phase 3/4 live Mailpit + Communications + Legal + Timeline Chromium suite: **5/5 journeys PASS**.
+  - **Sustained 100-user + 200-user stress/recovery benchmark (compiled API + compiled Worker, `/health/ready` 200 OK across PG/Redis/Typesense/S3, production admission limits intact):**
+    - **100 users sustained (2 × 120s windows, 10s warmup):** Repeat 1 `10,860/10,860` (`0.00%` error, p50 `51.65 ms`, p95 `167.25 ms`, p99 `254.16 ms`, `10,000` outbox processed, drain `3.02 s`); Repeat 2 `10,751/10,751` (`0.00%` error, p50 `59.06 ms`, p95 `274.19 ms`, p99 `458.55 ms`, `10,000` outbox processed, drain `3.04 s`). **Pooled: `21,611/21,611` (`0.00%` error, `0` pending/`0` failed outbox).**
+    - **200 users stress (20s):** `3,264` requests (`3,180` HTTP `200`, `84` honest admission HTTP `503` `queue_full` = `2.57%`, `0` HTTP `500`s, p95 `519.53 ms`, drain `3.04 s`).
+    - **20 users recovery (20s, same processes):** `390/390` (`0.00%` error, p95 `91.31 ms`, `0` pending/`0` failed outbox, drain `3.04 s`).
+- **Priority 5 — Release Candidate Package & Remaining External Gates:**
+  - Full version/compatibility assessment, migration inventory (`0048`–`0053`), Docker image readiness, install/update/rollback runbook, changelog vs `v2.6.0`, owner checklist, and reproducible evidence published in **[`docs/releases/2.7.0-rc.md`](../releases/2.7.0-rc.md)**.
+  - **Pending gates (not bypassed):** Exact-head hosted CI (`validate`, `upgrade-images`, `independent-recovery`) on PR `#226` & post-merge `main`, Lead merge & version bump/release tagging, physical DGX Spark throughput, clean Ubuntu 24.04 host install/upgrade/R2 recovery, installed HTTPS trust (`SEC-UX-01`), authorized production SMTP relay, live LDAP/OIDC, Polygon telemetry, and owner sign-off.
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |
