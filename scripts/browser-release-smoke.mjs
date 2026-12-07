@@ -296,13 +296,19 @@ try{
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
     const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
     const longRecordTitle='HistoricalRecordReference'.repeat(7);
-    const overviewActivity=route=>route.fulfill({status:200,json:{items:[{
+    let overviewResponse=200;
+    let emptyActivity=false;
+    const overviewActivity=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(overviewResponse!==200)return route.fulfill({status:overviewResponse,json:{message:'Synthetic read error'}});
+      return route.fulfill({status:200,json:{items:emptyActivity?[]:[{
       id:'overview-history-fixture',occurredAt:'2026-04-04T10:00:00Z',activityType:'task.created',
       title:'Operator entered fixture text',summary:'Unchanged historical record',
     },{
       id:'overview-custom-history-fixture',occurredAt:'2026-04-04T10:05:00Z',activityType:'custom.historical.record',
       title:longRecordTitle,
     }]}});
+    };
     const verifyOverviewLocale=async({locale,incidents,period,recent,activity})=>{
       await page.goto(base+'/events/'+fixture.event+'/overview');
       await page.waitForFunction(value=>document.documentElement.lang===value,locale);
@@ -319,6 +325,24 @@ try{
     };
     await page.route(overviewTimeline,overviewActivity);
     try {
+      const overviewPage=base+'/events/'+fixture.event+'/overview';
+      const noActivity=page.getByText('Zatím nebyla zaznamenána žádná operační aktivita.',{exact:true});
+      const retryActivity=page.getByRole('button',{name:'Načíst aktivitu znovu',exact:true});
+      overviewResponse=403;
+      await page.goto(overviewPage);
+      await page.getByText('Nedávná aktivita není v tomto zobrazení dostupná.',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      assert.equal(await retryActivity.count(),0);
+      overviewResponse=503;
+      await page.reload();
+      await page.getByText('Nedávnou aktivitu se nepodařilo načíst.',{exact:true}).waitFor();
+      await page.getByText('Aktivní incidenty',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      overviewResponse=200;
+      emptyActivity=true;
+      await retryActivity.click();
+      await noActivity.waitFor();
+      emptyActivity=false;
       const periods=await verifyOverviewLocale({locale:'cs',incidents:'Aktivní incidenty',period:'Období brífinku',recent:'Poslední 2 hodiny',activity:'Úkol vytvořen'});
       await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
       // A paused response verifies the route scope and duplicate-submit guard.

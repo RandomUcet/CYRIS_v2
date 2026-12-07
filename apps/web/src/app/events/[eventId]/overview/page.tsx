@@ -15,7 +15,11 @@ import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
-import { UnitCapabilityKeys } from '@cyris/contracts';
+import { UnitCapabilityKeys, type TimelineResponse } from '@cyris/contracts';
+
+type TimelineState =
+  | { kind: 'loading' | 'unavailable' | 'error' }
+  | { kind: 'ready'; items: TimelineResponse['items'] };
 
 export default function OverviewPage() {
   const params = useParams();
@@ -39,7 +43,8 @@ function EventOverview({ eventId }: { eventId: string }) {
   const [cases, setCases] = useState<any[]>([]);
   const [evidence, setEvidence] = useState<any[]>([]);
   const [labAnalyses, setLabAnalyses] = useState<any[]>([]);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
+  const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
 
   useEffect(() => {
     if (!eventId || authLoading || !hasUser) return;
@@ -48,12 +53,11 @@ function EventOverview({ eventId }: { eventId: string }) {
     const loadOverview = async () => {
       setLoading(true);
       try {
-        const [incRes, caseRes, evRes, labRes, tlRes] = await Promise.all([
+        const [incRes, caseRes, evRes, labRes] = await Promise.all([
           apiClient.getIncidents(eventId),
           apiClient.getCases(eventId),
           apiClient.getEvidence(eventId),
           apiClient.getLabAnalyses(eventId),
-          apiClient.getEventTimeline(eventId),
         ]);
 
         if (!active) return;
@@ -61,7 +65,6 @@ function EventOverview({ eventId }: { eventId: string }) {
         if (caseRes.ok && caseRes.data) setCases(caseRes.data);
         if (evRes.ok && evRes.data) setEvidence(evRes.data);
         if (labRes.ok && labRes.data) setLabAnalyses(labRes.data);
-        if (tlRes.ok && tlRes.data?.items) setTimelineItems(tlRes.data.items);
       } catch (err) {
         console.error('Failed to load overview data:', err);
       } finally {
@@ -74,6 +77,25 @@ function EventOverview({ eventId }: { eventId: string }) {
       active = false;
     };
   }, [eventId, authLoading, hasUser]);
+
+  // Timeline availability is independent of the other overview modules.
+  useEffect(() => {
+    if (!eventId || authLoading || !hasUser) return;
+    let active = true;
+    setTimeline({ kind: 'loading' });
+    void apiClient.getEventTimeline(eventId).then(result => {
+      if (!active) return;
+      if (result.ok && Array.isArray(result.data?.items)) {
+        setTimeline({ kind: 'ready', items: result.data.items });
+      } else {
+        const denied = result.status === 401 || result.status === 403 || result.status === 404;
+        setTimeline({ kind: denied ? 'unavailable' : 'error' });
+      }
+    }).catch(() => {
+      if (active) setTimeline({ kind: 'error' });
+    });
+    return () => { active = false; };
+  }, [eventId, authLoading, hasUser, timelineAttempt]);
 
   // Operational capabilities resolved for the current user in this event
   const caps = workspace?.capabilities ?? [];
@@ -109,7 +131,7 @@ function EventOverview({ eventId }: { eventId: string }) {
     .filter((l) => l.status === 'COMPLETED' || l.status === 'APPROVED')
     .slice(0, 4);
   const recentEvidence = evidence.slice(0, 5);
-  const recentActivity = timelineItems.slice(0, 7);
+  const recentActivity = timeline.kind === 'ready' ? timeline.items.slice(0, 7) : [];
 
   const unitContextStr = workspace?.unitNames && workspace.unitNames.length > 0
     ? workspace.unitNames.join(' · ')
@@ -391,10 +413,26 @@ function EventOverview({ eventId }: { eventId: string }) {
               </div>
 
               <div className="workspace-sheet">
-                {recentActivity.length === 0 ? (
-                  <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                    {copy('noActivity')}
+                {timeline.kind === 'loading' ? (
+                  <p className={overviewStyles.state} role="status">{copy('loadingActivity')}</p>
+                ) : timeline.kind === 'unavailable' ? (
+                  <p className={overviewStyles.state}>{copy('activityUnavailable')}</p>
+                ) : timeline.kind === 'error' ? (
+                  <div className={overviewStyles.state}>
+                    <span role="alert">{copy('activityError')}</span>
+                    <button
+                      className="btn btn-secondary"
+                      type="button"
+                      onClick={() => {
+                        setTimeline({ kind: 'loading' });
+                        setTimelineAttempt(attempt => attempt + 1);
+                      }}
+                    >
+                      {copy('retryActivity')}
+                    </button>
                   </div>
+                ) : recentActivity.length === 0 ? (
+                  <p className={overviewStyles.state}>{copy('noActivity')}</p>
                 ) : (
                   <ul className={overviewStyles.list} role="list">
                     {recentActivity.map((act) => (
