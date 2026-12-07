@@ -28,10 +28,12 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   const { hasPermission,viewAs } = useAuth();
   const { formatDate,locale } = usePreferences();
   const cs=locale==='cs';
+  const tr=(en:string,cz:string,de:string,pl:string)=>locale==='cs'?cz:locale==='de'?de:locale==='pl'?pl:en;
   const sourceEvidence=useSearchParams().get('fromEvidence');
   const [scope,setScope]=useState<'all'|'requested'|'assigned'>('all');
   const [units,setUnits]=useState<Array<{id:string;name:string}>>([]),[unitId,setUnitId]=useState(''),[unitsLoading,setUnitsLoading]=useState(false);
 
+  const [unitsError,setUnitsError]=useState(false),[unitsAttempt,setUnitsAttempt]=useState(0);
   const [analyses, setAnalyses] = useState<ForensicAnalysisListItemDto[]>([]);
   const [page,setPage]=useState(1),[total,setTotal]=useState(0);
   const pageSize=25;
@@ -69,7 +71,17 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   const alive=React.useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
 
-  useEffect(()=>{if(!showCreateModal||!canRequest)return;let active=true;setUnitsLoading(true);setUnits([]);setUnitId('');void apiClient.getForensicUnits(eventId).then(r=>{if(active&&r.ok&&r.data){setUnits(r.data);if(r.data.length===1)setUnitId(r.data[0]!.id);}}).catch(()=>{}).finally(()=>{if(active)setUnitsLoading(false);});return()=>{active=false;};},[showCreateModal,canRequest,eventId]);
+  useEffect(()=>{
+    if(!showCreateModal||!canRequest)return;
+    let active=true;
+    setUnitsLoading(true);setUnitsError(false);setUnits([]);setUnitId('');
+    void apiClient.getForensicUnits(eventId).then(r=>{
+      if(!active)return;
+      if(!r.ok||!r.data){setUnitsError(true);return;}
+      setUnits(r.data);if(r.data.length===1)setUnitId(r.data[0]!.id);
+    }).catch(()=>{if(active)setUnitsError(true);}).finally(()=>{if(active)setUnitsLoading(false);});
+    return()=>{active=false;};
+  },[showCreateModal,canRequest,eventId,unitsAttempt]);
   useEffect(()=>{if(!sourceEvidence||!canRequest)return;let active=true;void apiClient.getEvidenceItem(eventId,encodeURIComponent(sourceEvidence)).then(r=>{if(!active)return;const record=r.data?.evidence??r.data;if(r.ok&&record?.id===sourceEvidence){setFormData(old=>({...old,evidenceId:record.id}));setShowCreateModal(true);}else setError(cs?'Důkaz se nepodařilo načíst.':'Evidence unavailable.');router.replace(`/events/${eventId}/forensics`,{scroll:false});});return()=>{active=false;};},[sourceEvidence,canRequest,eventId,router,cs]);
   const fetchAnalyses = async () => {
     const sequence=++requestSequence.current;
@@ -99,9 +111,9 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
 
   const handleCreateAnalysis = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!canRequest||submitting||unitsLoading||!unitId)return;
+    if(!canRequest||submitting||unitsLoading||unitsError||!units.some(unit=>unit.id===unitId))return;
     if (!formData.purpose.trim()) {
-      setFormError('Purpose / description is required');
+      setFormError(tr("Purpose / description is required","Účel rozboru je povinný","Der Untersuchungszweck ist erforderlich","Cel analizy jest wymagany"));
       return;
     }
 
@@ -132,7 +144,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
         fetchAnalyses();
         router.push(`/events/${eventId}/forensics/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to request analysis');
+        setFormError(res.error || tr("Failed to request analysis","Žádost se nepodařilo odeslat","Analyseanfrage konnte nicht gesendet werden","Nie udało się wysłać wniosku"));
       }
     } catch (err: any) {
       setFormError(err.message || 'Network error');
@@ -313,7 +325,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
         </nav>}
 
         {/* Modal: Request forensic analysis */}
-        {showCreateModal && (
+        {showCreateModal && canRequest && (
           <div className="modal-backdrop" role="presentation">
             <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={cs?'Zadat forenzní rozbor':'Request forensic analysis'} style={{ maxWidth: '580px' }}>
               <div className="modal-header">
@@ -323,6 +335,9 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
                 </div>
                 <button
                   className="btn btn-ghost btn-sm"
+                  type="button"
+                  disabled={submitting}
+                  aria-label={tr("Close","Zavřít","Schließen","Zamknij")}
                   onClick={() => setShowCreateModal(false)}
                   style={{ padding: '4px' }}
                 >
@@ -331,7 +346,20 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
               </div>
 
               <form onSubmit={handleCreateAnalysis}>
-                <div style={{marginBottom:14}}><label>{cs?'Odpovědný tým':'Responsible team'}<select className="input-field" style={{display:'block',width:'100%'}} value={unitId} disabled={unitsLoading||submitting} required onChange={e=>setUnitId(e.target.value)}><option value="">{unitsLoading?(cs?'Načítám…':'Loading…'):(cs?'Vyberte tým':'Select team')}</option>{units.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></label>{!unitsLoading&&!units.length&&<p role="alert">{cs?'Žádný dostupný tým s oprávněním pro digitální forenzní analýzu.':'No available digital forensics team configured.'}</p>}<p style={{fontSize:12}}>{cs?'Pracovník bude vybrán automaticky podle vytížení.':'An eligible examiner is assigned automatically based on workload.'}</p></div>
+                <div style={{marginBottom:14}}>
+                  <label>{tr("Responsible team","Odpovědný tým","Zuständiges Team","Zespół odpowiedzialny")}
+                    <select className="input-field" style={{display:'block',width:'100%'}} value={unitId} disabled={unitsLoading||unitsError||submitting} required onChange={e=>setUnitId(e.target.value)}>
+                      <option value="">{unitsLoading?tr("Loading…","Načítám…","Wird geladen…","Ładowanie…"):tr("Select team","Vyberte tým","Team auswählen","Wybierz zespół")}</option>
+                      {units.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+                    </select>
+                  </label>
+                  {!unitsLoading&&unitsError&&<div>
+                    <p role="alert">{tr("Unable to load eligible teams. Your draft is retained.","Dostupné týmy se nepodařilo načíst. Rozpracovaná žádost zůstává zachována.","Berechtigte Teams konnten nicht geladen werden. Ihr Entwurf bleibt erhalten.","Nie udało się wczytać uprawnionych zespołów. Wersja robocza została zachowana.")}</p>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={submitting} onClick={()=>setUnitsAttempt(n=>n+1)}>{tr("Retry","Zkusit znovu","Erneut versuchen","Spróbuj ponownie")}</button>
+                  </div>}
+                  {!unitsLoading&&!unitsError&&!units.length&&<p role="alert">{tr("No available digital forensics team configured.","Žádný dostupný tým s oprávněním pro digitální forenzní analýzu.","Kein verfügbares Team für digitale Forensik konfiguriert.","Nie skonfigurowano dostępnego zespołu informatyki śledczej.")}</p>}
+                  <p style={{fontSize:12}}>{tr("An eligible examiner is assigned automatically based on workload.","Pracovník bude vybrán automaticky podle vytížení.","Eine berechtigte Fachkraft wird automatisch nach Auslastung zugewiesen.","Uprawniony specjalista zostanie przydzielony automatycznie według obciążenia.")}</p>
+                </div>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   {formError && (
                     <div
@@ -350,62 +378,62 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                     <div>
-                      <label className="field-label">Analysis Type *</label>
+                      <label className="field-label" htmlFor="forensic-request-type">{tr("Analysis Type *","Typ analýzy *","Analysetyp *","Rodzaj analizy *")}</label>
                       <select
                         className="field-input"
-                        value={formData.analysisType}
+                        id="forensic-request-type" disabled={submitting} value={formData.analysisType}
                         onChange={(e) =>
                           setFormData({ ...formData, analysisType: e.target.value as ForensicAnalysisType })
                         }
                       >
-                        <option value="DISK_IMAGE">Disk Image Analysis</option>
-                        <option value="FILE_ANALYSIS">File Analysis</option>
-                        <option value="MEMORY_ANALYSIS">Memory Analysis</option>
-                        <option value="NETWORK_ANALYSIS">Network Packet Analysis</option>
-                        <option value="MOBILE_DEVICE">Mobile Device Extraction</option>
-                        <option value="MALWARE_ANALYSIS">Malware Analysis</option>
-                        <option value="LOG_ANALYSIS">Log Analysis</option>
-                        <option value="ACCOUNT_ANALYSIS">Account Analysis</option>
-                        <option value="OTHER">Other Technical Analysis</option>
+                        <option value="DISK_IMAGE">{tr("Disk Image Analysis","Analýza obrazu disku","Datenträgerabbildanalyse","Analiza obrazu dysku")}</option>
+                        <option value="FILE_ANALYSIS">{tr("File Analysis","Analýza souborů","Dateianalyse","Analiza plików")}</option>
+                        <option value="MEMORY_ANALYSIS">{tr("Memory Analysis","Analýza paměti","Speicheranalyse","Analiza pamięci")}</option>
+                        <option value="NETWORK_ANALYSIS">{tr("Network Packet Analysis","Analýza síťového provozu","Netzwerkpaketanalyse","Analiza pakietów sieciowych")}</option>
+                        <option value="MOBILE_DEVICE">{tr("Mobile Device Extraction","Extrakce dat z mobilního zařízení","Mobilgeräteextraktion","Ekstrakcja danych z urządzenia mobilnego")}</option>
+                        <option value="MALWARE_ANALYSIS">{tr("Malware Analysis","Analýza malwaru","Schadsoftwareanalyse","Analiza złośliwego oprogramowania")}</option>
+                        <option value="LOG_ANALYSIS">{tr("Log Analysis","Analýza logů","Protokollanalyse","Analiza dzienników")}</option>
+                        <option value="ACCOUNT_ANALYSIS">{tr("Account Analysis","Analýza účtu","Kontenanalyse","Analiza konta")}</option>
+                        <option value="OTHER">{tr("Other Technical Analysis","Jiná technická analýza","Andere technische Analyse","Inna analiza techniczna")}</option>
                       </select>
                     </div>
 
                     <div>
-                      <label className="field-label">Priority</label>
+                      <label className="field-label" htmlFor="forensic-request-priority">{tr("Priority","Priorita","Priorität","Priorytet")}</label>
                       <select
                         className="field-input"
-                        value={formData.priority}
+                        id="forensic-request-priority" disabled={submitting} value={formData.priority}
                         onChange={(e) =>
                           setFormData({ ...formData, priority: e.target.value as ForensicPriority })
                         }
                       >
-                        <option value="LOW">Low</option>
-                        <option value="MEDIUM">Medium</option>
-                        <option value="HIGH">High</option>
-                        <option value="CRITICAL">Critical</option>
+                        <option value="LOW">{tr("Low","Nízká","Niedrig","Niski")}</option>
+                        <option value="MEDIUM">{tr("Medium","Střední","Mittel","Średni")}</option>
+                        <option value="HIGH">{tr("High","Vysoká","Hoch","Wysoki")}</option>
+                        <option value="CRITICAL">{tr("Critical","Kritická","Kritisch","Krytyczny")}</option>
                       </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="field-label">Purpose / Focus *</label>
+                    <label className="field-label" htmlFor="forensic-request-purpose">{tr("Purpose / Focus *","Účel / zaměření *","Zweck / Schwerpunkt *","Cel / zakres *")}</label>
                     <textarea
                       className="field-input"
                       rows={3}
                       placeholder="e.g. Extract chat logs, browser history, and identify persistence mechanisms on acquired laptop image."
-                      value={formData.purpose}
+                      id="forensic-request-purpose" disabled={submitting} value={formData.purpose}
                       onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
                       required
                     />
                   </div>
 
                   <div>
-                    <label className="field-label">Suggested Methodology / Toolchain (optional)</label>
+                    <label className="field-label" htmlFor="forensic-request-method">{tr("Suggested Methodology / Toolchain (optional)","Navržený postup / nástroje (nepovinné)","Vorgeschlagene Methode / Werkzeuge (optional)","Sugerowana metodyka / narzędzia (opcjonalnie)")}</label>
                     <input
                       type="text"
                       className="field-input"
                       placeholder="e.g. Autopsy / Volatility 3 / Wireshark / Ghidra"
-                      value={formData.methodology}
+                      id="forensic-request-method" disabled={submitting} value={formData.methodology}
                       onChange={(e) => setFormData({ ...formData, methodology: e.target.value })}
                     />
                   </div>
@@ -423,10 +451,10 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
                     onClick={() => setShowCreateModal(false)}
                     disabled={submitting}
                   >
-                    Cancel
+                    {tr("Cancel","Zrušit","Abbrechen","Anuluj")}
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={submitting||unitsLoading||!unitId}>
-                    {submitting ? 'Submitting...' : 'Submit Request'}
+                  <button type="submit" className="btn btn-primary" disabled={submitting||unitsLoading||unitsError||!units.some(unit=>unit.id===unitId)}>
+                    {submitting ? tr("Submitting...","Odesílám…","Wird gesendet…","Wysyłanie…") : tr("Submit Request","Odeslat žádost","Anfrage senden","Wyślij wniosek")}
                   </button>
                 </div>
               </form>
