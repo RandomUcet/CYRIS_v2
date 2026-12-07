@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
+import { outboundRecipientFingerprint, attemptOutboundBatch } from './outbound-safety.js';
 import {
   events,
   users,
@@ -1044,37 +1044,14 @@ export class CommunicationsService {
     }
 
     const targets = await this.resolveOutboundTargets(eventId, input.recipientType, input.recipientId);
-    const recipientHash = createHash('sha256')
-      .update(`${input.recipientType}:${input.recipientId}:${targets.mailboxes.join(',')}`)
-      .digest('hex');
+    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
+    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
+    const recipientHash = outboundRecipientFingerprint(input.recipientType,input.recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets);
 
     const id = generateId();
     const now = new Date();
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, input.noticeText);
-    const captureRecipient =
-      this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
-
-    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' = 'ACCEPTED';
-    let lastError: string | null = null;
-    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
-
-    for (const to of deliveryTargets) {
-      const result = await this.mail.sendAuthorizedCommunication({
-        to,
-        subject: `[CYRIS] ${input.subjectSummary}`,
-        text: emailBody,
-      });
-      if (result.outcome === 'unknown') {
-        finalStatus = 'UNKNOWN';
-        lastError = result.reason ?? 'connection';
-        break;
-      }
-      if (result.outcome !== 'accepted') {
-        finalStatus = 'FAILED';
-        lastError = result.reason ?? 'unavailable';
-      }
-    }
-
     await this.db.client.insert(outboundEmailDispatches).values({
       id,
       eventId,
@@ -1086,13 +1063,25 @@ export class CommunicationsService {
       recipientHash,
       subjectSummary: input.subjectSummary,
       noticeText: input.noticeText,
-      status: finalStatus,
+      status: 'QUEUED',
       attemptCount: 1,
-      lastError,
+      lastError: null,
       lastAttemptAt: now,
       createdAt: now,
       updatedAt: now,
     });
+
+    // Persist the attempt before touching SMTP. QUEUED is deliberately not retryable:
+    // a process crash after relay acceptance cannot safely establish delivery status.
+    await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
+      category:'communication',resourceType:'outbound_email_dispatch',resourceId:id,
+      metadata:{attempt:1,recipientCount:deliveryTargets.length}});
+    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
+      to,subject:`[CYRIS] ${input.subjectSummary}`,text:emailBody,
+    }));
+    await this.db.client.update(outboundEmailDispatches)
+      .set({status:finalStatus,lastError,updatedAt:new Date()})
+      .where(and(eq(outboundEmailDispatches.id,id),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,1)));
 
     await this.audit.record({
       eventId,
@@ -1144,40 +1133,33 @@ export class CommunicationsService {
 
     const targets = await this.resolveOutboundTargets(eventId, recipientType, recipientId);
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, existing.noticeText);
-    const captureRecipient =
-      this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
     const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
-
-    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' = 'ACCEPTED';
-    let lastError: string | null = null;
-    for (const to of deliveryTargets) {
-      const result = await this.mail.sendAuthorizedCommunication({
-        to,
-        subject: `[CYRIS] ${existing.subjectSummary}`,
-        text: emailBody,
-      });
-      if (result.outcome === 'unknown') {
-        finalStatus = 'UNKNOWN';
-        lastError = result.reason ?? 'connection';
-        break;
-      }
-      if (result.outcome !== 'accepted') {
-        finalStatus = 'FAILED';
-        lastError = result.reason ?? 'unavailable';
-      }
+    if(outboundRecipientFingerprint(recipientType,recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets)!==existing.recipientHash){
+      throw new ConflictException('Recipient or delivery configuration changed; review and create a new dispatch');
     }
-
-    const now = new Date();
-    await this.db.client
-      .update(outboundEmailDispatches)
-      .set({
-        status: finalStatus,
-        attemptCount: existing.attemptCount + 1,
-        lastError,
-        lastAttemptAt: now,
-        updatedAt: now,
-      })
-      .where(eq(outboundEmailDispatches.id, dispatchId));
+    if(this.rateLimit)await this.rateLimit.enforceLimit({
+      bucket:'communication-outbound-email',subject:eventId,maxAttempts:10,windowSeconds:300,
+    });
+    const now=new Date();
+    const attempt=existing.attemptCount+1;
+    // A single atomic claim must win before any external side effect.
+    const [claimed]=await this.db.client.update(outboundEmailDispatches)
+      .set({status:'QUEUED',attemptCount:attempt,lastError:null,lastAttemptAt:now,updatedAt:now})
+      .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.eventId,eventId),
+        eq(outboundEmailDispatches.status,'FAILED'),eq(outboundEmailDispatches.attemptCount,existing.attemptCount)))
+      .returning({id:outboundEmailDispatches.id});
+    if(!claimed)throw new ConflictException('Dispatch has already been claimed or changed');
+    await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
+      category:'communication',resourceType:'outbound_email_dispatch',resourceId:dispatchId,
+      metadata:{attempt,recipientCount:deliveryTargets.length}});
+    const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
+      to,subject:`[CYRIS] ${existing.subjectSummary}`,text:emailBody,
+    }));
+    await this.db.client.update(outboundEmailDispatches)
+      .set({status:finalStatus,lastError,updatedAt:new Date()})
+      .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.status,'QUEUED'),eq(outboundEmailDispatches.attemptCount,attempt)));
 
     await this.audit.record({
       eventId,
