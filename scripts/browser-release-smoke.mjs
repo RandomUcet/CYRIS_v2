@@ -392,6 +392,54 @@ try{
       await page.setViewportSize({width:1440,height:1000});
     }
   }
+  // Fixture-only notification browsing: use the real panel and send no mutations.
+  {
+    const matchesNotice=url=>url.origin===base&&url.pathname==='/api/notifications';
+    const timestamp='2026-04-04T10:00:00Z';
+    const scopedNotice={
+      id:'00000000-0000-4000-8000-000000000091',userId:'00000000-0000-4000-8000-000000000092',
+      eventId:fixture.event,type:'EXERCISE_INFO',severity:'ACTION',
+      templateKey:'exercise.broadcast',templateParams:{title:'Říční štáb',description:'Doplňte přehled.'},
+      createdAt:timestamp,readAt:null,dismissedAt:null,actionUrl:null,
+    };
+    const recentInfo={...scopedNotice,id:'00000000-0000-4000-8000-000000000093',severity:'INFO',
+      templateParams:{title:'Běžná zpráva',description:'Pouze pro přehled.'}};
+    const projectedNotices=route=>{
+      assert.equal(route.request().method(),'GET');
+      const scoped=new URL(route.request().url()).searchParams.get('eventId')===fixture.event;
+      return route.fulfill({json:{unreadCount:scoped?2:0,newItems:scoped?[scopedNotice,recentInfo]:[],earlierItems:[]}});
+    };
+    await page.route(matchesNotice,projectedNotices);
+    try {
+      await page.setViewportSize({width:390,height:844});
+      await page.goto(base+'/events/'+fixture.event+'/overview');
+      const trigger=page.getByRole('button',{name:'Open notifications',exact:true});
+      await trigger.click();
+      const panel=page.getByRole('dialog',{name:'NOTIFICATIONS',exact:true});
+      const search=panel.getByRole('searchbox',{name:'Search notifications',exact:true});
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      await panel.getByRole('button',{name:'Important',exact:true}).click();
+      await panel.getByText('Běžná zpráva',{exact:true}).waitFor({state:'hidden'});
+      await search.fill('ricni  doplnte');
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      await search.fill('no matching fixture notification');
+      await panel.getByRole('status').filter({hasText:'No matching notifications'}).waitFor();
+      await panel.getByRole('button',{name:'Clear notification filters',exact:true}).click();
+      await panel.getByText('Běžná zpráva',{exact:true}).waitFor();
+      assert.equal(await search.inputValue(),'');
+      assert.equal(await panel.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.ok(await search.evaluate(el=>document.activeElement===el),'clearing filters restores focus to notification search');
+      assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'mobile notification center fits without horizontal scrolling');
+      await page.screenshot({path:join(output,'notification-center-filter-mobile.png'),fullPage:true});
+      await search.press('Escape');
+      await panel.waitFor({state:'hidden'});
+      assert.ok(await trigger.evaluate(el=>document.activeElement===el),'Escape restores focus to the notification trigger');
+      console.log('Mobile notification filters, accent-insensitive search, and keyboard focus passed.');
+    } finally {
+      await page.unroute(matchesNotice,projectedNotices);
+      await page.setViewportSize({width:1440,height:1000});
+    }
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
