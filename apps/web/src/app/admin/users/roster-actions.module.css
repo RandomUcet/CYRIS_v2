@@ -1,0 +1,40 @@
+.disclosure > summary {
+  width: max-content;
+  max-width: 100%;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.actions {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin-top: 6px;
+}
+
+.actions > button {
+  white-space: normal;
+}
+
+
+@media (max-width: 640px) {
+  .identity {
+    max-width: min(12rem, 42vw);
+  }
+
+  .disclosure {
+    max-width: min(9rem, 33vw);
+  }
+
+  .disclosure > summary {
+    min-height: 36px;
+    align-content: center;
+  }
+
+  .actions > button {
+    max-width: 100%;
+    min-height: 40px;
+    overflow-wrap: anywhere;
+  }
+}

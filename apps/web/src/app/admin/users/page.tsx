@@ -12,13 +12,14 @@ import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, type Column } from '@/components/common/DataTable';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
-import { filterRoster, rosterCounts, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
+import { filterRoster, rosterCounts, rosterIdentityLabel, rosterRoleLabels, rosterStatus, type RosterStatusFilter } from '@/lib/admin-roster';
 import { roleDisplayName } from '@/lib/role-catalog';
 import { saveViewAs } from '@/lib/view-as';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getAdminUsersCopy } from './admin-users-copy';
+import styles from './roster-actions.module.css';
 
 export default function AdminUsersPage() {
   const { currentUser, isPlatformAdmin, hasPermission, viewAs, refreshSession } = useAuth();
@@ -229,7 +230,7 @@ export default function AdminUsersPage() {
     const label = grant ? copy.removeCommandRole : copy.grantCommandRole;
     async function changeRole() {
       if (mutationBusy || !commandRole || member.eventId !== eventId || scopeRef.current !== scope) return;
-      const target = member.user?.displayName || member.user?.email || member.userId;
+      const target = rosterIdentityLabel(member.user, copy.unnamedAccount);
       const operation = grant ? copy.confirmRevokeCommand : copy.confirmGrantCommand;
       if (!window.confirm(operation + target + ' · ' + (currentEvent?.name ?? member.eventId) + '?')) return;
       const token = beginOperation();
@@ -269,7 +270,14 @@ export default function AdminUsersPage() {
       ).sort((a, b) => a[1].localeCompare(b[1], locale)),
     [scopedMembers, locale]
   );
-  const visible = useMemo(() => filterRoster(scopedMembers, query, status, team), [scopedMembers, query, status, team]);
+  const labelRole = useMemo(
+    () => rosterRoleLabels(locale, canManageRoles ? eventId : undefined, roleCatalog),
+    [locale, canManageRoles, eventId, roleCatalog],
+  );
+  const visible = useMemo(
+    () => filterRoster(scopedMembers, query, status, team, labelRole),
+    [scopedMembers, query, status, team, labelRole],
+  );
 
   const startPreview = async (member: MembershipResponse) => {
     if (!currentEvent || mutationBusy || member.eventId !== currentEvent.id || scopeRef.current !== scope || !rosterReady) return;
@@ -293,7 +301,7 @@ export default function AdminUsersPage() {
 
   async function activate(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
-    const targetName = member.user?.displayName || member.user?.email || member.userId;
+    const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const msg = copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId);
     if (!window.confirm(tr(msg, msg))) return;
     const token = beginOperation();
@@ -315,7 +323,7 @@ export default function AdminUsersPage() {
 
   async function pauseMembership(member: MembershipResponse) {
     if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
-    const name = member.user?.displayName || member.user?.email || member.userId;
+    const name = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const pauseConfirm = cs
       ? `Pozastavit členství uživatele ${name} v operaci ${currentEvent?.name ?? ''}? Účet CYRIS zůstane aktivní.`
       : copy.confirmPause(name, currentEvent?.name ?? '');
@@ -337,11 +345,55 @@ export default function AdminUsersPage() {
     }
   }
 
+  function renderRosterActions(member: MembershipResponse) {
+    const commandAction = commandControl(member);
+    const canChangeMembership = isPlatformAdmin &&
+      member.user?.status === 'ACTIVE' &&
+      !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') &&
+      (member.status === 'ACTIVE' || member.status === 'INACTIVE');
+    if (!canManageRoles && !commandAction && !canChangeMembership && !isPlatformAdmin) return null;
+    const targetLabel = rosterIdentityLabel(member.user, copy.unnamedAccount);
+    return (
+      <details className={styles.disclosure}>
+        <summary aria-label={`${copy.colActions}: ${targetLabel}`}>{copy.colActions}</summary>
+        <div className={styles.actions}>
+          {canManageRoles && (
+            <button type="button" className="btn btn-secondary" disabled={mutationBusy || !rosterReady}
+              onClick={() => openRoleManager(member)}>
+              {copy.manageRoles}
+            </button>
+          )}
+          {commandAction}
+          {canChangeMembership && (
+            <button type="button" className="btn btn-secondary" disabled={mutationBusy}
+              onClick={() => void (member.status === 'ACTIVE' ? pauseMembership(member) : activate(member))}>
+              {activating === member.id ? '…' : member.status === 'ACTIVE' ? copy.pauseMembership : copy.activateMembership}
+            </button>
+          )}
+          {isPlatformAdmin && (
+            <button type="button" className="btn btn-secondary"
+              disabled={mutationBusy || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE' ||
+                member.platformRoles.length > 0 || member.userId === currentUser?.user.id}
+              onClick={() => {
+                setTarget(member);
+                setReason('');
+                setActionError(null);
+              }}
+              title={copy.previewTooltip}>
+              <Eye size={14} aria-hidden="true" />
+              {starting === member.id ? copy.opening : copy.viewAs}
+            </button>
+          )}
+        </div>
+      </details>
+    );
+  }
+
   const columns: Column<MembershipResponse>[] = [
     {
       header: copy.colParticipant,
       accessor: (member) => (
-        <div className="roster-identity">
+        <div className={`roster-identity ${styles.identity}`}>
           <strong>{member.user?.displayName || member.user?.email || copy.unnamedAccount}</strong>
           {member.user?.email?.endsWith('@test.cyris.invalid') ? (
             <details>
@@ -354,6 +406,9 @@ export default function AdminUsersPage() {
         </div>
       ),
     },
+    ...(isPlatformAdmin || canManageRoles
+      ? [{ header: copy.colActions, accessor: renderRosterActions }]
+      : []),
     {
       header: copy.colTeams,
       accessor: (member) =>
@@ -375,7 +430,7 @@ export default function AdminUsersPage() {
             <div className="roster-tags">
               {member.roles.map((role) => (
                 <span key={`${role.id}:${role.unitId ?? ''}`}>
-                  {role.name}
+                  {labelRole(role)}
                   {role.unitId
                     ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? copy.inactiveTeam}`
                     : ''}
@@ -385,17 +440,6 @@ export default function AdminUsersPage() {
           ) : (
             <span className="roster-muted">{copy.noAssignedRole}</span>
           )}
-          {canManageRoles && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={mutationBusy || !rosterReady}
-              onClick={() => openRoleManager(member)}
-            >
-              {copy.manageRoles}
-            </button>
-          )}
-          {commandControl(member)}
         </div>
       ),
     },
@@ -418,65 +462,10 @@ export default function AdminUsersPage() {
                 ? copy.active
                 : copy.inactiveMembership}
           </span>
-          {isPlatformAdmin &&
-            member.status === 'ACTIVE' &&
-            member.user?.status === 'ACTIVE' &&
-            !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={mutationBusy}
-                onClick={() => void pauseMembership(member)}
-              >
-                {activating === member.id ? '…' : copy.pauseMembership}
-              </button>
-            )}
-          {isPlatformAdmin &&
-            member.status === 'INACTIVE' &&
-            member.user?.status === 'ACTIVE' &&
-            !['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '') && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={mutationBusy}
-                onClick={() => void activate(member)}
-              >
-                {activating === member.id ? '…' : copy.activateMembership}
-              </button>
-            )}
         </div>
       ),
     },
     { header: copy.colJoined, accessor: (member) => formatDate(member.joinedAt), sortKey: 'joinedAt' },
-    ...(isPlatformAdmin
-      ? [
-          {
-            header: copy.colPreview,
-            accessor: (member: MembershipResponse) => (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={
-                  mutationBusy ||
-                  member.status !== 'ACTIVE' ||
-                  member.user?.status !== 'ACTIVE' ||
-                  member.platformRoles.length > 0 ||
-                  member.userId === currentUser?.user.id
-                }
-                onClick={() => {
-                  setTarget(member);
-                  setReason('');
-                  setActionError(null);
-                }}
-                title={copy.previewTooltip}
-              >
-                <Eye size={14} />
-                {starting === member.id ? copy.opening : copy.viewAs}
-              </button>
-            ),
-          },
-        ]
-      : []),
   ];
 
   if(viewAs)return <AppShell title={copy.pageTitle}><EmptyState icon={<Shield size={28}/>} title={copy.previewTitle} description={copy.previewBlockedDesc}/></AppShell>;
@@ -657,7 +646,7 @@ export default function AdminUsersPage() {
               </button>
             </div>
             <p>
-              <strong>{roleTarget.user?.displayName || roleTarget.user?.email || roleTarget.userId}</strong> · {currentEvent?.name}
+              <strong>{rosterIdentityLabel(roleTarget.user, copy.unnamedAccount)}</strong> · {currentEvent?.name}
             </p>
             <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
               {roleTarget.roles.length === 0 && <p>{copy.noAssignedRolesPeriod}</p>}
@@ -667,7 +656,7 @@ export default function AdminUsersPage() {
                   style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)' }}
                 >
                   <div>
-                    <strong>{grant.name}</strong>
+                    <strong>{labelRole(grant)}</strong>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                       {grant.unitId
                         ? roleTarget.units.find((unit) => unit.id === grant.unitId)?.name || copy.inactiveTeamIneffective
@@ -779,7 +768,7 @@ export default function AdminUsersPage() {
           >
             <Shield size={23} />
             <h2 id="preview-title">{copy.previewTitle}</h2>
-            <strong>{target.user?.displayName}</strong>
+            <strong>{rosterIdentityLabel(target.user, copy.unnamedAccount)}</strong>
             <p>{copy.previewDialogDesc}</p>
             <label>
               {copy.previewReason}
