@@ -212,10 +212,12 @@ try{
       completedAt:null,cleanedAt:null,failureMessage:null,prepared:1,
       generation:{state:'RUNNING',attempts:1,updatedAt:timestamp,pauseRequested:false},
     };
-    let detailReads=0,recovered=false,preparedAfterRecovery=3;
+    let detailReads=0,recovered=false,preparedAfterRecovery=3,historyOutage=false;
     const batchRoute=route=>{
       assert.equal(route.request().method(),'GET');
-      return route.fulfill({json:[draft]});
+      return historyOutage
+        ? route.fulfill({status:503,json:{message:'Temporary history outage'}})
+        : route.fulfill({json:[draft]});
     };
     const draftRoute=route=>{
       assert.equal(route.request().method(),'GET');
@@ -233,6 +235,17 @@ try{
       const batchStatus=history.getByRole('combobox',{name:'Status',exact:true});
       const batchSearch=history.getByRole('searchbox',{name:'Find',exact:true});
       const currentBatch=history.getByText('BROWSER-DRAFT-01',{exact:true});
+      await currentBatch.waitFor();
+      const refreshHistory=history.getByRole('button',{name:'Refresh',exact:true});
+      const staleHistory=history.getByRole('alert').filter({hasText:'Showing the last loaded data'});
+      historyOutage=true;
+      await refreshHistory.click();
+      await staleHistory.waitFor();
+      assert.equal(await currentBatch.isVisible(),true,'history outage preserves the last loaded batch');
+      assert.ok(Number.isFinite(Date.parse(await staleHistory.locator('time').getAttribute('datetime'))));
+      historyOutage=false;
+      await refreshHistory.click();
+      await staleHistory.waitFor({state:'hidden'});
       await currentBatch.waitFor();
       await batchStatus.selectOption('GENERATING');
       assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
