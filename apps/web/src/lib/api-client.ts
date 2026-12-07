@@ -80,6 +80,7 @@ import type {
   CreateCourtDecisionRequest,
   OperationalTaskItem,
   OperationalTaskDetail,
+  TaskAssignmentOptions,
   MyWorkResponse, MyWorkKind,
   CreateOperationalTaskRequest,
   UpdateOperationalTaskRequest,
@@ -1388,6 +1389,10 @@ export class CyrisApiClient {
     payload: AssignOperationalTaskRequest
   ): Promise<{ ok: boolean; data?: OperationalTaskDetail; error?: string }> {
     return this.postJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}/assign`, payload);
+  }
+
+  async getTaskAssignmentOptions(eventId: string, taskId: string) {
+    return this.fetchJson<TaskAssignmentOptions>(`/events/${encodeURIComponent(eventId)}/tasks/${encodeURIComponent(taskId)}/assignment-options`);
   }
 
   async acknowledgeTask(
