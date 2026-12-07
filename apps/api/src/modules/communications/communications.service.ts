@@ -134,6 +134,7 @@ export class CommunicationsService {
     const unique = new Map<string, CommunicationRecipientRef>();
     for (const r of recipients) unique.set(`${r.type}:${r.id}`, r);
     const deduped = [...unique.values()];
+    if(!deduped.length||deduped.length>25)throw new BadRequestException('Select between 1 and 25 recipients');
     const userIds = deduped.filter((r) => r.type === 'USER').map((r) => r.id);
     const unitIds = deduped.filter((r) => r.type === 'UNIT').map((r) => r.id);
 
@@ -141,10 +142,12 @@ export class CommunicationsService {
       const members = await this.db.client
         .select({ userId: eventMemberships.userId })
         .from(eventMemberships)
+        .innerJoin(users,eq(users.id,eventMemberships.userId))
         .where(
           and(
             eq(eventMemberships.eventId, eventId),
             eq(eventMemberships.status, 'ACTIVE'),
+            eq(users.status,'ACTIVE'),
             inArray(eventMemberships.userId, userIds),
           ),
         );
@@ -159,6 +162,7 @@ export class CommunicationsService {
         .where(
           and(
             eq(organizationalUnits.eventId, eventId),
+            isNull(organizationalUnits.archivedAt),
             inArray(organizationalUnits.id, unitIds),
           ),
         );
@@ -713,16 +717,20 @@ export class CommunicationsService {
       ? await this.validateLinkedResources(eventId, user, input.linkedResourceIds)
       : null;
 
-    const now = new Date();
+    const now = new Date(Math.max(Date.now(),draft.updatedAt.getTime()+1));
     await this.db.client.transaction(async (tx) => {
-      await tx
+      const [claimed]=await tx
         .update(internalMessages)
         .set({
           ...(input.subject !== undefined ? { subject: input.subject } : {}),
           ...(input.body !== undefined ? { body: input.body } : {}),
           updatedAt: now,
         })
-        .where(eq(internalMessages.id, messageId));
+        .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+        .returning({id:internalMessages.id});
+      if(!claimed)throw new ConflictException('Draft changed; reopen before editing');
       if (input.subject !== undefined) {
         await tx
           .update(internalThreads)
@@ -780,12 +788,26 @@ export class CommunicationsService {
     if (!draft) throw new NotFoundException('Draft message not found');
     if (draft.senderUserId !== user.id) throw new ForbiddenException('Only the draft author may send it');
 
-    const now = new Date();
+    // Revalidate the actual persisted draft audience and attachments before
+    // sending. A changed draft revision cannot use this validation result.
+    const [savedRecipients,savedLinks]=await Promise.all([
+      this.db.client.select().from(internalMessageRecipients)
+        .where(and(eq(internalMessageRecipients.eventId,eventId),eq(internalMessageRecipients.messageId,messageId))),
+      this.db.client.select().from(internalMessageLinks)
+        .where(and(eq(internalMessageLinks.eventId,eventId),eq(internalMessageLinks.messageId,messageId))),
+    ]);
+    await this.validateRecipients(eventId,savedRecipients.map(r=>({type:r.recipientType as 'USER'|'UNIT',id:r.recipientId})));
+    await this.validateLinkedResources(eventId,user,savedLinks.map(l=>l.resourceId));
+    const now = new Date(Math.max(Date.now(),draft.updatedAt.getTime()+1));
     await this.db.client.transaction(async (tx) => {
-      await tx
+      const [claimed]=await tx
         .update(internalMessages)
         .set({ status: 'SENT', sentAt: now, updatedAt: now })
-        .where(eq(internalMessages.id, messageId));
+        .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+        .returning({id:internalMessages.id});
+      if(!claimed)throw new ConflictException('Draft changed; reopen before sending');
       await tx
         .update(internalThreads)
         .set({ lastMessageAt: now })
@@ -822,7 +844,12 @@ export class CommunicationsService {
     if (!draft) throw new NotFoundException('Draft message not found');
     if (draft.senderUserId !== user.id) throw new ForbiddenException('Only the draft author may delete it');
 
-    await this.db.client.delete(internalMessages).where(eq(internalMessages.id, messageId));
+    const [deleted]=await this.db.client.delete(internalMessages)
+      .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
+          eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
+          eq(internalMessages.updatedAt,draft.updatedAt)))
+      .returning({id:internalMessages.id});
+    if(!deleted)throw new ConflictException('Draft changed; reopen before deleting');
     return { deleted: true };
   }
 
@@ -837,8 +864,10 @@ export class CommunicationsService {
     const linkedIds = await this.validateLinkedResources(eventId, user, input.linkedResourceIds);
 
     // Reply addresses the original sender & recipients (excluding self when others exist)
+    const sentMessages=existing.messages.filter(m=>m.status==='SENT');
+    if(!sentMessages.length)throw new ConflictException('Send the draft before replying');
     const allTargets = new Map<string, CommunicationRecipientRef>();
-    for (const msg of existing.messages) {
+    for (const msg of sentMessages) {
       if (msg.senderUserId !== user.id) {
         allTargets.set(`USER:${msg.senderUserId}`, { type: 'USER', id: msg.senderUserId });
       }
@@ -852,6 +881,7 @@ export class CommunicationsService {
       allTargets.set(`USER:${user.id}`, { type: 'USER', id: user.id });
     }
 
+    const replyTargets=await this.validateRecipients(eventId,[...allTargets.values()]);
     const now = new Date();
     const messageId = generateId();
     await this.db.client.transaction(async (tx) => {
@@ -861,14 +891,14 @@ export class CommunicationsService {
         eventId,
         senderUserId: user.id,
         status: 'SENT',
-        subject: existing.subject,
+        subject: sentMessages[0]!.subject,
         body: input.body,
         sentAt: now,
         createdAt: now,
         updatedAt: now,
       });
       await tx.insert(internalMessageRecipients).values(
-        [...allTargets.values()].map((r) => ({
+        replyTargets.map((r) => ({
           id: generateId(),
           messageId,
           eventId,
