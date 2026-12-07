@@ -1133,9 +1133,10 @@ export class CyrisApiClient {
 
   async listCourtCases(
     eventId: string,
-    query?: { status?: string; originatingCaseId?: string; page?: number; limit?: number }
+    query?: { q?: string; status?: string; originatingCaseId?: string; page?: number; limit?: number }
   ): Promise<{ ok: boolean; data?: { items: CourtCaseItem[]; total: number; page: number; limit: number }; error?: string }> {
     const params = new URLSearchParams();
+    if (query?.q?.trim()) params.set('q', query.q.trim());
     if (query?.status) params.set('status', query.status);
     if (query?.originatingCaseId) params.set('originatingCaseId', query.originatingCaseId);
     if (query?.page) params.set('page', String(query.page));

@@ -2,7 +2,12 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('central request queue offers canonical case-scoped creation only to authorized users',()=>{
  const s=read('app/events/[eventId]/legal-requests/page.tsx');
- for(const term of ['mayCreate=!viewAs','court.request.create','court.read','apiClient.getCourtCases(eventId)','row.status!==\'CLOSED\'','<CourtRequestsPanel','onChanged={()=>setRefresh'])assert.ok(s.includes(term),term);
+ for(const term of ['mayCreate=!viewAs','court.request.create','court.read','<CourtRequestsPanel','onChanged={()=>setRefresh'])assert.ok(s.includes(term),term);
+ assert.match(s,/if \(!composer \|\| !mayCreate\) return;/);
+ assert.match(s,/apiClient\.listCourtCases\(eventId, \{ page: casePage, limit: CASE_PAGE_SIZE, q: caseSearch \}\)/);
+ assert.match(s,/row\.eventId === eventId && row\.status !== 'CLOSED'/);
+ assert.match(s,/cases\?\.some\(row=>row\.id===caseId\)/);
+ assert.match(s,/page \* limit < total/);
 });
 test('specialist request attachments use canonical resource type and translated labels',async()=>{
  const code=ts.transpileModule(read('lib/legal-request-labels.ts'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
