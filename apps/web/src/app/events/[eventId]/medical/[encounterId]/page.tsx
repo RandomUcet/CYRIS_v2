@@ -209,6 +209,10 @@ export default function MedicalDetailPage() {
   const canIntervene = !viewAs && hasPermission('medical.intervene', eventId);
   const canTransfer = !viewAs && hasPermission('medical.transfer', eventId);
   const canClose = !viewAs && hasPermission('medical.close', eventId);
+  const clinicalActionsAvailable = !!encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status);
+  const clinicalUnavailableMessage = encounter?.status === 'TRANSFERRED'
+    ? tr('Nejprve potvrďte převzetí pacienta.', 'Acknowledge the patient handoff before recording care.', 'Bestätigen Sie zuerst die Patientenübernahme.', 'Najpierw potwierdź przejęcie pacjenta.')
+    : tr('Případ je uzavřen. Klinické záznamy jsou pouze ke čtení.', 'The encounter is finalized. Clinical records are read-only.', 'Der Fall ist abgeschlossen. Klinische Einträge sind schreibgeschützt.', 'Sprawa jest zakończona. Dane kliniczne są tylko do odczytu.');
 
   const fetchEncounter = async () => {
     setLoading(true);
@@ -259,9 +263,9 @@ export default function MedicalDetailPage() {
 
   const handleObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (actionPending || !canObserve || !encounter) return;
+    if (actionPending || !canObserve || !encounter || !clinicalActionsAvailable) return;
     if (!obsForm.value.trim()) {
-      setActionError(locale === 'cs' ? 'Zadejte hodnotu měření.' : 'Measurement value is required');
+      setActionError(tr('Zadejte hodnotu měření.', 'Measurement value is required.', 'Geben Sie einen Messwert ein.', 'Wprowadź wartość pomiaru.'));
       return;
     }
     setActionPending(true);
@@ -278,7 +282,7 @@ export default function MedicalDetailPage() {
         setObsForm({ observationType: 'HEART_RATE', value: '', unit: 'bpm', note: '' });
         fetchEncounter();
       } else {
-        setActionError(res.error || (locale === 'cs' ? 'Pozorování se nepodařilo uložit.' : 'Failed to record vital observation'));
+        setActionError(res.error || tr('Měření se nepodařilo uložit.', 'Failed to record vital observation.', 'Der Messwert konnte nicht gespeichert werden.', 'Nie udało się zapisać pomiaru.'));
       }
     } catch (err: any) {
       setActionError(err.message);
@@ -289,8 +293,9 @@ export default function MedicalDetailPage() {
 
   const handleInterventionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionPending || !canIntervene || !encounter || !clinicalActionsAvailable) return;
     if (!intForm.description.trim()) {
-      setActionError('Intervention description is required');
+      setActionError(tr('Zadejte popis zákroku.', 'Intervention description is required.', 'Geben Sie eine Beschreibung der Maßnahme ein.', 'Wprowadź opis interwencji.'));
       return;
     }
     setActionPending(true);
@@ -306,7 +311,7 @@ export default function MedicalDetailPage() {
         setIntForm({ interventionType: 'AIRWAY_MANAGEMENT', description: '', outcome: 'IMPROVED' });
         fetchEncounter();
       } else {
-        setActionError(res.error || 'Failed to record medical intervention');
+        setActionError(res.error || tr('Zákrok se nepodařilo uložit.', 'Failed to record medical intervention.', 'Die Maßnahme konnte nicht gespeichert werden.', 'Nie udało się zapisać interwencji.'));
       }
     } catch (err: any) {
       setActionError(err.message);
@@ -641,8 +646,9 @@ export default function MedicalDetailPage() {
                   <h3 className={styles.sectionHeading}>
                     {tr('Strukturovaná pozorování a vitální funkce', 'Structured Observations & Vitals', 'Beobachtungen & Vitalwerte', 'Obserwacje i parametry życiowe')}
                   </h3>
-                  {canObserve && (
+                  {canObserve && clinicalActionsAvailable && (
                     <button
+                      disabled={actionPending}
                       type="button"
                       onClick={() => { setActionError(null); setShowObservationModal(true); }}
                       className="btn btn-primary"
@@ -652,6 +658,8 @@ export default function MedicalDetailPage() {
                     </button>
                   )}
                 </div>
+
+                {!clinicalActionsAvailable && <p className={styles.mutedCell} role="status">{clinicalUnavailableMessage}</p>}
 
                 {encounter.observations.length === 0 ? (
                   <div className={styles.emptyCard}>
@@ -698,10 +706,11 @@ export default function MedicalDetailPage() {
                   <h3 className={styles.sectionHeading}>
                     {tr('Zdravotnické výkony a zákroky', 'Medical Procedures & Interventions', 'Medizinische Maßnahmen', 'Procedury i interwencje medyczne')}
                   </h3>
-                  {canIntervene && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
+                  {canIntervene && clinicalActionsAvailable && (
                     <button
                       type="button"
-                      onClick={() => setShowInterventionModal(true)}
+                      disabled={actionPending}
+                      onClick={() => { setActionError(null); setShowInterventionModal(true); }}
                       className="btn btn-primary"
                     >
                       <Plus size={13} />
@@ -709,6 +718,8 @@ export default function MedicalDetailPage() {
                     </button>
                   )}
                 </div>
+
+                {!clinicalActionsAvailable && <p className={styles.mutedCell} role="status">{clinicalUnavailableMessage}</p>}
 
                 {encounter.interventions.length === 0 ? (
                   <div className={styles.emptyCard}>
@@ -961,6 +972,7 @@ export default function MedicalDetailPage() {
               </div>
             </div>
 
+            {!clinicalActionsAvailable && <p className="medical-dialog-error" role="status">{clinicalUnavailableMessage}</p>}
             {actionError && <p className="medical-dialog-error" role="alert">{actionError}</p>}
             <div className="dialog-footer medical-dialog-footer">
               <button
@@ -973,7 +985,7 @@ export default function MedicalDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={actionPending}
+                disabled={actionPending || !canObserve || !clinicalActionsAvailable}
                 className="btn btn-primary"
               >
                 {trDialog(actionPending ? 'Saving...' : 'Save Observation')}
@@ -988,13 +1000,14 @@ export default function MedicalDetailPage() {
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
             onSubmit={handleInterventionSubmit}
-            className="dialog-surface medical-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="intervention-dialog-title"
+            className="dialog-surface medical-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="intervention-dialog-title" aria-busy={actionPending}
           >
             <div className="dialog-header medical-dialog-header">
               <h4 id="intervention-dialog-title">{trDialog('Record Medical Intervention')}</h4>
               <button
                 type="button"
                 onClick={() => setShowInterventionModal(false)}
+                disabled={actionPending}
                 className="medical-dialog-dismiss" aria-label={trDialog("Close")}
               >
                 <X size={16} />
@@ -1006,6 +1019,7 @@ export default function MedicalDetailPage() {
                 <label className="medical-dialog-label">{trDialog("Intervention Type")}</label>
                 <input
                   type="text"
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.interventionType}
                   onChange={(e) => setIntForm({ ...intForm, interventionType: e.target.value })}
                   placeholder={trDialog("e.g. OXYGEN_ADMINISTRATION, DECONTAMINATION")}
@@ -1017,6 +1031,7 @@ export default function MedicalDetailPage() {
               <div>
                 <label className="medical-dialog-label">{trDialog("Description")} <span className="medical-required">*</span></label>
                 <textarea
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.description}
                   onChange={(e) => setIntForm({ ...intForm, description: e.target.value })}
                   rows={3}
@@ -1030,6 +1045,7 @@ export default function MedicalDetailPage() {
                 <label className="medical-dialog-label">{trDialog("Outcome")}</label>
                 <input
                   type="text"
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.outcome || ''}
                   onChange={(e) => setIntForm({ ...intForm, outcome: e.target.value })}
                   placeholder={trDialog("e.g. STABILIZED, IMPROVED, UNCHANGED")}
@@ -1038,21 +1054,23 @@ export default function MedicalDetailPage() {
               </div>
             </div>
 
+            {!clinicalActionsAvailable && <p className="medical-dialog-error" role="status">{clinicalUnavailableMessage}</p>}
             {actionError && <p className="medical-dialog-error" role="alert">{actionError}</p>}
             <div className="dialog-footer medical-dialog-footer">
               <button
                 type="button"
                 onClick={() => setShowInterventionModal(false)}
+                disabled={actionPending}
                 className="btn btn-secondary"
               >
                 {trDialog("Cancel")}
               </button>
               <button
                 type="submit"
-                disabled={actionPending}
+                disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                 className="btn btn-primary"
               >
-                {actionPending ? 'Recording...' : 'Record Procedure'}
+                {actionPending ? tr('Ukládám…', 'Recording…', 'Wird gespeichert…', 'Zapisywanie…') : tr('Uložit zákrok', 'Record Procedure', 'Maßnahme speichern', 'Zapisz interwencję')}
               </button>
             </div>
           </form>
