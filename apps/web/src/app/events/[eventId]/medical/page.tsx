@@ -18,7 +18,8 @@ import { getMedicalDomainCopy } from '@/lib/domain-workspaces-copy';
 import { Heart, Plus, RefreshCw, Search, X, ArrowRight, Printer } from 'lucide-react';
 import type { MedicalEncounterItem, MedicalTriageCategory } from '@cyris/contracts';
 import { TriageBadge } from '@/components/medical/TriageBadge';
-import { filterMedicalRunSheet } from '@/lib/medical-run-sheet';
+import { filterMedicalRunSheet, parseMedicalRunSheetView } from '@/lib/medical-run-sheet';
+import { canSubmitMedicalIntake, medicalTeamScope, type IntakeTeam } from './medical-intake';
 
 const TRIAGE_DOTS: Record<string, string> = {
   IMMEDIATE: '#dc2626',
@@ -29,17 +30,23 @@ const TRIAGE_DOTS: Record<string, string> = {
 };
 
 export default function MedicalPage() {
+  const {eventId}=useParams<{eventId:string}>();
+  const {currentUser,viewAs,loading,hasPermission,isPlatformAdmin}=useAuth();
+  if(loading)return <AppShell><LoadingState/></AppShell>;
+  const canCreate=!viewAs&&(isPlatformAdmin||hasPermission('medical.create',eventId));
+  return <MedicalWorkspace key={JSON.stringify([eventId,currentUser?.user.id,viewAs?.id,currentUser?.memberships.find(m=>m.eventId===eventId),canCreate])} eventId={eventId} canCreate={canCreate}/>;
+}
+
+function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}) {
   const { formatTime, t, locale } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
   const copy = getMedicalDomainCopy(locale);
-  const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
-  const initialView = searchParams.get('view') || 'active';
-
-  const { hasPermission, isPlatformAdmin, viewAs } = useAuth();
-  const { workspace } = useEvent();
+  const initialView = parseMedicalRunSheetView(searchParams.get('view'));
+  const { workspace, loadingWorkspace, refreshWorkspace } = useEvent();
+  const scope=medicalTeamScope(eventId,workspace);
+  const alive=React.useRef(false),requestSequence=React.useRef(0);
 
   const [encounters, setEncounters] = useState<MedicalEncounterItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,7 +54,7 @@ export default function MedicalPage() {
 
   // Filters
   const [activeTab, setActiveTab] = useState<'active' | 'triage' | 'transfers' | 'all'>(
-    initialView === 'triage' ? 'triage' : initialView === 'transfers' ? 'transfers' : 'active',
+    initialView,
   );
   const [search, setSearch] = useState('');
   const [triageFilter, setTriageFilter] = useState('');
@@ -82,29 +89,45 @@ export default function MedicalPage() {
     triageCategory: 'UNKNOWN',
   });
 
-  const [medicalTeams, setMedicalTeams] = useState<Array<{ id: string; name: string }>>([]);
+  const [medicalTeams, setMedicalTeams] = useState<IntakeTeam[]>([]);
   const [teamsLoading, setTeamsLoading] = useState(false);
-  const [teamsError, setTeamsError] = useState('');
+  const [teamsError, setTeamsError] = useState(false);
+  const [resolvedScope,setResolvedScope]=useState<string|null>(null);
+  const [teamAttempt,setTeamAttempt]=useState(0);
+  const teamsReady=scope!==null&&scope===resolvedScope&&!teamsLoading&&!teamsError;
+  const retryTeams=()=>{
+    setResolvedScope(null);
+    setTeamsError(false);
+    if(scope===null)void refreshWorkspace();
+    setTeamAttempt(n=>n+1);
+  };
   useEffect(() => {
-    if (!showCreateModal || !eventId) return;
+    if (!showCreateModal || !eventId || !canCreate) return;
     let active = true;
+    setResolvedScope(null);
+    setMedicalTeams([]);
+    setTeamsError(false);
+    if(scope===null){
+      setTeamsLoading(loadingWorkspace);
+      setTeamsError(!loadingWorkspace);
+      return;
+    }
     setTeamsLoading(true);
-    setTeamsError('');
     void apiClient
       .getUnits(eventId)
       .then((res) => {
         if (!active) return;
         if (!res.ok || !Array.isArray(res.data)) {
-          setMedicalTeams([]);
-          setFormData((prev) => (prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev));
+          setTeamsError(true);
           return;
         }
-        const assigned = new Set(workspace?.unitIds ?? []);
+        const assigned = new Set<string>(JSON.parse(scope));
         const eligible = res.data.filter(
           (unit: { id: string; archivedAt?: string | null; capabilities?: string[] }) =>
             assigned.has(unit.id) && !unit.archivedAt && unit.capabilities?.includes('medical_operations'),
         );
         setMedicalTeams(eligible);
+        setResolvedScope(scope);
         setFormData((prev) => {
           if (eligible.length <= 1) {
             return prev.assignedUnitId ? { ...prev, assignedUnitId: undefined } : prev;
@@ -115,8 +138,8 @@ export default function MedicalPage() {
           return prev;
         });
       })
-      .catch((err: unknown) => {
-        if (active) setTeamsError(err instanceof Error ? err.message : copy.loadTeamsError);
+      .catch(() => {
+        if (active) setTeamsError(true);
       })
       .finally(() => {
         if (active) setTeamsLoading(false);
@@ -124,31 +147,40 @@ export default function MedicalPage() {
     return () => {
       active = false;
     };
-  }, [showCreateModal, eventId, workspace?.unitIds]);
+  }, [showCreateModal, eventId, scope, loadingWorkspace, canCreate, teamAttempt]);
 
-  const canCreate = !viewAs && (isPlatformAdmin || hasPermission('medical.create', eventId));
+  const openCreateModal=()=>{
+    setResolvedScope(null);
+    setTeamsError(false);
+    setTeamsLoading(true);
+    setShowCreateModal(true);
+  };
+  const intakeAllowed=canSubmitMedicalIntake({canCreate,submitting,teamsReady,teams:medicalTeams,selected:formData.assignedUnitId});
 
   const fetchEncounters = async () => {
+    const sequence=++requestSequence.current;
     setLoading(true);
     setError(null);
+    setEncounters([]);
     try {
       const res = await apiClient.listMedicalEncounters(eventId);
+      if(!alive.current||sequence!==requestSequence.current)return;
       if (res.ok && res.data) {
         setEncounters(res.data);
       } else {
         setError(res.error || t('error.medicalLoad'));
       }
-    } catch (err: any) {
-      setError(err.message || t('error.network'));
+    } catch {
+      if(alive.current&&sequence===requestSequence.current)setError(t('error.network'));
     } finally {
-      setLoading(false);
+      if(alive.current&&sequence===requestSequence.current)setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (eventId) {
-      fetchEncounters();
-    }
+    alive.current=true;
+    if(eventId)void fetchEncounters();
+    return()=>{alive.current=false;requestSequence.current++;};
   }, [eventId]);
 
   const filteredEncounters = useMemo(
@@ -177,10 +209,7 @@ export default function MedicalPage() {
 
   const handleCreateEncounter = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (medicalTeams.length > 1 && !formData.assignedUnitId) {
-      setCreateError(copy.selectTeamError);
-      return;
-    }
+    if(!intakeAllowed)return;
     setSubmitting(true);
     setCreateError(null);
     try {
@@ -191,10 +220,11 @@ export default function MedicalPage() {
         triageCategory: formData.triageCategory || 'UNKNOWN',
         incidentId: formData.incidentId || undefined,
         locationId: formData.locationId || undefined,
-        assignedUnitId: formData.assignedUnitId || undefined,
+        assignedUnitId: medicalTeams.length > 1 ? formData.assignedUnitId : undefined,
         visibility: 'UNIT',
       });
 
+      if(!alive.current)return;
       if (res.ok && res.data) {
         setShowCreateModal(false);
         setFormData({
@@ -203,15 +233,14 @@ export default function MedicalPage() {
           assessmentSummary: '',
           triageCategory: 'UNKNOWN',
         });
-        fetchEncounters();
         router.push(`/events/${eventId}/medical/${res.data.id}`);
       } else {
         setCreateError(res.error || t('error.medicalCreate'));
       }
-    } catch (err: any) {
-      setCreateError(err.message || t('error.network'));
+    } catch {
+      if(alive.current)setCreateError(t('error.network'));
     } finally {
-      setSubmitting(false);
+      if(alive.current)setSubmitting(false);
     }
   };
 
@@ -242,7 +271,7 @@ export default function MedicalPage() {
           {canCreate && (
             <button
               type="button"
-              onClick={() => setShowCreateModal(true)}
+              onClick={openCreateModal}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -421,7 +450,7 @@ export default function MedicalPage() {
       </div>
 
       {/* Receive Casualty Modal */}
-      {showCreateModal && (
+      {showCreateModal && canCreate && (
         <div
           className="dialog-overlay medical-dialog-overlay"
           role="presentation"
@@ -465,7 +494,7 @@ export default function MedicalPage() {
                     {copy.teamLabel}
                   </label>
                   <select
-                    id="new-medical-team" required disabled={submitting}
+                    id="new-medical-team" required disabled={submitting||!teamsReady}
                     value={formData.assignedUnitId || ''}
                     onChange={(e) => setFormData((prev) => ({ ...prev, assignedUnitId: e.target.value || undefined }))}
                     className="medical-dialog-control"
@@ -480,11 +509,14 @@ export default function MedicalPage() {
                 </div>
               )}
               {teamsError && (
-                <p role="alert" className="medical-dialog-error">
-                  {teamsError}
-                </p>
+                <div className="medical-dialog-error" role="alert">
+                  <p>{copy.loadTeamsError}</p>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={submitting} onClick={retryTeams}>
+                    {locale==='cs'?'Zkusit znovu':locale==='de'?'Erneut versuchen':locale==='pl'?'Spróbuj ponownie':'Retry'}
+                  </button>
+                </div>
               )}
-              {teamsLoading && <p role="status">{copy.loadingTeams}</p>}
+              {!teamsReady&&!teamsError && <p role="status">{copy.loadingTeams}</p>}
               <div>
                 <label htmlFor="medical-new-complaint" className={medStyles.modalFieldLabel}>
                   {tr('Chief Complaint')}
@@ -559,7 +591,7 @@ export default function MedicalPage() {
               >
                 {tr('Cancel')}
               </button>
-              <button type="submit" disabled={submitting || teamsLoading} className="btn btn-primary">
+              <button type="submit" disabled={!intakeAllowed} className="btn btn-primary">
                 {submitting ? t('action.save') : t('medical.receive')}
               </button>
             </div>
