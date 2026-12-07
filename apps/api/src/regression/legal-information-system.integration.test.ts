@@ -222,6 +222,9 @@ skipWithoutVerifiedDatabase(
           assert.equal(cov.available, true);
           assert.equal(cov.acts, 1);
           assert.equal(cov.provisions, 2);
+          assert.equal(cov.coverageKind, 'BOUNDED_PILOT_AND_CURATED');
+          assert.equal(cov.syncStatus?.paused, false);
+          assert.equal(cov.syncStatus?.hasError, false);
 
           // 2. Browsable catalog & historical versions
           const catalog = await service.listCatalogActs(eventId, prosecutor, '40/2009');
@@ -239,6 +242,7 @@ skipWithoutVerifiedDatabase(
           assert.equal(oldProv.provisions.length, 1);
           assert.equal(oldProv.provisions[0]!.id, v1Id);
           assert.equal(oldProv.provisions[0]!.citationLabel, '§ 230 zák. č. 40/2009 Sb.');
+          assert.ok(Array.isArray(oldProv.provisions[0]!.crossReferenceIds));
 
           // 4. Authoritative two-date version comparison
           const cmp = await service.compareProvision(eventId, prosecutor, '40/2009', '§ 230', '2024-06-01', '2026-01-15');

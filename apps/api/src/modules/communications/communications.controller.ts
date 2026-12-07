@@ -19,6 +19,7 @@ import {
   UpdateInternalDraftSchema,
   ReplyInternalThreadSchema,
   SendOutboundEmailSchema,
+  ReconcileOutboundEmailSchema,
 } from '@cyris/contracts';
 import { AuthGuard, type CyrisRequest } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -48,10 +49,21 @@ export class CommunicationsController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('folder') folder?: string,
     @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     const parsedFolder = CommunicationFolderSchema.safeParse(folder ?? 'INBOX');
     if (!parsedFolder.success) throw new BadRequestException('Invalid folder');
-    return this.comms.listThreads(eventId, user, parsedFolder.data, typeof q === 'string' ? q.slice(0, 160) : '');
+    const parsedPage = page ? Number.parseInt(page, 10) : 1;
+    const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
+    return this.comms.listThreads(
+      eventId,
+      user,
+      parsedFolder.data,
+      typeof q === 'string' ? q.slice(0, 160) : '',
+      Number.isFinite(parsedPage) ? parsedPage : 1,
+      Number.isFinite(parsedLimit) ? parsedLimit : 25,
+    );
   }
 
   @Get('threads/:threadId')
@@ -168,5 +180,19 @@ export class CommunicationsController {
   ) {
     this.denyPreviewWrite(req);
     return this.comms.retryOutboundEmail(eventId, user, dispatchId);
+  }
+
+  @Post('outbound-email/:dispatchId/reconcile')
+  reconcileOutbound(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('dispatchId', ParseUUIDPipe) dispatchId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: CyrisRequest,
+    @Body() body: unknown,
+  ) {
+    this.denyPreviewWrite(req);
+    const parsed = ReconcileOutboundEmailSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid reconciliation payload');
+    return this.comms.reconcileOutboundEmail(eventId, user, dispatchId, parsed.data);
   }
 }

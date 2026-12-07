@@ -19,6 +19,7 @@ import {
   legalLibrary,
   legalResearchNotes,
   legalCorpusProvisions,
+  legalCorpusSyncState,
   HybridLegalCorpusSearchService,
   PostgresLegalCorpusRepository,
   verifySparkLegalDraft,
@@ -231,6 +232,7 @@ export class LegalLibraryService {
       repealDate: null,
       hierarchyPath: null,
       amendmentRefs: [],
+      crossReferenceIds: [],
       sha256: row.sha256,
       citationLabel: formatCzechCitationLabel(row.act, row.provision),
     };
@@ -257,6 +259,7 @@ export class LegalLibraryService {
       repealDate: p.repealDate,
       hierarchyPath: p.hierarchyPath ?? null,
       amendmentRefs: [...p.amendmentRefs],
+      crossReferenceIds: [...p.crossReferenceIds],
       sha256: p.sha256,
       citationLabel: formatCzechCitationLabel(p.act, p.provision),
     };
@@ -307,7 +310,7 @@ export class LegalLibraryService {
 
   private async buildCoverageSummary(eventId: string): Promise<LegalCorpusCoverageSummary> {
     const repo = new PostgresLegalCorpusRepository(this.db.client);
-    const [active, readiness, curatedStats] = await Promise.all([
+    const [active, readiness, curatedStats, syncRows] = await Promise.all([
       repo.getActiveSnapshot('CZ_STATUTE'),
       repo.getSearchReadiness('CZ_STATUTE'),
       this.db.client
@@ -317,10 +320,22 @@ export class LegalLibraryService {
         })
         .from(legalLibrary)
         .where(eq(legalLibrary.eventId, eventId)),
+      this.db.client
+        .select({
+          paused: legalCorpusSyncState.paused,
+          lastError: legalCorpusSyncState.lastError,
+          lastSuccessAt: legalCorpusSyncState.lastSuccessAt,
+        })
+        .from(legalCorpusSyncState)
+        .where(eq(legalCorpusSyncState.collection, 'CZ_STATUTE'))
+        .limit(1),
     ]);
     const stats = curatedStats[0];
+    const sync = syncRows[0];
+    const officialAvailable = Boolean(active && active.provisionCount > 0);
+    const curatedCount = Number(stats?.count ?? 0);
     return {
-      available: Boolean(active && active.provisionCount > 0),
+      available: officialAvailable,
       snapshotId: active?.id ?? null,
       scopeDate: active?.scopeDate ?? null,
       acts: active?.actCount ?? 0,
@@ -329,8 +344,18 @@ export class LegalLibraryService {
       activatedAt: active?.activatedAt?.toISOString() ?? null,
       indexStatus: readiness.searchIndexStatus,
       indexInSync: readiness.inSyncWithActive,
-      curatedCount: Number(stats?.count ?? 0),
+      curatedCount,
       curatedActs: Number(stats?.acts ?? 0),
+      coverageKind: officialAvailable
+        ? 'BOUNDED_PILOT_AND_CURATED'
+        : curatedCount > 0
+          ? 'CURATED_ONLY'
+          : 'EMPTY',
+      syncStatus: {
+        paused: Boolean(sync?.paused),
+        hasError: Boolean(sync?.lastError),
+        lastSuccessAt: sync?.lastSuccessAt?.toISOString() ?? null,
+      },
     };
   }
 
@@ -587,6 +612,7 @@ export class LegalLibraryService {
             repealDate: row.repealDate,
             hierarchyPath: row.hierarchyPath ?? null,
             amendmentRefs: [...row.amendmentRefsJson],
+            crossReferenceIds: [...row.crossReferenceIdsJson],
             sha256: row.sha256,
             citationLabel: formatCzechCitationLabel(row.act, row.provision),
           });

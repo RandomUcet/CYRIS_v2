@@ -9,11 +9,13 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import type {
   CommunicationFolder,
+  CommunicationFolderCounts,
   CommunicationDirectory,
   CommunicationThreadSummary,
   CommunicationThreadDetail,
   CommunicationRecipientRef,
   OutboundEmailDispatchRecord,
+  OutboundReconciliationResolution,
 } from '@cyris/contracts';
 import { getCommunicationsCopy } from './communications-copy';
 import styles from './communications.module.css';
@@ -29,10 +31,26 @@ export default function CommunicationsPage() {
   const [directory, setDirectory] = useState<CommunicationDirectory | null>(null);
   const [threads, setThreads] = useState<CommunicationThreadSummary[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [folderCounts, setFolderCounts] = useState<CommunicationFolderCounts>({
+    inbox: 0,
+    unread: 0,
+    sent: 0,
+    drafts: 0,
+    archived: 0,
+  });
+  const [page, setPage] = useState(1);
+  const [totalThreads, setTotalThreads] = useState(0);
+  const [hasMoreThreads, setHasMoreThreads] = useState(false);
+  const PAGE_SIZE = 20;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [threadDetail, setThreadDetail] = useState<CommunicationThreadDetail | null>(null);
   const [composing, setComposing] = useState(false);
+
+  // Inline draft editing state
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editDraftSubject, setEditDraftSubject] = useState('');
+  const [editDraftBody, setEditDraftBody] = useState('');
 
   // Compose state
   const [composeRecipients, setComposeRecipients] = useState<CommunicationRecipientRef[]>([]);
@@ -53,6 +71,15 @@ export default function CommunicationsPage() {
   const [outboundSubject, setOutboundSubject] = useState('');
   const [outboundNotice, setOutboundNotice] = useState('');
   const [outboundConfirmed, setOutboundConfirmed] = useState(false);
+  const [outboundIdempotencyKey, setOutboundIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `outbound-${crypto.randomUUID()}`
+      : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+  const [reconcileResolution, setReconcileResolution] =
+    useState<OutboundReconciliationResolution>('CONFIRMED_NOT_DELIVERED');
+  const [reconcileNote, setReconcileNote] = useState('');
 
   const aliveRef = useRef(true);
   useEffect(() => {
@@ -67,13 +94,21 @@ export default function CommunicationsPage() {
     if (aliveRef.current && res.ok && res.data) setDirectory(res.data);
   }, [eventId]);
 
+  const freshIdempotencyKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `outbound-${crypto.randomUUID()}`
+      : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
   const loadFolder = useCallback(
-    async (folder: CommunicationFolder, q: string) => {
-      const res = await apiClient.listCommunicationThreads(eventId, folder, q);
+    async (folder: CommunicationFolder, q: string, targetPage: number) => {
+      const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
       if (!aliveRef.current) return;
       if (res.ok && res.data) {
         setThreads(res.data.items);
         setUnreadCount(res.data.unreadCount);
+        setFolderCounts(res.data.folderCounts);
+        setTotalThreads(res.data.total);
+        setHasMoreThreads(res.data.hasMore);
       }
     },
     [eventId],
@@ -92,12 +127,13 @@ export default function CommunicationsPage() {
     if (activeView === 'OUTBOUND_EMAIL') {
       void loadOutbound();
     } else {
-      void loadFolder(activeView, searchQuery);
+      void loadFolder(activeView, searchQuery, page);
     }
-  }, [activeView, searchQuery, loadFolder, loadOutbound]);
+  }, [activeView, searchQuery, page, loadFolder, loadOutbound]);
 
   const openThread = async (threadId: string) => {
     setComposing(false);
+    setEditingDraftId(null);
     setSelectedThreadId(threadId);
     setErrorMsg('');
     const res = await apiClient.getCommunicationThread(eventId, threadId);
@@ -105,7 +141,7 @@ export default function CommunicationsPage() {
     if (res.ok && res.data) {
       setThreadDetail(res.data);
       if (activeView !== 'OUTBOUND_EMAIL') {
-        void loadFolder(activeView, searchQuery);
+        void loadFolder(activeView, searchQuery, page);
       }
     } else {
       setErrorMsg(res.error || copy.genericError);
@@ -158,7 +194,28 @@ export default function CommunicationsPage() {
       setStatusMsg(saveAsDraft ? copy.draftSavedStatus : copy.messageSentStatus);
       const nextFolder: CommunicationFolder = saveAsDraft ? 'DRAFTS' : 'SENT';
       setActiveView(nextFolder);
-      void loadFolder(nextFolder, searchQuery);
+      setPage(1);
+      void loadFolder(nextFolder, searchQuery, 1);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleSaveDraftEdit = async (messageId: string) => {
+    if (readOnlyPreview || busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()) return;
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.updateInternalDraft(eventId, messageId, {
+      subject: editDraftSubject.trim(),
+      body: editDraftBody.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setThreadDetail(res.data);
+      setEditingDraftId(null);
+      setStatusMsg(copy.draftSavedStatus);
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     } else {
       setErrorMsg(res.error || copy.genericError);
     }
@@ -173,9 +230,11 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
+      setEditingDraftId(null);
       setStatusMsg(copy.messageSentStatus);
       setActiveView('SENT');
-      void loadFolder('SENT', searchQuery);
+      setPage(1);
+      void loadFolder('SENT', searchQuery, 1);
     } else {
       setErrorMsg(res.error || copy.genericError);
     }
@@ -189,8 +248,9 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok) {
       setThreadDetail(null);
+      setEditingDraftId(null);
       setSelectedThreadId(null);
-      void loadFolder('DRAFTS', searchQuery);
+      void loadFolder('DRAFTS', searchQuery, page);
     }
   };
 
@@ -209,7 +269,7 @@ export default function CommunicationsPage() {
       setReplyBody('');
       setReplyLinks([]);
       setStatusMsg(copy.messageSentStatus);
-      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery);
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     } else {
       setErrorMsg(res.error || copy.genericError);
     }
@@ -224,7 +284,7 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok) {
       setThreadDetail((prev) => (prev ? { ...prev, archived: nextArchived } : null));
-      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery);
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     }
   };
 
@@ -240,16 +300,39 @@ export default function CommunicationsPage() {
       recipientId,
       subjectSummary: outboundSubject.trim(),
       noticeText: outboundNotice.trim(),
+      idempotencyKey: outboundIdempotencyKey,
       confirmNoConfidentialData: true,
     });
     if (!aliveRef.current) return;
     setBusy(false);
     if (res.ok && res.data) {
-      setDispatches((prev) => [res.data!, ...prev]);
+      setDispatches((prev) => [res.data!, ...prev.filter((d) => d.id !== res.data!.id)]);
       setOutboundSubject('');
       setOutboundNotice('');
       setOutboundConfirmed(false);
+      setOutboundIdempotencyKey(freshIdempotencyKey());
       setStatusMsg(copy.outboundDispatchedStatus);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleReconcileOutbound = async (dispatchId: string) => {
+    if (readOnlyPreview || busy || reconcileNote.trim().length < 5) return;
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const res = await apiClient.reconcileOutboundEmailDispatch(eventId, dispatchId, {
+      resolution: reconcileResolution,
+      note: reconcileNote.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => prev.map((d) => (d.id === dispatchId ? res.data! : d)));
+      setReconcilingId(null);
+      setReconcileNote('');
+      setStatusMsg(copy.reconcileSuccessStatus);
     } else {
       setErrorMsg(res.error || copy.genericError);
     }
@@ -276,10 +359,10 @@ export default function CommunicationsPage() {
           <div className={styles.folderTabs} role="tablist">
             {(
               [
-                ['INBOX', `${copy.folderInbox}${unreadCount > 0 ? ` (${unreadCount})` : ''}`],
-                ['SENT', copy.folderSent],
-                ['DRAFTS', copy.folderDrafts],
-                ['ARCHIVED', copy.folderArchived],
+                ['INBOX', `${copy.folderInbox}${unreadCount > 0 ? ` (${unreadCount})` : folderCounts.inbox > 0 ? ` (${folderCounts.inbox})` : ''}`],
+                ['SENT', `${copy.folderSent}${folderCounts.sent > 0 ? ` (${folderCounts.sent})` : ''}`],
+                ['DRAFTS', `${copy.folderDrafts}${folderCounts.drafts > 0 ? ` (${folderCounts.drafts})` : ''}`],
+                ['ARCHIVED', `${copy.folderArchived}${folderCounts.archived > 0 ? ` (${folderCounts.archived})` : ''}`],
               ] as const
             ).map(([folder, label]) => (
               <button
@@ -290,6 +373,7 @@ export default function CommunicationsPage() {
                 className={`${styles.folderBtn} ${activeView === folder ? styles.folderBtnActive : ''}`}
                 onClick={() => {
                   setActiveView(folder);
+                  setPage(1);
                   setComposing(false);
                 }}
               >
@@ -350,7 +434,10 @@ export default function CommunicationsPage() {
                     required
                     value={outboundTarget}
                     disabled={busy || readOnlyPreview}
-                    onChange={(e) => setOutboundTarget(e.target.value)}
+                    onChange={(e) => {
+                      setOutboundTarget(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
                   >
                     <option value="">{copy.addRecipientPlaceholder}</option>
                     <optgroup label={copy.unitsGroup}>
@@ -379,7 +466,10 @@ export default function CommunicationsPage() {
                     maxLength={160}
                     value={outboundSubject}
                     disabled={busy || readOnlyPreview}
-                    onChange={(e) => setOutboundSubject(e.target.value)}
+                    onChange={(e) => {
+                      setOutboundSubject(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
                   />
                 </label>
                 <label className={styles.field}>
@@ -391,7 +481,10 @@ export default function CommunicationsPage() {
                     maxLength={2000}
                     value={outboundNotice}
                     disabled={busy || readOnlyPreview}
-                    onChange={(e) => setOutboundNotice(e.target.value)}
+                    onChange={(e) => {
+                      setOutboundNotice(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
                   />
                 </label>
                 <label className={styles.checkRow}>
@@ -434,7 +527,7 @@ export default function CommunicationsPage() {
                         className={
                           d.status === 'ACCEPTED'
                             ? styles.badgeOk
-                            : d.status === 'FAILED'
+                            : d.status === 'FAILED' || d.status === 'QUARANTINED'
                               ? styles.badgeErr
                               : styles.badgeWarn
                         }
@@ -445,7 +538,9 @@ export default function CommunicationsPage() {
                             ? copy.statusFailed
                             : d.status === 'UNKNOWN'
                               ? copy.statusUnknown
-                              : copy.statusQueued}
+                              : d.status === 'QUARANTINED'
+                                ? copy.statusQuarantined
+                                : copy.statusQueued}
                       </span>
                     </div>
                     <div className={styles.meta}>
@@ -453,19 +548,97 @@ export default function CommunicationsPage() {
                       {copy.attemptsLabel(d.attemptCount)}
                     </div>
                     <p className={styles.messageBody}>{d.noticeText}</p>
-                    {d.status === 'UNKNOWN' && (
+                    {d.status === 'UNKNOWN' && !d.reconciledAt && (
                       <p className={styles.meta}>{copy.outboundUnknownNotice}</p>
                     )}
-                    {d.canRetry && !readOnlyPreview && (
+                    {d.status === 'QUARANTINED' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundQuarantinedNotice}</p>
+                    )}
+                    {d.status === 'QUEUED' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundQueuedNotice}</p>
+                    )}
+                    {d.reconciledAt && (
+                      <div className={styles.infoBox}>
+                        <strong>{copy.reconciledBadge}:</strong>{' '}
+                        {d.reconciliationResolution === 'CONFIRMED_DELIVERED'
+                          ? copy.resolutionDelivered
+                          : d.reconciliationResolution === 'CONFIRMED_NOT_DELIVERED'
+                            ? copy.resolutionNotDelivered
+                            : copy.resolutionDismissed}
+                        {d.reconciledByName ? ` · ${d.reconciledByName}` : ''}
+                        {d.reconciliationNote ? ` — ${d.reconciliationNote}` : ''}
+                      </div>
+                    )}
+                    {(d.canRetry || d.canReconcile) && !readOnlyPreview && (
                       <div className={styles.actionRow}>
-                        <button
-                          type="button"
-                          className={styles.smallBtn}
-                          disabled={busy}
-                          onClick={() => void handleRetryOutbound(d.id)}
-                        >
-                          {copy.outboundRetryButton}
-                        </button>
+                        {d.canRetry && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => void handleRetryOutbound(d.id)}
+                          >
+                            {copy.outboundRetryButton}
+                          </button>
+                        )}
+                        {d.canReconcile && reconcilingId !== d.id && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => {
+                              setReconcilingId(d.id);
+                              setReconcileResolution('CONFIRMED_NOT_DELIVERED');
+                              setReconcileNote('');
+                            }}
+                          >
+                            {copy.reconcileButton}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {reconcilingId === d.id && !readOnlyPreview && (
+                      <div className={styles.infoBox} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <label className={styles.field}>
+                          {copy.reconcileResolutionLabel}
+                          <select
+                            value={reconcileResolution}
+                            onChange={(e) =>
+                              setReconcileResolution(e.target.value as OutboundReconciliationResolution)
+                            }
+                          >
+                            <option value="CONFIRMED_DELIVERED">{copy.resolutionDelivered}</option>
+                            <option value="CONFIRMED_NOT_DELIVERED">{copy.resolutionNotDelivered}</option>
+                            <option value="DISMISSED">{copy.resolutionDismissed}</option>
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          {copy.reconcileNoteLabel}
+                          <textarea
+                            rows={2}
+                            maxLength={1000}
+                            value={reconcileNote}
+                            onChange={(e) => setReconcileNote(e.target.value)}
+                            placeholder={copy.reconcileNotePlaceholder}
+                          />
+                        </label>
+                        <div className={styles.actionRow}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busy || reconcileNote.trim().length < 5}
+                            onClick={() => void handleReconcileOutbound(d.id)}
+                          >
+                            {copy.reconcileConfirmButton}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            onClick={() => setReconcilingId(null)}
+                          >
+                            {copy.cancelButton}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </article>
@@ -481,7 +654,10 @@ export default function CommunicationsPage() {
                 <input
                   type="search"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
                   placeholder={copy.searchPlaceholder}
                   aria-label={copy.searchPlaceholder}
                 />
@@ -513,6 +689,29 @@ export default function CommunicationsPage() {
                   ))
                 )}
               </div>
+              {totalThreads > PAGE_SIZE && (
+                <div className={styles.rowBetween} style={{ marginTop: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className={styles.smallBtn}
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    {copy.paginationPrev}
+                  </button>
+                  <span className={styles.meta}>
+                    {copy.paginationSummary(page, Math.max(1, Math.ceil(totalThreads / PAGE_SIZE)), totalThreads)}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.smallBtn}
+                    disabled={!hasMoreThreads}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    {copy.paginationNext}
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* Right Pane: Compose or Thread Detail */}
@@ -520,6 +719,7 @@ export default function CommunicationsPage() {
               {composing ? (
                 <>
                   <h2 className={styles.subject}>{copy.composeTitle}</h2>
+                  <p className={styles.meta}>{copy.teamSnapshotNotice}</p>
                   <label className={styles.field}>
                     {copy.recipientsLabel}
                     <select
@@ -696,24 +896,76 @@ export default function CommunicationsPage() {
                         </div>
                       )}
                       {m.status === 'DRAFT' && !readOnlyPreview && (
-                        <div className={styles.actionRow}>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={busy}
-                            onClick={() => void handleSendDraft(m.id)}
-                          >
-                            {copy.sendDraftButton}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.smallBtn}
-                            disabled={busy}
-                            onClick={() => void handleDeleteDraft(m.id)}
-                          >
-                            {copy.deleteDraftButton}
-                          </button>
-                        </div>
+                        editingDraftId === m.id ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                            <label className={styles.field}>
+                              {copy.subjectLabel}
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={editDraftSubject}
+                                onChange={(e) => setEditDraftSubject(e.target.value)}
+                              />
+                            </label>
+                            <label className={styles.field}>
+                              {copy.bodyLabel}
+                              <textarea
+                                rows={4}
+                                maxLength={12000}
+                                value={editDraftBody}
+                                onChange={(e) => setEditDraftBody(e.target.value)}
+                              />
+                            </label>
+                            <div className={styles.actionRow}>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()}
+                                onClick={() => void handleSaveDraftEdit(m.id)}
+                              >
+                                {copy.draftSaveChangesButton}
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.smallBtn}
+                                onClick={() => setEditingDraftId(null)}
+                              >
+                                {copy.cancelButton}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={styles.actionRow}>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={busy}
+                              onClick={() => void handleSendDraft(m.id)}
+                            >
+                              {copy.sendDraftButton}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingDraftId(m.id);
+                                setEditDraftSubject(m.subject);
+                                setEditDraftBody(m.body);
+                              }}
+                            >
+                              {copy.draftEditButton}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => void handleDeleteDraft(m.id)}
+                            >
+                              {copy.deleteDraftButton}
+                            </button>
+                          </div>
+                        )
                       )}
                     </article>
                   ))}

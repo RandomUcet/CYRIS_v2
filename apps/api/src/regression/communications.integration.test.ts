@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   getDbClient,
   closeDatabaseConnection,
@@ -19,6 +19,7 @@ import {
   internalThreads,
   internalMessages,
   internalMessageRecipients,
+  internalMessageUserDeliveries,
   outboundEmailDispatches,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
@@ -40,12 +41,16 @@ skipWithoutVerifiedDatabase(
     const otherEventId = generateId();
     const aliceId = generateId();
     const bobId = generateId();
+    const bob2Id = generateId();
+    const carolId = generateId();
     const exconId = generateId();
     const outsiderId = generateId();
     const unitAId = generateId();
     const unitBId = generateId();
     const aliceMemberId = generateId();
     const bobMemberId = generateId();
+    const bob2MemberId = generateId();
+    const carolMemberId = generateId();
     const exconMemberId = generateId();
     const policeRoleId = generateId();
     const exconRoleId = generateId();
@@ -53,6 +58,8 @@ skipWithoutVerifiedDatabase(
 
     const alice = { id: aliceId, status: 'ACTIVE', email: 'alice@example.invalid', displayName: 'Alice Police' } as any;
     const bob = { id: bobId, status: 'ACTIVE', email: 'bob@example.invalid', displayName: 'Bob Medic' } as any;
+    const bob2 = { id: bob2Id, status: 'ACTIVE', email: 'bob2@example.invalid', displayName: 'Bob2 Medic' } as any;
+    const carol = { id: carolId, status: 'ACTIVE', email: 'carol@example.invalid', displayName: 'Carol LateJoiner' } as any;
     const excon = { id: exconId, status: 'ACTIVE', email: 'excon@example.invalid', displayName: 'EXCON Lead' } as any;
     const outsider = { id: outsiderId, status: 'ACTIVE', email: 'outsider@example.invalid', displayName: 'Outsider' } as any;
 
@@ -82,6 +89,8 @@ skipWithoutVerifiedDatabase(
       await tx.insert(users).values([
         { id: aliceId, email: `${aliceId}@example.invalid`, displayName: 'Alice Police', status: 'ACTIVE' },
         { id: bobId, email: `${bobId}@example.invalid`, displayName: 'Bob Medic', status: 'ACTIVE' },
+        { id: bob2Id, email: `${bob2Id}@example.invalid`, displayName: 'Bob2 Medic', status: 'ACTIVE' },
+        { id: carolId, email: `${carolId}@example.invalid`, displayName: 'Carol LateJoiner', status: 'ACTIVE' },
         { id: exconId, email: `${exconId}@example.invalid`, displayName: 'EXCON Lead', status: 'ACTIVE' },
         { id: outsiderId, email: `${outsiderId}@example.invalid`, displayName: 'Outsider', status: 'ACTIVE' },
       ]);
@@ -96,12 +105,15 @@ skipWithoutVerifiedDatabase(
       await tx.insert(eventMemberships).values([
         { id: aliceMemberId, eventId, userId: aliceId, status: 'ACTIVE' },
         { id: bobMemberId, eventId, userId: bobId, status: 'ACTIVE' },
+        { id: bob2MemberId, eventId, userId: bob2Id, status: 'ACTIVE' },
+        { id: carolMemberId, eventId, userId: carolId, status: 'ACTIVE' },
         { id: exconMemberId, eventId, userId: exconId, status: 'ACTIVE' },
         { eventId: otherEventId, userId: outsiderId, status: 'ACTIVE' },
       ]);
       await tx.insert(membershipUnitAssignments).values([
         { membershipId: aliceMemberId, unitId: unitAId },
         { membershipId: bobMemberId, unitId: unitBId },
+        { membershipId: bob2MemberId, unitId: unitBId },
       ]);
       await tx.insert(roles).values([
         { id: policeRoleId, eventId, name: 'Police', slug: 'comms-police' },
@@ -184,7 +196,7 @@ skipWithoutVerifiedDatabase(
       assert.equal(bobThread.messages[0]!.links[0]!.label, 'Restricted record');
       assert.equal(bobThread.messages[0]!.links[0]!.href, null);
 
-      // 5. Bob replies & archives
+      // 5. Bob replies & archives -> strictly per-user! Teammate Bob2 MUST still see unread in INBOX!
       const replied = await service.replyToThread(eventId, bob, draftThread.threadId, {
         body: 'Acknowledged by Medical Beta.',
         linkedResourceIds: [],
@@ -193,6 +205,84 @@ skipWithoutVerifiedDatabase(
       await service.setThreadArchived(eventId, bob, draftThread.threadId, true);
       const bobArchived = await service.listThreads(eventId, bob, 'ARCHIVED');
       assert.equal(bobArchived.items.length, 1);
+      assert.equal(bobArchived.folderCounts.archived, 1);
+      assert.equal(bobArchived.folderCounts.inbox, 0);
+
+      // Teammate Bob2 was also in Medical Beta at send time: his delivery is UNREAD & INBOX!
+      const bob2Inbox = await service.listThreads(eventId, bob2, 'INBOX');
+      assert.equal(bob2Inbox.items.length, 1);
+      assert.equal(bob2Inbox.items[0]!.unread, true);
+      assert.equal(bob2Inbox.unreadCount, 1);
+      assert.equal(bob2Inbox.folderCounts.archived, 0);
+      // Opening marks Bob2's own delivery read without archiving it.
+      await service.getThread(eventId, bob2, draftThread.threadId);
+      const bob2InboxAfterRead = await service.listThreads(eventId, bob2, 'INBOX');
+      assert.equal(bob2InboxAfterRead.unreadCount, 0);
+      assert.equal(bob2InboxAfterRead.items[0]!.unread, false);
+
+      // Historical unit audience immutability:
+      // - Carol joins Medical Beta AFTER send -> MUST NOT see the earlier team message!
+      // - Bob leaves Medical Beta AFTER send -> MUST RETAIN access to the already-delivered message!
+      await tx.insert(membershipUnitAssignments).values({ membershipId: carolMemberId, unitId: unitBId });
+      await tx
+        .delete(membershipUnitAssignments)
+        .where(
+          and(
+            eq(membershipUnitAssignments.membershipId, bobMemberId),
+            eq(membershipUnitAssignments.unitId, unitBId),
+          ),
+        );
+      await assert.rejects(service.getThread(eventId, carol, draftThread.threadId), ForbiddenException);
+      assert.equal((await service.listThreads(eventId, carol, 'INBOX')).items.length, 0);
+      const bobRetained = await service.getThread(eventId, bob, draftThread.threadId);
+      assert.equal(bobRetained.messages.length, 2);
+      // Restore Bob to unitB for subsequent outbound tests and remove Carol from unitB
+      await tx
+        .delete(membershipUnitAssignments)
+        .where(
+          and(
+            eq(membershipUnitAssignments.membershipId, carolMemberId),
+            eq(membershipUnitAssignments.unitId, unitBId),
+          ),
+        );
+      await tx.insert(membershipUnitAssignments).values({ membershipId: bobMemberId, unitId: unitBId });
+
+      // True DB-scoped pagination & accurate folderCounts
+      const extra1 = await service.createMessage(eventId, alice, {
+        subject: 'Pagination Alpha',
+        body: 'First paginated thread',
+        recipients: [{ type: 'USER', id: carolId }],
+        linkedResourceIds: [],
+        saveAsDraft: false,
+      });
+      const extra2 = await service.createMessage(eventId, alice, {
+        subject: 'Pagination Beta',
+        body: 'Second paginated thread',
+        recipients: [{ type: 'USER', id: carolId }],
+        linkedResourceIds: [],
+        saveAsDraft: false,
+      });
+      const extra3 = await service.createMessage(eventId, alice, {
+        subject: 'Pagination Gamma',
+        body: 'Third paginated thread',
+        recipients: [{ type: 'USER', id: carolId }],
+        linkedResourceIds: [],
+        saveAsDraft: false,
+      });
+      assert.ok(extra1.threadId && extra2.threadId && extra3.threadId);
+      const carolPage1 = await service.listThreads(eventId, carol, 'INBOX', '', 1, 2);
+      assert.equal(carolPage1.items.length, 2);
+      assert.equal(carolPage1.total, 3);
+      assert.equal(carolPage1.hasMore, true);
+      assert.equal(carolPage1.unreadCount, 3);
+      assert.equal(carolPage1.folderCounts.inbox, 3);
+      const carolPage2 = await service.listThreads(eventId, carol, 'INBOX', '', 2, 2);
+      assert.equal(carolPage2.items.length, 1);
+      assert.equal(carolPage2.total, 3);
+      assert.equal(carolPage2.hasMore, false);
+      const carolFiltered = await service.listThreads(eventId, carol, 'INBOX', 'Beta', 1, 10);
+      assert.equal(carolFiltered.items.length, 1);
+      assert.equal(carolFiltered.items[0]!.subject, 'Pagination Beta');
 
       // Same thread, distinct audience: neither recipient may see messages
       // addressed exclusively to the other, including subject and link metadata.
@@ -280,39 +370,300 @@ skipWithoutVerifiedDatabase(
       assert.equal(retried.attemptCount, 2);
       assert.equal(retried.canRetry, false);
 
-      // Ambiguous UNKNOWN outcome -> retry strictly rejected (409 Conflict)
+      // Ambiguous UNKNOWN outcome -> retry strictly rejected (409 Conflict), operator reconciliation succeeds!
       nextOutcome = 'unknown';
       const unknown = await service.sendOutboundEmail(eventId, excon, {
         recipientType: 'USER',
         recipientId: bobId,
         subjectSummary: 'Ambiguous relay drop',
         noticeText: 'Testing safe duplicate prevention on ambiguous SMTP drops.',
+        idempotencyKey: 'idem-unknown-test-001',
         confirmNoConfidentialData: true,
       });
       assert.equal(unknown.status, 'UNKNOWN');
       assert.equal(unknown.canRetry, false);
+      assert.equal(unknown.canReconcile, true);
       await assert.rejects(service.retryOutboundEmail(eventId, excon, unknown.id), ConflictException);
 
-      // Verify immutable audit log recorded dispatch & retry
+      // Replaying the same idempotencyKey with identical payload returns the exact same dispatch without resending!
+      const sentBeforeIdem = sentEmails.length;
+      const replayed = await service.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'Ambiguous relay drop',
+        noticeText: 'Testing safe duplicate prevention on ambiguous SMTP drops.',
+        idempotencyKey: 'idem-unknown-test-001',
+        confirmNoConfidentialData: true,
+      });
+      assert.equal(replayed.id, unknown.id);
+      assert.equal(sentEmails.length, sentBeforeIdem);
+
+      // Reusing the same idempotencyKey with a DIFFERENT payload is rejected (409 Conflict)!
+      await assert.rejects(
+        service.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Modified subject with reused key',
+          noticeText: 'Testing safe duplicate prevention on ambiguous SMTP drops.',
+          idempotencyKey: 'idem-unknown-test-001',
+          confirmNoConfidentialData: true,
+        }),
+        ConflictException,
+      );
+
+      // Operator reconciles UNKNOWN dispatch; ACCEPTED or double-reconciliation rejected!
+      await assert.rejects(
+        service.reconcileOutboundEmail(eventId, excon, accepted.id, {
+          resolution: 'DISMISSED',
+          note: 'Cannot reconcile an already accepted delivery',
+        }),
+        ConflictException,
+      );
+      const reconciled = await service.reconcileOutboundEmail(eventId, excon, unknown.id, {
+        resolution: 'CONFIRMED_NOT_DELIVERED',
+        note: 'Verified with SMTP relay log: connection dropped before DATA acceptance.',
+      });
+      assert.equal(reconciled.reconciliationResolution, 'CONFIRMED_NOT_DELIVERED');
+      assert.equal(reconciled.canReconcile, false);
+      assert.equal(reconciled.reconciledByName, 'EXCON Lead');
+      await assert.rejects(
+        service.reconcileOutboundEmail(eventId, excon, unknown.id, {
+          resolution: 'DISMISSED',
+          note: 'Duplicate reconciliation attempt must be rejected.',
+        }),
+        ConflictException,
+      );
+
+      // Backup restore quarantine SQL (matching deploy/cyrisctl RESTORE_EMAIL_QUARANTINE):
+      // FAILED and QUEUED dispatches become QUARANTINED; ACCEPTED remains untouched.
+      nextOutcome = 'failed';
+      const failedBeforeRestore = await service.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'Pre-restore failed dispatch',
+        noticeText: 'Must be quarantined on backup restore so it cannot replay.',
+        confirmNoConfidentialData: true,
+      });
+      assert.equal(failedBeforeRestore.status, 'FAILED');
+      await tx.execute(sql`
+        UPDATE public.outbound_email_dispatches
+        SET status='QUARANTINED', last_error='restored_snapshot', quarantined_at=NOW(), quarantine_reason='restored_snapshot', updated_at=NOW()
+        WHERE event_id=${eventId}::uuid AND status IN ('QUEUED','FAILED')
+      `);
+      const afterRestoreList = await service.listOutboundDispatches(eventId, excon);
+      const quarantinedRow = afterRestoreList.find((d) => d.id === failedBeforeRestore.id)!;
+      const acceptedRow = afterRestoreList.find((d) => d.id === accepted.id)!;
+      assert.equal(quarantinedRow.status, 'QUARANTINED');
+      assert.equal(quarantinedRow.quarantineReason, 'restored_snapshot');
+      assert.equal(quarantinedRow.canRetry, false);
+      assert.equal(quarantinedRow.canReconcile, true);
+      assert.equal(acceptedRow.status, 'ACCEPTED');
+      await assert.rejects(service.retryOutboundEmail(eventId, excon, quarantinedRow.id), ConflictException);
+      const reconciledQuarantined = await service.reconcileOutboundEmail(eventId, excon, quarantinedRow.id, {
+        resolution: 'DISMISSED',
+        note: 'Verified post-restore quarantine; no resend required.',
+      });
+      assert.equal(reconciledQuarantined.reconciliationResolution, 'DISMISSED');
+
+      // Verify immutable audit log recorded dispatch, retry, and reconciliation
       const audits = await tx
         .select({ action: auditEvents.action })
         .from(auditEvents)
         .where(eq(auditEvents.eventId, eventId));
       assert.ok(audits.some((a) => a.action === 'communication.outbound_email.dispatched'));
       assert.ok(audits.some((a) => a.action === 'communication.outbound_email.retried'));
+      assert.ok(audits.some((a) => a.action === 'communication.outbound_email.reconciled'));
 
-      // 7. Verify relational retention inspection accepts all 5 new communications tables cleanly!
+      // 7. Verify relational retention inspection accepts all 6 communications tables cleanly!
       const retention = await inspectRelationalRetention(tx as any, eventId);
       assert.deepEqual(retention.unknownTables, []);
       assert.deepEqual(retention.conflicts, []);
       assert.ok(retention.tables.some((t) => t.table === 'internal_threads' && t.count >= 1));
-      assert.ok(retention.tables.some((t) => t.table === 'outbound_email_dispatches' && t.count >= 3));
+      assert.ok(retention.tables.some((t) => t.table === 'internal_message_user_deliveries' && t.count >= 1));
+      assert.ok(retention.tables.some((t) => t.table === 'outbound_email_dispatches' && t.count >= 4));
 
       throw rollback;
         }),
         rollback,
       );
     } finally {
+      await closeDatabaseConnection();
+    }
+  },
+);
+
+skipWithoutVerifiedDatabase(
+  'Phase 3.1 Communications real multi-connection PostgreSQL concurrency races: drafts, retry CAS, and outbound idempotency',
+  async () => {
+    const db = getDbClient({ url: requireVerifiedIsolatedDatabase()!, max: 10 });
+    const eventId = generateId();
+    const aliceId = generateId();
+    const bobId = generateId();
+    const exconId = generateId();
+    const aliceMemberId = generateId();
+    const bobMemberId = generateId();
+    const exconMemberId = generateId();
+    const exconRoleId = generateId();
+
+    const alice = { id: aliceId, status: 'ACTIVE', email: `${aliceId}@example.invalid`, displayName: 'Race Alice' } as any;
+    const excon = { id: exconId, status: 'ACTIVE', email: `${exconId}@example.invalid`, displayName: 'Race EXCON' } as any;
+
+    let nextOutcome: 'accepted' | 'failed' = 'failed';
+    let smtpCalls = 0;
+    const fakeMail = {
+      summary: () => ({ mode: 'capture', notificationsEnabled: true, testRecipientConfigured: true }),
+      sendAuthorizedCommunication: async () => {
+        smtpCalls++;
+        await new Promise((r) => setTimeout(r, 25));
+        return nextOutcome === 'accepted'
+          ? { outcome: 'accepted' as const }
+          : { outcome: 'failed' as const, reason: 'rejected' };
+      },
+    };
+    const fakeConfig = {
+      values: {
+        PUBLIC_WEB_URL: 'http://127.0.0.1:3000',
+        SMTP_MODE: 'capture',
+        SMTP_TEST_RECIPIENT: 'capture@example.invalid',
+      },
+    };
+
+    try {
+      await db.insert(users).values([
+        { id: aliceId, email: `${aliceId}@example.invalid`, displayName: 'Race Alice', status: 'ACTIVE' },
+        { id: bobId, email: `${bobId}@example.invalid`, displayName: 'Race Bob', status: 'ACTIVE' },
+        { id: exconId, email: `${exconId}@example.invalid`, displayName: 'Race EXCON', status: 'ACTIVE' },
+      ]);
+      await db.insert(events).values({ id: eventId, slug: eventId, name: 'Comms Concurrency Op', status: 'ACTIVE' });
+      await db.insert(eventMemberships).values([
+        { id: aliceMemberId, eventId, userId: aliceId, status: 'ACTIVE' },
+        { id: bobMemberId, eventId, userId: bobId, status: 'ACTIVE' },
+        { id: exconMemberId, eventId, userId: exconId, status: 'ACTIVE' },
+      ]);
+      await db.insert(roles).values({ id: exconRoleId, eventId, name: 'Race EXCON', slug: 'race-excon' });
+      await db.insert(rolePermissions).values({
+        roleId: exconRoleId,
+        permissionKey: Permissions.COMMUNICATION_EMAIL_SEND,
+        scope: 'EVENT',
+      });
+      await db.insert(roleAssignments).values({ roleId: exconRoleId, membershipId: exconMemberId });
+
+      const provider = { client: db } as any;
+      const auth = new AuthorizationService(provider);
+      const audit = new AuditService(provider);
+      const access = new ResourceAccessService(provider, auth);
+      const service = new CommunicationsService(provider, auth, audit, access, fakeMail as any, fakeConfig as any);
+
+      // 1. Concurrent sendDraft x2 on the same draft -> strictly 1 winner, 1 ConflictException!
+      const draft1 = await service.createMessage(eventId, alice, {
+        subject: 'Race send draft',
+        body: 'Must be sent strictly once.',
+        recipients: [{ type: 'USER', id: bobId }],
+        linkedResourceIds: [],
+        saveAsDraft: true,
+      });
+      const draft1Id = draft1.messages[0]!.id;
+      const sendRace = await Promise.allSettled([
+        service.sendDraft(eventId, alice, draft1Id),
+        service.sendDraft(eventId, alice, draft1Id),
+      ]);
+      const sendWins = sendRace.filter((r) => r.status === 'fulfilled');
+      const sendFails = sendRace.filter((r) => r.status === 'rejected');
+      assert.equal(sendWins.length, 1);
+      assert.equal(sendFails.length, 1);
+      assert.ok(
+        (sendFails[0] as PromiseRejectedResult).reason instanceof ConflictException ||
+          (sendFails[0] as PromiseRejectedResult).reason instanceof NotFoundException,
+      );
+      const sentAudits = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.eventId, eventId), eq(auditEvents.resourceId, draft1Id), eq(auditEvents.action, 'communication.message.sent')));
+      assert.equal(sentAudits.length, 1);
+
+      // 2. Concurrent updateDraft vs deleteDraft -> strictly 1 winner!
+      const draft2 = await service.createMessage(eventId, alice, {
+        subject: 'Race edit vs delete',
+        body: 'Original body',
+        recipients: [{ type: 'USER', id: bobId }],
+        linkedResourceIds: [],
+        saveAsDraft: true,
+      });
+      const draft2Id = draft2.messages[0]!.id;
+      const editDeleteRace = await Promise.allSettled([
+        service.updateDraft(eventId, alice, draft2Id, { body: 'Edited concurrently' }),
+        service.deleteDraft(eventId, alice, draft2Id),
+      ]);
+      const edWins = editDeleteRace.filter((r) => r.status === 'fulfilled');
+      const edFails = editDeleteRace.filter((r) => r.status === 'rejected');
+      assert.equal(edWins.length, 1);
+      assert.equal(edFails.length, 1);
+
+      // 3. Concurrent retryOutboundEmail x3 -> strictly 1 CAS claim wins and triggers 1 SMTP call!
+      nextOutcome = 'failed';
+      const failedDispatch = await service.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'Concurrent retry test',
+        noticeText: 'Only one concurrent retry may claim and send.',
+        confirmNoConfidentialData: true,
+      });
+      assert.equal(failedDispatch.status, 'FAILED');
+      const smtpBeforeRetryRace = smtpCalls;
+      nextOutcome = 'accepted';
+      const retryRace = await Promise.allSettled([
+        service.retryOutboundEmail(eventId, excon, failedDispatch.id),
+        service.retryOutboundEmail(eventId, excon, failedDispatch.id),
+        service.retryOutboundEmail(eventId, excon, failedDispatch.id),
+      ]);
+      const retryWins = retryRace.filter((r) => r.status === 'fulfilled');
+      const retryFails = retryRace.filter((r) => r.status === 'rejected');
+      assert.equal(retryWins.length, 1);
+      assert.equal(retryFails.length, 2);
+      assert.equal(smtpCalls, smtpBeforeRetryRace + 1);
+
+      // 4. Concurrent sendOutboundEmail x3 with identical idempotencyKey -> strictly 1 SMTP call!
+      const smtpBeforeIdemRace = smtpCalls;
+      const idemKey = `race-idem-${generateId()}`;
+      const idemRace = await Promise.all([
+        service.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Idempotent race notice',
+          noticeText: 'Concurrent submissions with same key must deduplicate.',
+          idempotencyKey: idemKey,
+          confirmNoConfidentialData: true,
+        }),
+        service.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Idempotent race notice',
+          noticeText: 'Concurrent submissions with same key must deduplicate.',
+          idempotencyKey: idemKey,
+          confirmNoConfidentialData: true,
+        }),
+        service.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Idempotent race notice',
+          noticeText: 'Concurrent submissions with same key must deduplicate.',
+          idempotencyKey: idemKey,
+          confirmNoConfidentialData: true,
+        }),
+      ]);
+      assert.equal(new Set(idemRace.map((r) => r.id)).size, 1);
+      assert.equal(smtpCalls, smtpBeforeIdemRace + 1);
+
+      // Verify per-user deliveries table was populated for the sent draft
+      const deliveries = await db
+        .select()
+        .from(internalMessageUserDeliveries)
+        .where(eq(internalMessageUserDeliveries.messageId, draft1Id));
+      assert.equal(deliveries.length, 1);
+      assert.equal(deliveries[0]!.userId, bobId);
+    } finally {
+      await db.delete(outboundEmailDispatches).where(eq(outboundEmailDispatches.eventId, eventId));
+      await db.delete(internalThreads).where(eq(internalThreads.eventId, eventId));
       await closeDatabaseConnection();
     }
   },

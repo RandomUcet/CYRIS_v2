@@ -26,6 +26,89 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightMatches(text: string, query: string): (string | JSX.Element)[] | string {
+  const terms = query
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/^§+/, '').trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 6);
+  if (terms.length === 0) return text;
+  const regex = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className={styles.highlightMark}>
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
+interface ParsedLegalRef {
+  kind: 'SECTION' | 'ACT';
+  label: string;
+  act?: string;
+  provision?: string;
+}
+
+function extractRelatedRefs(p: LegalProvisionRecord): ParsedLegalRef[] {
+  const seen = new Set<string>();
+  const refs: ParsedLegalRef[] = [];
+  const push = (ref: ParsedLegalRef) => {
+    const key = `${ref.kind}:${ref.act ?? ''}:${ref.provision ?? ref.label}`;
+    if (seen.has(key) || refs.length >= 10) return;
+    seen.add(key);
+    refs.push(ref);
+  };
+
+  // Explicit cross-references from the official corpus
+  for (const raw of p.crossReferenceIds) {
+    const actMatch = raw.match(/(\d{1,5}\/\d{4})/);
+    if (actMatch && actMatch[1] !== p.act) {
+      push({ kind: 'ACT', label: `${actMatch[1]} Sb.`, act: actMatch[1] });
+    } else if (raw.trim()) {
+      push({ kind: 'SECTION', label: raw.trim(), provision: raw.trim() });
+    }
+  }
+
+  // In-text Czech statutory citations: "č. 40/2009 Sb." or "141/1961 Sb."
+  const actRegex = /\b(\d{1,5}\/\d{4})\s*Sb\./g;
+  for (const m of p.text.matchAll(actRegex)) {
+    const actNum = m[1];
+    if (actNum && actNum !== p.act) {
+      push({ kind: 'ACT', label: `${actNum} Sb.`, act: actNum });
+    }
+  }
+
+  // In-text same-act provision references: "§ 230", "§ 205a"
+  const secRegex = /§\s*(\d+[a-z]?)/gi;
+  const ownNorm = p.provision.replace(/\s+/g, '').toLowerCase();
+  for (const m of p.text.matchAll(secRegex)) {
+    const secLabel = `§ ${m[1]}`;
+    if (secLabel.replace(/\s+/g, '').toLowerCase() !== ownNorm) {
+      push({ kind: 'SECTION', label: secLabel, provision: secLabel });
+    }
+  }
+
+  return refs;
+}
+
+function effectivenessKind(p: LegalProvisionRecord, asOf: string): 'REPEALED' | 'HISTORICAL' | 'EFFECTIVE' {
+  if (p.repealed) return 'REPEALED';
+  const today = todayIsoDate();
+  if (p.effectiveTo !== null && p.effectiveTo <= today) return 'HISTORICAL';
+  if (asOf < today) return 'HISTORICAL';
+  return 'EFFECTIVE';
+}
+
 export default function LegalLibraryPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { currentUser, viewAs, hasPermission, loading } = useAuth();
@@ -102,6 +185,8 @@ function LegalWorkspace({
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerTab, setReaderTab] = useState<'provisions' | 'compare'>('provisions');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [focusedProvisionId, setFocusedProvisionId] = useState<string | null>(null);
+  const [jumpSectionInput, setJumpSectionInput] = useState('');
 
   // Version comparison state
   const [compareProvision, setCompareProvision] = useState('');
@@ -416,6 +501,67 @@ function LegalWorkspace({
 
   const selectedActMeta = acts.find((a) => a.act === selectedAct) ?? null;
 
+  const tocGroups = useMemo(() => {
+    const groups = new Map<string, LegalProvisionRecord[]>();
+    for (const p of actProvisions) {
+      const key = p.hierarchyPath?.trim() || copy.tocGeneralSection;
+      const list = groups.get(key) ?? [];
+      list.push(p);
+      groups.set(key, list);
+    }
+    return [...groups.entries()];
+  }, [actProvisions, copy.tocGeneralSection]);
+
+  const jumpToProvisionById = (id: string) => {
+    setFocusedProvisionId(id);
+    if (typeof document !== 'undefined') {
+      const el = document.getElementById(`prov-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleJumpToSection = (rawQuery: string) => {
+    const needle = rawQuery.trim().replace(/^§\s*/i, '').toLowerCase();
+    if (!needle) return;
+    const exact = actProvisions.find(
+      (p) =>
+        p.provision.replace(/^§\s*/i, '').trim().toLowerCase() === needle ||
+        p.provision.toLowerCase().includes(needle),
+    );
+    if (exact) {
+      jumpToProvisionById(exact.id);
+    } else {
+      setActFilter(rawQuery.trim());
+    }
+  };
+
+  const handleNavigateRelatedRef = (ref: ParsedLegalRef) => {
+    if (ref.kind === 'SECTION' && ref.provision) {
+      const target = actProvisions.find(
+        (p) => p.provision.replace(/\s+/g, '').toLowerCase() === ref.provision!.replace(/\s+/g, '').toLowerCase(),
+      );
+      if (target) {
+        jumpToProvisionById(target.id);
+      } else {
+        setActFilter(ref.provision);
+      }
+      return;
+    }
+    if (ref.kind === 'ACT' && ref.act) {
+      const actInCatalog = acts.find((a) => a.act === ref.act);
+      if (actInCatalog) {
+        setSelectedAct(actInCatalog.act);
+        setActFilter('');
+        setCompareProvision('');
+        setCompareResult(null);
+        setReaderTab('provisions');
+      } else {
+        setLeftTab('search');
+        setSearchQuery(ref.act);
+      }
+    }
+  };
+
   return (
     <AppShell title={copy.title}>
       <div className={styles.workspace}>
@@ -472,9 +618,19 @@ function LegalWorkspace({
           </div>
         </section>
 
-        {coverage?.scopeDate && (
+        {coverage && (
           <p role="status" className={styles.scopeNotice}>
-            {copy.coverageScopeNotice(coverage.scopeDate)}
+            {copy.boundedCoverageNotice(coverage.acts + coverage.curatedActs, coverage.scopeDate)}
+          </p>
+        )}
+        {coverage?.syncStatus?.paused && (
+          <p role="status" className={styles.infoBox}>
+            {copy.syncPausedNotice}
+          </p>
+        )}
+        {coverage?.syncStatus?.hasError && (
+          <p role="alert" className={styles.alertBox}>
+            {copy.syncErrorNotice}
           </p>
         )}
 
@@ -654,7 +810,9 @@ function LegalWorkspace({
                                 : copy.originBadgeCurated}
                             </span>
                           </div>
-                          <span className={styles.actTitle}>{item.heading}</span>
+                          <span className={styles.actTitle}>
+                            {highlightMatches(item.heading, searchQuery)}
+                          </span>
                           <div className={styles.metaRow}>
                             <span>{copy.effectiveRange(item.effectiveFrom, item.effectiveTo)}</span>
                           </div>
@@ -741,15 +899,61 @@ function LegalWorkspace({
 
                 {readerTab === 'provisions' ? (
                   <>
-                    <label className={styles.field}>
-                      <input
-                        type="search"
-                        value={actFilter}
-                        onChange={(e) => setActFilter(e.target.value)}
-                        placeholder={copy.filterInActPlaceholder}
-                        aria-label={copy.filterInActPlaceholder}
-                      />
-                    </label>
+                    <div className={styles.dateRow}>
+                      <label className={styles.field} style={{ flex: 2 }}>
+                        <input
+                          type="search"
+                          value={actFilter}
+                          onChange={(e) => setActFilter(e.target.value)}
+                          placeholder={copy.filterInActPlaceholder}
+                          aria-label={copy.filterInActPlaceholder}
+                        />
+                      </label>
+                      <form
+                        style={{ display: 'flex', gap: '0.35rem', flex: 1 }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleJumpToSection(jumpSectionInput);
+                        }}
+                      >
+                        <label className={styles.field} style={{ flex: 1 }}>
+                          <input
+                            type="text"
+                            value={jumpSectionInput}
+                            onChange={(e) => setJumpSectionInput(e.target.value)}
+                            placeholder={copy.jumpToSectionPlaceholder}
+                            aria-label={copy.jumpToSectionPlaceholder}
+                          />
+                        </label>
+                      </form>
+                    </div>
+                    {!readerLoading && actProvisions.length > 1 && (
+                      <details className={styles.tocBox} open={actProvisions.length <= 24}>
+                        <summary>
+                          {copy.tocHeading} ({actProvisions.length})
+                        </summary>
+                        <div className={styles.tocGroups}>
+                          {tocGroups.map(([groupTitle, items]) => (
+                            <div key={groupTitle}>
+                              <div className={styles.tocGroupTitle}>{groupTitle}</div>
+                              <div className={styles.tocChips}>
+                                {items.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className={styles.tocChip}
+                                    onClick={() => jumpToProvisionById(p.id)}
+                                    title={`${p.provision} · ${p.heading}`}
+                                  >
+                                    {p.provision}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     {readerLoading ? (
                       <p role="status" className={styles.infoBox}>{copy.searching}</p>
                     ) : actProvisions.length === 0 ? (
@@ -760,15 +964,21 @@ function LegalWorkspace({
                           const isPinned = pinned.some(
                             (x) => x.id === p.id && x.origin === p.origin,
                           );
+                          const eff = effectivenessKind(p, date);
+                          const relatedRefs = extractRelatedRefs(p);
                           return (
-                            <article key={`${p.origin}:${p.id}`} className={styles.provisionCard}>
+                            <article
+                              key={`${p.origin}:${p.id}`}
+                              id={`prov-${p.id}`}
+                              className={`${styles.provisionCard} ${focusedProvisionId === p.id ? styles.provisionFocused : ''}`}
+                            >
                               <div className={styles.provisionHead}>
                                 <div>
                                   {p.hierarchyPath && (
                                     <div className={styles.hierarchyPath}>{p.hierarchyPath}</div>
                                   )}
                                   <h3 className={styles.provisionTitle}>
-                                    {p.provision} · {p.heading}
+                                    {highlightMatches(`${p.provision} · ${p.heading}`, actFilter)}
                                   </h3>
                                 </div>
                                 <div className={styles.metaRow}>
@@ -783,8 +993,12 @@ function LegalWorkspace({
                                       ? copy.originBadgeOfficial
                                       : copy.originBadgeCurated}
                                   </span>
-                                  {p.repealed && (
+                                  {eff === 'REPEALED' ? (
                                     <span className={styles.repealedTag}>{copy.repealedBadge}</span>
+                                  ) : eff === 'HISTORICAL' ? (
+                                    <span className={styles.historicalTag}>{copy.historicalBadge}</span>
+                                  ) : (
+                                    <span className={styles.effectiveTag}>{copy.effectiveBadge}</span>
                                   )}
                                 </div>
                               </div>
@@ -792,7 +1006,22 @@ function LegalWorkspace({
                                 <span>{copy.effectiveRange(p.effectiveFrom, p.effectiveTo)}</span>
                                 <span>· {p.citationLabel}</span>
                               </div>
-                              <p className={styles.provisionBody}>{p.text}</p>
+                              <p className={styles.provisionBody}>{highlightMatches(p.text, actFilter)}</p>
+                              {relatedRefs.length > 0 && (
+                                <div className={styles.relatedBox}>
+                                  <span>{copy.relatedProvisionsLabel}:</span>
+                                  {relatedRefs.map((ref) => (
+                                    <button
+                                      key={`${ref.kind}:${ref.label}`}
+                                      type="button"
+                                      className={styles.relatedChip}
+                                      onClick={() => handleNavigateRelatedRef(ref)}
+                                    >
+                                      {ref.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                               <div className={styles.actionRow}>
                                 <button
                                   type="button"

@@ -1082,6 +1082,20 @@ BEGIN
     SET status='MAIL_UNKNOWN', payload='{}'::jsonb, last_error='restored_snapshot', processed_at=NOW()
     WHERE event_type='notification.email' AND status IN ('MAIL_QUEUED','MAIL_CHECKING','MAIL_SENDING');
   END IF;
+  IF to_regclass('public.outbound_email_dispatches') IS NOT NULL THEN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='outbound_email_dispatches' AND column_name='quarantined_at'
+    ) THEN
+      UPDATE public.outbound_email_dispatches
+      SET status='QUARANTINED', last_error='restored_snapshot', quarantined_at=NOW(), quarantine_reason='restored_snapshot', updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    ELSE
+      UPDATE public.outbound_email_dispatches
+      SET status='UNKNOWN', last_error='restored_snapshot', updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    END IF;
+  END IF;
 END $quarantine$;
 """
 

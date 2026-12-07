@@ -4,8 +4,10 @@ import {
   varchar,
   text,
   integer,
+  boolean,
   timestamp,
   index,
+  uniqueIndex,
   check,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -56,6 +58,7 @@ export const internalMessages = pgTable(
     status: varchar('status', { length: 16 }).notNull().default('SENT'),
     subject: varchar('subject', { length: 200 }).notNull(),
     body: text('body').notNull(),
+    audienceSnapshotted: boolean('audience_snapshotted').notNull().default(false),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -114,6 +117,53 @@ export const internalMessageRecipients = pgTable(
   }),
 );
 
+export const internalMessageUserDeliveries = pgTable(
+  'internal_message_user_deliveries',
+  {
+    id: uuid('id').primaryKey(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => internalMessages.id, { onDelete: 'cascade' }),
+    threadId: uuid('thread_id')
+      .notNull()
+      .references(() => internalThreads.id, { onDelete: 'cascade' }),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sourceUnitId: uuid('source_unit_id').references(() => organizationalUnits.id, {
+      onDelete: 'set null',
+    }),
+    folder: varchar('folder', { length: 16 }).notNull().default('INBOX'),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    folderCheck: check(
+      'internal_message_user_deliveries_folder_chk',
+      sql`${t.folder} IN ('INBOX', 'ARCHIVED')`,
+    ),
+    msgUserUnique: uniqueIndex('internal_message_user_deliveries_msg_user_uidx').on(
+      t.messageId,
+      t.userId,
+    ),
+    eventUserFolderIdx: index('internal_message_user_deliveries_event_user_folder_idx').on(
+      t.eventId,
+      t.userId,
+      t.folder,
+      t.readAt,
+    ),
+    threadUserIdx: index('internal_message_user_deliveries_thread_user_idx').on(
+      t.threadId,
+      t.userId,
+    ),
+  }),
+);
+
 export const internalMessageLinks = pgTable(
   'internal_message_links',
   {
@@ -164,6 +214,15 @@ export const outboundEmailDispatches = pgTable(
     attemptCount: integer('attempt_count').notNull().default(0),
     lastError: varchar('last_error', { length: 120 }),
     lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    idempotencyKey: varchar('idempotency_key', { length: 128 }),
+    reconciledAt: timestamp('reconciled_at', { withTimezone: true }),
+    reconciledByUserId: uuid('reconciled_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    reconciliationResolution: varchar('reconciliation_resolution', { length: 32 }),
+    reconciliationNote: text('reconciliation_note'),
+    quarantinedAt: timestamp('quarantined_at', { withTimezone: true }),
+    quarantineReason: varchar('quarantine_reason', { length: 120 }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -174,11 +233,18 @@ export const outboundEmailDispatches = pgTable(
   (t) => ({
     statusCheck: check(
       'outbound_email_dispatches_status_chk',
-      sql`${t.status} IN ('QUEUED', 'ACCEPTED', 'FAILED', 'UNKNOWN')`,
+      sql`${t.status} IN ('QUEUED', 'ACCEPTED', 'FAILED', 'UNKNOWN', 'QUARANTINED')`,
+    ),
+    reconciliationCheck: check(
+      'outbound_email_dispatches_reconciliation_chk',
+      sql`${t.reconciliationResolution} IS NULL OR ${t.reconciliationResolution} IN ('CONFIRMED_DELIVERED', 'CONFIRMED_NOT_DELIVERED', 'DISMISSED')`,
     ),
     eventCreatedIdx: index('outbound_email_dispatches_event_created_idx').on(
       t.eventId,
       t.createdAt,
     ),
+    eventIdempotencyUidx: uniqueIndex('outbound_email_dispatches_event_idempotency_uidx')
+      .on(t.eventId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
   }),
 );

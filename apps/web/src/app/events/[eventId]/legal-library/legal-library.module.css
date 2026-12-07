@@ -282,6 +282,113 @@
   color: #b91c1c;
 }
 
+.effectiveTag {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.historicalTag {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.tocBox {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  padding: 0.5rem 0.65rem;
+  font-size: 0.78rem;
+}
+
+.tocBox summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tocGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.tocGroupTitle {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 0.2rem;
+}
+
+.tocChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.tocChip {
+  padding: 0.15rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-family: var(--font-mono, monospace);
+  cursor: pointer;
+}
+
+.tocChip:hover {
+  border-color: var(--accent-active, #1d4ed8);
+  color: var(--accent-primary, #1d4ed8);
+}
+
+.provisionFocused {
+  border-color: var(--accent-active, #1d4ed8);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.highlightMark {
+  background: rgba(250, 204, 21, 0.35);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 0.1rem;
+}
+
+.relatedBox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding-top: 0.3rem;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.relatedChip {
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border, rgba(37, 99, 235, 0.3));
+  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
+  color: var(--accent-primary, #1d4ed8);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.relatedChip:hover {
+  background: rgba(37, 99, 235, 0.16);
+}
+
 .provisionCard {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);

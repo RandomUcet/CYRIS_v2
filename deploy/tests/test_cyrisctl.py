@@ -139,6 +139,14 @@ class Operations(unittest.TestCase):
         self.assertIn(ctl.RESTORE_EMAIL_QUARANTINE, calls[2])
         self.assertEqual(calls[3], ("stop", "postgres"))
 
+    def test_restore_quarantine_sql_covers_outbound_email_dispatches(self):
+        sql_text = ctl.RESTORE_EMAIL_QUARANTINE
+        self.assertIn("public.outbox_events", sql_text)
+        self.assertIn("public.outbound_email_dispatches", sql_text)
+        self.assertIn("status='QUARANTINED'", sql_text)
+        self.assertIn("quarantine_reason='restored_snapshot'", sql_text)
+        self.assertIn("WHERE status IN ('QUEUED','FAILED')", sql_text)
+
     def test_failed_email_quarantine_restores_previous_database_before_resuming_api(self):
         self.args.backup = str(ctl.cmd_backup(self.args))
         live = Path(ctl.CYRIS_VAR, "postgres", "item")

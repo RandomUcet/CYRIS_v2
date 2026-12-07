@@ -22,12 +22,15 @@ import {
   internalThreads,
   internalMessages,
   internalMessageRecipients,
+  internalMessageUserDeliveries,
   internalMessageLinks,
   outboundEmailDispatches,
 } from '@cyris/db';
 import { Permissions, generateId, type PermissionKey } from '@cyris/shared';
 import type {
   CommunicationFolder,
+  CommunicationFolderCounts,
+  CommunicationThreadListResponse,
   CommunicationDirectory,
   CommunicationThreadSummary,
   CommunicationThreadDetail,
@@ -38,6 +41,7 @@ import type {
   UpdateInternalDraftInput,
   ReplyInternalThreadInput,
   SendOutboundEmailInput,
+  ReconcileOutboundEmailInput,
   OutboundEmailDispatchRecord,
 } from '@cyris/contracts';
 import { DatabaseService } from '../database/database.service.js';
@@ -50,6 +54,16 @@ import { RateLimitService } from '../auth/rate-limit.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 
 const MAX_OUTBOUND_ATTEMPTS = 3;
+
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; cause?: { code?: string } };
+  return e.code === '23505' || e.cause?.code === '23505';
+}
 
 function permissionForResourceType(resourceType: string): PermissionKey {
   if (resourceType === 'court_case') return Permissions.COURT_READ;
@@ -171,6 +185,69 @@ export class CommunicationsService {
       }
     }
     return deduped;
+  }
+
+  /**
+   * Expand validated USER and UNIT recipients into an immutable per-user delivery
+   * snapshot at send time. Later team reassignments neither expose historical team
+   * messages to newcomers nor revoke already-delivered messages from departing members.
+   */
+  private async expandAndInsertUserDeliveries(
+    tx: Pick<DatabaseService['client'], 'select' | 'insert'>,
+    eventId: string,
+    threadId: string,
+    messageId: string,
+    recipients: readonly CommunicationRecipientRef[],
+    now: Date,
+  ): Promise<number> {
+    const userSource = new Map<string, string | null>();
+    for (const r of recipients) {
+      if (r.type === 'USER') {
+        userSource.set(r.id, null);
+      }
+    }
+    const unitIds = recipients.filter((r) => r.type === 'UNIT').map((r) => r.id);
+    if (unitIds.length > 0) {
+      const unitMembers = await tx
+        .select({
+          userId: eventMemberships.userId,
+          unitId: membershipUnitAssignments.unitId,
+        })
+        .from(membershipUnitAssignments)
+        .innerJoin(eventMemberships, eq(eventMemberships.id, membershipUnitAssignments.membershipId))
+        .innerJoin(users, eq(users.id, eventMemberships.userId))
+        .where(
+          and(
+            inArray(membershipUnitAssignments.unitId, unitIds),
+            eq(eventMemberships.eventId, eventId),
+            eq(eventMemberships.status, 'ACTIVE'),
+            eq(users.status, 'ACTIVE'),
+          ),
+        );
+      for (const m of unitMembers) {
+        if (!userSource.has(m.userId)) {
+          userSource.set(m.userId, m.unitId);
+        }
+      }
+    }
+    if (userSource.size === 0) return 0;
+    await tx
+      .insert(internalMessageUserDeliveries)
+      .values(
+        [...userSource.entries()].map(([userId, sourceUnitId]) => ({
+          id: generateId(),
+          messageId,
+          threadId,
+          eventId,
+          userId,
+          sourceUnitId,
+          folder: 'INBOX',
+          readAt: null,
+          createdAt: now,
+        })),
+      )
+      .onConflictDoNothing();
+    return userSource.size;
   }
 
   private async validateLinkedResources(
@@ -375,29 +452,218 @@ export class CommunicationsService {
     user: AuthenticatedUser,
     folder: CommunicationFolder,
     q = '',
-  ): Promise<{ items: CommunicationThreadSummary[]; unreadCount: number }> {
-    const { unitIds } = await this.assertEventParticipant(eventId, user);
+    rawPage = 1,
+    rawLimit = 25,
+  ): Promise<CommunicationThreadListResponse> {
+    await this.assertEventParticipant(eventId, user);
+    const page = Math.max(1, Math.floor(rawPage));
+    const limit = Math.min(100, Math.max(1, Math.floor(rawLimit)));
+    const offset = (page - 1) * limit;
 
-    // Fetch messages in event relevant to this user
-    const allMsgs = await this.db.client
-      .select({
-        msg: internalMessages,
-        senderName: users.displayName,
-      })
-      .from(internalMessages)
-      .innerJoin(users, eq(users.id, internalMessages.senderUserId))
-      .where(eq(internalMessages.eventId, eventId))
-      .orderBy(desc(internalMessages.createdAt))
-      .limit(500);
+    // 1. Accurate per-user folder & unread counts computed directly in PostgreSQL
+    //    without any global event-level row cap.
+    const countsRows = await this.db.client.execute<{
+      inbox: number;
+      unread: number;
+      archived: number;
+      sent: number;
+      drafts: number;
+    }>(sql`
+      WITH my_deliveries AS (
+        SELECT d.thread_id, d.message_id, d.folder, d.read_at
+        FROM internal_message_user_deliveries d
+        JOIN internal_messages m ON m.id = d.message_id
+        WHERE d.event_id = ${eventId}::uuid
+          AND d.user_id = ${user.id}::uuid
+          AND m.status = 'SENT'
+        UNION ALL
+        SELECT m.thread_id, r.message_id, r.folder, r.read_at
+        FROM internal_message_recipients r
+        JOIN internal_messages m ON m.id = r.message_id
+        WHERE r.event_id = ${eventId}::uuid
+          AND m.status = 'SENT'
+          AND m.audience_snapshotted = false
+          AND r.recipient_type = 'USER'
+          AND r.recipient_id = ${user.id}::uuid
+      ),
+      thread_delivery_state AS (
+        SELECT
+          thread_id,
+          BOOL_OR(folder = 'INBOX') AS has_inbox,
+          BOOL_OR(folder = 'INBOX' AND read_at IS NULL) AS has_unread,
+          BOOL_AND(folder = 'ARCHIVED') AS all_archived
+        FROM my_deliveries
+        GROUP BY thread_id
+      )
+      SELECT
+        COALESCE((SELECT COUNT(*)::int FROM thread_delivery_state WHERE has_inbox), 0) AS inbox,
+        COALESCE((SELECT COUNT(*)::int FROM thread_delivery_state WHERE has_unread), 0) AS unread,
+        COALESCE((SELECT COUNT(*)::int FROM thread_delivery_state WHERE all_archived), 0) AS archived,
+        COALESCE((SELECT COUNT(DISTINCT thread_id)::int FROM internal_messages WHERE event_id = ${eventId}::uuid AND sender_user_id = ${user.id}::uuid AND status = 'SENT'), 0) AS sent,
+        COALESCE((SELECT COUNT(DISTINCT thread_id)::int FROM internal_messages WHERE event_id = ${eventId}::uuid AND sender_user_id = ${user.id}::uuid AND status = 'DRAFT'), 0) AS drafts
+    `);
+    const rawCounts = countsRows[0];
+    const folderCounts: CommunicationFolderCounts = {
+      inbox: Number(rawCounts?.inbox ?? 0),
+      unread: Number(rawCounts?.unread ?? 0),
+      sent: Number(rawCounts?.sent ?? 0),
+      drafts: Number(rawCounts?.drafts ?? 0),
+      archived: Number(rawCounts?.archived ?? 0),
+    };
 
-    const msgIds = allMsgs.map((m) => m.msg.id);
-    const allRecips = msgIds.length
+    // 2. Paginated thread selection in PostgreSQL for the requested folder + search filter.
+    //    Search only inspects messages strictly visible to this user (never leaks private messages).
+    const needle = q.trim();
+    const pattern = needle ? `%${escapeLikePattern(needle)}%` : null;
+
+    const folderQuery =
+      folder === 'INBOX'
+        ? sql`
+            SELECT d.thread_id, MAX(COALESCE(m.sent_at, m.updated_at)) AS last_ts
+            FROM my_deliveries d
+            JOIN internal_messages m ON m.id = d.message_id
+            WHERE d.folder = 'INBOX'
+            GROUP BY d.thread_id
+          `
+        : folder === 'ARCHIVED'
+          ? sql`
+              SELECT d.thread_id, MAX(COALESCE(m.sent_at, m.updated_at)) AS last_ts
+              FROM my_deliveries d
+              JOIN internal_messages m ON m.id = d.message_id
+              GROUP BY d.thread_id
+              HAVING BOOL_AND(d.folder = 'ARCHIVED')
+            `
+          : folder === 'SENT'
+            ? sql`
+                SELECT m.thread_id, MAX(COALESCE(m.sent_at, m.updated_at)) AS last_ts
+                FROM internal_messages m
+                WHERE m.event_id = ${eventId}::uuid
+                  AND m.sender_user_id = ${user.id}::uuid
+                  AND m.status = 'SENT'
+                GROUP BY m.thread_id
+              `
+            : sql`
+                SELECT m.thread_id, MAX(m.updated_at) AS last_ts
+                FROM internal_messages m
+                WHERE m.event_id = ${eventId}::uuid
+                  AND m.sender_user_id = ${user.id}::uuid
+                  AND m.status = 'DRAFT'
+                GROUP BY m.thread_id
+              `;
+
+    const searchClause = pattern
+      ? sql`
+          WHERE EXISTS (
+            SELECT 1
+            FROM internal_messages vm
+            JOIN users su ON su.id = vm.sender_user_id
+            WHERE vm.thread_id = ft.thread_id
+              AND vm.event_id = ${eventId}::uuid
+              AND (
+                (vm.status = 'DRAFT' AND vm.sender_user_id = ${user.id}::uuid)
+                OR (
+                  vm.status = 'SENT'
+                  AND (
+                    vm.sender_user_id = ${user.id}::uuid
+                    OR EXISTS (SELECT 1 FROM my_deliveries md WHERE md.message_id = vm.id)
+                  )
+                )
+              )
+              AND (
+                vm.subject ILIKE ${pattern} ESCAPE '\\'
+                OR vm.body ILIKE ${pattern} ESCAPE '\\'
+                OR su.display_name ILIKE ${pattern} ESCAPE '\\'
+                OR EXISTS (
+                  SELECT 1
+                  FROM internal_message_recipients vr
+                  LEFT JOIN users ru ON vr.recipient_type = 'USER' AND ru.id = vr.recipient_id
+                  LEFT JOIN organizational_units rt ON vr.recipient_type = 'UNIT' AND rt.id = vr.recipient_id
+                  WHERE vr.message_id = vm.id
+                    AND (
+                      ru.display_name ILIKE ${pattern} ESCAPE '\\'
+                      OR rt.name ILIKE ${pattern} ESCAPE '\\'
+                    )
+                )
+              )
+          )
+        `
+      : sql``;
+
+    const pageRows = await this.db.client.execute<{ thread_id: string; total: number }>(sql`
+      WITH my_deliveries AS (
+        SELECT d.thread_id, d.message_id, d.folder, d.read_at
+        FROM internal_message_user_deliveries d
+        JOIN internal_messages m ON m.id = d.message_id
+        WHERE d.event_id = ${eventId}::uuid
+          AND d.user_id = ${user.id}::uuid
+          AND m.status = 'SENT'
+        UNION ALL
+        SELECT m.thread_id, r.message_id, r.folder, r.read_at
+        FROM internal_message_recipients r
+        JOIN internal_messages m ON m.id = r.message_id
+        WHERE r.event_id = ${eventId}::uuid
+          AND m.status = 'SENT'
+          AND m.audience_snapshotted = false
+          AND r.recipient_type = 'USER'
+          AND r.recipient_id = ${user.id}::uuid
+      ),
+      folder_threads AS (
+        ${folderQuery}
+      )
+      SELECT ft.thread_id, COUNT(*) OVER()::int AS total
+      FROM folder_threads ft
+      ${searchClause}
+      ORDER BY ft.last_ts DESC, ft.thread_id DESC
+      LIMIT ${limit} OFFSET ${offset}
+    `);
+
+    const total = Number(pageRows[0]?.total ?? 0);
+    const pageThreadIds = pageRows.map((r) => r.thread_id);
+    if (pageThreadIds.length === 0) {
+      return {
+        items: [],
+        unreadCount: folderCounts.unread,
+        folderCounts,
+        page,
+        limit,
+        total,
+        hasMore: false,
+      };
+    }
+
+    // 3. Hydrate only the exact page of threads (<= limit).
+    const [pageMsgs, myDeliveries] = await Promise.all([
+      this.db.client
+        .select({ msg: internalMessages, senderName: users.displayName })
+        .from(internalMessages)
+        .innerJoin(users, eq(users.id, internalMessages.senderUserId))
+        .where(
+          and(
+            eq(internalMessages.eventId, eventId),
+            inArray(internalMessages.threadId, pageThreadIds),
+          ),
+        )
+        .orderBy(desc(internalMessages.createdAt)),
+      this.db.client
+        .select()
+        .from(internalMessageUserDeliveries)
+        .where(
+          and(
+            eq(internalMessageUserDeliveries.eventId, eventId),
+            eq(internalMessageUserDeliveries.userId, user.id),
+            inArray(internalMessageUserDeliveries.threadId, pageThreadIds),
+          ),
+        ),
+    ]);
+
+    const deliveryByMsgId = new Map(myDeliveries.map((d) => [d.messageId, d]));
+    const pageMsgIds = pageMsgs.map((m) => m.msg.id);
+    const allRecips = pageMsgIds.length
       ? await this.db.client
           .select()
           .from(internalMessageRecipients)
-          .where(inArray(internalMessageRecipients.messageId, msgIds))
+          .where(inArray(internalMessageRecipients.messageId, pageMsgIds))
       : [];
-
     const recipsByMsg = new Map<string, (typeof internalMessageRecipients.$inferSelect)[]>();
     for (const r of allRecips) {
       const list = recipsByMsg.get(r.messageId) ?? [];
@@ -405,7 +671,6 @@ export class CommunicationsService {
       recipsByMsg.set(r.messageId, list);
     }
 
-    // Resolve recipient display names for summaries
     const userIdsToResolve = [...new Set(allRecips.filter((r) => r.recipientType === 'USER').map((r) => r.recipientId))];
     const unitIdsToResolve = [...new Set(allRecips.filter((r) => r.recipientType === 'UNIT').map((r) => r.recipientId))];
     const [uRows, tRows] = await Promise.all([
@@ -420,67 +685,54 @@ export class CommunicationsService {
     for (const u of uRows) recipLabelMap.set(`USER:${u.id}`, u.name);
     for (const u of tRows) recipLabelMap.set(`UNIT:${u.id}`, u.name);
 
-    const isRecipientOf = (r: typeof internalMessageRecipients.$inferSelect) =>
-      (r.recipientType === 'USER' && r.recipientId === user.id) ||
-      (r.recipientType === 'UNIT' && unitIds.includes(r.recipientId));
-
-    // Group by threadId
     const byThread = new Map<
       string,
       {
-        msgs: typeof allMsgs;
-        myRecipRows: (typeof internalMessageRecipients.$inferSelect)[];
-        sentByMe: boolean;
+        msgs: typeof pageMsgs;
+        myStates: Array<{ folder: string; readAt: Date | null }>;
         draftByMe: typeof internalMessages.$inferSelect | null;
       }
     >();
 
-    for (const entry of allMsgs) {
+    for (const entry of pageMsgs) {
       const m = entry.msg;
       if (m.status === 'DRAFT' && m.senderUserId !== user.id) continue;
-      const mRecips = recipsByMsg.get(m.id) ?? [];
-      const mine = mRecips.filter(isRecipientOf);
-      const isMine = m.senderUserId === user.id || mine.length > 0;
-      if (!isMine) continue;
-
-      const bucket = byThread.get(m.threadId) ?? {
-        msgs: [],
-        myRecipRows: [],
-        sentByMe: false,
-        draftByMe: null,
-      };
-      bucket.msgs.push(entry);
+      let myState: { folder: string; readAt: Date | null } | null = null;
       if (m.status === 'SENT') {
-        bucket.myRecipRows.push(...mine);
-        if (m.senderUserId === user.id) bucket.sentByMe = true;
-      } else if (m.senderUserId === user.id) {
-        bucket.draftByMe = m;
+        const delivery = deliveryByMsgId.get(m.id);
+        if (delivery) {
+          myState = { folder: delivery.folder, readAt: delivery.readAt };
+        } else if (!m.audienceSnapshotted) {
+          const legacyDirect = (recipsByMsg.get(m.id) ?? []).find(
+            (r) => r.recipientType === 'USER' && r.recipientId === user.id,
+          );
+          if (legacyDirect) {
+            myState = { folder: legacyDirect.folder, readAt: legacyDirect.readAt };
+          }
+        }
       }
+      if (m.senderUserId !== user.id && !myState) continue;
+
+      const bucket = byThread.get(m.threadId) ?? { msgs: [], myStates: [], draftByMe: null };
+      bucket.msgs.push(entry);
+      if (myState) bucket.myStates.push(myState);
+      if (m.status === 'DRAFT' && m.senderUserId === user.id) bucket.draftByMe = m;
       byThread.set(m.threadId, bucket);
     }
 
-    let unreadCount = 0;
-    const summaries: CommunicationThreadSummary[] = [];
-    const needle = q.trim().toLowerCase();
-
-    for (const [threadId, bucket] of byThread.entries()) {
+    const items: CommunicationThreadSummary[] = [];
+    for (const threadId of pageThreadIds) {
+      const bucket = byThread.get(threadId);
+      if (!bucket || bucket.msgs.length === 0) continue;
       const sentMsgs = bucket.msgs.filter((m) => m.msg.status === 'SENT');
       const archived =
-        bucket.myRecipRows.length > 0 && bucket.myRecipRows.every((r) => r.folder === 'ARCHIVED');
-      const hasInboxRecip = bucket.myRecipRows.some((r) => r.folder === 'INBOX');
-      const unread = bucket.myRecipRows.some((r) => r.folder === 'INBOX' && r.readAt === null);
-      if (unread) unreadCount++;
+        bucket.myStates.length > 0 && bucket.myStates.every((s) => s.folder === 'ARCHIVED');
+      const unread = bucket.myStates.some((s) => s.folder === 'INBOX' && s.readAt === null);
 
-      const include =
-        (folder === 'DRAFTS' && bucket.draftByMe !== null) ||
-        (folder === 'SENT' && bucket.sentByMe && sentMsgs.length > 0) ||
-        (folder === 'INBOX' && hasInboxRecip && sentMsgs.length > 0) ||
-        (folder === 'ARCHIVED' && archived && sentMsgs.length > 0);
-      if (!include) continue;
-
-      const latest = folder === 'DRAFTS' && bucket.draftByMe
-        ? bucket.msgs.find((m) => m.msg.id === bucket.draftByMe!.id)!
-        : sentMsgs[0] ?? bucket.msgs[0]!;
+      const latest =
+        folder === 'DRAFTS' && bucket.draftByMe
+          ? bucket.msgs.find((m) => m.msg.id === bucket.draftByMe!.id)!
+          : sentMsgs[0] ?? bucket.msgs[0]!;
       const latestRecips = recipsByMsg.get(latest.msg.id) ?? [];
       const recipientSummary = [
         ...new Set(
@@ -488,7 +740,7 @@ export class CommunicationsService {
         ),
       ];
 
-      const summary: CommunicationThreadSummary = {
+      items.push({
         threadId,
         draftMessageId: bucket.draftByMe?.id ?? null,
         subject: latest.msg.subject,
@@ -500,24 +752,22 @@ export class CommunicationsService {
         unread,
         archived,
         lastMessageAt: (latest.msg.sentAt ?? latest.msg.updatedAt).toISOString(),
-      };
-      if (
-        !needle ||
-        summary.subject.toLowerCase().includes(needle) ||
-        summary.preview.toLowerCase().includes(needle) ||
-        summary.senderName.toLowerCase().includes(needle) ||
-        summary.recipientSummary.some((s) => s.toLowerCase().includes(needle))
-      ) {
-        summaries.push(summary);
-      }
+      });
     }
 
-    summaries.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
-    return { items: summaries.slice(0, 100), unreadCount };
+    return {
+      items,
+      unreadCount: folderCounts.unread,
+      folderCounts,
+      page,
+      limit,
+      total,
+      hasMore: offset + items.length < total,
+    };
   }
 
   async getThread(eventId: string, user: AuthenticatedUser, threadId: string): Promise<CommunicationThreadDetail> {
-    const { unitIds } = await this.assertEventParticipant(eventId, user);
+    await this.assertEventParticipant(eventId, user);
     const [thread] = await this.db.client
       .select()
       .from(internalThreads)
@@ -533,35 +783,82 @@ export class CommunicationsService {
       .orderBy(asc(internalMessages.createdAt));
 
     // Thread membership is not permission to read every message in that thread.
-    // Author-only drafts and individual sent-message audiences are evaluated first.
-    const candidates=msgs.filter(m=>m.msg.status==='SENT'||m.msg.senderUserId===user.id);
-    if(!candidates.length)throw new ForbiddenException('Thread access denied');
-    const candidateIds=candidates.map(m=>m.msg.id);
-    const audience=await this.db.client.select().from(internalMessageRecipients)
-      .where(and(eq(internalMessageRecipients.eventId,eventId),inArray(internalMessageRecipients.messageId,candidateIds)));
-    const isMyRecipient=(r:typeof internalMessageRecipients.$inferSelect)=>
-      (r.recipientType==='USER'&&r.recipientId===user.id)||
-      (r.recipientType==='UNIT'&&unitIds.includes(r.recipientId));
-    const receivedIds=new Set(audience.filter(isMyRecipient).map(r=>r.messageId));
-    const visibleMsgs=candidates.filter(m=>m.msg.senderUserId===user.id||
-      (m.msg.status==='SENT'&&receivedIds.has(m.msg.id)));
-    if(!visibleMsgs.length)throw new ForbiddenException('You are not a participant in this thread');
-    const visibleIds=new Set(visibleMsgs.map(m=>m.msg.id));
-    const recipRows=audience.filter(r=>visibleIds.has(r.messageId));
-    const linkRows=await this.db.client.select().from(internalMessageLinks)
-      .where(and(eq(internalMessageLinks.eventId,eventId),inArray(internalMessageLinks.messageId,[...visibleIds])));
-    const sentIds=new Set(visibleMsgs.filter(m=>m.msg.status==='SENT').map(m=>m.msg.id));
-    const myRecipRows=recipRows.filter(r=>sentIds.has(r.messageId)&&isMyRecipient(r));
+    // Author-only drafts and individual historical per-user delivery snapshots are evaluated first.
+    const candidates = msgs.filter((m) => m.msg.status === 'SENT' || m.msg.senderUserId === user.id);
+    if (!candidates.length) throw new ForbiddenException('Thread access denied');
+    const candidateIds = candidates.map((m) => m.msg.id);
 
-    // Mark direct user receipts as read
-    const unreadDirectIds = myRecipRows
-      .filter((r) => r.recipientType === 'USER' && r.recipientId === user.id && r.readAt === null)
+    const [audience, myDeliveries] = await Promise.all([
+      this.db.client
+        .select()
+        .from(internalMessageRecipients)
+        .where(
+          and(
+            eq(internalMessageRecipients.eventId, eventId),
+            inArray(internalMessageRecipients.messageId, candidateIds),
+          ),
+        ),
+      this.db.client
+        .select()
+        .from(internalMessageUserDeliveries)
+        .where(
+          and(
+            eq(internalMessageUserDeliveries.eventId, eventId),
+            eq(internalMessageUserDeliveries.threadId, threadId),
+            eq(internalMessageUserDeliveries.userId, user.id),
+          ),
+        ),
+    ]);
+
+    const deliveryByMsgId = new Map(myDeliveries.map((d) => [d.messageId, d]));
+    const legacyDirectByMsgId = new Map<string, typeof internalMessageRecipients.$inferSelect>();
+    for (const r of audience) {
+      if (r.recipientType === 'USER' && r.recipientId === user.id) {
+        legacyDirectByMsgId.set(r.messageId, r);
+      }
+    }
+
+    const visibleMsgs = candidates.filter(({ msg }) => {
+      if (msg.senderUserId === user.id) return true;
+      if (msg.status !== 'SENT') return false;
+      if (msg.audienceSnapshotted) return deliveryByMsgId.has(msg.id);
+      return deliveryByMsgId.has(msg.id) || legacyDirectByMsgId.has(msg.id);
+    });
+    if (!visibleMsgs.length) throw new ForbiddenException('You are not a participant in this thread');
+
+    const visibleIds = new Set(visibleMsgs.map((m) => m.msg.id));
+    const recipRows = audience.filter((r) => visibleIds.has(r.messageId));
+    const linkRows = await this.db.client
+      .select()
+      .from(internalMessageLinks)
+      .where(
+        and(
+          eq(internalMessageLinks.eventId, eventId),
+          inArray(internalMessageLinks.messageId, [...visibleIds]),
+        ),
+      );
+
+    // Mark per-user deliveries (both direct and team-addressed) as read ONLY for this user.
+    const unreadDeliveryIds = myDeliveries
+      .filter((d) => visibleIds.has(d.messageId) && d.readAt === null)
+      .map((d) => d.id);
+    const nowRead = new Date();
+    if (unreadDeliveryIds.length > 0) {
+      await this.db.client
+        .update(internalMessageUserDeliveries)
+        .set({ readAt: nowRead })
+        .where(inArray(internalMessageUserDeliveries.id, unreadDeliveryIds));
+    }
+    const unreadLegacyDirectIds = visibleMsgs
+      .filter(({ msg }) => msg.status === 'SENT' && !msg.audienceSnapshotted && !deliveryByMsgId.has(msg.id))
+      .map(({ msg }) => legacyDirectByMsgId.get(msg.id))
+      .filter((r): r is typeof internalMessageRecipients.$inferSelect => Boolean(r && r.readAt === null))
       .map((r) => r.id);
-    if (unreadDirectIds.length > 0) {
+    if (unreadLegacyDirectIds.length > 0) {
       await this.db.client
         .update(internalMessageRecipients)
-        .set({ readAt: new Date() })
-        .where(inArray(internalMessageRecipients.id, unreadDirectIds));
+        .set({ readAt: nowRead })
+        .where(inArray(internalMessageRecipients.id, unreadLegacyDirectIds));
     }
 
     const userIdsToResolve = [...new Set(recipRows.filter((r) => r.recipientType === 'USER').map((r) => r.recipientId))];
@@ -612,7 +909,18 @@ export class CommunicationsService {
       updatedAt: msg.updatedAt.toISOString(),
     }));
 
-    const archived = myRecipRows.length > 0 && myRecipRows.every((r) => r.folder === 'ARCHIVED');
+    const myFolderStates: string[] = [];
+    for (const { msg } of visibleMsgs) {
+      if (msg.status !== 'SENT') continue;
+      const d = deliveryByMsgId.get(msg.id);
+      if (d) {
+        myFolderStates.push(d.folder);
+      } else if (!msg.audienceSnapshotted) {
+        const legacy = legacyDirectByMsgId.get(msg.id);
+        if (legacy) myFolderStates.push(legacy.folder);
+      }
+    }
+    const archived = myFolderStates.length > 0 && myFolderStates.every((f) => f === 'ARCHIVED');
     return { threadId: thread.id, subject: visibleMsgs[0]!.msg.subject, archived, messages };
   }
 
@@ -648,6 +956,7 @@ export class CommunicationsService {
         status,
         subject: input.subject,
         body: input.body,
+        audienceSnapshotted: status === 'SENT',
         sentAt: status === 'SENT' ? now : null,
         createdAt: now,
         updatedAt: now,
@@ -663,6 +972,9 @@ export class CommunicationsService {
           createdAt: now,
         })),
       );
+      if (status === 'SENT') {
+        await this.expandAndInsertUserDeliveries(tx, eventId, threadId, messageId, recipients, now);
+      }
       if (linkedIds.length > 0) {
         await tx.insert(internalMessageLinks).values(
           linkedIds.map((resourceId) => ({
@@ -796,18 +1108,29 @@ export class CommunicationsService {
       this.db.client.select().from(internalMessageLinks)
         .where(and(eq(internalMessageLinks.eventId,eventId),eq(internalMessageLinks.messageId,messageId))),
     ]);
-    await this.validateRecipients(eventId,savedRecipients.map(r=>({type:r.recipientType as 'USER'|'UNIT',id:r.recipientId})));
+    const validatedSavedRecipients = await this.validateRecipients(
+      eventId,
+      savedRecipients.map((r) => ({ type: r.recipientType as 'USER' | 'UNIT', id: r.recipientId })),
+    );
     await this.validateLinkedResources(eventId,user,savedLinks.map(l=>l.resourceId));
     const now = new Date(Math.max(Date.now(),draft.updatedAt.getTime()+1));
     await this.db.client.transaction(async (tx) => {
       const [claimed]=await tx
         .update(internalMessages)
-        .set({ status: 'SENT', sentAt: now, updatedAt: now })
+        .set({ status: 'SENT', audienceSnapshotted: true, sentAt: now, updatedAt: now })
         .where(and(eq(internalMessages.id,messageId),eq(internalMessages.eventId,eventId),
           eq(internalMessages.senderUserId,user.id),eq(internalMessages.status,'DRAFT'),
           eq(internalMessages.updatedAt,draft.updatedAt)))
         .returning({id:internalMessages.id});
       if(!claimed)throw new ConflictException('Draft changed; reopen before sending');
+      await this.expandAndInsertUserDeliveries(
+        tx,
+        eventId,
+        draft.threadId,
+        messageId,
+        validatedSavedRecipients,
+        now,
+      );
       await tx
         .update(internalThreads)
         .set({ lastMessageAt: now })
@@ -893,6 +1216,7 @@ export class CommunicationsService {
         status: 'SENT',
         subject: sentMessages[0]!.subject,
         body: input.body,
+        audienceSnapshotted: true,
         sentAt: now,
         createdAt: now,
         updatedAt: now,
@@ -908,6 +1232,7 @@ export class CommunicationsService {
           createdAt: now,
         })),
       );
+      await this.expandAndInsertUserDeliveries(tx, eventId, threadId, messageId, replyTargets, now);
       if (linkedIds.length > 0) {
         await tx.insert(internalMessageLinks).values(
           linkedIds.map((resourceId) => ({
@@ -941,25 +1266,42 @@ export class CommunicationsService {
     threadId: string,
     archived: boolean,
   ): Promise<{ archived: boolean }> {
-    const { unitIds } = await this.assertEventParticipant(eventId, user);
+    await this.assertEventParticipant(eventId, user);
     const msgs = await this.db.client
-      .select({ id: internalMessages.id })
+      .select({ id: internalMessages.id, audienceSnapshotted: internalMessages.audienceSnapshotted })
       .from(internalMessages)
       .where(and(eq(internalMessages.threadId, threadId), eq(internalMessages.eventId, eventId)));
     if (msgs.length === 0) throw new NotFoundException('Thread not found');
-    const msgIds = msgs.map((m) => m.id);
+
+    const targetFolder = archived ? 'ARCHIVED' : 'INBOX';
+    // Update strictly this user's own delivery rows (including team-addressed messages),
+    // never affecting any other team member's inbox/archive state.
     await this.db.client
-      .update(internalMessageRecipients)
-      .set({ folder: archived ? 'ARCHIVED' : 'INBOX' })
+      .update(internalMessageUserDeliveries)
+      .set({ folder: targetFolder })
       .where(
         and(
-          inArray(internalMessageRecipients.messageId, msgIds),
-          sql`(${internalMessageRecipients.recipientType} = 'USER' AND ${internalMessageRecipients.recipientId} = ${user.id}::uuid)
-            OR (${internalMessageRecipients.recipientType} = 'UNIT' AND ${internalMessageRecipients.recipientId} = ANY(${sql.raw(
-              `ARRAY[${unitIds.map((u) => `'${u}'::uuid`).join(',')}]::uuid[]`,
-            )}))`,
+          eq(internalMessageUserDeliveries.eventId, eventId),
+          eq(internalMessageUserDeliveries.threadId, threadId),
+          eq(internalMessageUserDeliveries.userId, user.id),
         ),
       );
+
+    // Backwards-compatible fallback for legacy direct USER rows without a snapshot.
+    const unsnapshottedIds = msgs.filter((m) => !m.audienceSnapshotted).map((m) => m.id);
+    if (unsnapshottedIds.length > 0) {
+      await this.db.client
+        .update(internalMessageRecipients)
+        .set({ folder: targetFolder })
+        .where(
+          and(
+            eq(internalMessageRecipients.eventId, eventId),
+            inArray(internalMessageRecipients.messageId, unsnapshottedIds),
+            eq(internalMessageRecipients.recipientType, 'USER'),
+            eq(internalMessageRecipients.recipientId, user.id),
+          ),
+        );
+    }
     return { archived };
   }
 
@@ -1028,6 +1370,61 @@ export class CommunicationsService {
     ].join('\n');
   }
 
+  private async getOutboundDispatchById(
+    eventId: string,
+    dispatchId: string,
+  ): Promise<OutboundEmailDispatchRecord | null> {
+    const [row] = await this.db.client
+      .select({ dispatch: outboundEmailDispatches, senderName: users.displayName })
+      .from(outboundEmailDispatches)
+      .innerJoin(users, eq(users.id, outboundEmailDispatches.senderUserId))
+      .where(and(eq(outboundEmailDispatches.id, dispatchId), eq(outboundEmailDispatches.eventId, eventId)))
+      .limit(1);
+    if (!row) return null;
+    let reconciledByName: string | null = null;
+    if (row.dispatch.reconciledByUserId) {
+      const [rec] = await this.db.client
+        .select({ displayName: users.displayName })
+        .from(users)
+        .where(eq(users.id, row.dispatch.reconciledByUserId))
+        .limit(1);
+      reconciledByName = rec?.displayName ?? null;
+    }
+    return this.mapOutboundDispatch(row.dispatch, row.senderName, reconciledByName);
+  }
+
+  private mapOutboundDispatch(
+    dispatch: typeof outboundEmailDispatches.$inferSelect,
+    senderName: string,
+    reconciledByName: string | null,
+  ): OutboundEmailDispatchRecord {
+    const status = dispatch.status as OutboundEmailDispatchRecord['status'];
+    return {
+      id: dispatch.id,
+      eventId: dispatch.eventId,
+      senderName,
+      recipientLabel: dispatch.recipientLabel,
+      subjectSummary: dispatch.subjectSummary,
+      noticeText: dispatch.noticeText,
+      status,
+      attemptCount: dispatch.attemptCount,
+      lastError: dispatch.lastError,
+      canRetry: status === 'FAILED' && dispatch.attemptCount < MAX_OUTBOUND_ATTEMPTS && dispatch.reconciledAt === null,
+      canReconcile:
+        (status === 'QUEUED' || status === 'UNKNOWN' || status === 'QUARANTINED') && dispatch.reconciledAt === null,
+      idempotencyKey: dispatch.idempotencyKey ?? null,
+      reconciledAt: dispatch.reconciledAt?.toISOString() ?? null,
+      reconciledByName,
+      reconciliationResolution:
+        (dispatch.reconciliationResolution as OutboundEmailDispatchRecord['reconciliationResolution']) ?? null,
+      reconciliationNote: dispatch.reconciliationNote ?? null,
+      quarantinedAt: dispatch.quarantinedAt?.toISOString() ?? null,
+      quarantineReason: dispatch.quarantineReason ?? null,
+      lastAttemptAt: dispatch.lastAttemptAt?.toISOString() ?? null,
+      createdAt: dispatch.createdAt.toISOString(),
+    };
+  }
+
   async listOutboundDispatches(
     eventId: string,
     user: AuthenticatedUser,
@@ -1043,20 +1440,25 @@ export class CommunicationsService {
       .orderBy(desc(outboundEmailDispatches.createdAt))
       .limit(100);
 
-    return rows.map(({ dispatch, senderName }) => ({
-      id: dispatch.id,
-      eventId: dispatch.eventId,
-      senderName,
-      recipientLabel: dispatch.recipientLabel,
-      subjectSummary: dispatch.subjectSummary,
-      noticeText: dispatch.noticeText,
-      status: dispatch.status as OutboundEmailDispatchRecord['status'],
-      attemptCount: dispatch.attemptCount,
-      lastError: dispatch.lastError,
-      canRetry: dispatch.status === 'FAILED' && dispatch.attemptCount < MAX_OUTBOUND_ATTEMPTS,
-      lastAttemptAt: dispatch.lastAttemptAt?.toISOString() ?? null,
-      createdAt: dispatch.createdAt.toISOString(),
-    }));
+    const reconcilerIds = [
+      ...new Set(rows.map((r) => r.dispatch.reconciledByUserId).filter((id): id is string => Boolean(id))),
+    ];
+    const reconcilerMap = new Map<string, string>();
+    if (reconcilerIds.length > 0) {
+      const recRows = await this.db.client
+        .select({ id: users.id, displayName: users.displayName })
+        .from(users)
+        .where(inArray(users.id, reconcilerIds));
+      for (const r of recRows) reconcilerMap.set(r.id, r.displayName);
+    }
+
+    return rows.map(({ dispatch, senderName }) =>
+      this.mapOutboundDispatch(
+        dispatch,
+        senderName,
+        dispatch.reconciledByUserId ? (reconcilerMap.get(dispatch.reconciledByUserId) ?? null) : null,
+      ),
+    );
   }
 
   async sendOutboundEmail(
@@ -1068,6 +1470,41 @@ export class CommunicationsService {
       throw new ForbiddenException('Authorized outbound email permission required');
     }
     const ev = await this.assertEventWritable(eventId);
+    const targets = await this.resolveOutboundTargets(eventId, input.recipientType, input.recipientId);
+    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
+    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
+    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
+    const recipientHash = outboundRecipientFingerprint(input.recipientType,input.recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets);
+    const idempotencyKey = input.idempotencyKey?.trim() || null;
+
+    const assertExistingMatches = async (existingRow: typeof outboundEmailDispatches.$inferSelect) => {
+      if (
+        existingRow.recipientHash !== recipientHash ||
+        existingRow.subjectSummary !== input.subjectSummary ||
+        existingRow.noticeText !== input.noticeText ||
+        (existingRow.messageId ?? null) !== (input.linkedMessageId ?? null)
+      ) {
+        throw new ConflictException('Idempotency key already used for a different outbound email payload');
+      }
+      return (await this.getOutboundDispatchById(eventId, existingRow.id))!;
+    };
+
+    if (idempotencyKey) {
+      const [existing] = await this.db.client
+        .select()
+        .from(outboundEmailDispatches)
+        .where(
+          and(
+            eq(outboundEmailDispatches.eventId, eventId),
+            eq(outboundEmailDispatches.idempotencyKey, idempotencyKey),
+          ),
+        )
+        .limit(1);
+      if (existing) {
+        return assertExistingMatches(existing);
+      }
+    }
+
     if (this.rateLimit) {
       await this.rateLimit.enforceLimit({
         bucket: 'communication-outbound-email',
@@ -1077,39 +1514,51 @@ export class CommunicationsService {
       });
     }
 
-    const targets = await this.resolveOutboundTargets(eventId, input.recipientType, input.recipientId);
-    const captureRecipient = this.config.values.SMTP_MODE === 'capture' ? this.config.values.SMTP_TEST_RECIPIENT : undefined;
-    if(this.config.values.SMTP_MODE==='capture'&&!captureRecipient)throw new ConflictException('Capture recipient is not configured');
-    const deliveryTargets = captureRecipient ? [captureRecipient] : targets.mailboxes;
-    const recipientHash = outboundRecipientFingerprint(input.recipientType,input.recipientId,targets.mailboxes,this.config.values.SMTP_MODE,deliveryTargets);
-
     const id = generateId();
     const now = new Date();
     const emailBody = this.buildSafeOutboundEmailText(ev.name, eventId, input.noticeText);
-    await this.db.client.insert(outboundEmailDispatches).values({
-      id,
-      eventId,
-      senderUserId: user.id,
-      messageId: input.linkedMessageId ?? null,
-      recipientUserId: input.recipientType === 'USER' ? input.recipientId : null,
-      recipientUnitId: input.recipientType === 'UNIT' ? input.recipientId : null,
-      recipientLabel: targets.label,
-      recipientHash,
-      subjectSummary: input.subjectSummary,
-      noticeText: input.noticeText,
-      status: 'QUEUED',
-      attemptCount: 1,
-      lastError: null,
-      lastAttemptAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
+    try {
+      await this.db.client.insert(outboundEmailDispatches).values({
+        id,
+        eventId,
+        senderUserId: user.id,
+        messageId: input.linkedMessageId ?? null,
+        recipientUserId: input.recipientType === 'USER' ? input.recipientId : null,
+        recipientUnitId: input.recipientType === 'UNIT' ? input.recipientId : null,
+        recipientLabel: targets.label,
+        recipientHash,
+        subjectSummary: input.subjectSummary,
+        noticeText: input.noticeText,
+        status: 'QUEUED',
+        attemptCount: 1,
+        lastError: null,
+        lastAttemptAt: now,
+        idempotencyKey,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (err) {
+      if (idempotencyKey && isPgUniqueViolation(err)) {
+        const [winner] = await this.db.client
+          .select()
+          .from(outboundEmailDispatches)
+          .where(
+            and(
+              eq(outboundEmailDispatches.eventId, eventId),
+              eq(outboundEmailDispatches.idempotencyKey, idempotencyKey),
+            ),
+          )
+          .limit(1);
+        if (winner) return assertExistingMatches(winner);
+      }
+      throw err;
+    }
 
     // Persist the attempt before touching SMTP. QUEUED is deliberately not retryable:
     // a process crash after relay acceptance cannot safely establish delivery status.
     await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
       category:'communication',resourceType:'outbound_email_dispatch',resourceId:id,
-      metadata:{attempt:1,recipientCount:deliveryTargets.length}});
+      metadata:{attempt:1,recipientCount:deliveryTargets.length,hasIdempotencyKey:Boolean(idempotencyKey)}});
     const {status:finalStatus,lastError}=await attemptOutboundBatch(deliveryTargets,to=>this.mail.sendAuthorizedCommunication({
       to,subject:`[CYRIS] ${input.subjectSummary}`,text:emailBody,
     }));
@@ -1132,8 +1581,7 @@ export class CommunicationsService {
       },
     });
 
-    const list = await this.listOutboundDispatches(eventId, user);
-    return list.find((d) => d.id === id)!;
+    return (await this.getOutboundDispatchById(eventId, id))!;
   }
 
   async retryOutboundEmail(
@@ -1151,11 +1599,17 @@ export class CommunicationsService {
       .where(and(eq(outboundEmailDispatches.id, dispatchId), eq(outboundEmailDispatches.eventId, eventId)))
       .limit(1);
     if (!existing) throw new NotFoundException('Outbound email dispatch not found');
+    if (existing.status === 'QUARANTINED') {
+      throw new ConflictException('Quarantined dispatch from backup restoration cannot be retried; reconcile and review before creating a new dispatch');
+    }
     if (existing.status === 'UNKNOWN') {
-      throw new ConflictException('Cannot retry ambiguous relay delivery (UNKNOWN); verify recipient before resending');
+      throw new ConflictException('Cannot retry ambiguous relay delivery (UNKNOWN); verify recipient and reconcile before resending');
     }
     if (existing.status !== 'FAILED') {
       throw new ConflictException('Only failed dispatches may be retried');
+    }
+    if (existing.reconciledAt !== null) {
+      throw new ConflictException('Reconciled dispatch cannot be retried');
     }
     if (existing.attemptCount >= MAX_OUTBOUND_ATTEMPTS) {
       throw new ConflictException('Maximum delivery attempts reached');
@@ -1182,7 +1636,8 @@ export class CommunicationsService {
     const [claimed]=await this.db.client.update(outboundEmailDispatches)
       .set({status:'QUEUED',attemptCount:attempt,lastError:null,lastAttemptAt:now,updatedAt:now})
       .where(and(eq(outboundEmailDispatches.id,dispatchId),eq(outboundEmailDispatches.eventId,eventId),
-        eq(outboundEmailDispatches.status,'FAILED'),eq(outboundEmailDispatches.attemptCount,existing.attemptCount)))
+        eq(outboundEmailDispatches.status,'FAILED'),eq(outboundEmailDispatches.attemptCount,existing.attemptCount),
+        isNull(outboundEmailDispatches.reconciledAt)))
       .returning({id:outboundEmailDispatches.id});
     if(!claimed)throw new ConflictException('Dispatch has already been claimed or changed');
     await this.audit.record({eventId,actorUserId:user.id,action:'communication.outbound_email.started',
@@ -1205,7 +1660,69 @@ export class CommunicationsService {
       metadata: { attempt: existing.attemptCount + 1, status: finalStatus, lastError },
     });
 
-    const list = await this.listOutboundDispatches(eventId, user);
-    return list.find((d) => d.id === dispatchId)!;
+    return (await this.getOutboundDispatchById(eventId, dispatchId))!;
+  }
+
+  async reconcileOutboundEmail(
+    eventId: string,
+    user: AuthenticatedUser,
+    dispatchId: string,
+    input: ReconcileOutboundEmailInput,
+  ): Promise<OutboundEmailDispatchRecord> {
+    if (!(await this.canSendOutboundEmail(eventId, user))) {
+      throw new ForbiddenException('Authorized outbound email permission required');
+    }
+    await this.assertEventWritable(eventId);
+    const [existing] = await this.db.client
+      .select()
+      .from(outboundEmailDispatches)
+      .where(and(eq(outboundEmailDispatches.id, dispatchId), eq(outboundEmailDispatches.eventId, eventId)))
+      .limit(1);
+    if (!existing) throw new NotFoundException('Outbound email dispatch not found');
+    if (existing.reconciledAt !== null) {
+      throw new ConflictException('Outbound email dispatch has already been reconciled');
+    }
+    if (!['QUEUED', 'UNKNOWN', 'QUARANTINED'].includes(existing.status)) {
+      throw new ConflictException('Only interrupted (QUEUED), ambiguous (UNKNOWN), or quarantined dispatches can be reconciled');
+    }
+
+    const now = new Date();
+    const [claimed] = await this.db.client
+      .update(outboundEmailDispatches)
+      .set({
+        reconciledAt: now,
+        reconciledByUserId: user.id,
+        reconciliationResolution: input.resolution,
+        reconciliationNote: input.note,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(outboundEmailDispatches.id, dispatchId),
+          eq(outboundEmailDispatches.eventId, eventId),
+          isNull(outboundEmailDispatches.reconciledAt),
+          inArray(outboundEmailDispatches.status, ['QUEUED', 'UNKNOWN', 'QUARANTINED']),
+        ),
+      )
+      .returning({ id: outboundEmailDispatches.id });
+    if (!claimed) {
+      throw new ConflictException('Outbound email dispatch changed or was already reconciled');
+    }
+
+    await this.audit.record({
+      eventId,
+      actorUserId: user.id,
+      action: 'communication.outbound_email.reconciled',
+      category: 'communication',
+      resourceType: 'outbound_email_dispatch',
+      resourceId: dispatchId,
+      metadata: {
+        previousStatus: existing.status,
+        resolution: input.resolution,
+        noteLength: input.note.length,
+      },
+    });
+
+    return (await this.getOutboundDispatchById(eventId, dispatchId))!;
   }
 }

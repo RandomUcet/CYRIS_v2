@@ -41,6 +41,15 @@ export interface LegalLibraryCopy {
   effectiveRange: (from: string, to: string | null) => string;
   noEndDate: string;
   repealedBadge: string;
+  effectiveBadge: string;
+  historicalBadge: string;
+  tocHeading: string;
+  tocGeneralSection: string;
+  jumpToSectionPlaceholder: string;
+  relatedProvisionsLabel: string;
+  boundedCoverageNotice: (acts: number, scopeDate: string | null) => string;
+  syncPausedNotice: string;
+  syncErrorNotice: string;
   copyCitation: string;
   copiedCitation: string;
   pinSource: string;
@@ -158,6 +167,16 @@ const CS: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Účinnost: ${f} – ${t ?? 'bez uvedeného konce'}`,
   noEndDate: 'bez uvedeného konce',
   repealedBadge: 'Zrušeno',
+  effectiveBadge: 'Účinné znění',
+  historicalBadge: 'Historické znění',
+  tocHeading: 'Osnova předpisu (rychlý přechod)',
+  tocGeneralSection: 'Ustanovení předpisu',
+  jumpToSectionPlaceholder: 'Přejít na § (např. § 230)…',
+  relatedProvisionsLabel: 'Související ustanovení a odkazy',
+  boundedCoverageNotice: (acts, scopeDate) =>
+    `Omezený ověřený korpus (${acts} předpisů${scopeDate ? `, rozhodné datum ${scopeDate}` : ''}). Nenahrazuje úplnou Sbírku zákonů — mimo pokrytí vždy ověřte v e-Sbírce.`,
+  syncPausedNotice: 'Automatická synchronizace s e-Sbírkou je pozastavena; čtečka pracuje z posledního ověřeného snímku.',
+  syncErrorNotice: 'Poslední synchronizace korpusu skončila chybou — aktivní zůstává poslední ověřený snímek. Podrobnosti a obnovu zkontrolujte ve Správě korpusu.',
   copyCitation: 'Kopírovat citaci',
   copiedCitation: 'Citace zkopírována',
   pinSource: 'Připnout k rešerši',
@@ -275,6 +294,16 @@ const EN: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Effective: ${f} – ${t ?? 'open-ended'}`,
   noEndDate: 'open-ended',
   repealedBadge: 'Repealed',
+  effectiveBadge: 'Effective wording',
+  historicalBadge: 'Historical wording',
+  tocHeading: 'Act outline (quick jump)',
+  tocGeneralSection: 'Provisions',
+  jumpToSectionPlaceholder: 'Jump to section (e.g. § 230)…',
+  relatedProvisionsLabel: 'Related provisions & cross-references',
+  boundedCoverageNotice: (acts, scopeDate) =>
+    `Bounded verified legal corpus (${acts} acts${scopeDate ? `, scoped to ${scopeDate}` : ''}). Does not represent full national Czech legislation — always verify outside scope in e-Sbírka.`,
+  syncPausedNotice: 'Official e-Sbírka synchronization is paused; the reader serves the latest verified snapshot.',
+  syncErrorNotice: 'The last corpus sync reported an error — the last verified snapshot remains active. Review status and recovery in Corpus controls.',
   copyCitation: 'Copy citation',
   copiedCitation: 'Citation copied',
   pinSource: 'Pin to research',
@@ -392,6 +421,16 @@ const DE: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Gültigkeit: ${f} – ${t ?? 'unbefristet'}`,
   noEndDate: 'unbefristet',
   repealedBadge: 'Aufgehoben',
+  effectiveBadge: 'Gültige Fassung',
+  historicalBadge: 'Historische Fassung',
+  tocHeading: 'Gesetzesgliederung (Schnellsprung)',
+  tocGeneralSection: 'Vorschriften',
+  jumpToSectionPlaceholder: 'Springe zu § (z. B. § 230)…',
+  relatedProvisionsLabel: 'Verwandte Vorschriften & Verweise',
+  boundedCoverageNotice: (acts, scopeDate) =>
+    `Begrenzter geprüfter Rechtskorpus (${acts} Gesetze${scopeDate ? `, Stichtag ${scopeDate}` : ''}). Ersetzt nicht die vollständige Gesetzessammlung — stets in e-Sbírka prüfen.`,
+  syncPausedNotice: 'Automatische e-Sbírka-Synchronisation ist pausiert; aktiv bleibt der letzte geprüfte Stand.',
+  syncErrorNotice: 'Die letzte Korpus-Synchronisation meldete einen Fehler — der letzte geprüfte Stand bleibt aktiv. Details in der Korpusverwaltung.',
   copyCitation: 'Zitat kopieren',
   copiedCitation: 'Zitat kopiert',
   pinSource: 'Für Recherche anheften',
@@ -509,6 +548,16 @@ const PL: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Obowiązywanie: ${f} – ${t ?? 'bez daty końcowej'}`,
   noEndDate: 'bez daty końcowej',
   repealedBadge: 'Uchylony',
+  effectiveBadge: 'Obowiązujące brzmienie',
+  historicalBadge: 'Brzmienie historyczne',
+  tocHeading: 'Spis treści aktu (szybki skok)',
+  tocGeneralSection: 'Przepisy aktu',
+  jumpToSectionPlaceholder: 'Przejdź do § (np. § 230)…',
+  relatedProvisionsLabel: 'Powiązane przepisy i odsyłacze',
+  boundedCoverageNotice: (acts, scopeDate) =>
+    `Ograniczony zweryfikowany korpus (${acts} aktów${scopeDate ? `, data zakresu ${scopeDate}` : ''}). Nie obejmuje całego ustawodawstwa — poza zakresem sprawdź w e-Sbírce.`,
+  syncPausedNotice: 'Synchronizacja z e-Sbírką jest wstrzymana; czytnik korzysta z ostatniego zweryfikowanego obrazu.',
+  syncErrorNotice: 'Ostatnia synchronizacja korpusu zgłosiła błąd — aktywny pozostaje ostatni zweryfikowany obraz. Sprawdź status w Zarządzaniu korpusem.',
   copyCitation: 'Kopiuj cytat',
   copiedCitation: 'Cytat skopiowany',
   pinSource: 'Przypnij do kwerendy',

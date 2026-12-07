@@ -38,9 +38,23 @@ export const SendOutboundEmailSchema = z.object({
   subjectSummary: z.string().trim().min(3).max(160),
   noticeText: z.string().trim().min(10).max(2000),
   linkedMessageId: z.string().uuid().nullable().optional(),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
   confirmNoConfidentialData: z.literal(true),
 }).strict();
 export type SendOutboundEmailInput = z.infer<typeof SendOutboundEmailSchema>;
+
+export const OutboundReconciliationResolutionSchema = z.enum([
+  'CONFIRMED_DELIVERED',
+  'CONFIRMED_NOT_DELIVERED',
+  'DISMISSED',
+]);
+export type OutboundReconciliationResolution = z.infer<typeof OutboundReconciliationResolutionSchema>;
+
+export const ReconcileOutboundEmailSchema = z.object({
+  resolution: OutboundReconciliationResolutionSchema,
+  note: z.string().trim().min(5).max(1000),
+}).strict();
+export type ReconcileOutboundEmailInput = z.infer<typeof ReconcileOutboundEmailSchema>;
 
 export type CommunicationDirectoryUser = {
   id: string;
@@ -118,6 +132,24 @@ export type CommunicationThreadDetail = {
   messages: CommunicationMessageItem[];
 };
 
+export type CommunicationFolderCounts = {
+  inbox: number;
+  unread: number;
+  sent: number;
+  drafts: number;
+  archived: number;
+};
+
+export type CommunicationThreadListResponse = {
+  items: CommunicationThreadSummary[];
+  unreadCount: number;
+  folderCounts: CommunicationFolderCounts;
+  page: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+};
+
 export type OutboundEmailDispatchRecord = {
   id: string;
   eventId: string;
@@ -125,10 +157,18 @@ export type OutboundEmailDispatchRecord = {
   recipientLabel: string;
   subjectSummary: string;
   noticeText: string;
-  status: 'QUEUED' | 'ACCEPTED' | 'FAILED' | 'UNKNOWN';
+  status: 'QUEUED' | 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'QUARANTINED';
   attemptCount: number;
   lastError: string | null;
   canRetry: boolean;
+  canReconcile: boolean;
+  idempotencyKey: string | null;
+  reconciledAt: string | null;
+  reconciledByName: string | null;
+  reconciliationResolution: OutboundReconciliationResolution | null;
+  reconciliationNote: string | null;
+  quarantinedAt: string | null;
+  quarantineReason: string | null;
   lastAttemptAt: string | null;
   createdAt: string;
 };

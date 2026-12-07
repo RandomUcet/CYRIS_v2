@@ -48,6 +48,8 @@ export type LegalCorpusCoverageSummary={
   indexInSync:boolean;
   curatedCount:number;
   curatedActs:number;
+  coverageKind?:'BOUNDED_PILOT_AND_CURATED'|'CURATED_ONLY'|'EMPTY';
+  syncStatus?:{paused:boolean;hasError:boolean;lastSuccessAt:string|null};
 };
 
 export type LegalCatalogActItem={
@@ -92,6 +94,7 @@ export type LegalProvisionRecord={
   repealDate:string|null;
   hierarchyPath:string|null;
   amendmentRefs:string[];
+  crossReferenceIds:string[];
   sha256:string;
   citationLabel:string;
 };

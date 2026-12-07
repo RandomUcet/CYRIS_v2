@@ -53,6 +53,25 @@ export interface CommunicationsCopy {
   statusFailed: string;
   statusUnknown: string;
   statusQueued: string;
+  statusQuarantined: string;
+  outboundQuarantinedNotice: string;
+  outboundQueuedNotice: string;
+  reconcileButton: string;
+  reconcileResolutionLabel: string;
+  reconcileNoteLabel: string;
+  reconcileNotePlaceholder: string;
+  reconcileConfirmButton: string;
+  reconcileSuccessStatus: string;
+  resolutionDelivered: string;
+  resolutionNotDelivered: string;
+  resolutionDismissed: string;
+  reconciledBadge: string;
+  paginationPrev: string;
+  paginationNext: string;
+  paginationSummary: (page: number, totalPages: number, total: number) => string;
+  draftEditButton: string;
+  draftSaveChangesButton: string;
+  teamSnapshotNotice: string;
   attemptsLabel: (n: number) => string;
   messageSentStatus: string;
   draftSavedStatus: string;
@@ -113,6 +132,25 @@ const CS: CommunicationsCopy = {
   statusFailed: 'Selhalo',
   statusUnknown: 'Nejistý stav',
   statusQueued: 'Ve frontě',
+  statusQuarantined: 'Karanténa (obnova)',
+  outboundQuarantinedNotice: 'Zpráva byla po obnově ze zálohy umístěna do karantény proti opětovnému odeslání. Ověřte doručení a proveďte vypořádání.',
+  outboundQueuedNotice: 'Doručení nebylo dokončeno nebo bylo přerušeno. Před dalším odesláním proveďte vypořádání stavu.',
+  reconcileButton: 'Vypořádat stav',
+  reconcileResolutionLabel: 'Výsledek ověření',
+  reconcileNoteLabel: 'Poznámka operátora (auditováno)',
+  reconcileNotePlaceholder: 'Např. ověřeno u příjemce nebo v logu SMTP brány…',
+  reconcileConfirmButton: 'Uložit vypořádání',
+  reconcileSuccessStatus: 'Stav odchozího e-mailu byl vypořádán.',
+  resolutionDelivered: 'Potvrzeno doručení',
+  resolutionNotDelivered: 'Potvrzeno nedoručení',
+  resolutionDismissed: 'Uzavřeno bez opakování',
+  reconciledBadge: 'Vypořádáno',
+  paginationPrev: 'Předchozí',
+  paginationNext: 'Další',
+  paginationSummary: (page, totalPages, total) => `Strana ${page} z ${totalPages} (${total})`,
+  draftEditButton: 'Upravit koncept',
+  draftSaveChangesButton: 'Uložit změny',
+  teamSnapshotNotice: 'Týmové zprávy se doručují aktuálním členům týmu v okamžiku odeslání; přečtení a archivace jsou individuální pro každého uživatele.',
   attemptsLabel: (n) => `Pokusy: ${n}/3`,
   messageSentStatus: 'Zpráva byla odeslána.',
   draftSavedStatus: 'Koncept byl uložen.',
@@ -173,6 +211,25 @@ const EN: CommunicationsCopy = {
   statusFailed: 'Failed',
   statusUnknown: 'Unknown',
   statusQueued: 'Queued',
+  statusQuarantined: 'Quarantined (restore)',
+  outboundQuarantinedNotice: 'Quarantined during backup restore to prevent replaying historical email. Verify delivery and reconcile before sending a new notice.',
+  outboundQueuedNotice: 'Delivery is still in flight or was interrupted. Reconcile before creating a replacement dispatch.',
+  reconcileButton: 'Reconcile',
+  reconcileResolutionLabel: 'Verification outcome',
+  reconcileNoteLabel: 'Operator note (audited)',
+  reconcileNotePlaceholder: 'E.g. verified with recipient or SMTP relay logs…',
+  reconcileConfirmButton: 'Record reconciliation',
+  reconcileSuccessStatus: 'Outbound email dispatch reconciled.',
+  resolutionDelivered: 'Confirmed delivered',
+  resolutionNotDelivered: 'Confirmed not delivered',
+  resolutionDismissed: 'Dismissed without resend',
+  reconciledBadge: 'Reconciled',
+  paginationPrev: 'Previous',
+  paginationNext: 'Next',
+  paginationSummary: (page, totalPages, total) => `Page ${page} of ${totalPages} (${total})`,
+  draftEditButton: 'Edit draft',
+  draftSaveChangesButton: 'Save changes',
+  teamSnapshotNotice: 'Team messages are delivered to active team members at send time; read and archive state is tracked individually per user.',
   attemptsLabel: (n) => `Attempts: ${n}/3`,
   messageSentStatus: 'Message sent.',
   draftSavedStatus: 'Draft saved.',
@@ -234,6 +291,25 @@ const DE: CommunicationsCopy = {
   statusFailed: 'Fehlgeschlagen',
   statusUnknown: 'Unklar',
   statusQueued: 'Warteschlange',
+  statusQuarantined: 'Quarantäne (Wiederherstellung)',
+  outboundQuarantinedNotice: 'Nach Sicherungswiederherstellung unter Quarantäne gestellt, um doppelten Versand zu verhindern. Vor Neuversand abklären.',
+  outboundQueuedNotice: 'Zustellung läuft noch oder wurde unterbrochen. Vor Ersatzversand abklären.',
+  reconcileButton: 'Abklären',
+  reconcileResolutionLabel: 'Prüfergebnis',
+  reconcileNoteLabel: 'Notiz des Operators (protokolliert)',
+  reconcileNotePlaceholder: 'Z. B. beim Empfänger oder im SMTP-Protokoll geprüft…',
+  reconcileConfirmButton: 'Abklärung speichern',
+  reconcileSuccessStatus: 'Ausgehender E-Mail-Eintrag abgeklärt.',
+  resolutionDelivered: 'Zustellung bestätigt',
+  resolutionNotDelivered: 'Nicht zugestellt bestätigt',
+  resolutionDismissed: 'Ohne Neuversand geschlossen',
+  reconciledBadge: 'Abgeklärt',
+  paginationPrev: 'Zurück',
+  paginationNext: 'Weiter',
+  paginationSummary: (page, totalPages, total) => `Seite ${page} von ${totalPages} (${total})`,
+  draftEditButton: 'Entwurf bearbeiten',
+  draftSaveChangesButton: 'Änderungen speichern',
+  teamSnapshotNotice: 'Teamnachrichten werden an die zum Sendezeitpunkt aktiven Teammitglieder zugestellt; Lese- und Archivstatus gelten individuell pro Nutzer.',
   attemptsLabel: (n) => `Versuche: ${n}/3`,
   messageSentStatus: 'Nachricht gesendet.',
   draftSavedStatus: 'Entwurf gespeichert.',
@@ -295,6 +371,25 @@ const PL: CommunicationsCopy = {
   statusFailed: 'Błąd',
   statusUnknown: 'Niepewny',
   statusQueued: 'W kolejce',
+  statusQuarantined: 'Kwarantanna (odtworzenie)',
+  outboundQuarantinedNotice: 'Wiadomość poddana kwarantannie po odtworzeniu kopii zapasowej, aby zapobiec powieleniu. Zweryfikuj i rozlicz przed kolejną wysyłką.',
+  outboundQueuedNotice: 'Doręczenie w toku lub przerwane. Rozlicz status przed wysłaniem nowej wiadomości.',
+  reconcileButton: 'Rozlicz status',
+  reconcileResolutionLabel: 'Wynik weryfikacji',
+  reconcileNoteLabel: 'Notatka operatora (audytowana)',
+  reconcileNotePlaceholder: 'Np. potwierdzono u odbiorcy lub w logach SMTP…',
+  reconcileConfirmButton: 'Zapisz rozliczenie',
+  reconcileSuccessStatus: 'Status wiadomości e-mail został rozliczony.',
+  resolutionDelivered: 'Potwierdzono doręczenie',
+  resolutionNotDelivered: 'Potwierdzono brak doręczenia',
+  resolutionDismissed: 'Zamknięto bez ponowienia',
+  reconciledBadge: 'Rozliczono',
+  paginationPrev: 'Poprzednia',
+  paginationNext: 'Następna',
+  paginationSummary: (page, totalPages, total) => `Strona ${page} z ${totalPages} (${total})`,
+  draftEditButton: 'Edytuj szkic',
+  draftSaveChangesButton: 'Zapisz zmiany',
+  teamSnapshotNotice: 'Wiadomości zespołowe są doręczane aktywnym członkom zespołu w chwili wysłania; stan odczytu i archiwizacji jest indywidualny dla każdego użytkownika.',
   attemptsLabel: (n) => `Próby: ${n}/3`,
   messageSentStatus: 'Wiadomość wysłana.',
   draftSavedStatus: 'Szkic zapisany.',
