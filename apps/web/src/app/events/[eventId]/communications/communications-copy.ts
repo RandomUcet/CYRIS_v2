@@ -69,6 +69,12 @@ export interface CommunicationsCopy {
   resolutionNotDelivered: string;
   resolutionDismissed: string;
   reconciledBadge: string;
+  recoverDeadOwnerButton: string;
+  recoverDeadOwnerOwnerLabel: string;
+  recoverDeadOwnerConfirmLabel: string;
+  recoverDeadOwnerNoteLabel: string;
+  recoverDeadOwnerSubmitButton: string;
+  recoverDeadOwnerSuccessStatus: string;
   paginationPrev: string;
   paginationNext: string;
   paginationSummary: (page: number, totalPages: number, total: number) => string;
@@ -139,7 +145,7 @@ const CS: CommunicationsCopy = {
   statusInterrupted: 'Přerušeno',
   statusQuarantined: 'Karanténa (obnova)',
   outboundQuarantinedNotice: 'Zpráva byla po obnově ze zálohy umístěna do karantény proti opětovnému odeslání. Ověřte doručení a proveďte vypořádání.',
-  outboundQueuedNotice: 'Doručení bylo přerušeno (např. při restartu služby). Ověřte doručení a proveďte vypořádání stavu.',
+  outboundQueuedNotice: 'Zámek pokusu vypršel, ale vypršení zámku samo o sobě neprokazuje ukončení vzdáleného SMTP přenosu. Počkejte na uzavření vlastnícím procesem nebo požádejte správce platformy o potvrzení ukončení procesu.',
   outboundSendingNotice: 'Odesílání právě probíhá s aktivním zámkem pokusu. Vypořádání je blokováno do dokončení nebo přerušení.',
   reconcileButton: 'Vypořádat stav',
   reconcileResolutionLabel: 'Výsledek ověření',
@@ -151,6 +157,12 @@ const CS: CommunicationsCopy = {
   resolutionNotDelivered: 'Potvrzeno nedoručení',
   resolutionDismissed: 'Uzavřeno bez opakování',
   reconciledBadge: 'Vypořádáno',
+  recoverDeadOwnerButton: 'Potvrdit pád procesu (správce)',
+  recoverDeadOwnerOwnerLabel: 'ID ukončeného procesu',
+  recoverDeadOwnerConfirmLabel: 'Potvrzuji, že vlastnící API proces byl prokazatelně ukončen a nemá aktivní SMTP spojení.',
+  recoverDeadOwnerNoteLabel: 'Důkaz ověření ukončení procesu (min. 8 znaků, auditováno)',
+  recoverDeadOwnerSubmitButton: 'Převést na nejistý stav',
+  recoverDeadOwnerSuccessStatus: 'Přerušený pokus převeden do nejistého stavu (UNKNOWN); nyní lze provést vypořádání.',
   paginationPrev: 'Předchozí',
   paginationNext: 'Další',
   paginationSummary: (page, totalPages, total) => `Strana ${page} z ${totalPages} (${total})`,
@@ -221,8 +233,8 @@ const EN: CommunicationsCopy = {
   statusInterrupted: 'Interrupted',
   statusQuarantined: 'Quarantined (restore)',
   outboundQuarantinedNotice: 'Quarantined during backup restore to prevent replaying historical email. Verify delivery and reconcile before sending a new notice.',
-  outboundQueuedNotice: 'Delivery attempt was interrupted before completion. Verify relay status and reconcile before creating a replacement dispatch.',
-  outboundSendingNotice: 'Delivery attempt is actively in progress under an active lease. Reconciliation is blocked until it finishes or is interrupted.',
+  outboundQueuedNotice: 'Attempt lease expired, which does not prove remote SMTP quiescence. Wait for the owning process to settle it or ask a platform administrator to confirm process termination.',
+  outboundSendingNotice: 'Delivery attempt is actively in progress under an active lease. Reconciliation is blocked until it finishes or is settled.',
   reconcileButton: 'Reconcile',
   reconcileResolutionLabel: 'Verification outcome',
   reconcileNoteLabel: 'Operator note (audited)',
@@ -233,6 +245,12 @@ const EN: CommunicationsCopy = {
   resolutionNotDelivered: 'Confirmed not delivered',
   resolutionDismissed: 'Dismissed without resend',
   reconciledBadge: 'Reconciled',
+  recoverDeadOwnerButton: 'Confirm dead owner (admin)',
+  recoverDeadOwnerOwnerLabel: 'Terminated owner process ID',
+  recoverDeadOwnerConfirmLabel: 'I confirm the owning API process has terminated and holds no live SMTP transport.',
+  recoverDeadOwnerNoteLabel: 'Process-termination verification note (min. 8 chars, audited)',
+  recoverDeadOwnerSubmitButton: 'Transition to unknown',
+  recoverDeadOwnerSuccessStatus: 'Interrupted attempt transitioned conservatively to UNKNOWN; reconciliation is now available.',
   paginationPrev: 'Previous',
   paginationNext: 'Next',
   paginationSummary: (page, totalPages, total) => `Page ${page} of ${totalPages} (${total})`,
@@ -304,8 +322,8 @@ const DE: CommunicationsCopy = {
   statusInterrupted: 'Unterbrochen',
   statusQuarantined: 'Quarantäne (Wiederherstellung)',
   outboundQuarantinedNotice: 'Nach Sicherungswiederherstellung unter Quarantäne gestellt, um doppelten Versand zu verhindern. Vor Neuversand abklären.',
-  outboundQueuedNotice: 'Zustellversuch wurde vor Abschluss unterbrochen. Status prüfen und vor Ersatzversand abklären.',
-  outboundSendingNotice: 'Zustellversuch läuft aktiv mit gültiger Sperre. Abklärung ist bis zum Abschluss oder Abbruch gesperrt.',
+  outboundQueuedNotice: 'Die Sperre ist abgelaufen, was keinen beendeten SMTP-Transport beweist. Warten Sie auf den Abschluss durch den Besitzerprozess oder lassen Sie den Prozessabbruch durch einen Plattformadministrator bestätigen.',
+  outboundSendingNotice: 'Zustellversuch läuft aktiv mit gültiger Sperre. Abklärung ist bis zum Abschluss gesperrt.',
   reconcileButton: 'Abklären',
   reconcileResolutionLabel: 'Prüfergebnis',
   reconcileNoteLabel: 'Notiz des Operators (protokolliert)',
@@ -316,6 +334,12 @@ const DE: CommunicationsCopy = {
   resolutionNotDelivered: 'Nicht zugestellt bestätigt',
   resolutionDismissed: 'Ohne Neuversand geschlossen',
   reconciledBadge: 'Abgeklärt',
+  recoverDeadOwnerButton: 'Prozessabbruch bestätigen (Admin)',
+  recoverDeadOwnerOwnerLabel: 'Beendete Besitzerprozess-ID',
+  recoverDeadOwnerConfirmLabel: 'Ich bestätige, dass der zuständige API-Prozess beendet ist und keinen aktiven SMTP-Transport hält.',
+  recoverDeadOwnerNoteLabel: 'Nachweis der Prozessbeendigung (mind. 8 Zeichen, protokolliert)',
+  recoverDeadOwnerSubmitButton: 'Auf Unklar setzen',
+  recoverDeadOwnerSuccessStatus: 'Unterbrochener Versuch konservativ auf UNKLAR gesetzt; Abklärung ist nun möglich.',
   paginationPrev: 'Zurück',
   paginationNext: 'Weiter',
   paginationSummary: (page, totalPages, total) => `Seite ${page} von ${totalPages} (${total})`,
@@ -387,8 +411,8 @@ const PL: CommunicationsCopy = {
   statusInterrupted: 'Przerwano',
   statusQuarantined: 'Kwarantanna (odtworzenie)',
   outboundQuarantinedNotice: 'Wiadomość poddana kwarantannie po odtworzeniu kopii zapasowej, aby zapobiec powieleniu. Zweryfikuj i rozlicz przed kolejną wysyłką.',
-  outboundQueuedNotice: 'Próba doręczenia została przerwana przed zakończeniem. Zweryfikuj i rozlicz status przed kolejną wysyłką.',
-  outboundSendingNotice: 'Wysyłka jest aktywnie w toku z ważną dzierżawą. Rozliczenie jest zablokowane do zakończenia lub przerwania.',
+  outboundQueuedNotice: 'Dzierżawa próby wygasła, co nie dowodzi zakończenia zdalnego transportu SMTP. Poczekaj na rozstrzygnięcie przez proces właściciela lub poproś administratora platformy o potwierdzenie zakończenia procesu.',
+  outboundSendingNotice: 'Wysyłka jest aktywnie w toku z ważną dzierżawą. Rozliczenie jest zablokowane do zakończenia.',
   reconcileButton: 'Rozlicz status',
   reconcileResolutionLabel: 'Wynik weryfikacji',
   reconcileNoteLabel: 'Notatka operatora (audytowana)',
@@ -399,6 +423,12 @@ const PL: CommunicationsCopy = {
   resolutionNotDelivered: 'Potwierdzono brak doręczenia',
   resolutionDismissed: 'Zamknięto bez ponowienia',
   reconciledBadge: 'Rozliczono',
+  recoverDeadOwnerButton: 'Potwierdź zatrzymanie procesu (admin)',
+  recoverDeadOwnerOwnerLabel: 'ID zakończonego procesu właściciela',
+  recoverDeadOwnerConfirmLabel: 'Potwierdzam, że proces API właściciela został zatrzymany i nie utrzymuje połączenia SMTP.',
+  recoverDeadOwnerNoteLabel: 'Notatka weryfikacji zatrzymania procesu (min. 8 znaków, audytowana)',
+  recoverDeadOwnerSubmitButton: 'Przejdź do stanu Niepewny',
+  recoverDeadOwnerSuccessStatus: 'Przerwana próba przeszła zachowawczo do stanu NIEPEWNY; możliwe jest rozliczenie.',
   paginationPrev: 'Poprzednia',
   paginationNext: 'Następna',
   paginationSummary: (page, totalPages, total) => `Strona ${page} z ${totalPages} (${total})`,

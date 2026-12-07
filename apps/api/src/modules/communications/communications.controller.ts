@@ -20,6 +20,7 @@ import {
   ReplyInternalThreadSchema,
   SendOutboundEmailSchema,
   ReconcileOutboundEmailSchema,
+  RecoverInterruptedOutboundEmailSchema,
 } from '@cyris/contracts';
 import { AuthGuard, type CyrisRequest } from '../auth/guards/auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -194,5 +195,19 @@ export class CommunicationsController {
     const parsed = ReconcileOutboundEmailSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid reconciliation payload');
     return this.comms.reconcileOutboundEmail(eventId, user, dispatchId, parsed.data);
+  }
+
+  @Post('outbound-email/:dispatchId/recover-interrupted')
+  recoverInterruptedOutbound(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('dispatchId', ParseUUIDPipe) dispatchId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: CyrisRequest,
+    @Body() body: unknown,
+  ) {
+    this.denyPreviewWrite(req);
+    const parsed = RecoverInterruptedOutboundEmailSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid interrupted-process recovery payload');
+    return this.comms.recoverInterruptedOutboundEmail(eventId, user, dispatchId, parsed.data);
   }
 }

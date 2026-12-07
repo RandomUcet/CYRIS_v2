@@ -80,6 +80,10 @@ export default function CommunicationsPage() {
   const [reconcileResolution, setReconcileResolution] =
     useState<OutboundReconciliationResolution>('CONFIRMED_NOT_DELIVERED');
   const [reconcileNote, setReconcileNote] = useState('');
+  const [recoveringId, setRecoveringId] = useState<string | null>(null);
+  const [recoverOwnerInput, setRecoverOwnerInput] = useState('');
+  const [recoverConfirmed, setRecoverConfirmed] = useState(false);
+  const [recoverNote, setRecoverNote] = useState('');
 
   const aliveRef = useRef(true);
   useEffect(() => {
@@ -338,6 +342,31 @@ export default function CommunicationsPage() {
     }
   };
 
+  const handleRecoverDeadOwner = async (dispatchId: string) => {
+    if (readOnlyPreview || busy || !recoverConfirmed || recoverOwnerInput.trim().length < 3 || recoverNote.trim().length < 8) {
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.recoverInterruptedOutboundEmailDispatch(eventId, dispatchId, {
+      confirmedOwnerId: recoverOwnerInput.trim(),
+      confirmProcessTerminated: true,
+      note: recoverNote.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => prev.map((d) => (d.id === dispatchId ? res.data! : d)));
+      setRecoveringId(null);
+      setRecoverOwnerInput('');
+      setRecoverConfirmed(false);
+      setRecoverNote('');
+      setStatusMsg(copy.recoverDeadOwnerSuccessStatus);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
   const handleRetryOutbound = async (dispatchId: string) => {
     if (readOnlyPreview || busy) return;
     setBusy(true);
@@ -574,7 +603,7 @@ export default function CommunicationsPage() {
                         {d.reconciliationNote ? ` — ${d.reconciliationNote}` : ''}
                       </div>
                     )}
-                    {(d.canRetry || d.canReconcile) && !readOnlyPreview && (
+                    {(d.canRetry || d.canReconcile || d.canRecoverDeadOwner) && !readOnlyPreview && (
                       <div className={styles.actionRow}>
                         {d.canRetry && (
                           <button
@@ -593,6 +622,7 @@ export default function CommunicationsPage() {
                             disabled={busy}
                             onClick={() => {
                               setReconcilingId(d.id);
+                              setRecoveringId(null);
                               setReconcileResolution('CONFIRMED_NOT_DELIVERED');
                               setReconcileNote('');
                             }}
@@ -600,6 +630,74 @@ export default function CommunicationsPage() {
                             {copy.reconcileButton}
                           </button>
                         )}
+                        {d.canRecoverDeadOwner && recoveringId !== d.id && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => {
+                              setRecoveringId(d.id);
+                              setReconcilingId(null);
+                              setRecoverOwnerInput('');
+                              setRecoverConfirmed(false);
+                              setRecoverNote('');
+                            }}
+                          >
+                            {copy.recoverDeadOwnerButton}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {recoveringId === d.id && d.canRecoverDeadOwner && !readOnlyPreview && (
+                      <div className={styles.infoBox} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <label className={styles.field}>
+                          {copy.recoverDeadOwnerOwnerLabel} ({d.attemptOwnerId})
+                          <input
+                            type="text"
+                            value={recoverOwnerInput}
+                            onChange={(e) => setRecoverOwnerInput(e.target.value)}
+                            placeholder={d.attemptOwnerId ?? ''}
+                          />
+                        </label>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={recoverConfirmed}
+                            onChange={(e) => setRecoverConfirmed(e.target.checked)}
+                          />
+                          <span>{copy.recoverDeadOwnerConfirmLabel}</span>
+                        </label>
+                        <label className={styles.field}>
+                          {copy.recoverDeadOwnerNoteLabel}
+                          <textarea
+                            rows={2}
+                            maxLength={1000}
+                            value={recoverNote}
+                            onChange={(e) => setRecoverNote(e.target.value)}
+                          />
+                        </label>
+                        <div className={styles.actionRow}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={
+                              busy ||
+                              !recoverConfirmed ||
+                              recoverOwnerInput.trim() !== (d.attemptOwnerId ?? '') ||
+                              recoverNote.trim().length < 8
+                            }
+                            onClick={() => void handleRecoverDeadOwner(d.id)}
+                          >
+                            {copy.recoverDeadOwnerSubmitButton}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            onClick={() => setRecoveringId(null)}
+                          >
+                            {copy.cancelButton}
+                          </button>
+                        </div>
                       </div>
                     )}
                     {reconcilingId === d.id && !readOnlyPreview && (

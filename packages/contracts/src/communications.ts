@@ -56,6 +56,13 @@ export const ReconcileOutboundEmailSchema = z.object({
 }).strict();
 export type ReconcileOutboundEmailInput = z.infer<typeof ReconcileOutboundEmailSchema>;
 
+export const RecoverInterruptedOutboundEmailSchema = z.object({
+  confirmedOwnerId: z.string().trim().min(3).max(128),
+  confirmProcessTerminated: z.literal(true),
+  note: z.string().trim().min(8).max(1000),
+}).strict();
+export type RecoverInterruptedOutboundEmailInput = z.infer<typeof RecoverInterruptedOutboundEmailSchema>;
+
 export type CommunicationDirectoryUser = {
   id: string;
   displayName: string;
@@ -168,10 +175,12 @@ export type OutboundEmailDispatchRecord = {
   status: 'QUEUED' | 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'QUARANTINED';
   deliveryState: OutboundEmailDeliveryState;
   attemptCount: number;
+  attemptOwnerId: string | null;
   attemptLeaseExpiresAt: string | null;
   lastError: string | null;
   canRetry: boolean;
   canReconcile: boolean;
+  canRecoverDeadOwner: boolean;
   idempotencyKey: string | null;
   reconciledAt: string | null;
   reconciledByName: string | null;

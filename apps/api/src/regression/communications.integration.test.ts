@@ -587,13 +587,17 @@ skipWithoutVerifiedDatabase(
     const aliceId = generateId();
     const bobId = generateId();
     const exconId = generateId();
+    const adminId = generateId();
     const aliceMemberId = generateId();
     const bobMemberId = generateId();
     const exconMemberId = generateId();
+    const adminMemberId = generateId();
     const exconRoleId = generateId();
+    const adminRoleId = generateId();
 
     const alice = { id: aliceId, status: 'ACTIVE', email: `${aliceId}@example.invalid`, displayName: 'Race Alice' } as any;
     const excon = { id: exconId, status: 'ACTIVE', email: `${exconId}@example.invalid`, displayName: 'Race EXCON' } as any;
+    const platformAdmin = { id: adminId, status: 'ACTIVE', email: `${adminId}@example.invalid`, displayName: 'Race Platform Admin' } as any;
 
     let nextOutcome: 'accepted' | 'failed' = 'failed';
     let smtpCalls = 0;
@@ -620,20 +624,27 @@ skipWithoutVerifiedDatabase(
         { id: aliceId, email: `${aliceId}@example.invalid`, displayName: 'Race Alice', status: 'ACTIVE' },
         { id: bobId, email: `${bobId}@example.invalid`, displayName: 'Race Bob', status: 'ACTIVE' },
         { id: exconId, email: `${exconId}@example.invalid`, displayName: 'Race EXCON', status: 'ACTIVE' },
+        { id: adminId, email: `${adminId}@example.invalid`, displayName: 'Race Platform Admin', status: 'ACTIVE' },
       ]);
       await db.insert(events).values({ id: eventId, slug: eventId, name: 'Comms Concurrency Op', status: 'ACTIVE' });
       await db.insert(eventMemberships).values([
         { id: aliceMemberId, eventId, userId: aliceId, status: 'ACTIVE' },
         { id: bobMemberId, eventId, userId: bobId, status: 'ACTIVE' },
         { id: exconMemberId, eventId, userId: exconId, status: 'ACTIVE' },
+        { id: adminMemberId, eventId, userId: adminId, status: 'ACTIVE' },
       ]);
-      await db.insert(roles).values({ id: exconRoleId, eventId, name: 'Race EXCON', slug: 'race-excon' });
-      await db.insert(rolePermissions).values({
-        roleId: exconRoleId,
-        permissionKey: Permissions.COMMUNICATION_EMAIL_SEND,
-        scope: 'EVENT',
-      });
-      await db.insert(roleAssignments).values({ roleId: exconRoleId, membershipId: exconMemberId });
+      await db.insert(roles).values([
+        { id: exconRoleId, eventId, name: 'Race EXCON', slug: 'race-excon' },
+        { id: adminRoleId, eventId: null, name: 'Race Platform Admin', slug: `race-admin-${adminRoleId.slice(0, 8)}` },
+      ]);
+      await db.insert(rolePermissions).values([
+        { roleId: exconRoleId, permissionKey: Permissions.COMMUNICATION_EMAIL_SEND, scope: 'EVENT' },
+        { roleId: adminRoleId, permissionKey: Permissions.PLATFORM_MANAGE, scope: 'PLATFORM' },
+      ]);
+      await db.insert(roleAssignments).values([
+        { roleId: exconRoleId, membershipId: exconMemberId },
+        { roleId: adminRoleId, userId: adminId },
+      ]);
 
       const provider = { client: db } as any;
       const auth = new AuthorizationService(provider);
@@ -853,7 +864,10 @@ skipWithoutVerifiedDatabase(
       assert.equal(finishedInFlight.deliveryState, 'ACCEPTED');
       assert.equal(finishedInFlight.attemptLeaseExpiresAt, null);
 
-      // 6. Crashed / expired-lease QUEUED row -> surfaces as INTERRUPTED, reconciles atomically, fences late zombie completion!
+      // 6. Crashed / expired-lease token-owned QUEUED row:
+      //    lease expiry alone NEVER allows direct reconciliation; explicit Platform Admin
+      //    dead-owner confirmation transitions conservatively to UNKNOWN (never retryable),
+      //    after which ordinary reconciliation succeeds and fences late zombie completion.
       const crashedDispatchId = generateId();
       const crashedToken = generateId();
       await db.insert(outboundEmailDispatches).values({
@@ -872,15 +886,76 @@ skipWithoutVerifiedDatabase(
         attemptLeaseExpiresAt: new Date(Date.now() - 15_000),
         lastAttemptAt: new Date(Date.now() - 45_000),
       });
-      const listWithCrashed = await replicaB.listOutboundDispatches(eventId, excon);
-      const crashedView = listWithCrashed.find((d) => d.id === crashedDispatchId)!;
-      assert.equal(crashedView.status, 'QUEUED');
-      assert.equal(crashedView.deliveryState, 'INTERRUPTED');
-      assert.equal(crashedView.canReconcile, true);
+      const crashedViewExcon = (await replicaB.listOutboundDispatches(eventId, excon)).find(
+        (d) => d.id === crashedDispatchId,
+      )!;
+      assert.equal(crashedViewExcon.status, 'QUEUED');
+      assert.equal(crashedViewExcon.deliveryState, 'INTERRUPTED');
+      assert.equal(crashedViewExcon.canReconcile, false);
+      assert.equal(crashedViewExcon.canRecoverDeadOwner, false);
 
+      // Direct reconciliation MUST be rejected despite expired lease
+      await assert.rejects(
+        replicaB.reconcileOutboundEmail(eventId, excon, crashedDispatchId, {
+          resolution: 'CONFIRMED_NOT_DELIVERED',
+          note: 'Premature reconciliation based solely on lease expiry must fail.',
+        }),
+        ConflictException,
+      );
+
+      // Non-admin event communications operator cannot declare process death (403 Forbidden)
+      await assert.rejects(
+        replicaB.recoverInterruptedOutboundEmail(eventId, excon, crashedDispatchId, {
+          confirmedOwnerId: 'api-dead-instance',
+          confirmProcessTerminated: true,
+          note: 'Non-admin operator attempting dead-owner recovery.',
+        }),
+        ForbiddenException,
+      );
+
+      // Platform admin sees canRecoverDeadOwner=true, wrong owner ID rejected (409)
+      const crashedViewAdmin = (await replicaB.listOutboundDispatches(eventId, platformAdmin)).find(
+        (d) => d.id === crashedDispatchId,
+      )!;
+      assert.equal(crashedViewAdmin.canRecoverDeadOwner, true);
+      assert.equal(crashedViewAdmin.attemptOwnerId, 'api-dead-instance');
+      await assert.rejects(
+        replicaB.recoverInterruptedOutboundEmail(eventId, platformAdmin, crashedDispatchId, {
+          confirmedOwnerId: 'api-wrong-instance',
+          confirmProcessTerminated: true,
+          note: 'Wrong owner ID must be rejected.',
+        }),
+        ConflictException,
+      );
+
+      // Platform admin explicitly confirms exact terminated owner -> transitions conservatively to UNKNOWN
+      const recoveredDead = await replicaB.recoverInterruptedOutboundEmail(eventId, platformAdmin, crashedDispatchId, {
+        confirmedOwnerId: 'api-dead-instance',
+        confirmProcessTerminated: true,
+        note: 'Verified container api-dead-instance exited in host docker ps before recovery.',
+      });
+      assert.equal(recoveredDead.status, 'UNKNOWN');
+      assert.equal(recoveredDead.deliveryState, 'UNKNOWN');
+      assert.equal(recoveredDead.canRetry, false);
+      assert.equal(recoveredDead.canReconcile, true);
+      assert.equal(recoveredDead.canRecoverDeadOwner, false);
+      assert.equal(recoveredDead.lastError, 'owner_process_confirmed_dead');
+      const deadOwnerAudits = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.eventId, eventId),
+            eq(auditEvents.resourceId, crashedDispatchId),
+            eq(auditEvents.action, 'communication.outbound_email.dead_owner_recovered'),
+          ),
+        );
+      assert.equal(deadOwnerAudits.length, 1);
+
+      // Ordinary operator reconciliation now succeeds on the settled UNKNOWN row
       const reconciledCrashed = await replicaB.reconcileOutboundEmail(eventId, excon, crashedDispatchId, {
         resolution: 'CONFIRMED_NOT_DELIVERED',
-        note: 'Verified relay received no DATA after worker crash.',
+        note: 'Verified relay received no DATA after confirmed worker crash.',
       });
       assert.equal(reconciledCrashed.reconciliationResolution, 'CONFIRMED_NOT_DELIVERED');
       assert.equal(reconciledCrashed.canReconcile, false);
@@ -900,6 +975,35 @@ skipWithoutVerifiedDatabase(
         )
         .returning({ id: outboundEmailDispatches.id });
       assert.equal(zombieUpdated.length, 0);
+
+      // 6b. Legitimate legacy tokenless QUEUED row (attemptToken=null) remains directly reconcilable!
+      const legacyQueuedId = generateId();
+      await db.insert(outboundEmailDispatches).values({
+        id: legacyQueuedId,
+        eventId,
+        senderUserId: exconId,
+        recipientUserId: bobId,
+        recipientLabel: 'Race Bob',
+        recipientHash: 'd'.repeat(64),
+        subjectSummary: 'Legacy tokenless queued dispatch',
+        noticeText: 'Pre-0053 queued row with no attempt token must remain directly reconcilable.',
+        status: 'QUEUED',
+        attemptCount: 1,
+        attemptOwnerId: null,
+        attemptToken: null,
+        attemptLeaseExpiresAt: null,
+        lastAttemptAt: new Date(Date.now() - 60_000),
+      });
+      const legacyQueuedView = (await replicaB.listOutboundDispatches(eventId, excon)).find(
+        (d) => d.id === legacyQueuedId,
+      )!;
+      assert.equal(legacyQueuedView.canReconcile, true);
+      const reconciledLegacyQueued = await replicaB.reconcileOutboundEmail(eventId, excon, legacyQueuedId, {
+        resolution: 'DISMISSED',
+        note: 'Reconciled pre-0053 tokenless queued dispatch.',
+      });
+      assert.equal(reconciledLegacyQueued.reconciliationResolution, 'DISMISSED');
+      assert.equal(reconciledLegacyQueued.canReconcile, false);
 
       // 7. Graceful shutdown with a REAL loopback SMTP server hanging after DATA:
       //    proves onApplicationShutdown() actually aborts & closes the live SMTP TCP socket,
@@ -1078,8 +1182,9 @@ skipWithoutVerifiedDatabase(
       assert.equal(lateBlockedResult.canRetry, false);
       assert.equal(lateBlockedResult.lastError, 'process_shutdown_delivery_uncertain');
 
-      // 9. Lost heartbeat / lost ownership aborts active transport, blocks remaining recipients,
-      //    and fences late transport completion if operator reconciles concurrently!
+      // 9. Cross-replica lease expiry while original SMTP transport remains unsettled:
+      //    proves peer reconciliation CANNOT win based solely on lease expiration BEFORE
+      //    heartbeat cancellation and BEFORE the original transport actually settles!
       let heartbeatLostSignalAborted = false;
       let releaseHeartbeatLostSmtp!: () => void;
       let heartbeatLostStarted!: () => void;
@@ -1107,7 +1212,7 @@ skipWithoutVerifiedDatabase(
           await new Promise<void>((resolve) => {
             releaseHeartbeatLostSmtp = resolve;
           });
-          return { outcome: 'accepted' as const };
+          return { outcome: 'failed' as const, reason: 'connection' as const };
         },
       };
       const multiUnitId = generateId();
@@ -1136,7 +1241,7 @@ skipWithoutVerifiedDatabase(
         heartbeatMail as any,
         smtpsConfig as any,
         undefined,
-        { outboundLeaseMs: 1_500, heartbeatIntervalMs: 60, shutdownDrainTimeoutMs: 500 },
+        { outboundLeaseMs: 1_500, heartbeatIntervalMs: 80, shutdownDrainTimeoutMs: 500 },
       );
       const hbFlight = heartbeatReplica.sendOutboundEmail(eventId, excon, {
         recipientType: 'UNIT',
@@ -1149,47 +1254,67 @@ skipWithoutVerifiedDatabase(
       const hbRow = (await replicaB.listOutboundDispatches(eventId, excon)).find(
         (d) => d.subjectSummary === 'Lost heartbeat ownership fence notice',
       )!;
-      // Simulate lease expiry + concurrent operator reconciliation taking ownership away!
+
+      // Expire lease in DB while heartbeatReplica's SMTP transport is STILL actively blocked!
       await db
         .update(outboundEmailDispatches)
         .set({ attemptLeaseExpiresAt: new Date(Date.now() - 5_000) })
         .where(eq(outboundEmailDispatches.id, hbRow.id));
 
-      // Two concurrent operators racing reconcileOutboundEmail -> strictly 1 winner & 1 ConflictException!
+      // Peer replica B MUST NOT be able to reconcile while original transport is unsettled!
+      await assert.rejects(
+        replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
+          resolution: 'CONFIRMED_NOT_DELIVERED',
+          note: 'Premature peer reconciliation after lease expiry must fail.',
+        }),
+        ConflictException,
+      );
+      // Even live owning replica CANNOT be declared terminated via dead-owner recovery while alive!
+      await assert.rejects(
+        heartbeatReplica.recoverInterruptedOutboundEmail(eventId, platformAdmin, hbRow.id, {
+          confirmedOwnerId: hbRow.attemptOwnerId!,
+          confirmProcessTerminated: true,
+          note: 'Live owning replica must reject self dead-owner recovery.',
+        }),
+        ConflictException,
+      );
+
+      // Heartbeat tick sees 0 rows updated (due to #245 unexpired-lease predicate) -> aborts active transport!
+      await heartbeatLostAbortedPromise;
+      assert.equal(heartbeatLostSignalAborted, true);
+
+      // Even after abort signal fires, while transport promise is STILL unsettled, peer reconciliation MUST STILL FAIL!
+      await assert.rejects(
+        replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
+          resolution: 'CONFIRMED_NOT_DELIVERED',
+          note: 'Peer reconciliation while transport is still unwinding must fail.',
+        }),
+        ConflictException,
+      );
+
+      // Now release blocked transport -> MUST skip recipient #2 and settle conservatively to UNKNOWN!
+      releaseHeartbeatLostSmtp();
+      const settledHb = await hbFlight;
+      assert.equal(multiRecipientCalls.length, 1, 'Lost ownership must stop batch before sending subsequent recipients');
+      assert.equal(settledHb.status, 'UNKNOWN');
+      assert.equal(settledHb.canRetry, false);
+      assert.equal(settledHb.canReconcile, true);
+
+      // NOW that the transport has actually settled to UNKNOWN, two concurrent operators racing
+      // reconcileOutboundEmail yield strictly 1 winner, 1 ConflictException, and 1 audit event!
       const reconcileRace = await Promise.allSettled([
         replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
           resolution: 'CONFIRMED_DELIVERED',
-          note: 'Operator A confirmed delivery on relay logs.',
+          note: 'Operator A confirmed delivery on relay logs after settlement.',
         }),
         replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
           resolution: 'DISMISSED',
-          note: 'Operator B racing concurrent reconciliation.',
+          note: 'Operator B racing concurrent reconciliation after settlement.',
         }),
       ]);
       assert.equal(reconcileRace.filter((r) => r.status === 'fulfilled').length, 1);
       assert.equal(reconcileRace.filter((r) => r.status === 'rejected').length, 1);
       assert.ok((reconcileRace.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason instanceof ConflictException);
-
-      // Next heartbeat tick sees 0 rows updated -> immediately aborts active transport!
-      await heartbeatLostAbortedPromise;
-      assert.equal(heartbeatLostSignalAborted, true);
-
-      // Release blocked transport -> must NOT send to recipient #2 and must be fenced (0 DB rows updated + audit)!
-      releaseHeartbeatLostSmtp();
-      const postLateHb = await hbFlight;
-      assert.equal(multiRecipientCalls.length, 1, 'Lost ownership must stop batch before sending subsequent recipients');
-      assert.ok(postLateHb.reconciledAt !== null, 'Late completion must NOT overwrite reconciled dispatch');
-      const fencedAudits = await db
-        .select({ id: auditEvents.id })
-        .from(auditEvents)
-        .where(
-          and(
-            eq(auditEvents.eventId, eventId),
-            eq(auditEvents.resourceId, hbRow.id),
-            eq(auditEvents.action, 'communication.outbound_email.fenced_late_completion'),
-          ),
-        );
-      assert.equal(fencedAudits.length, 1, 'Late fenced completion must emit immutable audit record');
       const reconciledAudits = await db
         .select({ id: auditEvents.id })
         .from(auditEvents)

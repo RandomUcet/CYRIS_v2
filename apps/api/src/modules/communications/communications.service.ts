@@ -45,6 +45,7 @@ import type {
   ReplyInternalThreadInput,
   SendOutboundEmailInput,
   ReconcileOutboundEmailInput,
+  RecoverInterruptedOutboundEmailInput,
   OutboundEmailDispatchRecord,
 } from '@cyris/contracts';
 import { DatabaseService } from '../database/database.service.js';
@@ -1458,9 +1459,18 @@ export class CommunicationsService implements OnApplicationShutdown {
     ].join('\n');
   }
 
+  private async isPlatformAdministrator(user: AuthenticatedUser): Promise<boolean> {
+    return this.auth.authorize({
+      user,
+      permission: Permissions.PLATFORM_MANAGE,
+      txClient: this.db.client,
+    });
+  }
+
   private async getOutboundDispatchById(
     eventId: string,
     dispatchId: string,
+    options?: { isPlatformAdmin?: boolean },
   ): Promise<OutboundEmailDispatchRecord | null> {
     const [row] = await this.db.client
       .select({ dispatch: outboundEmailDispatches, senderName: users.displayName })
@@ -1478,7 +1488,7 @@ export class CommunicationsService implements OnApplicationShutdown {
         .limit(1);
       reconciledByName = rec?.displayName ?? null;
     }
-    return this.mapOutboundDispatch(row.dispatch, row.senderName, reconciledByName);
+    return this.mapOutboundDispatch(row.dispatch, row.senderName, reconciledByName, options);
   }
 
   private isOutboundAttemptActive(
@@ -1676,11 +1686,26 @@ export class CommunicationsService implements OnApplicationShutdown {
     dispatch: typeof outboundEmailDispatches.$inferSelect,
     senderName: string,
     reconciledByName: string | null,
+    options?: { isPlatformAdmin?: boolean },
   ): OutboundEmailDispatchRecord {
     const status = dispatch.status as OutboundEmailDispatchRecord['status'];
     const activeSending = this.isOutboundAttemptActive(dispatch);
+    const hasAttemptToken = dispatch.attemptToken !== null;
     const deliveryState: OutboundEmailDispatchRecord['deliveryState'] =
       status === 'QUEUED' ? (activeSending ? 'SENDING' : 'INTERRUPTED') : status;
+    // Lease expiration alone never proves remote SMTP quiescence for a token-owned QUEUED row.
+    // Ordinary reconciliation is allowed only for UNKNOWN, QUARANTINED, or legacy tokenless QUEUED rows.
+    const canReconcile =
+      dispatch.reconciledAt === null &&
+      (status === 'UNKNOWN' || status === 'QUARANTINED' || (status === 'QUEUED' && !hasAttemptToken));
+    const canRecoverDeadOwner =
+      Boolean(options?.isPlatformAdmin) &&
+      dispatch.reconciledAt === null &&
+      status === 'QUEUED' &&
+      hasAttemptToken &&
+      !activeSending &&
+      Boolean(dispatch.attemptOwnerId) &&
+      dispatch.attemptOwnerId !== this.instanceId;
     return {
       id: dispatch.id,
       eventId: dispatch.eventId,
@@ -1691,12 +1716,12 @@ export class CommunicationsService implements OnApplicationShutdown {
       status,
       deliveryState,
       attemptCount: dispatch.attemptCount,
+      attemptOwnerId: dispatch.attemptOwnerId ?? null,
       attemptLeaseExpiresAt: dispatch.attemptLeaseExpiresAt?.toISOString() ?? null,
       lastError: dispatch.lastError,
       canRetry: status === 'FAILED' && dispatch.attemptCount < MAX_OUTBOUND_ATTEMPTS && dispatch.reconciledAt === null,
-      canReconcile:
-        dispatch.reconciledAt === null &&
-        (status === 'UNKNOWN' || status === 'QUARANTINED' || (status === 'QUEUED' && !activeSending)),
+      canReconcile,
+      canRecoverDeadOwner,
       idempotencyKey: dispatch.idempotencyKey ?? null,
       reconciledAt: dispatch.reconciledAt?.toISOString() ?? null,
       reconciledByName,
@@ -1717,6 +1742,7 @@ export class CommunicationsService implements OnApplicationShutdown {
     if (!(await this.canSendOutboundEmail(eventId, user))) {
       throw new ForbiddenException('Authorized outbound email permission required');
     }
+    const isPlatformAdmin = await this.isPlatformAdministrator(user);
     const rows = await this.db.client
       .select({ dispatch: outboundEmailDispatches, senderName: users.displayName })
       .from(outboundEmailDispatches)
@@ -1742,6 +1768,7 @@ export class CommunicationsService implements OnApplicationShutdown {
         dispatch,
         senderName,
         dispatch.reconciledByUserId ? (reconcilerMap.get(dispatch.reconciledByUserId) ?? null) : null,
+        { isPlatformAdmin },
       ),
     );
   }
@@ -2032,10 +2059,14 @@ export class CommunicationsService implements OnApplicationShutdown {
       throw new ConflictException('Outbound email dispatch has already been reconciled');
     }
     if (!['QUEUED', 'UNKNOWN', 'QUARANTINED'].includes(existing.status)) {
-      throw new ConflictException('Only interrupted (QUEUED), ambiguous (UNKNOWN), or quarantined dispatches can be reconciled');
+      throw new ConflictException('Only legacy tokenless queued, ambiguous (UNKNOWN), or quarantined dispatches can be reconciled');
     }
-    if (this.isOutboundAttemptActive(existing)) {
-      throw new ConflictException('Outbound delivery attempt is still actively in progress; wait until it finishes or fails before reconciling');
+    if (existing.status === 'QUEUED' && existing.attemptToken !== null) {
+      throw new ConflictException(
+        this.isOutboundAttemptActive(existing)
+          ? 'Outbound delivery attempt is still actively in progress; wait until it settles before reconciling'
+          : 'Token-owned outbound delivery has not settled; lease expiration does not prove remote transport quiescence. Wait for the owning process to settle it or have a platform administrator confirm process termination.',
+      );
     }
 
     const now = new Date();
@@ -2051,7 +2082,7 @@ export class CommunicationsService implements OnApplicationShutdown {
           attemptToken: null,
           attemptLeaseExpiresAt: null,
           ...(existing.status === 'QUEUED'
-            ? { lastError: sql`COALESCE(${outboundEmailDispatches.lastError}, 'interrupted_attempt')` }
+            ? { lastError: sql`COALESCE(${outboundEmailDispatches.lastError}, 'legacy_queued_reconciled')` }
             : {}),
           updatedAt: now,
         })
@@ -2062,16 +2093,14 @@ export class CommunicationsService implements OnApplicationShutdown {
             isNull(outboundEmailDispatches.reconciledAt),
             eq(outboundEmailDispatches.status, existing.status),
             eq(outboundEmailDispatches.attemptCount, existing.attemptCount),
-            existing.status === 'QUEUED'
-              ? sql`(${outboundEmailDispatches.attemptLeaseExpiresAt} IS NULL OR ${outboundEmailDispatches.attemptLeaseExpiresAt} <= NOW())`
-              : sql`true`,
+            existing.status === 'QUEUED' ? isNull(outboundEmailDispatches.attemptToken) : sql`true`,
           ),
         )
         .returning({ id: outboundEmailDispatches.id });
       if (!claimed) {
         throw new ConflictException(
           existing.status === 'QUEUED'
-            ? 'Outbound delivery attempt is still actively in progress or already changed'
+            ? 'Token-owned outbound delivery cannot be reconciled directly or already changed'
             : 'Outbound email dispatch changed or was already reconciled',
         );
       }
@@ -2093,6 +2122,92 @@ export class CommunicationsService implements OnApplicationShutdown {
       });
     });
 
-    return (await this.getOutboundDispatchById(eventId, dispatchId))!;
+    const isPlatformAdmin = await this.isPlatformAdministrator(user);
+    return (await this.getOutboundDispatchById(eventId, dispatchId, { isPlatformAdmin }))!;
+  }
+
+  /**
+   * Explicit, platform-administrator operational recovery for a genuinely terminated API process.
+   * Lease expiration alone never proves remote SMTP quiescence; the platform administrator must
+   * verify that the exact owning instance has stopped before transitioning the row conservatively
+   * to UNKNOWN (never retryable FAILED, never auto-resent) so ordinary reconciliation can proceed.
+   */
+  async recoverInterruptedOutboundEmail(
+    eventId: string,
+    user: AuthenticatedUser,
+    dispatchId: string,
+    input: RecoverInterruptedOutboundEmailInput,
+  ): Promise<OutboundEmailDispatchRecord> {
+    if (!(await this.isPlatformAdministrator(user))) {
+      throw new ForbiddenException('Platform administrator permission required to confirm terminated outbound owner process');
+    }
+    await this.assertEventWritable(eventId);
+    const [existing] = await this.db.client
+      .select()
+      .from(outboundEmailDispatches)
+      .where(and(eq(outboundEmailDispatches.id, dispatchId), eq(outboundEmailDispatches.eventId, eventId)))
+      .limit(1);
+    if (!existing) throw new NotFoundException('Outbound email dispatch not found');
+    if (existing.reconciledAt !== null) {
+      throw new ConflictException('Outbound email dispatch has already been reconciled');
+    }
+    if (existing.status !== 'QUEUED' || existing.attemptToken === null || !existing.attemptOwnerId) {
+      throw new ConflictException('Only token-owned queued outbound dispatches require dead-owner recovery');
+    }
+    if (this.activeAttempts.has(existing.attemptToken) || existing.attemptOwnerId === this.instanceId) {
+      throw new ConflictException('Owning API process is alive; cannot declare it terminated while active');
+    }
+    if (existing.attemptOwnerId !== input.confirmedOwnerId) {
+      throw new ConflictException('Confirmed owner process ID does not match the recorded attempt owner');
+    }
+    if (this.isOutboundAttemptActive(existing)) {
+      throw new ConflictException('Outbound delivery lease is still active; wait for lease expiration and verify process termination');
+    }
+
+    const now = new Date();
+    await this.db.client.transaction(async (tx) => {
+      const [recovered] = await tx
+        .update(outboundEmailDispatches)
+        .set({
+          status: 'UNKNOWN',
+          attemptToken: null,
+          attemptLeaseExpiresAt: null,
+          lastError: 'owner_process_confirmed_dead',
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(outboundEmailDispatches.id, dispatchId),
+            eq(outboundEmailDispatches.eventId, eventId),
+            eq(outboundEmailDispatches.status, 'QUEUED'),
+            isNull(outboundEmailDispatches.reconciledAt),
+            eq(outboundEmailDispatches.attemptCount, existing.attemptCount),
+            eq(outboundEmailDispatches.attemptToken, existing.attemptToken!),
+            eq(outboundEmailDispatches.attemptOwnerId, input.confirmedOwnerId),
+            sql`(${outboundEmailDispatches.attemptLeaseExpiresAt} IS NULL OR ${outboundEmailDispatches.attemptLeaseExpiresAt} <= clock_timestamp())`,
+          ),
+        )
+        .returning({ id: outboundEmailDispatches.id });
+      if (!recovered) {
+        throw new ConflictException('Outbound dispatch is still actively leased or already transitioned');
+      }
+
+      await this.audit.record({
+        eventId,
+        actorUserId: user.id,
+        action: 'communication.outbound_email.dead_owner_recovered',
+        category: 'communication',
+        resourceType: 'outbound_email_dispatch',
+        resourceId: dispatchId,
+        txClient: tx,
+        metadata: {
+          previousOwnerId: existing.attemptOwnerId,
+          attempt: existing.attemptCount,
+          noteLength: input.note.length,
+        },
+      });
+    });
+
+    return (await this.getOutboundDispatchById(eventId, dispatchId, { isPlatformAdmin: true }))!;
   }
 }
