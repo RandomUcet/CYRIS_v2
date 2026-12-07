@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+
+// Standalone synthetic operation. Never forward a request to the real API.
+export async function checkCommunicationsThreads(browser, base) {
+  const context=await browser.newContext({serviceWorkers:'block',locale:'en-US',viewport:{width:1440,height:1000}});
+  const event='0edc0b10-2a56-45a1-8678-7d93c1e3be31',user='0edc0b10-2a56-45a1-8678-7d93c1e3be32';
+  const now=new Date().toISOString();
+  const operation={id:event,name:'Isolated communication fixture',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
+  const item=(id,subject)=>({threadId:id,draftMessageId:null,subject,preview:'Synthetic message',status:'SENT',senderName:'Fixture sender',recipientSummary:['Fixture receiver'],messageCount:1,unread:false,archived:false,lastMessageAt:now});
+  let releaseSlow, seenSlow;
+  const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
+  const errors=[];let released=false;
+  try {
+   await context.addCookies([{name:'cyris_session',value:'only-isolated-browser-fixture',url:base}]);
+   const page=await context.newPage();
+   page.on('pageerror',err=>errors.push(err.message));
+   await page.route(base+'/api/**',async route=>{
+     const url=new URL(route.request().url()),path=url.pathname;
+     if(route.request().method()!=='GET'){
+       errors.push('Unexpected write from the Communications fixture');
+       return route.abort();
+     }
+     if(path==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'isolated@example.invalid',displayName:'Fixture operator'},memberships:[],platformPermissions:['platform.manage']}});
+     if(path==='/api/events')return route.fulfill({json:[operation]});
+     if(path==='/api/preferences/me')return route.fulfill({json:{locale:'en',timezone:'Europe/Prague'}});
+     if(path==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
+     if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
+     if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
+     if(path.endsWith('/communications/threads')){
+       return route.fulfill({json:{unreadCount:0,items:[item('earlier','Earlier row'),item('current','Current row')],folderCounts:{inbox:2,unread:0,sent:0,drafts:0,archived:0},page:1,limit:25,total:2,hasMore:false}});
+     }
+     if(path.includes('/communications/threads/')){
+       const id=path.split('/').at(-1);
+       if(id==='earlier' && !released){seenSlow();await slow;}
+       const subject=id==='earlier'?'Earlier detail':'Current detail';
+       const message={id:id+'-msg',threadId:id,status:'SENT',senderUserId:user,senderName:'Fixture sender',subject,body:'Fixture content',recipients:[],links:[],sentAt:now,createdAt:now,updatedAt:now};
+       return route.fulfill({json:{threadId:id,subject,archived:false,messages:[message]}}).catch(()=>{});
+     }
+     return route.fulfill({status:404,json:{message:'Endpoint intentionally not mocked'}});
+   });
+   await page.goto(base+'/events/'+event+'/communications',{timeout:45000,waitUntil:'domcontentloaded'});
+   await page.getByRole('heading',{name:'Internal Communications',exact:true}).waitFor();
+   const earlier=page.getByRole('button',{name:/Earlier row/});
+   const current=page.getByRole('button',{name:/Current row/});
+   const currentTitle=page.getByRole('heading',{name:'Current detail',exact:true});
+   const oldTitle=page.getByRole('heading',{name:'Earlier detail',exact:true});
+   const draft=page.getByRole('textbox',{name:'Reply to thread',exact:true});
+   await earlier.waitFor();
+   await earlier.click();
+   await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(new Error('older thread request did not start')),5000))]);
+   await current.click();await currentTitle.waitFor();
+   await draft.fill('Only for current thread');
+   const oldResponse=page.waitForResponse(r=>r.url().endsWith('/communications/threads/earlier'),{timeout:3000});
+   released=true;releaseSlow();await oldResponse;
+   const stale=await oldTitle.waitFor({timeout:1700}).then(()=>true).catch((err)=>{
+     if(err.name!=='TimeoutError')throw err;
+     return false;
+   });
+   assert.equal(stale,false,'The late response must not replace the selected thread');
+   await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
+   await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'');
+   await draft.fill('Only for earlier thread');
+   await current.click();await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
+   assert.deepEqual(errors,[]);
+   console.log('Communications browser regression passed: late details ignored and unsent replies stay in their own thread.');
+  } finally {releaseSlow();await context.close();}
+}
