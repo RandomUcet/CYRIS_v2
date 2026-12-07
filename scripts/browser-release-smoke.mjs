@@ -348,6 +348,29 @@ try{
       await page.screenshot({path:join(output,'admin-roster-localized-role-cs.png'),fullPage:true});
       await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
       await manager.waitFor({state:'hidden'});
+
+      await page.setViewportSize({width:390,height:844});
+      const disclosure=row.locator('summary').filter({hasText:'Akce'});
+      const tray=disclosure.locator('..');
+      if(await tray.getAttribute('open')!==null)await disclosure.press('Enter');
+      const manageOnMobile=row.getByRole('button',{name:'Spravovat role',exact:true});
+      const inFirstTableView=locator=>locator.evaluate(el=>{
+        const container=el.closest('.data-table-container');
+        if(!container)return false;
+        container.scrollLeft=0;
+        const bounds=container.getBoundingClientRect();
+        const control=el.getBoundingClientRect();
+        return control.left>=bounds.left-1&&control.right<=Math.min(bounds.right,window.innerWidth)+1;
+      });
+      assert.ok(await inFirstTableView(disclosure),'mobile roster must show Actions next to the identity without sideways scrolling');
+      await disclosure.press('Enter');
+      await manageOnMobile.waitFor();
+      assert.ok(await inFirstTableView(manageOnMobile),'expanded role action must also fit in the initial mobile roster view');
+      await page.screenshot({path:join(output,'admin-roster-actions-cs-mobile.png'),fullPage:true});
+      await manageOnMobile.press('Enter');
+      await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
+      await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
+      await manager.waitFor({state:'hidden'});
     } finally {
       await page.unroute(rosterUrl,projectStockRole);
       await page.setViewportSize({width:390,height:844});

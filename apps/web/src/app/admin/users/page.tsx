@@ -393,7 +393,7 @@ export default function AdminUsersPage() {
     {
       header: copy.colParticipant,
       accessor: (member) => (
-        <div className="roster-identity">
+        <div className={`roster-identity ${styles.identity}`}>
           <strong>{member.user?.displayName || member.user?.email || copy.unnamedAccount}</strong>
           {member.user?.email?.endsWith('@test.cyris.invalid') ? (
             <details>
@@ -406,6 +406,9 @@ export default function AdminUsersPage() {
         </div>
       ),
     },
+    ...(isPlatformAdmin || canManageRoles
+      ? [{ header: copy.colActions, accessor: renderRosterActions }]
+      : []),
     {
       header: copy.colTeams,
       accessor: (member) =>
@@ -463,9 +466,6 @@ export default function AdminUsersPage() {
       ),
     },
     { header: copy.colJoined, accessor: (member) => formatDate(member.joinedAt), sortKey: 'joinedAt' },
-    ...(isPlatformAdmin || canManageRoles
-      ? [{ header: copy.colActions, accessor: renderRosterActions }]
-      : []),
   ];
 
   if(viewAs)return <AppShell title={copy.pageTitle}><EmptyState icon={<Shield size={28}/>} title={copy.previewTitle} description={copy.previewBlockedDesc}/></AppShell>;
