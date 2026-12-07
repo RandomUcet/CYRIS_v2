@@ -1,11 +1,13 @@
 import {
   Injectable,
+  Inject,
   Optional,
   OnApplicationShutdown,
   ForbiddenException,
   ConflictException,
   BadRequestException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { and, desc, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { outboundRecipientFingerprint, attemptOutboundBatch } from './outbound-safety.js';
@@ -56,6 +58,28 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 
 const MAX_OUTBOUND_ATTEMPTS = 3;
 const DEFAULT_OUTBOUND_LEASE_MS = 30_000;
+const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS = 5_000;
+const MAX_CONSECUTIVE_HEARTBEAT_ERRORS = 2;
+
+type ActiveOutboundAttempt = {
+  dispatchId: string;
+  eventId: string;
+  attempt: number;
+  attemptToken: string;
+  abortController: AbortController;
+  stopHeartbeat: () => void;
+  settled: Promise<void>;
+  heartbeatLost: boolean;
+  shutdownRequested: boolean;
+};
+
+export const OUTBOUND_TRANSPORT_LIFECYCLE_OPTIONS = Symbol('OUTBOUND_TRANSPORT_LIFECYCLE_OPTIONS');
+
+export type OutboundTransportLifecycleOptions = {
+  outboundLeaseMs?: number;
+  heartbeatIntervalMs?: number;
+  shutdownDrainTimeoutMs?: number;
+};
 
 function escapeLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -84,8 +108,11 @@ function hrefForResource(eventId: string, resourceType: string, id: string): str
 @Injectable()
 export class CommunicationsService implements OnApplicationShutdown {
   private readonly instanceId = `api-${generateId().slice(0, 12)}`;
-  private readonly activeAttemptTokens = new Set<string>();
-  private readonly outboundLeaseMs = DEFAULT_OUTBOUND_LEASE_MS;
+  private readonly activeAttempts = new Map<string, ActiveOutboundAttempt>();
+  private readonly outboundLeaseMs: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly shutdownDrainTimeoutMs: number;
+  private shuttingDown = false;
 
   constructor(
     private readonly db: DatabaseService,
@@ -95,29 +122,51 @@ export class CommunicationsService implements OnApplicationShutdown {
     private readonly mail: MailService,
     private readonly config: ConfigService,
     @Optional() private readonly rateLimit?: RateLimitService,
-  ) {}
+    @Optional()
+    @Inject(OUTBOUND_TRANSPORT_LIFECYCLE_OPTIONS)
+    lifecycleOptions?: OutboundTransportLifecycleOptions,
+  ) {
+    this.outboundLeaseMs = lifecycleOptions?.outboundLeaseMs ?? DEFAULT_OUTBOUND_LEASE_MS;
+    this.heartbeatIntervalMs =
+      lifecycleOptions?.heartbeatIntervalMs ?? Math.max(50, Math.floor(this.outboundLeaseMs / 3));
+    this.shutdownDrainTimeoutMs =
+      lifecycleOptions?.shutdownDrainTimeoutMs ?? DEFAULT_SHUTDOWN_DRAIN_TIMEOUT_MS;
+  }
 
+  /**
+   * Graceful shutdown for active outbound SMTP attempts:
+   * 1. Rejects new sends and stops heartbeat renewals.
+   * 2. Signals every active SMTP transport to abort/close its underlying socket.
+   * 3. Waits up to shutdownDrainTimeoutMs for active attempts to settle and record
+   *    conservative UNKNOWN outcomes.
+   * 4. Never expires a lease in PostgreSQL while a transport remains unsettled;
+   *    unquiesced attempts keep their lease intact until natural lease expiry so no
+   *    peer replica can prematurely reconcile a potentially live SMTP delivery.
+   */
   async onApplicationShutdown(): Promise<void> {
-    if (this.activeAttemptTokens.size === 0) return;
-    const tokens = [...this.activeAttemptTokens];
-    this.activeAttemptTokens.clear();
+    this.shuttingDown = true;
+    const active = [...this.activeAttempts.values()];
+    if (active.length === 0) return;
+
+    for (const entry of active) {
+      entry.shutdownRequested = true;
+      entry.stopHeartbeat();
+      if (!entry.abortController.signal.aborted) {
+        entry.abortController.abort(new Error('process_shutdown'));
+      }
+    }
+
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.db.client
-        .update(outboundEmailDispatches)
-        .set({
-          attemptLeaseExpiresAt: new Date(Date.now() - 1000),
-          lastError: sql`COALESCE(${outboundEmailDispatches.lastError}, 'process_shutdown_interrupted')`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(outboundEmailDispatches.status, 'QUEUED'),
-            inArray(outboundEmailDispatches.attemptToken, tokens),
-            isNull(outboundEmailDispatches.reconciledAt),
-          ),
-        );
-    } catch {
-      // Shutdown is best-effort; expired leases also surface interrupted dispatches after restart.
+      await Promise.race([
+        Promise.allSettled(active.map((entry) => entry.settled)),
+        new Promise<void>((resolve) => {
+          drainTimer = setTimeout(resolve, this.shutdownDrainTimeoutMs);
+          drainTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (drainTimer) clearTimeout(drainTimer);
     }
   }
 
@@ -1440,7 +1489,7 @@ export class CommunicationsService implements OnApplicationShutdown {
     nowMs = Date.now(),
   ): boolean {
     if (dispatch.status !== 'QUEUED') return false;
-    if (dispatch.attemptToken && this.activeAttemptTokens.has(dispatch.attemptToken)) return true;
+    if (dispatch.attemptToken && this.activeAttempts.has(dispatch.attemptToken)) return true;
     return dispatch.attemptLeaseExpiresAt !== null && dispatch.attemptLeaseExpiresAt.getTime() > nowMs;
   }
 
@@ -1454,9 +1503,49 @@ export class CommunicationsService implements OnApplicationShutdown {
     emailBody: string;
   }): Promise<{ status: 'ACCEPTED' | 'FAILED' | 'UNKNOWN'; lastError: string | null; applied: boolean }> {
     const { dispatchId, eventId, attempt, attemptToken, deliveryTargets, subjectSummary, emailBody } = params;
-    this.activeAttemptTokens.add(attemptToken);
-    const renewIntervalMs = Math.max(100, Math.floor(this.outboundLeaseMs / 3));
-    const timer = setInterval(() => {
+    const abortController = new AbortController();
+    let resolveSettled!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+
+    let heartbeatStopped = false;
+    let renewing = false;
+    let consecutiveHeartbeatErrors = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    const stopHeartbeat = () => {
+      heartbeatStopped = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+
+    const entry: ActiveOutboundAttempt = {
+      dispatchId,
+      eventId,
+      attempt,
+      attemptToken,
+      abortController,
+      stopHeartbeat,
+      settled,
+      heartbeatLost: false,
+      shutdownRequested: false,
+    };
+    this.activeAttempts.set(attemptToken, entry);
+
+    const loseHeartbeatOwnership = (reason: string) => {
+      entry.heartbeatLost = true;
+      stopHeartbeat();
+      if (!abortController.signal.aborted) {
+        abortController.abort(new Error(reason));
+      }
+    };
+
+    timer = setInterval(() => {
+      if (heartbeatStopped || renewing) return;
+      renewing = true;
       void this.db.client
         .update(outboundEmailDispatches)
         .set({
@@ -1473,50 +1562,87 @@ export class CommunicationsService implements OnApplicationShutdown {
             isNull(outboundEmailDispatches.reconciledAt),
           ),
         )
+        .returning({ id: outboundEmailDispatches.id })
+        .then((rows) => {
+          if (heartbeatStopped) return;
+          if (rows.length === 0) {
+            loseHeartbeatOwnership('outbound_ownership_lost');
+            return;
+          }
+          consecutiveHeartbeatErrors = 0;
+        })
         .catch(() => {
-          // Best-effort heartbeat; if lost or fenced, completion CAS protects the row.
+          if (heartbeatStopped) return;
+          consecutiveHeartbeatErrors += 1;
+          if (consecutiveHeartbeatErrors >= MAX_CONSECUTIVE_HEARTBEAT_ERRORS) {
+            loseHeartbeatOwnership('outbound_heartbeat_lost');
+          }
+        })
+        .finally(() => {
+          renewing = false;
         });
-    }, renewIntervalMs);
+    }, this.heartbeatIntervalMs);
     timer.unref?.();
 
-    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN';
-    let lastError: string | null;
+    let finalStatus: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' = 'UNKNOWN';
+    let lastError: string | null = 'delivery_uncertain';
+    let applied = false;
     try {
-      const outcome = await attemptOutboundBatch(deliveryTargets, (to) =>
-        this.mail.sendAuthorizedCommunication({
-          to,
-          subject: `[CYRIS] ${subjectSummary}`,
-          text: emailBody,
-        }),
+      const outcome = await attemptOutboundBatch(
+        deliveryTargets,
+        (to, signal) =>
+          this.mail.sendAuthorizedCommunication(
+            {
+              to,
+              subject: `[CYRIS] ${subjectSummary}`,
+              text: emailBody,
+            },
+            { signal },
+          ),
+        { signal: abortController.signal },
       );
-      finalStatus = outcome.status;
-      lastError = outcome.lastError;
+      stopHeartbeat();
+      if (outcome.status === 'ACCEPTED') {
+        finalStatus = 'ACCEPTED';
+        lastError = null;
+      } else if (entry.shutdownRequested) {
+        finalStatus = 'UNKNOWN';
+        lastError = 'process_shutdown_delivery_uncertain';
+      } else if (entry.heartbeatLost || abortController.signal.aborted) {
+        finalStatus = 'UNKNOWN';
+        lastError = outcome.lastError ?? 'ownership_lost_delivery_uncertain';
+      } else {
+        finalStatus = outcome.status;
+        lastError = outcome.lastError;
+      }
+
+      const [updated] = await this.db.client
+        .update(outboundEmailDispatches)
+        .set({
+          status: finalStatus,
+          lastError,
+          attemptLeaseExpiresAt: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(outboundEmailDispatches.id, dispatchId),
+            eq(outboundEmailDispatches.eventId, eventId),
+            eq(outboundEmailDispatches.status, 'QUEUED'),
+            eq(outboundEmailDispatches.attemptCount, attempt),
+            eq(outboundEmailDispatches.attemptToken, attemptToken),
+            isNull(outboundEmailDispatches.reconciledAt),
+          ),
+        )
+        .returning({ id: outboundEmailDispatches.id });
+      applied = Boolean(updated);
     } finally {
-      clearInterval(timer);
-      this.activeAttemptTokens.delete(attemptToken);
+      stopHeartbeat();
+      this.activeAttempts.delete(attemptToken);
+      resolveSettled();
     }
 
-    const [updated] = await this.db.client
-      .update(outboundEmailDispatches)
-      .set({
-        status: finalStatus,
-        lastError,
-        attemptLeaseExpiresAt: null,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(outboundEmailDispatches.id, dispatchId),
-          eq(outboundEmailDispatches.eventId, eventId),
-          eq(outboundEmailDispatches.status, 'QUEUED'),
-          eq(outboundEmailDispatches.attemptCount, attempt),
-          eq(outboundEmailDispatches.attemptToken, attemptToken),
-          isNull(outboundEmailDispatches.reconciledAt),
-        ),
-      )
-      .returning({ id: outboundEmailDispatches.id });
-
-    return { status: finalStatus, lastError, applied: Boolean(updated) };
+    return { status: finalStatus, lastError, applied };
   }
 
   private mapOutboundDispatch(
@@ -1633,6 +1759,9 @@ export class CommunicationsService implements OnApplicationShutdown {
     user: AuthenticatedUser,
     input: SendOutboundEmailInput,
   ): Promise<OutboundEmailDispatchRecord> {
+    if (this.shuttingDown) {
+      throw new ServiceUnavailableException('Communications service is shutting down');
+    }
     if (!(await this.canSendOutboundEmail(eventId, user))) {
       throw new ForbiddenException('Authorized outbound email permission required');
     }
@@ -1765,6 +1894,9 @@ export class CommunicationsService implements OnApplicationShutdown {
     user: AuthenticatedUser,
     dispatchId: string,
   ): Promise<OutboundEmailDispatchRecord> {
+    if (this.shuttingDown) {
+      throw new ServiceUnavailableException('Communications service is shutting down');
+    }
     if (!(await this.canSendOutboundEmail(eventId, user))) {
       throw new ForbiddenException('Authorized outbound email permission required');
     }

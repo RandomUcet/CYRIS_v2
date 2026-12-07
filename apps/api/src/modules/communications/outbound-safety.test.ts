@@ -25,3 +25,27 @@ test('recipient fingerprint rejects membership, address or transport changes, no
   assert.notEqual(f(['a','b']),f(['a','b'],'capture',['capture']));
   assert.notEqual(f(['a','b'],'capture',['capture']),f(['a','b'],'capture',['other']));
 });
+test('abort signal stops remaining recipients and forces conservative UNKNOWN on post-abort failure',async()=>{
+  const preAborted=new AbortController();
+  preAborted.abort();
+  let calls=0;
+  assert.deepEqual(
+    await attemptOutboundBatch(['a','b'],async()=>{calls++;return {outcome:'accepted'};},{signal:preAborted.signal}),
+    {status:'UNKNOWN',lastError:'attempt_interrupted'},
+  );
+  assert.equal(calls,0);
+
+  const midBatch=new AbortController();
+  const seen:string[]=[];
+  assert.deepEqual(
+    await attemptOutboundBatch(['a','b'],async to=>{seen.push(to);midBatch.abort();return {outcome:'accepted'};},{signal:midBatch.signal}),
+    {status:'UNKNOWN',lastError:'partial_delivery_interrupted'},
+  );
+  assert.deepEqual(seen,['a']);
+
+  const failedAfterAbort=new AbortController();
+  assert.deepEqual(
+    await attemptOutboundBatch(['a'],async()=>{failedAfterAbort.abort();return {outcome:'failed',reason:'connection'};},{signal:failedAfterAbort.signal}),
+    {status:'UNKNOWN',lastError:'transport_aborted'},
+  );
+});

@@ -1,6 +1,13 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import net from 'node:net';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import {
   getDbClient,
@@ -27,6 +34,7 @@ import { AuthorizationService } from '../modules/authorization/authorization.ser
 import { AuditService } from '../modules/audit/audit.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
 import { CommunicationsService } from '../modules/communications/communications.service.js';
+import { MailService } from '../modules/mail/mail.service.js';
 import { inspectRelationalRetention } from '../scripts/retention-relational-plan.js';
 import {
   requireVerifiedIsolatedDatabase,
@@ -864,49 +872,390 @@ skipWithoutVerifiedDatabase(
         .returning({ id: outboundEmailDispatches.id });
       assert.equal(zombieUpdated.length, 0);
 
-      // 7. Graceful shutdown quiescence: active attempt on shutdown immediately becomes INTERRUPTED for peer/restarted instance!
-      let releaseShutdownSmtp!: () => void;
-      let shutdownSmtpStarted!: () => void;
-      const shutdownStartedPromise = new Promise<void>((resolve) => {
-        shutdownSmtpStarted = resolve;
+      // 7. Graceful shutdown with a REAL loopback SMTP server hanging after DATA:
+      //    proves onApplicationShutdown() actually aborts & closes the live SMTP TCP socket,
+      //    refuses new sends, and transitions conservatively to UNKNOWN (never retryable FAILED).
+      let smtpServerDataReached!: () => void;
+      const smtpDataReachedPromise = new Promise<void>((resolve) => {
+        smtpServerDataReached = resolve;
       });
-      const shutdownMail = {
+      let smtpServerSocketClosed!: () => void;
+      const smtpSocketClosedPromise = new Promise<void>((resolve) => {
+        smtpServerSocketClosed = resolve;
+      });
+      const hangingSmtpServer = net.createServer((socket) => {
+        socket.setEncoding('utf8');
+        let buf = '';
+        let inData = false;
+        socket.write('220 cyris-test-smtp.invalid ESMTP\r\n');
+        socket.on('close', () => smtpServerSocketClosed());
+        socket.on('data', (chunk: string) => {
+          buf += chunk;
+          if (inData) {
+            if (buf.includes('\r\n.\r\n')) {
+              // Deliberately hang after DATA terminator without replying 250!
+              smtpServerDataReached();
+            }
+            return;
+          }
+          let idx: number;
+          while ((idx = buf.indexOf('\r\n')) !== -1) {
+            const line = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const upper = line.toUpperCase();
+            if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+              socket.write('250-cyris-test-smtp.invalid\r\n250 OK\r\n');
+            } else if (upper.startsWith('MAIL FROM') || upper.startsWith('RCPT TO')) {
+              socket.write('250 OK\r\n');
+            } else if (upper === 'DATA') {
+              inData = true;
+              socket.write('354 Start mail input\r\n');
+              if (buf.includes('\r\n.\r\n')) {
+                smtpServerDataReached();
+              }
+              break;
+            } else if (upper === 'QUIT') {
+              socket.write('221 Bye\r\n');
+              socket.end();
+            }
+          }
+        });
+      });
+      await new Promise<void>((resolve) => hangingSmtpServer.listen(0, '127.0.0.1', () => resolve()));
+      const hangingPort = (hangingSmtpServer.address() as net.AddressInfo).port;
+      try {
+        const realMailConfig = {
+          values: {
+            PUBLIC_WEB_URL: 'https://cyris.local',
+            SMTP_MODE: 'capture',
+            SMTP_HOST: '127.0.0.1',
+            SMTP_PORT: hangingPort,
+            SMTP_FROM: 'cyris-test@example.invalid',
+            SMTP_FROM_NAME: 'CYRIS Test',
+            SMTP_NOTIFICATIONS_ENABLED: true,
+            SMTP_TEST_RECIPIENT: 'capture@example.invalid',
+          },
+        };
+        const realMailService = new MailService(realMailConfig as any);
+        const realShutdownReplica = new CommunicationsService(
+          provider,
+          auth,
+          audit,
+          access,
+          realMailService,
+          realMailConfig as any,
+          undefined,
+          { outboundLeaseMs: 15_000, heartbeatIntervalMs: 5_000, shutdownDrainTimeoutMs: 3_000 },
+        );
+        const realShutdownFlight = realShutdownReplica.sendOutboundEmail(eventId, excon, {
+          recipientType: 'USER',
+          recipientId: bobId,
+          subjectSummary: 'Graceful shutdown real socket abort notice',
+          noticeText: 'Shutdown must close live SMTP socket and record conservative UNKNOWN.',
+          confirmNoConfidentialData: true,
+        });
+        await smtpDataReachedPromise;
+
+        // Graceful shutdown aborts the live Nodemailer transport, closes TCP, and drains cleanly
+        await realShutdownReplica.onApplicationShutdown();
+        await smtpSocketClosedPromise;
+        const settledShutdown = await realShutdownFlight;
+        assert.equal(settledShutdown.status, 'UNKNOWN');
+        assert.equal(settledShutdown.deliveryState, 'UNKNOWN');
+        assert.equal(settledShutdown.lastError, 'process_shutdown_delivery_uncertain');
+        assert.equal(settledShutdown.canRetry, false);
+        assert.equal(settledShutdown.canReconcile, true);
+        assert.equal(settledShutdown.attemptLeaseExpiresAt, null);
+
+        // Shutting-down replica refuses new outbound sends
+        await assert.rejects(
+          realShutdownReplica.sendOutboundEmail(eventId, excon, {
+            recipientType: 'USER',
+            recipientId: bobId,
+            subjectSummary: 'Must reject during shutdown',
+            noticeText: 'New outbound sends must be blocked once shutdown begins.',
+            confirmNoConfidentialData: true,
+          }),
+          ServiceUnavailableException,
+        );
+        realMailService.onApplicationShutdown();
+      } finally {
+        await new Promise<void>((resolve) => hangingSmtpServer.close(() => resolve()));
+      }
+
+      // 8. Non-cooperative blocked transport during shutdown (ignores AbortSignal past drain timeout):
+      //    proves onApplicationShutdown() NEVER expires the lease in PostgreSQL while transport is still live!
+      let releaseUnresponsiveSmtp!: () => void;
+      let unresponsiveStarted!: () => void;
+      const unresponsiveStartedPromise = new Promise<void>((resolve) => {
+        unresponsiveStarted = resolve;
+      });
+      const unresponsiveMail = {
         summary: () => ({ mode: 'capture', notificationsEnabled: true, testRecipientConfigured: true }),
         sendAuthorizedCommunication: async () => {
-          shutdownSmtpStarted();
+          unresponsiveStarted();
           await new Promise<void>((resolve) => {
-            releaseShutdownSmtp = resolve;
+            releaseUnresponsiveSmtp = resolve;
           });
-          return { outcome: 'accepted' as const };
+          // Even if the blocked transport later returns 'failed' after shutdown abort,
+          // conservative ambiguity handling must NEVER downgrade it to retryable FAILED!
+          return { outcome: 'failed' as const, reason: 'connection' as const };
         },
       };
-      const shuttingDownReplica = new CommunicationsService(
+      const blockedShutdownReplica = new CommunicationsService(
         provider,
         auth,
         audit,
         access,
-        shutdownMail as any,
+        unresponsiveMail as any,
         fakeConfig as any,
+        undefined,
+        { outboundLeaseMs: 20_000, heartbeatIntervalMs: 6_000, shutdownDrainTimeoutMs: 80 },
       );
-      const shutdownFlight = shuttingDownReplica.sendOutboundEmail(eventId, excon, {
+      const blockedFlight = blockedShutdownReplica.sendOutboundEmail(eventId, excon, {
         recipientType: 'USER',
         recipientId: bobId,
-        subjectSummary: 'Graceful shutdown interrupted notice',
-        noticeText: 'Shutdown must expire active lease for safe post-restart reconciliation.',
+        subjectSummary: 'Unquiesced blocked transport shutdown',
+        noticeText: 'Lease must remain valid while transport has not settled.',
         confirmNoConfidentialData: true,
       });
-      await shutdownStartedPromise;
-      await shuttingDownReplica.onApplicationShutdown();
-      const postShutdownRow = (await replicaB.listOutboundDispatches(eventId, excon)).find(
-        (d) => d.subjectSummary === 'Graceful shutdown interrupted notice',
-      )!;
-      assert.equal(postShutdownRow.deliveryState, 'INTERRUPTED');
-      assert.equal(postShutdownRow.canReconcile, true);
-      assert.equal(postShutdownRow.lastError, 'process_shutdown_interrupted');
-      releaseShutdownSmtp();
-      await shutdownFlight;
+      await unresponsiveStartedPromise;
+      await blockedShutdownReplica.onApplicationShutdown();
 
-      // 8. Legacy audience migration provenance: UNVERIFIED_LEGACY UNIT message MUST fail closed!
+      // Peer replica MUST still see SENDING and reject premature reconciliation (409)!
+      const postBlockedShutdownRow = (await replicaB.listOutboundDispatches(eventId, excon)).find(
+        (d) => d.subjectSummary === 'Unquiesced blocked transport shutdown',
+      )!;
+      assert.equal(postBlockedShutdownRow.status, 'QUEUED');
+      assert.equal(postBlockedShutdownRow.deliveryState, 'SENDING');
+      assert.equal(postBlockedShutdownRow.canReconcile, false);
+      assert.ok(
+        postBlockedShutdownRow.attemptLeaseExpiresAt !== null &&
+          new Date(postBlockedShutdownRow.attemptLeaseExpiresAt).getTime() > Date.now(),
+        'Shutdown must NOT expire lease in DB while SMTP transport remains unsettled',
+      );
+      await assert.rejects(
+        replicaB.reconcileOutboundEmail(eventId, excon, postBlockedShutdownRow.id, {
+          resolution: 'CONFIRMED_NOT_DELIVERED',
+          note: 'Premature reconcile while blocked transport is still active must fail.',
+        }),
+        ConflictException,
+      );
+
+      // Late completion of that blocked transport after shutdown abort -> conservatively UNKNOWN (never FAILED!)
+      releaseUnresponsiveSmtp();
+      const lateBlockedResult = await blockedFlight;
+      assert.equal(lateBlockedResult.status, 'UNKNOWN');
+      assert.equal(lateBlockedResult.canRetry, false);
+      assert.equal(lateBlockedResult.lastError, 'process_shutdown_delivery_uncertain');
+
+      // 9. Lost heartbeat / lost ownership aborts active transport, blocks remaining recipients,
+      //    and fences late transport completion if operator reconciles concurrently!
+      let heartbeatLostSignalAborted = false;
+      let releaseHeartbeatLostSmtp!: () => void;
+      let heartbeatLostStarted!: () => void;
+      const heartbeatLostStartedPromise = new Promise<void>((resolve) => {
+        heartbeatLostStarted = resolve;
+      });
+      let heartbeatLostAbortedPromiseResolve!: () => void;
+      const heartbeatLostAbortedPromise = new Promise<void>((resolve) => {
+        heartbeatLostAbortedPromiseResolve = resolve;
+      });
+      const multiRecipientCalls: string[] = [];
+      const heartbeatMail = {
+        summary: () => ({ mode: 'smtps', notificationsEnabled: true, testRecipientConfigured: true }),
+        sendAuthorizedCommunication: async (mail: { to: string }, options?: { signal?: AbortSignal }) => {
+          multiRecipientCalls.push(mail.to);
+          heartbeatLostStarted();
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              heartbeatLostSignalAborted = true;
+              heartbeatLostAbortedPromiseResolve();
+            },
+            { once: true },
+          );
+          await new Promise<void>((resolve) => {
+            releaseHeartbeatLostSmtp = resolve;
+          });
+          return { outcome: 'accepted' as const };
+        },
+      };
+      const multiUnitId = generateId();
+      await db.insert(organizationalUnits).values({
+        id: multiUnitId,
+        eventId,
+        name: 'Heartbeat Multi Unit',
+        slug: `hb-unit-${multiUnitId.slice(0, 8)}`,
+      });
+      await db.insert(membershipUnitAssignments).values([
+        { membershipId: aliceMemberId, unitId: multiUnitId },
+        { membershipId: bobMemberId, unitId: multiUnitId },
+      ]);
+      const smtpsConfig = {
+        values: {
+          PUBLIC_WEB_URL: 'https://cyris.local',
+          SMTP_MODE: 'smtps',
+          SMTP_TEST_RECIPIENT: undefined,
+        },
+      };
+      const heartbeatReplica = new CommunicationsService(
+        provider,
+        auth,
+        audit,
+        access,
+        heartbeatMail as any,
+        smtpsConfig as any,
+        undefined,
+        { outboundLeaseMs: 1_500, heartbeatIntervalMs: 60, shutdownDrainTimeoutMs: 500 },
+      );
+      const hbFlight = heartbeatReplica.sendOutboundEmail(eventId, excon, {
+        recipientType: 'UNIT',
+        recipientId: multiUnitId,
+        subjectSummary: 'Lost heartbeat ownership fence notice',
+        noticeText: 'Lost heartbeat must abort transport and prevent second recipient.',
+        confirmNoConfidentialData: true,
+      });
+      await heartbeatLostStartedPromise;
+      const hbRow = (await replicaB.listOutboundDispatches(eventId, excon)).find(
+        (d) => d.subjectSummary === 'Lost heartbeat ownership fence notice',
+      )!;
+      // Simulate lease expiry + concurrent operator reconciliation taking ownership away!
+      await db
+        .update(outboundEmailDispatches)
+        .set({ attemptLeaseExpiresAt: new Date(Date.now() - 5_000) })
+        .where(eq(outboundEmailDispatches.id, hbRow.id));
+
+      // Two concurrent operators racing reconcileOutboundEmail -> strictly 1 winner & 1 ConflictException!
+      const reconcileRace = await Promise.allSettled([
+        replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
+          resolution: 'CONFIRMED_DELIVERED',
+          note: 'Operator A confirmed delivery on relay logs.',
+        }),
+        replicaB.reconcileOutboundEmail(eventId, excon, hbRow.id, {
+          resolution: 'DISMISSED',
+          note: 'Operator B racing concurrent reconciliation.',
+        }),
+      ]);
+      assert.equal(reconcileRace.filter((r) => r.status === 'fulfilled').length, 1);
+      assert.equal(reconcileRace.filter((r) => r.status === 'rejected').length, 1);
+      assert.ok((reconcileRace.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason instanceof ConflictException);
+
+      // Next heartbeat tick sees 0 rows updated -> immediately aborts active transport!
+      await heartbeatLostAbortedPromise;
+      assert.equal(heartbeatLostSignalAborted, true);
+
+      // Release blocked transport -> must NOT send to recipient #2 and must be fenced (0 DB rows updated + audit)!
+      releaseHeartbeatLostSmtp();
+      const postLateHb = await hbFlight;
+      assert.equal(multiRecipientCalls.length, 1, 'Lost ownership must stop batch before sending subsequent recipients');
+      assert.ok(postLateHb.reconciledAt !== null, 'Late completion must NOT overwrite reconciled dispatch');
+      const fencedAudits = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.eventId, eventId),
+            eq(auditEvents.resourceId, hbRow.id),
+            eq(auditEvents.action, 'communication.outbound_email.fenced_late_completion'),
+          ),
+        );
+      assert.equal(fencedAudits.length, 1, 'Late fenced completion must emit immutable audit record');
+      const reconciledAudits = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.eventId, eventId),
+            eq(auditEvents.resourceId, hbRow.id),
+            eq(auditEvents.action, 'communication.outbound_email.reconciled'),
+          ),
+        );
+      assert.equal(reconciledAudits.length, 1, 'Concurrent reconciliation race must emit strictly 1 audit record');
+
+      // 9b. Consecutive DB heartbeat errors abort live transport and force conservative UNKNOWN (never FAILED)!
+      let dbErrHbAborted = false;
+      let releaseDbErrSmtp!: () => void;
+      let dbErrSmtpStarted!: () => void;
+      const dbErrSmtpStartedPromise = new Promise<void>((resolve) => {
+        dbErrSmtpStarted = resolve;
+      });
+      let dbErrHbAbortResolved!: () => void;
+      const dbErrHbAbortPromise = new Promise<void>((resolve) => {
+        dbErrHbAbortResolved = resolve;
+      });
+      let injectHeartbeatErrors = false;
+      let injectedHeartbeatErrorCount = 0;
+      const flakyDbClient = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === 'update' && injectHeartbeatErrors) {
+            return (table: unknown) => {
+              if (table === outboundEmailDispatches) {
+                injectedHeartbeatErrorCount += 1;
+                return {
+                  set: () => ({
+                    where: () => ({
+                      returning: () => Promise.reject(new Error('simulated_db_heartbeat_outage')),
+                    }),
+                  }),
+                };
+              }
+              return target.update(table as any);
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const flakyProvider = { client: flakyDbClient } as any;
+      const dbErrMail = {
+        summary: () => ({ mode: 'capture', notificationsEnabled: true, testRecipientConfigured: true }),
+        sendAuthorizedCommunication: async (_mail: { to: string }, options?: { signal?: AbortSignal }) => {
+          dbErrSmtpStarted();
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              dbErrHbAborted = true;
+              dbErrHbAbortResolved();
+            },
+            { once: true },
+          );
+          await new Promise<void>((resolve) => {
+            releaseDbErrSmtp = resolve;
+          });
+          return { outcome: 'failed' as const, reason: 'connection' as const };
+        },
+      };
+      const flakyHeartbeatReplica = new CommunicationsService(
+        flakyProvider,
+        auth,
+        audit,
+        access,
+        dbErrMail as any,
+        fakeConfig as any,
+        undefined,
+        { outboundLeaseMs: 10_000, heartbeatIntervalMs: 50, shutdownDrainTimeoutMs: 500 },
+      );
+      const flakyFlight = flakyHeartbeatReplica.sendOutboundEmail(eventId, excon, {
+        recipientType: 'USER',
+        recipientId: bobId,
+        subjectSummary: 'Lost heartbeat DB error notice',
+        noticeText: 'Consecutive DB heartbeat errors must abort transport conservatively.',
+        confirmNoConfidentialData: true,
+      });
+      await dbErrSmtpStartedPromise;
+      injectHeartbeatErrors = true;
+      await dbErrHbAbortPromise;
+      assert.equal(dbErrHbAborted, true);
+      assert.ok(injectedHeartbeatErrorCount >= 2);
+      injectHeartbeatErrors = false;
+      releaseDbErrSmtp();
+      const flakyResult = await flakyFlight;
+      assert.equal(flakyResult.status, 'UNKNOWN');
+      assert.equal(flakyResult.canRetry, false);
+      assert.equal(flakyResult.canReconcile, true);
+
+      // 10. Legacy audience migration provenance: UNVERIFIED_LEGACY UNIT message MUST fail closed!
       const legacyUnitId = generateId();
       await db.insert(organizationalUnits).values({
         id: legacyUnitId,

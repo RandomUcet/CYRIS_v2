@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { SmtpMailboxSchema } from '@cyris/config';
 import type { DependencyHealth, SmtpDiagnostic } from '@cyris/contracts';
 import { createTransport, type Mail } from 'nodemailer';
@@ -9,7 +9,14 @@ const READINESS_WAIT_MS = 1_500;
 const DIAGNOSTIC_CACHE_MS = 30_000;
 type SmtpFailure = NonNullable<SmtpDiagnostic['reason']>;
 type OutgoingMail = { to: string; subject: string; text: string };
+export type SmtpSendOptions = { signal?: AbortSignal };
 export type SmtpDeliveryResult = { outcome: 'accepted' | 'failed' | 'retry' | 'unknown'; reason?: SmtpFailure };
+
+function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const e = error as { name?: string; code?: string };
+  return e.name === 'AbortError' || e.code === 'ABORT_ERR' || e.code === 'EABORT';
+}
 
 function classifyFailure(error: unknown): SmtpFailure {
   if (!(error instanceof Error)) return 'unavailable';
@@ -26,7 +33,10 @@ function classifyFailure(error: unknown): SmtpFailure {
   return 'unavailable';
 }
 
-function deliveryFailure(error: unknown): SmtpDeliveryResult {
+function deliveryFailure(error: unknown, signal?: AbortSignal): SmtpDeliveryResult {
+  if (signal?.aborted || isAbortError(error)) {
+    return { outcome: 'unknown', reason: 'connection' };
+  }
   const reason = classifyFailure(error);
   if (!(error instanceof Error)) return { outcome: 'unknown', reason };
   const { code, syscall, command, responseCode } = error as Error & {
@@ -43,7 +53,7 @@ function deliveryFailure(error: unknown): SmtpDeliveryResult {
 }
 
 @Injectable()
-export class MailService {
+export class MailService implements OnApplicationShutdown {
   private readonly logger = new Logger(MailService.name);
   private readonly transporter?: Mail<SMTPSentMessageInfo, SMTPTransportOptions>;
   private lastProbe?: { result: SmtpDiagnostic; completedAt: number };
@@ -132,15 +142,23 @@ export class MailService {
     }
   }
 
+  onApplicationShutdown(): void {
+    this.transporter?.close();
+  }
+
   /** Authorized outbound communication dispatch (gated by caller permission, rate limit & redaction). */
-  async sendAuthorizedCommunication(mail: OutgoingMail): Promise<SmtpDeliveryResult> {
+  async sendAuthorizedCommunication(
+    mail: OutgoingMail,
+    options?: SmtpSendOptions,
+  ): Promise<SmtpDeliveryResult> {
     if (!this.transporter) return { outcome: 'failed', reason: 'unavailable' };
     if (!SmtpMailboxSchema.safeParse(mail.to).success) return { outcome: 'failed', reason: 'rejected' };
+    if (options?.signal?.aborted) return { outcome: 'unknown', reason: 'connection' };
     try {
-      await this.dispatch(mail);
+      await this.dispatch(mail, options?.signal);
       return { outcome: 'accepted' };
     } catch (error) {
-      const result = deliveryFailure(error);
+      const result = deliveryFailure(error, options?.signal);
       this.logger.warn(`SMTP authorized communication ${result.outcome} (${result.reason})`);
       return result;
     }
@@ -157,7 +175,7 @@ export class MailService {
     }));
   }
 
-  private async dispatch(mail: OutgoingMail): Promise<void> {
+  private async dispatch(mail: OutgoingMail, signal?: AbortSignal): Promise<void> {
     const config = this.configService.values;
     if (!this.transporter || !config.SMTP_FROM) throw new Error('SMTP transport disabled');
     if (!SmtpMailboxSchema.safeParse(mail.to).success) {
@@ -168,6 +186,7 @@ export class MailService {
       ...mail,
       to: { name: '', address: mail.to },
       from: { name: config.SMTP_FROM_NAME, address: config.SMTP_FROM },
+      ...(signal ? { signal } : {}),
     });
     if (!result.accepted.length) throw Object.assign(new Error('SMTP message rejected'), { code: 'EENVELOPE' });
   }
