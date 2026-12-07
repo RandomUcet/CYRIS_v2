@@ -1543,10 +1543,9 @@ export class CommunicationsService implements OnApplicationShutdown {
       }
     };
 
-    timer = setInterval(() => {
-      if (heartbeatStopped || renewing) return;
-      renewing = true;
-      void this.db.client
+    // Never resurrect an expired lease. Check the same durable ownership
+    // immediately before each external send, not merely on a background tick.
+    const renewOwnedLease = () => this.db.client
         .update(outboundEmailDispatches)
         .set({
           attemptLeaseExpiresAt: sql`NOW() + (${this.outboundLeaseMs} * interval '1 millisecond')`,
@@ -1560,9 +1559,15 @@ export class CommunicationsService implements OnApplicationShutdown {
             eq(outboundEmailDispatches.attemptCount, attempt),
             eq(outboundEmailDispatches.attemptToken, attemptToken),
             isNull(outboundEmailDispatches.reconciledAt),
+            sql`${outboundEmailDispatches.attemptLeaseExpiresAt} > clock_timestamp()`,
           ),
         )
-        .returning({ id: outboundEmailDispatches.id })
+        .returning({ id: outboundEmailDispatches.id });
+
+    timer = setInterval(() => {
+      if (heartbeatStopped || renewing) return;
+      renewing = true;
+      void renewOwnedLease()
         .then((rows) => {
           if (heartbeatStopped) return;
           if (rows.length === 0) {
@@ -1590,15 +1595,37 @@ export class CommunicationsService implements OnApplicationShutdown {
     try {
       const outcome = await attemptOutboundBatch(
         deliveryTargets,
-        (to, signal) =>
-          this.mail.sendAuthorizedCommunication(
+        async (to, signal) => {
+          if (this.shuttingDown) {
+            entry.shutdownRequested = true;
+            loseHeartbeatOwnership('process_shutdown');
+            return { outcome: 'unknown' as const };
+          }
+          try {
+            const rows = await renewOwnedLease();
+            if (rows.length === 0) {
+              loseHeartbeatOwnership('outbound_ownership_lost');
+              return { outcome: 'unknown' as const };
+            }
+          } catch {
+            loseHeartbeatOwnership('outbound_ownership_unverified');
+            return { outcome: 'unknown' as const };
+          }
+          // Shutdown/abort may have arrived while the ownership query awaited.
+          if (this.shuttingDown || signal?.aborted || abortController.signal.aborted) {
+            if (this.shuttingDown) entry.shutdownRequested = true;
+            loseHeartbeatOwnership('outbound_attempt_interrupted');
+            return { outcome: 'unknown' as const };
+          }
+          return this.mail.sendAuthorizedCommunication(
             {
               to,
               subject: `[CYRIS] ${subjectSummary}`,
               text: emailBody,
             },
             { signal },
-          ),
+          );
+        },
         { signal: abortController.signal },
       );
       stopHeartbeat();
