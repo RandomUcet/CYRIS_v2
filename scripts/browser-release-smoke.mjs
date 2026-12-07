@@ -123,6 +123,80 @@ try{
     assert.ok(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'data-preparation-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
+    // Read-only scenario draft fixture: a temporary status outage must not look like live progress.
+    const batchId='4c38f928-627e-4619-b658-46967e006390';
+    const batchUrl=base+'/api/events/'+fixture.event+'/scenario-data/batches';
+    const detailUrl=batchUrl+'/'+batchId;
+    const timestamp=new Date(Date.now()-180000).toISOString();
+    const recoveredTimestamp=new Date(Date.parse(timestamp)+120000).toISOString();
+    const draft={
+      id:batchId,eventId:fixture.event,identifier:'BROWSER-DRAFT-01',generatorVersion:1,
+      seed:314,preset:'CUSTOM',status:'DRAFT',source:'SPARK',strategy:'DETAILED',brief:'Browser progress fixture',
+      configuration:{persons:4,organisations:0,locations:0,vehicles:0,devices:0,weapons:0},
+      counts:null,relationshipCount:0,createdByUserId:null,createdAt:timestamp,startedAt:timestamp,
+      completedAt:null,cleanedAt:null,failureMessage:null,prepared:1,
+      generation:{state:'RUNNING',attempts:1,updatedAt:timestamp,pauseRequested:false},
+    };
+    let detailReads=0,recovered=false,preparedAfterRecovery=3;
+    const batchRoute=route=>{
+      assert.equal(route.request().method(),'GET');
+      return route.fulfill({json:[draft]});
+    };
+    const draftRoute=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(++detailReads>1&&!recovered){
+        return route.fulfill({status:503,json:{message:'Temporary test outage'}});
+      }
+      return route.fulfill({json:recovered
+        ? {...draft,prepared:preparedAfterRecovery,generation:{...draft.generation,updatedAt:recoveredTimestamp}}
+        : draft});
+    };
+    await page.route(batchUrl,batchRoute);
+    await page.route(detailUrl,draftRoute);
+    try{
+      await page.reload();
+      const batchStatus=history.getByRole('combobox',{name:'Status',exact:true});
+      const batchSearch=history.getByRole('searchbox',{name:'Find',exact:true});
+      const currentBatch=history.getByText('BROWSER-DRAFT-01',{exact:true});
+      await currentBatch.waitFor();
+      await batchStatus.selectOption('GENERATING');
+      assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
+      await batchStatus.selectOption('DRAFT');
+      await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
+      await batchSearch.fill('not present');
+      await history.getByRole('button',{name:'Clear filters',exact:true}).click();
+      await currentBatch.waitFor();
+      assert.equal(await batchStatus.inputValue(),'ALL');
+      assert.equal(await batchSearch.inputValue(),'');
+      assert.equal(await batchSearch.evaluate(el=>document.activeElement===el),true);
+      await history.getByRole('button',{name:'Open draft',exact:true}).click();
+      const progress=page.getByRole('progressbar',{name:'Generation progress'});
+      const notice=page.getByText('Could not refresh progress. Showing the last known values. Retrying automatically.',{exact:true});
+      await notice.waitFor({timeout:20000});
+      assert.ok(detailReads>=4,'One opening read and at least three failed progress reads');
+      assert.equal(await progress.getAttribute('value'),'1','Outage preserves the last known count');
+      const jobTime=page.getByText('Last saved job update:',{exact:true}).locator('..').locator('time');
+      assert.equal(await jobTime.getAttribute('datetime'),timestamp,'outage keeps the last saved timestamp');
+      recovered=true;
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
+      await notice.waitFor({state:'hidden'});
+      assert.equal(await jobTime.getAttribute('datetime'),recoveredTimestamp,'recovery shows the new stored timestamp');
+
+      // Reload clears in-memory state. Reopening must read the persisted
+      // draft and follow its next increment without submitting a new job.
+      const readsBeforeReload=detailReads;
+      await page.reload();
+      await history.getByRole('button',{name:'Open draft',exact:true}).click();
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
+      assert.ok(detailReads>readsBeforeReload,'reopened draft reads persisted progress');
+      assert.equal(await notice.count(),0,'reopened draft does not inherit the previous outage');
+      preparedAfterRecovery=4;
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===4);
+      await page.screenshot({path:join(output,'scenario-progress-reopened.png'),fullPage:true});
+    }finally{
+      await page.unroute(detailUrl,draftRoute);
+      await page.unroute(batchUrl,batchRoute);
+    }
   }
   // Admin operation list: compact action disclosure and safe archive confirmation.
   await page.setViewportSize({width:1440,height:1000});
