@@ -1,4 +1,5 @@
 .workspace {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -187,9 +188,9 @@
 }
 
 .pillActive {
-  background: var(--accent-primary, #1d4ed8);
+  background: var(--accent-active, #1d4ed8);
   color: #ffffff;
-  border-color: var(--accent-primary, #1d4ed8);
+  border-color: var(--accent-active, #1d4ed8);
 }
 
 .scrollList {
@@ -203,6 +204,7 @@
 
 .actButton {
   text-align: left;
+  align-items: flex-start;
   width: 100%;
   padding: 0.55rem 0.65rem;
   border: 1px solid var(--border-subtle);
@@ -215,15 +217,16 @@
 }
 
 .actButton:hover {
-  border-color: var(--accent-primary, #2563eb);
+  border-color: var(--accent-active, #2563eb);
 }
 
 .actButtonActive {
-  border-color: var(--accent-primary, #1d4ed8);
+  border-color: var(--accent-active, #1d4ed8);
   background: var(--accent-soft, rgba(37, 99, 235, 0.08));
 }
 
 .actHeader {
+  width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -341,9 +344,10 @@
 }
 
 .smallBtnActive {
-  background: var(--accent-primary, #1d4ed8);
+  background: var(--accent-active, #1d4ed8);
   color: #ffffff;
-  border-color: var(--accent-primary, #1d4ed8);
+  border-color: var(--accent-active, #1d4ed8);
+  font-weight: 600;
 }
 
 .diffGrid {

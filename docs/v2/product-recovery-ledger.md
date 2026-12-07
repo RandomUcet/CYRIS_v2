@@ -53,6 +53,22 @@ Branch `integration/27-product-recovery-consolidated` branched from live `main` 
   - Canonical Typesense reindex (`101` projections) + full combined `scripts/browser-release-smoke.mjs` in real Chromium: **PASS (56 screenshots captured, 0 browser JS errors)**.
 - **Remaining non-local limitations (unchanged):** Production relay acceptance, physical DGX Spark throughput, clean Ubuntu 24.04 target host acceptance, live LDAP/OIDC, Polygon telemetry, and installed HTTPS trust (`SEC-UX-01`) remain separate operator-environment checks. Next active phase: Phase 2 Product Maturity (Legal Information System, Internal Communications & Authorized Outbound Email, CYRIS Design System & 4-locale completion).
 
+## Phase 2 Product Maturity Checkpoint (7 December 2026 — Antigravity)
+
+Implemented directly on `integration/27-product-recovery-consolidated` (PR `#226`) on top of the verified Phase 1 integrated candidate:
+
+- **Phase 2.1 — Professional Legal Information System (`#202 UX-26`, migration `0050_legal_research_notes.sql`):**
+  - Replaced the split two-form `/events/[eventId]/legal-library` page with a dense 3-pane 4-locale (`cs`/`en`/`de`/`pl`) Legal Information System workspace: corpus coverage & index status ribbon, browsable Acts Catalog (official + operation library), unified search with explicit insufficient-data states, structured provision reader with `hierarchyPath`, one-click pinpoint citation copy (`§ X zák. č. N/YYYY Sb.`), SHA-256 & e-Sbírka/ELI provenance, historical version selector & authoritative line-by-line version comparison diff, grounded AI research with `verifySparkLegalDraft()` post-inference anti-hallucination verification + pinned official source support, and saved research notes (`legal_research_notes`) with verified citations and authorized attachment to `court_cases` / `cases` (audited & registered in `retention-relational-plan.ts`).
+- **Phase 2.2 — Professional Internal Communications & Authorized Outbound Email (`#202 LIVE-03`, migration `0051_internal_communications.sql`):**
+  - Added full event-scoped internal messaging (`internal_threads`, `internal_messages`, `internal_message_recipients`, `internal_message_links`) and authorized outbound email (`outbound_email_dispatches`, `COMMUNICATION_EMAIL_SEND` permission) with Inbox/Sent/Drafts/Archived folders, participant & team recipients, scoped record links dynamically checked & redacted per-reader via `ResourceAccessService`, rate-limited & audited outbound email notices reusing `MailService` TLS/STARTTLS/capture transport, durable status ledger (`ACCEPTED`/`FAILED`/`UNKNOWN`), and safe bounded retry (`FAILED` only, never `UNKNOWN` to prevent duplicates), all registered in `retention-relational-plan.ts`.
+- **Phase 2.3 — CYRIS Design System, Contextual Inspector & 4-Locale Chrome (`#202 UX-21..30`):**
+  - Localized & modernized `RecordInspector.tsx` (canonical tokens, CS/EN/DE/PL labels, Escape close), upgraded `EventSwitcherModal.tsx` with accessible `role="dialog"`, `aria-modal="true"`, `useDialogAccessibility`, semantic `<button>` rows & 4 locales, localized `ViewAsBanner.tsx`, expanded `workspace-navigation.ts` with `de`/`pl` sidebar dictionaries and `Messages` navigation, and completed 4-locale headers/actions on `legal-requests/page.tsx`.
+- **Verified Phase 2 full-stack evidence:**
+  - `pnpm build` (7/7 packages) & `pnpm typecheck` (7/7 packages): **PASS**.
+  - Populated schema upgrades (`2.4.22`, `2.5.1`, `2.5.2 → 0051` preserving immutable audit): **3/3 PASS**.
+  - Full real-PostgreSQL + Redis regression suite (`node scripts/run-tests.mjs`): **765 PASS / 0 FAIL / 18 SKIP (783 total)** including `legal-information-system.integration.test.ts`, `communications.integration.test.ts`, and `retention-relational-plan.test.ts`.
+  - Real Chromium + live Mailpit end-to-end acceptance: browsable acts, historical version diff, saved note with verified citation attached to `CRT-0001`, draft→send→reply internal messaging, ordinary-participant outbound-email hiding, live Mailpit outbound email capture (`[CYRIS] Výzva ke kontrole interní pošty CYRIS`), and zero horizontal overflow on 390px mobile (`de` & `pl`) with 0 JS errors.
+
 ## Recovery queue
 
 | Area | Evidence and current state | Next acceptance |
