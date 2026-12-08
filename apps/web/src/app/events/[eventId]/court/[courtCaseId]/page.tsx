@@ -15,6 +15,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Award,
   Users,
@@ -825,6 +826,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                   </div>
                 </div>
               </div>
+              <CaseLegalNotes eventId={eventId} targetType="COURT_CASE" targetId={courtCaseId} />
             </div>
           )}
 

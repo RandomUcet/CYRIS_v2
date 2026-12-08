@@ -1,0 +1,14 @@
+.panel{min-width:0;grid-column:1 / -1;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--bg-panel)}
+.summary,.note>summary{cursor:pointer;min-height:44px;padding:12px;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.summary svg,.citations svg{vertical-align:middle}
+.content{padding:0 12px 12px;min-width:0;font-size:13px}
+.content p,.citations{margin:0}
+.content>p{color:var(--text-secondary)}
+.content>button{margin-top:8px}
+.note{border-top:1px solid var(--border-subtle);overflow-wrap:anywhere}
+.note>summary{padding:9px 0}
+.note small{display:block;color:var(--text-secondary);font-size:11px;font-weight:400;margin-top:3px}
+.body{padding:0 0 10px;white-space:pre-wrap;line-height:1.55}
+.citations{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 10px;list-style:none}
+.citations li{min-width:0;padding:5px 8px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm)}
+.citations a{text-decoration:underline;text-underline-offset:2px}
