@@ -1369,7 +1369,7 @@ def cmd_github_login(args):
 
 def github_release(version=None, token=None):
     endpoint = "/releases/latest"
-    if version:
+    if version is not None:
         version = version.removeprefix("v")
         if not re.fullmatch(VERSION_PATTERN, version):
             raise ValueError("Expected a stable vMAJOR.MINOR.PATCH release")
@@ -1377,7 +1377,7 @@ def github_release(version=None, token=None):
     release = json.loads(github_get(endpoint, token=token))
     tag = release["tag_name"]
     if (release["draft"] or release["prerelease"] or not re.fullmatch("v" + VERSION_PATTERN, tag)
-            or (version and tag != "v" + version)):
+            or (version is not None and tag != "v" + version)):
         raise ValueError("Expected a published stable release")
     return release
 
@@ -1527,7 +1527,7 @@ def cmd_update(args):
 
 
 def cmd_self_update(args):
-    release = github_release()
+    release = github_release(args.version)
     release_settings(json.loads(release_asset(release, "release-manifest.json")), release["tag_name"][1:])
     data = release_asset(release, "cyrisctl")
     compile(data, "cyrisctl", "exec")
@@ -2004,6 +2004,7 @@ def main():
     p_versions.set_defaults(func=cmd_versions)
 
     p_self_update = subparsers.add_parser("self-update", help="Update cyrisctl CLI tool")
+    p_self_update.add_argument("--version", help="Install cyrisctl from this published stable release instead of latest")
     p_self_update.set_defaults(func=cmd_self_update)
 
     login = subparsers.add_parser("github", help="Configure private GitHub Releases and GHCR access")
