@@ -1,4 +1,6 @@
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -205,6 +207,64 @@ class Operations(unittest.TestCase):
         self.assertEqual(ctl.get_installed_version(), "2.0.1")
         self.assertEqual(ctl.load_env(ctl.CYRIS_ENV_FILE)["CYRIS_API_IMAGE"], images["api"])
         self.assertEqual(len(list(Path(ctl.CYRIS_BACKUPS).glob("*.gpg"))), 1)
+
+    def _review_fixture(self, before, after, *, compose=b"published compose"):
+        manifest = {"version": "2.0.1",
+                    "images": {name: f"ghcr.io/randomucet/cyris-{name}@sha256:" + "a" * 64
+                               for name in ctl.APP_SERVICES}}
+        self.enterContext(patch.object(ctl, "github_release", return_value={"tag_name": "v2.0.1"}))
+        self.enterContext(patch.object(ctl, "release_asset",
+                                      side_effect=[json.dumps(manifest).encode(), compose]))
+        runner = self.enterContext(patch.object(ctl, "run_command",
+                                   side_effect=[Mock(stdout=json.dumps(before)),
+                                                Mock(stdout=json.dumps(after)), Mock()]))
+        return runner
+
+    def test_compose_dry_run_redacts_values_and_never_touches_installation(self):
+        def config(value, hidden_key):
+            return {"services": {name: ({"environment": {"TOKEN": value}, hidden_key: value}
+                                       if name == "api" else {}) for name in ctl.APP_SERVICES}}
+        before_config = config("PRIVATE_BEFORE", "PRIVATE_CUSTOM_FIELD")
+        after_config = config("PRIVATE_AFTER", "PRIVATE_NEW_FIELD")
+        runner = self._review_fixture(before_config, after_config)
+        paths = [Path(getattr(ctl, name)) for name in
+                 ("CYRIS_ENV_FILE", "CYRIS_MANIFEST_FILE", "CYRIS_COMPOSE_FILE")]
+        installed = {path: path.read_bytes() for path in paths}
+        output = StringIO()
+        with redirect_stdout(output), patch.object(ctl, "cmd_backup") as backup:
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertIn("api: environment, other settings", output.getvalue())
+        self.assertIn("No images pulled", output.getvalue())
+        self.assertNotIn("PRIVATE_", output.getvalue())
+        self.assertEqual(installed, {path: path.read_bytes() for path in paths})
+        self.assertEqual([call.args[0][-2:] for call in runner.call_args_list],
+                         [["--format", "json"], ["--format", "json"], ["config", "--quiet"]])
+        self.assertTrue(all(not Path(call.args[0][5]).exists() for call in runner.call_args_list))
+        backup.assert_not_called()
+        self.docker.assert_not_called()
+
+    def test_compose_dry_run_rejects_protected_changes(self):
+        before = {"services": {**{name: {} for name in ctl.APP_SERVICES}, "postgres": {"image": "old"}}}
+        after = {"services": {**before["services"], "postgres": {"image": "new"}}}
+        runner = self._review_fixture(before, after)
+        with self.assertRaisesRegex(ValueError, "infrastructure service postgres changed"):
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertEqual(runner.call_count, 2)
+        self.docker.assert_not_called()
+
+    def test_compose_dry_run_without_refresh_fails_before_network(self):
+        with patch.object(ctl, "github_release") as release:
+            with self.assertRaisesRegex(ValueError, "--dry-run requires --refresh-compose"):
+                ctl.cmd_update(argparse.Namespace(version=None, force=False, dry_run=True))
+        release.assert_not_called()
+
+    def test_compose_comment_only_change_is_still_disclosed(self):
+        config = {"services": {name: {} for name in ctl.APP_SERVICES}}
+        self._review_fixture(config, config)
+        output = StringIO()
+        with redirect_stdout(output):
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertIn("comments or formatting will still be replaced", output.getvalue())
 
     def test_release_asset_digest_required(self):
         good = hashlib.sha256(b"data").hexdigest()
