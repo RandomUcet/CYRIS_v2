@@ -1378,8 +1378,9 @@ export class CyrisApiClient {
 
   async listMyWork(
     eventId: string,
-    query?: { view?: 'personal' | 'unit' | 'event' | 'requested' | 'approval'; unitId?: string; kind?:MyWorkKind; page?: number; limit?: number }
-  ): Promise<{ ok: boolean; data?: MyWorkResponse; error?: string }> {
+    query?: { view?: 'personal' | 'unit' | 'event' | 'requested' | 'approval'; unitId?: string; kind?:MyWorkKind; page?: number; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; data?: MyWorkResponse; error?: string; status?: number }> {
     const params = new URLSearchParams();
     if (query?.view) params.set('view', query.view);
     if (query?.kind) params.set('kind',query.kind);
@@ -1387,7 +1388,7 @@ export class CyrisApiClient {
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return this.fetchJson<MyWorkResponse>(`/events/${eventId}/tasks/my-work${qs}`);
+    return this.fetchJson<MyWorkResponse>(`/events/${eventId}/tasks/my-work${qs}`, signal);
   }
 
   async getTask(
