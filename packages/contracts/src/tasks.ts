@@ -95,6 +95,18 @@ export const OperationalTaskDetailSchema = OperationalTaskItemSchema.extend({
 
 export type OperationalTaskDetail = z.infer<typeof OperationalTaskDetailSchema>;
 
+export const TaskAssignmentOptionsSchema = z.object({
+  units: z.array(z.object({ id: z.string().uuid(), name: z.string() })),
+  assignees: z.array(z.object({
+    id: z.string().uuid(),
+    displayName: z.string(),
+    unitIds: z.array(z.string().uuid()),
+  })),
+  canAssignWithoutUnit: z.boolean(),
+});
+
+export type TaskAssignmentOptions = z.infer<typeof TaskAssignmentOptionsSchema>;
+
 /* -------------------------------------------------------------------------- */
 /* Requests                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -209,6 +221,8 @@ export const MyWorkItemSchema = z.object({
   identifier: z.string(),
   title: z.string(),
   status: z.string(),
+  priority: OperationalTaskItemSchema.shape.priority.optional(),
+  dueAt: OperationalTaskItemSchema.shape.dueAt,
   assignedToUserId: z.string().uuid().nullable(),
   assignedUnitId: z.string().uuid().nullable(),
   assignedUnitName: z.string().optional(),

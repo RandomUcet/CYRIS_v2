@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -24,6 +25,7 @@ async function login(email){
   return {context,page};
 }
 try{
+  await checkCommunicationsThreads(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
@@ -35,6 +37,25 @@ try{
     assert.equal(await operations.locator('a[href="/events/'+fixture.event+'/scenario/control"]').count(),0);
     const tools=page.locator('section[aria-labelledby="admin-tools"]');
     await tools.locator('a[href="/admin/health"]').waitFor();
+    const search=operations.getByRole('searchbox',{name:'Search operations',exact:true});
+    const filters=operations.getByRole('group',{name:'Filter operations',exact:true});
+    const allFilter=filters.getByRole('button',{name:'All',exact:true});
+    await filters.getByRole('button',{name:'Archived',exact:true}).click();
+    await search.fill('no-such-operation-browser-fixture');
+    await operations.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await controlLink.waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await allFilter.getAttribute('aria-pressed'),'true');
+    assert.ok(await search.evaluate(el=>document.activeElement===el),'Clearing filters restores focus to search');
+    const telemetry=page.getByRole('region',{name:'Platform infrastructure and background services',exact:true});
+    await telemetry.waitFor();
+    for (const width of [1600,390]) {
+      await page.setViewportSize({width,height:900});
+      const [operationsBox,telemetryBox]=await Promise.all([operations.boundingBox(),telemetry.boundingBox()]);
+      assert.ok(operationsBox && telemetryBox && operationsBox.y + operationsBox.height <= telemetryBox.y,
+        'Operations should appear above detailed infrastructure at '+width+'px');
+    }
+    await page.setViewportSize({width:1600,height:1000});
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.ok(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-desktop.png'),fullPage:true});
@@ -42,6 +63,62 @@ try{
     assert.ok(await operations.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'admin-overview-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1600,height:1000});
+    const eventListUrl=base+'/api/events';
+    const projectLifecycle=async route=>{
+      assert.equal(route.request().method(),'GET');
+      const response=await route.fetch();
+      if(!response.ok())return route.fulfill({response});
+      const events=await response.json();
+      const seed=events.find(event=>event.id===fixture.event);
+      assert.ok(seed);
+      return route.fulfill({response,json:[...events,
+        {...seed,id:'00000000-0000-4000-8000-000000000075',status:'PREPARATION',name:'Příprava Říčního štábu',slug:'fixture-prep-river'},
+        {...seed,id:'00000000-0000-4000-8000-000000000076',status:'CLOSED',name:'Closed bridge fixture',slug:'fixture-closed-bridge'},
+      ]});
+    };
+    await page.route(eventListUrl,projectLifecycle);
+    try {
+      await page.reload();
+      const preparation=operations.getByText('Příprava Říčního štábu',{exact:true});
+      const closed=operations.getByText('Closed bridge fixture',{exact:true});
+      await preparation.waitFor();
+      await filters.getByRole('button',{name:'Preparation',exact:true}).click();
+      await closed.waitFor({state:'hidden'});
+      await search.fill('ricniho  stabu');
+      await preparation.waitFor();
+      await search.fill('');
+      await filters.getByRole('button',{name:'Closed',exact:true}).click();
+      await closed.waitFor();
+      await preparation.waitFor({state:'hidden'});
+      await allFilter.click();
+    } finally {
+      await page.unroute(eventListUrl,projectLifecycle);
+    }
+    let eventsMode='empty';
+    const projectEventList=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(eventsMode==='empty')return route.fulfill({json:[]});
+      if(eventsMode==='error')return route.fulfill({status:503,json:{message:'Synthetic operations list outage'}});
+      return route.continue();
+    };
+    await page.route(eventListUrl,projectEventList);
+    try {
+      const emptyOperations=operations.getByText('No accessible operations.',{exact:true});
+      await page.reload();
+      await emptyOperations.waitFor();
+      eventsMode='error';
+      await page.reload();
+      const outage=operations.getByRole('alert').filter({hasText:'Operations could not be loaded.'});
+      await outage.waitFor();
+      assert.equal(await emptyOperations.count(),0,'failed reads are not empty operation lists');
+      await tools.locator('a[href="/admin/health"]').waitFor();
+      eventsMode='ok';
+      await operations.getByRole('button',{name:'Retry operations',exact:true}).click();
+      await controlLink.waitFor();
+      await outage.waitFor({state:'hidden'});
+    } finally {
+      await page.unroute(eventListUrl,projectEventList);
+    }
     await controlLink.click();
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();
@@ -123,6 +200,99 @@ try{
     assert.ok(await history.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.screenshot({path:join(output,'data-preparation-dense-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
+    // Read-only scenario draft fixture: a temporary status outage must not look like live progress.
+    const batchId='4c38f928-627e-4619-b658-46967e006390';
+    const batchUrl=base+'/api/events/'+fixture.event+'/scenario-data/batches';
+    const detailUrl=batchUrl+'/'+batchId;
+    const timestamp=new Date(Date.now()-180000).toISOString();
+    const recoveredTimestamp=new Date(Date.parse(timestamp)+120000).toISOString();
+    const draft={
+      id:batchId,eventId:fixture.event,identifier:'BROWSER-DRAFT-01',generatorVersion:1,
+      seed:314,preset:'CUSTOM',status:'DRAFT',source:'SPARK',strategy:'DETAILED',brief:'Říční štáb · Łódź',
+      configuration:{persons:4,organisations:0,locations:0,vehicles:0,devices:0,weapons:0},
+      counts:null,relationshipCount:0,createdByUserId:null,createdAt:timestamp,startedAt:timestamp,
+      completedAt:null,cleanedAt:null,failureMessage:null,prepared:1,
+      generation:{state:'RUNNING',attempts:1,updatedAt:timestamp,pauseRequested:false},
+    };
+    let detailReads=0,recovered=false,preparedAfterRecovery=3,historyOutage=false;
+    const batchRoute=route=>{
+      assert.equal(route.request().method(),'GET');
+      return historyOutage
+        ? route.fulfill({status:503,json:{message:'Temporary history outage'}})
+        : route.fulfill({json:[draft]});
+    };
+    const draftRoute=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(++detailReads>1&&!recovered){
+        return route.fulfill({status:503,json:{message:'Temporary test outage'}});
+      }
+      return route.fulfill({json:recovered
+        ? {...draft,prepared:preparedAfterRecovery,generation:{...draft.generation,updatedAt:recoveredTimestamp}}
+        : draft});
+    };
+    await page.route(batchUrl,batchRoute);
+    await page.route(detailUrl,draftRoute);
+    try{
+      await page.reload();
+      const batchStatus=history.getByRole('combobox',{name:'Status',exact:true});
+      const batchSearch=history.getByRole('searchbox',{name:'Find',exact:true});
+      const currentBatch=history.getByText('BROWSER-DRAFT-01',{exact:true});
+      await currentBatch.waitFor();
+      const refreshHistory=history.getByRole('button',{name:'Refresh',exact:true});
+      const staleHistory=history.getByRole('alert').filter({hasText:'Showing the last loaded data'});
+      historyOutage=true;
+      await refreshHistory.click();
+      await staleHistory.waitFor();
+      assert.equal(await currentBatch.isVisible(),true,'history outage preserves the last loaded batch');
+      assert.ok(Number.isFinite(Date.parse(await staleHistory.locator('time').getAttribute('datetime'))));
+      historyOutage=false;
+      await refreshHistory.click();
+      await staleHistory.waitFor({state:'hidden'});
+      await currentBatch.waitFor();
+      await batchStatus.selectOption('GENERATING');
+      assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
+      await batchSearch.fill('  ricni    lodz 314 ');
+      await currentBatch.waitFor();
+      await batchSearch.fill('ricni 315');
+      await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
+      await batchSearch.fill('');
+      await currentBatch.waitFor();
+      await batchStatus.selectOption('DRAFT');
+      await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
+      await batchSearch.fill('not present');
+      await history.getByRole('button',{name:'Clear filters',exact:true}).click();
+      await currentBatch.waitFor();
+      assert.equal(await batchStatus.inputValue(),'ALL');
+      assert.equal(await batchSearch.inputValue(),'');
+      assert.equal(await batchSearch.evaluate(el=>document.activeElement===el),true);
+      await history.getByRole('button',{name:'Open draft',exact:true}).click();
+      const progress=page.getByRole('progressbar',{name:'Generation progress'});
+      const notice=page.getByText('Could not refresh progress. Showing the last known values. Retrying automatically.',{exact:true});
+      await notice.waitFor({timeout:20000});
+      assert.ok(detailReads>=4,'One opening read and at least three failed progress reads');
+      assert.equal(await progress.getAttribute('value'),'1','Outage preserves the last known count');
+      const jobTime=page.getByText('Last saved job update:',{exact:true}).locator('..').locator('time');
+      assert.equal(await jobTime.getAttribute('datetime'),timestamp,'outage keeps the last saved timestamp');
+      recovered=true;
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
+      await notice.waitFor({state:'hidden'});
+      assert.equal(await jobTime.getAttribute('datetime'),recoveredTimestamp,'recovery shows the new stored timestamp');
+
+      // Reload clears in-memory state. Reopening must read the persisted
+      // draft and follow its next increment without submitting a new job.
+      const readsBeforeReload=detailReads;
+      await page.reload();
+      await history.getByRole('button',{name:'Open draft',exact:true}).click();
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===3);
+      assert.ok(detailReads>readsBeforeReload,'reopened draft reads persisted progress');
+      assert.equal(await notice.count(),0,'reopened draft does not inherit the previous outage');
+      preparedAfterRecovery=4;
+      await page.waitForFunction(()=>document.querySelector('progress[aria-label="Generation progress"]')?.value===4);
+      await page.screenshot({path:join(output,'scenario-progress-reopened.png'),fullPage:true});
+    }finally{
+      await page.unroute(detailUrl,draftRoute);
+      await page.unroute(batchUrl,batchRoute);
+    }
   }
   // Admin operation list: compact action disclosure and safe archive confirmation.
   await page.setViewportSize({width:1440,height:1000});
@@ -272,6 +442,21 @@ try{
   await sections.getByRole('button',{name:'Administrators & preview',exact:true}).click();
   assert.equal(await sections.getByRole('button',{name:'Administrators & preview',exact:true}).getAttribute('aria-pressed'),'true');
   await page.screenshot({path:join(output,'admin-section-navigation.png'),fullPage:true});
+  // Account identity is visible before a privileged preview, with no preview submitted.
+  await page.goto(base+'/admin/users');
+  const operationPicker=page.getByRole('combobox',{name:'Select operation',exact:true});
+  await operationPicker.selectOption(fixture.event);
+  await page.getByRole('textbox',{name:'Search participant, team or role',exact:true}).fill(fixture.participantEmail);
+  const accountRow=page.getByRole('row').filter({hasText:fixture.participantEmail});
+  const accountActions=accountRow.locator('summary').filter({hasText:'Actions'});
+  await accountActions.waitFor();
+  assert.equal(await accountRow.getByRole('button',{name:'View as',exact:true}).count(),0);
+  await accountActions.press('Enter');
+  await accountRow.getByRole('button',{name:'View as',exact:true}).click();
+  const previewDialog=page.getByRole('dialog',{name:'Participant preview',exact:true});
+  await previewDialog.getByText('Browser Participant ('+fixture.participantEmail+')',{exact:true}).waitFor();
+  await previewDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await previewDialog.waitFor({state:'hidden'});
   await page.goto(base+'/events/'+fixture.event+'/excon');
   const agenda=page.getByRole('navigation',{name:'EXCON workspaces',exact:true});
   await agenda.getByRole('link',{name:'Intelligence & AI',exact:true}).waitFor();
@@ -291,11 +476,303 @@ try{
     await csSections.getByRole('button',{name:'LDAP účty',exact:true}).waitFor();
     assert.ok(await csSections.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'section navigation must wrap on mobile');
     await page.screenshot({path:join(output,'admin-section-navigation-cs-mobile.png'),fullPage:true});
+    // Read-only browser projection of a canonical grant: never change fixture permissions.
+    const rolesUrl=base+'/api/events/'+fixture.event+'/roles';
+    const catalogResponse=await admin.request.get(rolesUrl);
+    assert.ok(catalogResponse.ok());
+    const catalog=await catalogResponse.json();
+    const stock=(catalog.data??catalog).find(role=>role.slug==='laboratory-worker');
+    assert.equal(stock?.name,'Laboratory Worker');
+    const rosterUrl=base+'/api/events/'+fixture.event+'/memberships';
+    const projectStockRole=async route=>{
+      const response=await route.fetch();
+      if(!response.ok())return route.fulfill({response});
+      const json=await response.json();
+      const roster=json.data??json;
+      const member=roster.find(row=>row.id===fixture.membership);
+      assert.ok(member);
+      member.roles.push({id:stock.id,name:stock.name,unitId:null});
+      await route.fulfill({response,json});
+    };
+    await page.route(rosterUrl,projectStockRole);
+    try {
+      await page.setViewportSize({width:1440,height:1000});
+      await page.goto(base+'/admin/users');
+      await page.getByRole('combobox',{name:'Vybrat operaci',exact:true}).selectOption(fixture.event);
+      const row=page.getByRole('row').filter({hasText:fixture.participantEmail});
+      await row.getByText('Laboratorní pracovník',{exact:true}).waitFor();
+      await row.getByText('Browser participant',{exact:true}).waitFor();
+      const search=page.getByRole('textbox',{name:'Hledat účastníka, tým nebo roli',exact:true});
+      await search.fill('no matching browser role');
+      await row.waitFor({state:'hidden'});
+      await search.fill('laboratorni pracovnik');
+      await row.waitFor({state:'visible'});
+      await search.fill('no matching browser role');
+      await row.waitFor({state:'hidden'});
+      await search.fill('laboratory worker');
+      await row.waitFor({state:'visible'});
+      await row.locator('summary').click();
+      await row.getByRole('button',{name:'Spravovat role',exact:true}).click();
+      const manager=page.getByRole('dialog',{name:'Role účastníka',exact:true});
+      await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
+      await page.screenshot({path:join(output,'admin-roster-localized-role-cs.png'),fullPage:true});
+      await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
+      await manager.waitFor({state:'hidden'});
+
+      await page.setViewportSize({width:390,height:844});
+      const disclosure=row.locator('summary').filter({hasText:'Akce'});
+      const tray=disclosure.locator('..');
+      if(await tray.getAttribute('open')!==null)await disclosure.press('Enter');
+      const manageOnMobile=row.getByRole('button',{name:'Spravovat role',exact:true});
+      const inFirstTableView=locator=>locator.evaluate(el=>{
+        const container=el.closest('.data-table-container');
+        if(!container)return false;
+        container.scrollLeft=0;
+        const bounds=container.getBoundingClientRect();
+        const control=el.getBoundingClientRect();
+        return control.left>=bounds.left-1&&control.right<=Math.min(bounds.right,window.innerWidth)+1;
+      });
+      assert.ok(await inFirstTableView(disclosure),'mobile roster must show Actions next to the identity without sideways scrolling');
+      await disclosure.press('Enter');
+      await manageOnMobile.waitFor();
+      assert.ok(await inFirstTableView(manageOnMobile),'expanded role action must also fit in the initial mobile roster view');
+      await page.screenshot({path:join(output,'admin-roster-actions-cs-mobile.png'),fullPage:true});
+      await manageOnMobile.press('Enter');
+      await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
+      await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
+      await manager.waitFor({state:'hidden'});
+    } finally {
+      await page.unroute(rosterUrl,projectStockRole);
+      await page.setViewportSize({width:390,height:844});
+    }
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+    const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
+    const longRecordTitle='HistoricalRecordReference'.repeat(7);
+    let overviewResponse=200;
+    let emptyActivity=false;
+    const overviewActivity=route=>{
+      assert.equal(route.request().method(),'GET');
+      if(overviewResponse!==200)return route.fulfill({status:overviewResponse,json:{message:'Synthetic read error'}});
+      return route.fulfill({status:200,json:{items:emptyActivity?[]:[{
+      id:'overview-history-fixture',occurredAt:'2026-04-04T10:00:00Z',activityType:'task.created',
+      title:'Operator entered fixture text',summary:'Unchanged historical record',
+    },{
+      id:'overview-custom-history-fixture',occurredAt:'2026-04-04T10:05:00Z',activityType:'custom.historical.record',
+      title:longRecordTitle,
+    }]}});
+    };
+    const verifyOverviewLocale=async({locale,incidents,period,recent,activity})=>{
+      await page.goto(base+'/events/'+fixture.event+'/overview');
+      await page.waitForFunction(value=>document.documentElement.lang===value,locale);
+      await page.getByText(incidents,{exact:true}).waitFor();
+      const periods=page.getByRole('combobox',{name:period,exact:true});
+      await periods.getByRole('option',{name:recent,exact:true}).waitFor({state:'attached'});
+      const history=page.getByRole('listitem').filter({hasText:'Operator entered fixture text'});
+      await history.getByText(activity,{exact:true}).waitFor();
+      await history.getByText('Unchanged historical record',{exact:true}).waitFor();
+      const longRecord=page.getByRole('listitem').filter({hasText:longRecordTitle});
+      await longRecord.getByText('custom.historical.record',{exact:true}).waitFor();
+      assert.ok(await longRecord.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'long historical record must stay inside the overview row');
+      return periods;
+    };
+    await page.route(overviewTimeline,overviewActivity);
+    try {
+      const overviewPage=base+'/events/'+fixture.event+'/overview';
+      const noActivity=page.getByText('Zatím nebyla zaznamenána žádná operační aktivita.',{exact:true});
+      const retryActivity=page.getByRole('button',{name:'Načíst aktivitu znovu',exact:true});
+      overviewResponse=403;
+      await page.goto(overviewPage);
+      await page.getByText('Nedávná aktivita není v tomto zobrazení dostupná.',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      assert.equal(await retryActivity.count(),0);
+      overviewResponse=503;
+      await page.reload();
+      await page.getByText('Nedávnou aktivitu se nepodařilo načíst.',{exact:true}).waitFor();
+      await page.getByText('Aktivní incidenty',{exact:true}).waitFor();
+      assert.equal(await noActivity.count(),0);
+      overviewResponse=200;
+      emptyActivity=true;
+      await retryActivity.click();
+      await noActivity.waitFor();
+      emptyActivity=false;
+      const periods=await verifyOverviewLocale({locale:'cs',incidents:'Aktivní incidenty',period:'Období brífinku',recent:'Poslední 2 hodiny',activity:'Úkol vytvořen'});
+      await page.screenshot({path:join(output,'operation-overview-cs-mobile.png'),fullPage:true});
+      // A paused response verifies the route scope and duplicate-submit guard.
+      // No request reaches a real AI provider.
+      const briefingRoutePattern='**/api/events/*/intelligence/catch-me-up';
+      let releaseBriefing;
+      const waitForRelease=new Promise(resolve=>{releaseBriefing=resolve;});
+      let briefingRequests=0;
+      const mockBriefing=async route=>{
+        briefingRequests++;
+        await waitForRelease;
+        await route.fulfill({status:200,json:{period:'TODAY',status:'DRAFT',briefing:'Synthetic operation briefing',itemCount:0,items:[],model:'fixture',durationMs:1,generatedAt:'2026-04-04T10:00:00Z'}});
+      };
+      await page.route(briefingRoutePattern,mockBriefing);
+      try {
+        const [request]=await Promise.all([
+          page.waitForRequest(r=>r.url().endsWith('/intelligence/catch-me-up')&&r.method()==='POST'),
+          periods.selectOption('TODAY'),
+        ]);
+        assert.equal(request.url(),base+'/api/events/'+fixture.event+'/intelligence/catch-me-up');
+        assert.equal(request.postDataJSON().period,'TODAY');
+        const preparing=page.getByRole('button',{name:'Připravuji brífink…',exact:true});
+        await preparing.waitFor();
+        assert.equal(await preparing.isDisabled(),true);
+        assert.equal(await periods.isDisabled(),true);
+        releaseBriefing();
+        await page.getByText('Synthetic operation briefing',{exact:true}).waitFor();
+        assert.equal(briefingRequests,1);
+        assert.equal(await periods.isEnabled(),true);
+      } finally {
+        releaseBriefing();
+        await page.unroute(briefingRoutePattern,mockBriefing);
+      }
+      for(const variant of [
+        {locale:'de',incidents:'Aktive Vorfälle',period:'Zeitraum des Briefings',recent:'Letzte 2 Stunden',activity:'Aufgabe erstellt'},
+        {locale:'pl',incidents:'Aktywne incydenty',period:'Okres odprawy',recent:'Ostatnie 2 godziny',activity:'Utworzono zadanie'},
+        {locale:'en',incidents:'Active incidents',period:'Briefing period',recent:'Last 2 hours',activity:'Task created'},
+      ]){
+        assert.ok((await admin.request.patch(pref,{data:{locale:variant.locale}})).ok());
+        await verifyOverviewLocale(variant);
+      }
+    } finally {
+      await page.unroute(overviewTimeline,overviewActivity);
+    }
   } finally {
     assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
+  // Render canonical stored templates in every supported locale and search by localized text.
+  try {
+    await page.setViewportSize({width:1440,height:1000});
+    for (const [locale, searchLabel, phrase] of [
+      ['en','Search roles','Processes laboratory work'],
+      ['cs','Hledat role','Zpracovává laboratorní práci'],
+      ['de','Rollen suchen','Bearbeitet Laboraufträge'],
+      ['pl','Szukaj ról','Realizuje prace laboratoryjne'],
+    ]) {
+      assert.ok((await admin.request.patch(pref,{data:{locale}})).ok());
+      await page.goto(base+'/admin/roles');
+      await page.waitForFunction(expected=>document.documentElement.lang===expected,locale);
+      await page.locator('#admin-role-exercise').selectOption(fixture.event);
+      const stock=page.getByRole('row').filter({has:page.getByText('laboratory-worker',{exact:true})});
+      const custom=page.getByRole('row').filter({has:page.getByText('Browser participant',{exact:true})});
+      await stock.getByText(phrase,{exact:false}).waitFor();
+      await custom.getByText('Browser custom role description',{exact:true}).waitFor();
+      const search=page.getByRole('textbox',{name:searchLabel,exact:true});
+      await search.fill(phrase);
+      await custom.waitFor({state:'hidden'});
+      assert.equal(await stock.isVisible(),true,'translated description remains searchable in '+locale);
+      await search.clear();
+      await custom.waitFor({state:'visible'});
+      if(locale==='en') {
+        const scope=page.getByRole('button',{name:'Assigned records',exact:true});
+        await scope.click();
+        await custom.waitFor({state:'hidden'});
+        await search.fill('no matching catalog role');
+        const clear=page.getByRole('button',{name:'Clear filters',exact:true});
+        await clear.click();
+        await custom.waitFor({state:'visible'});
+        assert.equal(await scope.getAttribute('aria-pressed'),'false');
+        assert.equal(await search.inputValue(),'');
+        assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+        const requester=page.getByRole('row').filter({has:page.getByText('laboratory-requester',{exact:true})});
+        const catalog=page.getByRole('region',{name:'Role catalog',exact:true});
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'Operation',exact:true}).click();
+        await requester.getByRole('button',{name:'Permissions (1)',exact:true}).click();
+        const filteredMatrix=catalog.getByRole('region',{name:/Permissions \(1\) · Operation$/});
+        await filteredMatrix.getByText('lab.request',{exact:true}).waitFor();
+        assert.equal(await filteredMatrix.getByText('lab.read',{exact:true}).count(),0);
+        await search.fill('lab.read');
+        await requester.waitFor({state:'hidden'});
+        await search.clear();
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'All',exact:true}).click();
+        const fullMatrix=catalog.getByRole('region',{name:/Permissions \(2\)$/});
+        await fullMatrix.getByText('lab.read',{exact:true}).waitFor();
+        await fullMatrix.getByText('lab.request',{exact:true}).waitFor();
+      }
+      if(locale==='cs') {
+        await search.fill('zpracovava laboratorni praci');
+        await custom.waitFor({state:'hidden'});
+        assert.equal(await stock.isVisible(),true);
+        await search.clear();
+        await custom.waitFor({state:'visible'});
+        await page.screenshot({path:join(output,'admin-role-catalog-cs.png'),fullPage:true});
+        await page.setViewportSize({width:390,height:844});
+        const catalogRegion=page.getByRole('region',{name:'Katalog rolí',exact:true});
+        await stock.getByRole('button',{name:/^Oprávnění \(\d+\)$/}).click();
+        const matrix=catalogRegion.getByRole('region',{name:/^Laboratorní pracovník · Oprávnění/});
+        await matrix.waitFor();
+        await matrix.getByText('lab.read',{exact:true}).waitFor();
+        assert.ok(await catalogRegion.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'role catalog must fit the viewport with permission details open');
+        await page.screenshot({path:join(output,'admin-role-catalog-cs-mobile-open.png'),fullPage:true});
+        await page.setViewportSize({width:1440,height:1000});
+      }
+    }
+  } finally {
+    assert.ok((await admin.request.patch(pref,{data:{locale:'en'}})).ok());
+  }
+  // Browser fixtures distinguish a failed acknowledgement from a failed refresh.
+  // Both mutation attempts are intercepted; no real delivery is modified.
+  {
+    const briefsUrl=base+'/api/events/'+fixture.event+'/briefings';
+    const deliveryId='63f6341d-d7cf-4cb0-a4fa-ef8f99a02dab';
+    const ackUrl=briefsUrl+'/'+deliveryId+'/acknowledge';
+    const deliveredAt='2026-04-04T10:00:00Z';
+    const briefing={deliveryId,eventId:fixture.event,injectNumber:'BRF-SMOKE-01',title:'Synthetic briefing receipt',content:'Fixture-only message.',deliveredAt,locale:'en',readAt:null,acknowledgedAt:null,requiresAcknowledgement:true,disclosedResources:[]};
+    let ackAttempts=0,acknowledged=false,failList=false;
+    const listBriefs=route=>route.fulfill(failList
+      ? {status:503,json:{message:'Briefing list is temporarily unavailable'}}
+      : {json:{unreadCount:acknowledged?0:1,pendingAcknowledgementCount:acknowledged?0:1,
+        newBriefings:acknowledged?[]:[briefing],earlierBriefings:acknowledged?[{...briefing,readAt:deliveredAt,acknowledgedAt:deliveredAt}]:[]}});
+    const acknowledge=route=>{
+      assert.equal(route.request().method(),'POST');
+      ackAttempts++;
+      if(ackAttempts===1)return route.fulfill({status:503,json:{message:'Receipt service is temporarily unavailable'}});
+      acknowledged=true;
+      failList=true;
+      return route.fulfill({json:{success:true}});
+    };
+    await page.route(briefsUrl,listBriefs);
+    await page.route(ackUrl,acknowledge);
+    try {
+      await page.goto(base+'/events/'+fixture.event+'/briefings');
+      const card=page.getByRole('article').filter({hasText:briefing.title});
+      const ack=card.getByRole('button',{name:'Acknowledge receipt',exact:true});
+      const receiptError=page.getByRole('alert').filter({hasText:'Failed to acknowledge briefing'});
+      const refreshError=page.getByRole('alert').filter({hasText:'Could not update briefings:'});
+      await ack.click();
+      await receiptError.waitFor();
+      const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+      await Promise.all([page.waitForResponse(r=>r.url()===briefsUrl&&r.ok()),refresh.click()]);
+      assert.equal(await receiptError.isVisible(),true,'refresh must not erase a failed receipt acknowledgement');
+      failList=true;
+      await refresh.click();
+      await refreshError.waitFor();
+      assert.equal(await card.isVisible(),true,'keep the last briefing list during a refresh outage');
+      failList=false;
+      await refreshError.getByRole('button',{name:'Retry',exact:true}).click();
+      await refreshError.waitFor({state:'hidden'});
+      assert.equal(await receiptError.isVisible(),true);
+      await ack.click();
+      await refreshError.waitFor();
+      await card.getByText('ACKNOWLEDGED',{exact:true}).waitFor();
+      assert.equal(await ack.count(),0,'saved receipt cannot be submitted again during a list outage');
+      assert.equal(await card.getByRole('button',{name:'Mark read',exact:true}).count(),0);
+      await page.getByRole('button',{name:'Acknowledged (1)',exact:true}).click();
+      await card.waitFor();
+      await receiptError.waitFor({state:'hidden'});
+      failList=false;
+      await refreshError.getByRole('button',{name:'Retry',exact:true}).click();
+      await refreshError.waitFor({state:'hidden'});
+      await card.getByText('ACKNOWLEDGED',{exact:true}).waitFor();
+      assert.equal(ackAttempts,2);
+    } finally {
+      await page.unroute(ackUrl,acknowledge);
+      await page.unroute(briefsUrl,listBriefs);
+    }
   }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
@@ -874,6 +1351,82 @@ try{
     assert.ok(legal.id);
     const courtEndpoint=apiRoot+'/court/'+legal.id,courtDetail=eventRoot+'/court/'+legal.id;
     const readCourt=async(context)=>{const response=await context.request.get(courtEndpoint);assert.equal(response.status(),200);const payload=await response.json();return payload.data??payload;};
+    // An authorized prosecutor can start in the empty inbox, file against a
+    // real fixture case, and recover the new request from a no-match filter.
+    const legalInbox=prosecutor.page;
+    await legalInbox.goto(eventRoot+'/legal-requests');
+    const empty=legalInbox.locator('.legal-inbox-empty');
+    await empty.getByText('No requests yet',{exact:true}).waitFor();
+    const caseListUrl=apiRoot+'/court';
+    const pageUrl=url=>url.origin+url.pathname===caseListUrl&&url.searchParams.has('page');
+    const casePages=[];
+    let pageTwoAttempts=0;
+    const mockCasePages=route=>{
+      assert.equal(route.request().method(),'GET');
+      const number=Number(new URL(route.request().url()).searchParams.get('page'));
+      casePages.push(number);
+      if(number===1){
+        const closed=Array.from({length:20},(_,i)=>({...legal,id:'closed-case-'+i,eventId:fixture.event,title:'Closed fixture '+i,status:'CLOSED'}));
+        return route.fulfill({json:{items:closed,total:21,page:1,limit:20}});
+      }
+      assert.equal(number,2);
+      if(++pageTwoAttempts===1)return route.fulfill({status:503,json:{message:'Temporary page failure'}});
+      return route.fulfill({json:{items:[{...legal,eventId:fixture.event,status:'OPEN'}],total:21,page:2,limit:20}});
+    };
+    await legalInbox.route(pageUrl,mockCasePages);
+    const composer=legalInbox.getByRole('region',{name:'New request',exact:true});
+    try {
+      await empty.getByRole('button',{name:'New request',exact:true}).click();
+      await composer.waitFor();
+      await legalInbox.waitForFunction(()=>document.activeElement?.id==='legal-request-composer');
+      await composer.getByText('No open judicial case has loaded yet. Load more cases.',{exact:true}).waitFor();
+      await composer.getByRole('button',{name:'Load more cases',exact:true}).click();
+      const caseLoadError=composer.getByRole('alert').filter({hasText:'Unable to load cases.'});
+      await caseLoadError.getByRole('button',{name:'Try again',exact:true}).click();
+      await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+      assert.deepEqual(casePages,[1,2,2],'retry the failed page without restarting the list');
+    } finally {
+      await legalInbox.unroute(pageUrl,mockCasePages);
+    }
+    // Start fresh, then exercise the real ACL-filtered server search instead of paging the mock list.
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    await legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true}).click();
+    const caseSearch=composer.getByRole('searchbox',{name:'Find a judicial case',exact:true});
+    const searchCases=composer.getByRole('button',{name:'Search cases',exact:true});
+    await caseSearch.fill('no matching judicial fixture');
+    await searchCases.click();
+    await composer.getByText('No accessible open judicial case matches the search.',{exact:false}).waitFor();
+    await caseSearch.fill(legalTitle);
+    const [searchedCases]=await Promise.all([
+      legalInbox.waitForResponse(r=>pageUrl(new URL(r.url()))&&new URL(r.url()).searchParams.get('q')===legalTitle),
+      searchCases.click(),
+    ]);
+    assert.ok(searchedCases.ok());
+    assert.equal(new URL(searchedCases.url()).searchParams.get('page'),'1');
+    assert.equal(new URL(searchedCases.url()).searchParams.get('limit'),'20');
+    await composer.getByRole('combobox',{name:'Judicial case',exact:true}).selectOption({value:legal.id});
+    assert.equal(await caseSearch.isDisabled(),true,'search cannot discard an open case-specific form');
+    const subject='Synthetic inbox evidence request';
+    await composer.getByLabel('Subject',{exact:true}).fill(subject);
+    await composer.getByLabel('Instructions and scope',{exact:true}).fill('Please provide the synthetic fixture evidence.');
+    const [filed]=await Promise.all([
+      legalInbox.waitForResponse(r=>r.url()===courtEndpoint+'/requests'&&r.request().method()==='POST'),
+      composer.getByRole('button',{name:'File request',exact:true}).click(),
+    ]);
+    assert.equal(filed.status(),201);
+    await composer.getByText(subject,{exact:true}).waitFor();
+    await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    const composerToggle=legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true});
+    assert.equal(await composerToggle.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    const search=legalInbox.getByRole('searchbox',{name:'Search',exact:true});
+    await search.fill('no matching fixture request');
+    await empty.getByText('No matching requests',{exact:true}).waitFor();
+    await empty.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await legalInbox.getByText(subject,{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    await legalInbox.screenshot({path:join(output,'legal-inbox-filed-request.png'),fullPage:true});
     const charge={title:'Synthetic exercise charge',description:'Synthetic role separation fixture'};
     assert.equal((await prosecutor.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),201);
     assert.equal((await judicial.context.request.post(courtEndpoint+'/charges',{data:charge})).status(),403);
@@ -929,6 +1482,151 @@ try{
     assert.equal(await jp.getByText(ruling,{exact:true}).count(),0);
 
   } finally {await prosecutor.context.close();await judicial.context.close();}
+  // Fixture-only notification browsing: use the real panel and send no mutations.
+  {
+    const noticeActor=await login(fixture.adminEmail);
+    const noticePage=noticeActor.page;
+    const matchesNotice=url=>url.origin===base&&url.pathname==='/api/notifications';
+    const timestamp='2026-04-04T10:00:00Z';
+    const scopedNotice={
+      id:'00000000-0000-4000-8000-000000000091',userId:'00000000-0000-4000-8000-000000000092',
+      eventId:fixture.event,type:'EXERCISE_INFO',severity:'ACTION',
+      templateKey:'exercise.broadcast',templateParams:{title:'Říční štáb',description:'Doplňte přehled.'},
+      createdAt:timestamp,readAt:null,dismissedAt:null,actionUrl:null,
+    };
+    const recentInfo={...scopedNotice,id:'00000000-0000-4000-8000-000000000093',severity:'INFO',
+      templateParams:{title:'Běžná zpráva',description:'Pouze pro přehled.'}};
+    const projectedNotices=route=>{
+      assert.equal(route.request().method(),'GET');
+      const scoped=new URL(route.request().url()).searchParams.get('eventId')===fixture.event;
+      return route.fulfill({json:{unreadCount:scoped?2:0,newItems:scoped?[scopedNotice,recentInfo]:[],earlierItems:[]}});
+    };
+    try {
+      await noticePage.route(matchesNotice,projectedNotices);
+      await noticePage.setViewportSize({width:390,height:844});
+      await noticePage.goto(base+'/events/'+fixture.event+'/overview');
+      const trigger=noticePage.getByRole('button',{name:'Open notifications',exact:true});
+      await trigger.click();
+      const panel=noticePage.getByRole('dialog',{name:'NOTIFICATIONS',exact:true});
+      const search=panel.getByRole('searchbox',{name:'Search notifications',exact:true});
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      await panel.getByRole('button',{name:'Important',exact:true}).click();
+      await panel.getByText('Běžná zpráva',{exact:true}).waitFor({state:'hidden'});
+      await search.fill('ricni  doplnte');
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      await search.fill('no matching fixture notification');
+      await panel.getByRole('status').filter({hasText:'No matching notifications'}).waitFor();
+      await panel.getByRole('button',{name:'Clear notification filters',exact:true}).click();
+      await panel.getByText('Běžná zpráva',{exact:true}).waitFor();
+      assert.equal(await search.inputValue(),'');
+      assert.equal(await panel.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.ok(await search.evaluate(el=>document.activeElement===el),'clearing filters restores focus to notification search');
+      assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'mobile notification center fits without horizontal scrolling');
+      await noticePage.screenshot({path:join(output,'notification-center-filter-mobile.png'),fullPage:true});
+      await search.press('Escape');
+      await panel.waitFor({state:'hidden'});
+      assert.ok(await trigger.evaluate(el=>document.activeElement===el),'Escape restores focus to the notification trigger');
+    } finally {
+      await noticePage.unroute(matchesNotice,projectedNotices);
+      await noticeActor.context.close();
+    }
+  }
+  // Synthetic communications only: capture every write and never forward it.
+  {
+    const actor=await login(fixture.adminEmail);
+    const comm=actor.page;
+    const prefix=base+'/api/events/'+fixture.event+'/communications/';
+    const matches=url=>url.href.startsWith(prefix);
+    const idA='00000000-0000-4000-8000-000000000181';
+    const idB='00000000-0000-4000-8000-000000000182';
+    const linkA='00000000-0000-4000-8000-000000000183';
+    const linkB='00000000-0000-4000-8000-000000000184';
+    const timestamp='2026-01-01T12:00:00.000Z';
+    const summaries=[idA,idB].map((threadId,i)=>({
+      threadId,draftMessageId:null,subject:'Synthetic thread '+(i===0?'A':'B'),
+      preview:'Synthetic browser fixture',status:'SENT',senderName:'Fixture sender',
+      recipientSummary:['Fixture recipient'],messageCount:1,unread:false,archived:false,lastMessageAt:timestamp,
+    }));
+    const detail=id=>{
+      const row=summaries.find(t=>t.threadId===id);
+      assert.ok(row);
+      return {threadId:id,subject:row.subject,archived:false,messages:[{
+        id,threadId:id,status:'SENT',senderUserId:id,senderName:'Fixture sender',
+        subject:row.subject,body:'Synthetic read-only message',recipients:[],links:[],
+        sentAt:timestamp,createdAt:timestamp,updatedAt:timestamp,
+      }]};
+    };
+    let releaseB, arrivedB;
+    const bGate=new Promise(resolve=>{releaseB=resolve;});
+    const bStarted=new Promise(resolve=>{arrivedB=resolve;});
+    let delayB=true, failB=false;
+    const writes=[];
+    const route=async requestRoute=>{
+      const request=requestRoute.request();
+      const path=new URL(request.url()).pathname.split('/communications/')[1];
+      if(request.method()==='POST'&&path.endsWith('/reply')){
+        writes.push({path,body:request.postDataJSON()});
+        return requestRoute.fulfill({json:detail(path.split('/')[1])});
+      }
+      if(request.method()!=='GET')return requestRoute.fulfill({status:403,json:{message:'Unexpected synthetic write'}});
+      if(path==='directory')return requestRoute.fulfill({json:{
+        users:[],units:[],attachableResources:[linkA,linkB].map((id,i)=>({
+          id,resourceType:'CASE',label:'Fixture link '+(i===0?'A':'B'),href:'/events/'+fixture.event+'/cases/'+id,
+        })),canSendOutboundEmail:false,smtpAvailable:false,smtpMode:'disabled',
+      }});
+      if(path==='threads')return requestRoute.fulfill({json:{items:summaries,unreadCount:0,
+        folderCounts:{inbox:2,unread:0,sent:2,drafts:0,archived:0},page:1,limit:20,total:2,hasMore:false}});
+      if(path==='threads/'+idA)return requestRoute.fulfill({json:detail(idA)});
+      if(path==='threads/'+idB){
+        if(delayB){arrivedB();await bGate;}
+        if(failB)return requestRoute.fulfill({status:503,json:{message:'Synthetic thread read unavailable'}});
+        return requestRoute.fulfill({json:detail(idB)});
+      }
+      return requestRoute.fulfill({status:404,json:{message:'Unknown synthetic route'}});
+    };
+    await comm.route(matches,route);
+    try {
+      await comm.waitForURL(/\/admin(?:\/|$)/);
+      await comm.goto(base+'/events/'+fixture.event+'/communications');
+      const a=comm.getByRole('button',{name:/Synthetic thread A/});
+      const b=comm.getByRole('button',{name:/Synthetic thread B/});
+      const reply=comm.getByPlaceholder('Write a reply…',{exact:true});
+      const send=comm.getByRole('button',{name:'Send reply',exact:true});
+      const links=comm.locator('select:has(option[value="'+linkA+'"])');
+      await a.click();
+      await reply.fill('Private draft for A only');
+      await links.selectOption(linkA);
+      await b.click();
+      await bStarted;
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await send.count(),0,'old reply controls must disappear while new thread is loading');
+      assert.equal(writes.length,0);
+      delayB=false;releaseB();
+      await comm.getByRole('heading',{name:'Synthetic thread B',exact:true}).waitFor();
+      assert.equal(await reply.inputValue(),'','A draft must not appear in B');
+      await reply.fill('Reply to B only');
+      await links.selectOption(linkB);
+      const response=comm.waitForResponse(r=>r.url()===prefix+'threads/'+idB+'/reply'&&r.request().method()==='POST');
+      await send.click();
+      assert.equal((await response).status(),200);
+      assert.deepEqual(writes,[{path:'threads/'+idB+'/reply',body:{body:'Reply to B only',linkedResourceIds:[linkB]}}]);
+      await a.click();
+      await comm.getByRole('heading',{name:'Synthetic thread A',exact:true}).waitFor();
+      assert.equal(await reply.inputValue(),'Private draft for A only');
+      await comm.getByText('Fixture link A',{exact:true}).waitFor();
+      failB=true;
+      const failure=comm.waitForResponse(r=>r.url()===prefix+'threads/'+idB&&r.status()===503);
+      await b.click();await failure;
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await send.count(),0,'failed B read must not expose A reply actions');
+      assert.equal(writes.length,1,'no additional synthetic write');
+      console.log('Communications reply target/body/links isolation verified; no real messages sent.');
+    } finally {
+      releaseB();
+      await comm.unroute(matches,route);
+      await actor.context.close();
+    }
+  }
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
   console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
 }finally{await browser.close();}

@@ -10,6 +10,8 @@ import { DatabaseModule } from '../database/database.module.js';
 import { MailModule } from '../mail/mail.module.js';
 import { ConfigModule } from '../config/config.module.js';
 import { PreferencesModule } from '../preferences/preferences.module.js';
+import { NotificationEmailOutboxService } from './notification-email-outbox.service.js';
+import { NotificationEmailDrainService } from './notification-email-drain.service.js';
 
 @Global()
 @Module({
@@ -21,7 +23,9 @@ import { PreferencesModule } from '../preferences/preferences.module.js';
     ExerciseBroadcastPlansService,
     InAppNotificationProvider,
     EmailNotificationProvider,
+    NotificationEmailOutboxService,
+    NotificationEmailDrainService,
   ],
-  exports: [NotificationsService, EmailNotificationProvider],
+  exports: [NotificationsService, EmailNotificationProvider, NotificationEmailOutboxService],
 })
 export class NotificationsModule {}

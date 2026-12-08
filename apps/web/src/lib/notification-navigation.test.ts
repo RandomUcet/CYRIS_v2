@@ -42,6 +42,8 @@ test('inbox filters respect read state and urgency without changing the source',
   assert.deepEqual(selectNotificationItems(items,'ATTENTION','',title).map(x=>x.id),['2','3','4']);
   assert.deepEqual(selectNotificationItems(items,'ALL','iZoLujTE',title).map(x=>x.id),['3']);
   assert.deepEqual(selectNotificationItems(items,'ALL','  výSTRAHA ',title).map(x=>x.id),['3']);
+  assert.deepEqual(selectNotificationItems(items,'ATTENTION','  vystraha  system ',title).map(x=>x.id),['3']);
+  assert.deepEqual(selectNotificationItems(items,'UNREAD','vystraha system',title),[]);
   assert.deepEqual(selectNotificationItems(items,'ALL','nothing',title),[]);
   assert.equal(items.length,4);
 });

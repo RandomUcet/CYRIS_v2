@@ -29,6 +29,8 @@ import {
   streamEsbirkaOpenDataActCatalog,
   streamEsbirkaPolozky,
   type NormalizedLegalProvision,
+  type OfficialEditionWindow,
+  type RawFetchedCorpusBatch,
   type TypesenseLegalCorpusClient,
 } from './index.js';
 
@@ -206,6 +208,78 @@ describe(
       }
     });
 
+    it('resumes edition-keyed staging after lease takeover with the searchable snapshot pinned', async () => {
+      await db.delete(legalCorpusSyncState).where(eq(legalCorpusSyncState.collection,'CZ_STATUTE'));
+      await db.delete(legalCorpusSnapshots).where(eq(legalCorpusSnapshots.collection,'CZ_STATUTE'));
+      const charter=(await loadRealProvisions()).filter(provision=>provision.act==='2/1993');
+      const oldEdition=charter.filter(provision=>provision.effectiveFrom==='1999-01-01');
+      const activeEdition=charter.filter(provision=>provision.effectiveFrom==='2021-10-01');
+      const collection='CZ_STATUTE';
+      const channel='ESBIRKA_SPARQL';
+      const sourceEndpoint='https://opendata.eselpoint.gov.cz/sparql';
+      const promote=(provisions:readonly NormalizedLegalProvision[])=>repo.promoteProvisionsSnapshot({collection,channel,sourceEndpoint,rawSha256:'0'.repeat(64),provisions});
+      const baseline=await promote(activeEdition);
+      createdSnapshotIds.push(baseline.snapshotId);
+      const base=await repo.getActiveSnapshot(collection);
+      assert.equal(base?.id,baseline.snapshotId);
+
+      const editions=[oldEdition[0]!,activeEdition[0]!].map(({act,versionUri,effectiveFrom,effectiveTo})=>({act,versionUri,effectiveFrom,effectiveTo}));
+      const window:OfficialEditionWindow={act:'2/1993',from:'2021-09-30',through:'2021-10-01',editions,
+        fetchedAt:'2026-12-06T00:00:00.000Z',rawSha256:'1'.repeat(64),rawByteLength:100};
+      const batch=(provisions:readonly NormalizedLegalProvision[],hash:string):RawFetchedCorpusBatch=>({
+        channel,collection,endpoint:sourceEndpoint,rawSha256:hash.repeat(64),fetchedAt:window.fetchedAt,rawByteLength:100,provisions,warnings:[],
+      });
+      const historical=batch(oldEdition,'2');
+      const checked=batch(activeEdition,'3');
+      const firstOwner='edition-worker-one',secondOwner='edition-worker-two';
+      assert.equal((await repo.acquireSyncLease(collection,firstOwner)).acquired,true);
+      const parameters={baseSnapshotId:base!.id,baseActivationId:base!.activationId,window,leaseOwner:firstOwner};
+      const first=await repo.prepareEditionStaging(parameters);
+      assert.equal(first.resumed,false);
+      assert.deepEqual((await repo.getEditionStagingCheckpoint(first.id))?.editions.map(edition=>edition.reason),['MISSING_EDITION','CHECK_CONTENT']);
+      await assert.rejects(repo.stageOfficialEdition({planId:first.id,leaseOwner:firstOwner,batch:batch(charter,'4')}),/one official edition/);
+      assert.equal(await repo.stageOfficialEdition({planId:first.id,leaseOwner:firstOwner,batch:historical}),'STAGED');
+      assert.equal(await repo.stageOfficialEdition({planId:first.id,leaseOwner:firstOwner,batch:historical}),'ALREADY_STAGED');
+      await assert.rejects(repo.stageOfficialEdition({planId:first.id,leaseOwner:firstOwner,batch:batch(oldEdition,'5')}),/different body/);
+      assert.equal((await repo.getEditionStagingCheckpoint(first.id))?.complete,false);
+
+      await db.update(legalCorpusSyncState).set({leaseExpiresAt:sql`clock_timestamp()-interval '1 second'`}).where(eq(legalCorpusSyncState.collection,collection));
+      assert.equal((await repo.acquireSyncLease(collection,secondOwner)).acquired,true);
+      await assert.rejects(repo.stageOfficialEdition({planId:first.id,leaseOwner:firstOwner,batch:checked}),
+        (error:unknown)=>error instanceof LegalCorpusPromotionFenceError&&error.reason==='LEASE_LOST');
+      const discovered=await repo.getEditionStagingCheckpoint();
+      assert.equal(discovered?.id,first.id);
+      assert.deepEqual(discovered?.editions.filter(edition=>edition.verifiedAt===null).map(edition=>edition.versionUri),[editions[1]!.versionUri]);
+      const resumed=await repo.prepareEditionStaging({...parameters,leaseOwner:secondOwner});
+      assert.deepEqual(resumed,{id:first.id,resumed:true});
+      assert.deepEqual((await repo.getEditionStagingCheckpoint(resumed.id))?.editions.map(edition=>edition.rawSha256),[historical.rawSha256,null]);
+      assert.equal(await repo.stageOfficialEdition({planId:resumed.id,leaseOwner:secondOwner,batch:checked}),'STAGED');
+      assert.equal((await repo.getEditionStagingCheckpoint(resumed.id))?.complete,true);
+      assert.equal((await repo.getEditionStagingCheckpoint(resumed.id))?.baseIsActive,true);
+      assert.deepEqual(await repo.getActiveSnapshot(collection),base);
+      const uncovered=await repo.queryEffectiveProvisions({question:'Listina základních práv 2/1993',decisionDate:'2021-09-30'});
+      assert.equal(uncovered.snapshotId,base!.id);
+      assert.deepEqual(uncovered.provisions,[],'verified staging rows must remain outside legal retrieval');
+      await repo.releaseSyncLease(collection,secondOwner);
+
+      const other=await promote(charter);
+      createdSnapshotIds.push(other.snapshotId);
+      assert.equal((await repo.rollbackActiveSnapshot(collection)).activeSnapshotId,base!.id);
+      const reactivated=await repo.getActiveSnapshot(collection);
+      assert.equal(reactivated?.id,base!.id);
+      assert.notEqual(reactivated?.activationId,base!.activationId);
+      assert.equal((await repo.getEditionStagingCheckpoint(resumed.id))?.baseIsActive,false);
+      const thirdOwner='edition-worker-three';
+      assert.equal((await repo.acquireSyncLease(collection,thirdOwner)).acquired,true);
+      await assert.rejects(repo.stageOfficialEdition({planId:resumed.id,leaseOwner:thirdOwner,batch:checked}),/no longer matches the active snapshot activation/);
+      await assert.rejects(repo.prepareEditionStaging({...parameters,leaseOwner:thirdOwner}),/no longer matches the active snapshot activation/);
+      const fresh=await repo.prepareEditionStaging({...parameters,baseActivationId:reactivated!.activationId,leaseOwner:thirdOwner});
+      assert.notEqual(fresh.id,resumed.id);
+      assert.equal(await repo.getEditionStagingCheckpoint(resumed.id),null);
+      assert.equal((await repo.getEditionStagingCheckpoint(fresh.id))?.complete,false);
+      await repo.releaseSyncLease(collection,thirdOwner);
+    });
+
     it('promotes versioned snapshots atomically, supports idempotency, historical queries, corruption rejection, rollback & Typesense fallback', async () => {
       // Ensure clean slate for CZ_STATUTE in test DB
       await db
@@ -230,6 +304,13 @@ describe(
       assert.equal(p1.status, 'PROMOTED');
       assert.equal(p1.provisionCount, v1Subset.length);
       assert.equal(p1.actCount, 2);
+      const charterScope={snapshotId:p1.snapshotId,act:'2/1993',from:'2021-09-30',through:'2021-10-01'};
+      const charterHeaders=[
+        {act:'2/1993',versionUri:'/eli/cz/sb/1993/2/1999-01-01',effectiveFrom:'1999-01-01',effectiveTo:'2021-10-01'},
+        {act:'2/1993',versionUri:'/eli/cz/sb/1993/2/2021-10-01',effectiveFrom:'2021-10-01',effectiveTo:null},
+      ];
+      assert.deepEqual(await repo.readOfficialEditionHeaders(charterScope),charterHeaders);
+      assert.deepEqual(await repo.readOfficialEditionHeaders({...charterScope,from:'2021-10-01'}),charterHeaders.slice(1));
 
       // A stale or paused worker must not activate even a fully valid snapshot.
       const fenced={collection:'CZ_STATUTE' as const,channel:'ESBIRKA_SPARQL' as const,sourceEndpoint:'https://opendata.eselpoint.gov.cz/sparql',rawSha256:'7'.repeat(64),provisions:realProvisions,leaseOwner:'fixture-owner'};
@@ -332,6 +413,7 @@ describe(
       createdSnapshotIds.push(p2.snapshotId);
       assert.equal(p2.status, 'PROMOTED');
       assert.equal(p2.previousSnapshotId, p1.snapshotId);
+      assert.deepEqual(await repo.readOfficialEditionHeaders(charterScope),charterHeaders,'a pinned predecessor remains readable after newer activation');
 
       // Repealed act is accessible on historical date 1998-05-01, excluded on 2025-01-15
       const repHistorical = await repo.queryEffectiveProvisions({

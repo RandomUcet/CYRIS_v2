@@ -1,0 +1,1162 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { AppShell } from '@/components/layout/AppShell';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePreferences } from '@/contexts/PreferencesContext';
+import { apiClient } from '@/lib/api-client';
+import type {
+  CommunicationFolder,
+  CommunicationFolderCounts,
+  CommunicationDirectory,
+  CommunicationThreadSummary,
+  CommunicationThreadDetail,
+  CommunicationRecipientRef,
+  OutboundEmailDispatchRecord,
+  OutboundReconciliationResolution,
+} from '@cyris/contracts';
+import { getCommunicationsCopy } from './communications-copy';
+import styles from './communications.module.css';
+
+export default function CommunicationsPage() {
+  const { eventId } = useParams<{ eventId: string }>();
+  const { viewAs } = useAuth();
+  const { locale } = usePreferences();
+  const copy = useMemo(() => getCommunicationsCopy(locale), [locale]);
+  const readOnlyPreview = Boolean(viewAs);
+
+  const [activeView, setActiveView] = useState<CommunicationFolder | 'OUTBOUND_EMAIL'>('INBOX');
+  const [directory, setDirectory] = useState<CommunicationDirectory | null>(null);
+  const [threads, setThreads] = useState<CommunicationThreadSummary[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [folderCounts, setFolderCounts] = useState<CommunicationFolderCounts>({
+    inbox: 0,
+    unread: 0,
+    sent: 0,
+    drafts: 0,
+    archived: 0,
+  });
+  const [page, setPage] = useState(1);
+  const [totalThreads, setTotalThreads] = useState(0);
+  const [hasMoreThreads, setHasMoreThreads] = useState(false);
+  const PAGE_SIZE = 20;
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [threadDetail, setThreadDetail] = useState<CommunicationThreadDetail | null>(null);
+  const [composing, setComposing] = useState(false);
+
+  // Inline draft editing state
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editDraftSubject, setEditDraftSubject] = useState('');
+  const [editDraftBody, setEditDraftBody] = useState('');
+
+  // Compose state
+  const [composeRecipients, setComposeRecipients] = useState<CommunicationRecipientRef[]>([]);
+  const [composeLinks, setComposeLinks] = useState<string[]>([]);
+  const [composeSubject, setComposeSubject] = useState('');
+  const [composeBody, setComposeBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Reply state
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, { body: string; links: string[] }>>({});
+  const replyKey = JSON.stringify([eventId, selectedThreadId]);
+  const { body: replyBody, links: replyLinks } = replyDrafts[replyKey] ?? { body: '', links: [] };
+  const updateReply = (update: (draft: { body: string; links: string[] }) => { body: string; links: string[] }) =>
+    setReplyDrafts((drafts) => ({ ...drafts, [replyKey]: update(drafts[replyKey] ?? { body: '', links: [] }) }));
+
+  // Authorized Outbound Email state
+  const [dispatches, setDispatches] = useState<OutboundEmailDispatchRecord[]>([]);
+  const [outboundTarget, setOutboundTarget] = useState('');
+  const [outboundSubject, setOutboundSubject] = useState('');
+  const [outboundNotice, setOutboundNotice] = useState('');
+  const [outboundConfirmed, setOutboundConfirmed] = useState(false);
+  const [outboundIdempotencyKey, setOutboundIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `outbound-${crypto.randomUUID()}`
+      : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+  const [reconcileResolution, setReconcileResolution] =
+    useState<OutboundReconciliationResolution>('CONFIRMED_NOT_DELIVERED');
+  const [reconcileNote, setReconcileNote] = useState('');
+  const [recoveringId, setRecoveringId] = useState<string | null>(null);
+  const [recoverOwnerInput, setRecoverOwnerInput] = useState('');
+  const [recoverConfirmed, setRecoverConfirmed] = useState(false);
+  const [recoverNote, setRecoverNote] = useState('');
+
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const loadDirectory = useCallback(async () => {
+    const res = await apiClient.getCommunicationDirectory(eventId);
+    if (aliveRef.current && res.ok && res.data) setDirectory(res.data);
+  }, [eventId]);
+
+  const freshIdempotencyKey = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `outbound-${crypto.randomUUID()}`
+      : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  const folderRequest = useRef(0);
+  const currentFolder = useRef('');
+  currentFolder.current = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const loadFolder = useCallback(
+    async (folder: CommunicationFolder, q: string, targetPage: number) => {
+      const key = JSON.stringify([eventId, folder, q, targetPage]);
+      if (key !== currentFolder.current) return;
+      const request = ++folderRequest.current;
+      const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
+      if (!aliveRef.current || request !== folderRequest.current || key !== currentFolder.current) return;
+      if (res.ok && res.data) {
+        setThreads(res.data.items);
+        setUnreadCount(res.data.unreadCount);
+        setFolderCounts(res.data.folderCounts);
+        setTotalThreads(res.data.total);
+        setHasMoreThreads(res.data.hasMore);
+      }
+    },
+    [eventId],
+  );
+
+  const loadOutbound = useCallback(async () => {
+    const res = await apiClient.listOutboundEmailDispatches(eventId);
+    if (aliveRef.current && res.ok && res.data) setDispatches(res.data);
+  }, [eventId]);
+
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    if (activeView === 'OUTBOUND_EMAIL') {
+      void loadOutbound();
+    } else {
+      void loadFolder(activeView, searchQuery, page);
+    }
+  }, [activeView, searchQuery, page, loadFolder, loadOutbound]);
+
+  const threadRequest = useRef(0);
+  const threadEvent = useRef(eventId);
+  threadEvent.current = eventId;
+  const openThread = async (threadId: string) => {
+    if (busy) return;
+    const request = ++threadRequest.current;
+    setComposing(false);
+    setEditingDraftId(null);
+    setSelectedThreadId(threadId);
+    setThreadDetail(null);
+    setErrorMsg('');
+    const res = await apiClient.getCommunicationThread(eventId, threadId);
+    if (!aliveRef.current || request !== threadRequest.current || threadEvent.current !== eventId) return;
+    if (res.ok && res.data?.threadId === threadId) {
+      setThreadDetail(res.data);
+      if (activeView !== 'OUTBOUND_EMAIL') {
+        void loadFolder(activeView, searchQuery, page);
+      }
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const addRecipient = (composite: string) => {
+    if (!composite) return;
+    const [type, id] = composite.split(':');
+    if ((type !== 'USER' && type !== 'UNIT') || !id) return;
+    setComposeRecipients((prev) =>
+      prev.some((r) => r.type === type && r.id === id) ? prev : [...prev, { type, id }],
+    );
+  };
+
+  const recipientLabel = (ref: CommunicationRecipientRef): string => {
+    if (ref.type === 'USER') {
+      return directory?.users.find((u) => u.id === ref.id)?.displayName ?? ref.id.slice(0, 8);
+    }
+    return directory?.units.find((u) => u.id === ref.id)?.name ?? ref.id.slice(0, 8);
+  };
+
+  const resourceLabel = (id: string): string =>
+    directory?.attachableResources.find((r) => r.id === id)?.label ?? id.slice(0, 8);
+
+  const submitCompose = async (saveAsDraft: boolean) => {
+    if (readOnlyPreview || busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()) {
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const res = await apiClient.createInternalMessage(eventId, {
+      subject: composeSubject.trim(),
+      body: composeBody.trim(),
+      recipients: composeRecipients,
+      linkedResourceIds: composeLinks,
+      saveAsDraft,
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setComposeRecipients([]);
+      setComposeLinks([]);
+      setComposeSubject('');
+      setComposeBody('');
+      setComposing(false);
+      setThreadDetail(res.data);
+      setSelectedThreadId(res.data.threadId);
+      setStatusMsg(saveAsDraft ? copy.draftSavedStatus : copy.messageSentStatus);
+      const nextFolder: CommunicationFolder = saveAsDraft ? 'DRAFTS' : 'SENT';
+      setActiveView(nextFolder);
+      setPage(1);
+      void loadFolder(nextFolder, searchQuery, 1);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleSaveDraftEdit = async (messageId: string) => {
+    if (readOnlyPreview || busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()) return;
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.updateInternalDraft(eventId, messageId, {
+      subject: editDraftSubject.trim(),
+      body: editDraftBody.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setThreadDetail(res.data);
+      setEditingDraftId(null);
+      setStatusMsg(copy.draftSavedStatus);
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleSendDraft = async (messageId: string) => {
+    if (readOnlyPreview || busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.sendInternalDraft(eventId, messageId);
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setThreadDetail(res.data);
+      setEditingDraftId(null);
+      setStatusMsg(copy.messageSentStatus);
+      setActiveView('SENT');
+      setPage(1);
+      void loadFolder('SENT', searchQuery, 1);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleDeleteDraft = async (messageId: string) => {
+    if (readOnlyPreview || busy) return;
+    setBusy(true);
+    const res = await apiClient.deleteInternalDraft(eventId, messageId);
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok) {
+      setThreadDetail(null);
+      setEditingDraftId(null);
+      setSelectedThreadId(null);
+      void loadFolder('DRAFTS', searchQuery, page);
+    }
+  };
+
+  const handleReply = async () => {
+    if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId || !replyBody.trim()) return;
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.replyInternalThread(eventId, threadDetail.threadId, {
+      body: replyBody.trim(),
+      linkedResourceIds: replyLinks,
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setThreadDetail(res.data);
+      setReplyDrafts(({ [replyKey]: _sent, ...remaining }) => remaining);
+      setStatusMsg(copy.messageSentStatus);
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleToggleArchive = async () => {
+    if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId) return;
+    setBusy(true);
+    const nextArchived = !threadDetail.archived;
+    const res = await apiClient.archiveInternalThread(eventId, threadDetail.threadId, nextArchived);
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok) {
+      setThreadDetail((prev) => (prev ? { ...prev, archived: nextArchived } : null));
+      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
+    }
+  };
+
+  const handleSendOutbound = async () => {
+    if (readOnlyPreview || busy || !outboundTarget || !outboundConfirmed) return;
+    const [recipientType, recipientId] = outboundTarget.split(':');
+    if ((recipientType !== 'USER' && recipientType !== 'UNIT') || !recipientId) return;
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const res = await apiClient.sendOutboundEmailDispatch(eventId, {
+      recipientType,
+      recipientId,
+      subjectSummary: outboundSubject.trim(),
+      noticeText: outboundNotice.trim(),
+      idempotencyKey: outboundIdempotencyKey,
+      confirmNoConfidentialData: true,
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => [res.data!, ...prev.filter((d) => d.id !== res.data!.id)]);
+      setOutboundSubject('');
+      setOutboundNotice('');
+      setOutboundConfirmed(false);
+      setOutboundIdempotencyKey(freshIdempotencyKey());
+      setStatusMsg(copy.outboundDispatchedStatus);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleReconcileOutbound = async (dispatchId: string) => {
+    if (readOnlyPreview || busy || reconcileNote.trim().length < 5) return;
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const res = await apiClient.reconcileOutboundEmailDispatch(eventId, dispatchId, {
+      resolution: reconcileResolution,
+      note: reconcileNote.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => prev.map((d) => (d.id === dispatchId ? res.data! : d)));
+      setReconcilingId(null);
+      setReconcileNote('');
+      setStatusMsg(copy.reconcileSuccessStatus);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleRecoverDeadOwner = async (dispatchId: string) => {
+    if (readOnlyPreview || busy || !recoverConfirmed || recoverOwnerInput.trim().length < 3 || recoverNote.trim().length < 8) {
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.recoverInterruptedOutboundEmailDispatch(eventId, dispatchId, {
+      confirmedOwnerId: recoverOwnerInput.trim(),
+      confirmProcessTerminated: true,
+      note: recoverNote.trim(),
+    });
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => prev.map((d) => (d.id === dispatchId ? res.data! : d)));
+      setRecoveringId(null);
+      setRecoverOwnerInput('');
+      setRecoverConfirmed(false);
+      setRecoverNote('');
+      setStatusMsg(copy.recoverDeadOwnerSuccessStatus);
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  const handleRetryOutbound = async (dispatchId: string) => {
+    if (readOnlyPreview || busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    const res = await apiClient.retryOutboundEmailDispatch(eventId, dispatchId);
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (res.ok && res.data) {
+      setDispatches((prev) => prev.map((d) => (d.id === dispatchId ? res.data! : d)));
+    } else {
+      setErrorMsg(res.error || copy.genericError);
+    }
+  };
+
+  return (
+    <AppShell title={copy.title}>
+      <div className={styles.workspace}>
+        <div className={styles.toolbar}>
+          <div className={styles.folderTabs} role="tablist">
+            {(
+              [
+                ['INBOX', `${copy.folderInbox}${unreadCount > 0 ? ` (${unreadCount})` : folderCounts.inbox > 0 ? ` (${folderCounts.inbox})` : ''}`],
+                ['SENT', `${copy.folderSent}${folderCounts.sent > 0 ? ` (${folderCounts.sent})` : ''}`],
+                ['DRAFTS', `${copy.folderDrafts}${folderCounts.drafts > 0 ? ` (${folderCounts.drafts})` : ''}`],
+                ['ARCHIVED', `${copy.folderArchived}${folderCounts.archived > 0 ? ` (${folderCounts.archived})` : ''}`],
+              ] as const
+            ).map(([folder, label]) => (
+              <button
+                key={folder}
+                type="button"
+                role="tab"
+                aria-selected={activeView === folder}
+                className={`${styles.folderBtn} ${activeView === folder ? styles.folderBtnActive : ''}`}
+                onClick={() => {
+                  setActiveView(folder);
+                  setPage(1);
+                  setComposing(false);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            {directory?.canSendOutboundEmail && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === 'OUTBOUND_EMAIL'}
+                className={`${styles.folderBtn} ${activeView === 'OUTBOUND_EMAIL' ? styles.folderBtnActive : ''}`}
+                onClick={() => {
+                  setActiveView('OUTBOUND_EMAIL');
+                  setComposing(false);
+                }}
+              >
+                {copy.tabOutboundEmail}
+              </button>
+            )}
+          </div>
+          {!readOnlyPreview && activeView !== 'OUTBOUND_EMAIL' && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() => {
+                threadRequest.current++;
+                setComposing(true);
+                setSelectedThreadId(null);
+                setThreadDetail(null);
+              }}
+            >
+              {copy.composeButton}
+            </button>
+          )}
+        </div>
+
+        {statusMsg && <p role="status" className={styles.infoBox}>{statusMsg}</p>}
+        {errorMsg && <p role="alert" className={styles.alertBox}>{errorMsg}</p>}
+
+        {activeView === 'OUTBOUND_EMAIL' && directory?.canSendOutboundEmail ? (
+          <div className={styles.outboundGrid}>
+            <section className={styles.pane} aria-label={copy.outboundTitle}>
+              <h2 className={styles.subject}>{copy.outboundTitle}</h2>
+              <p className={styles.infoBox}>{copy.outboundPolicyNotice}</p>
+              {!directory.smtpAvailable && (
+                <p className={styles.alertBox}>{copy.outboundSmtpDisabled}</p>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendOutbound();
+                }}
+                style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}
+              >
+                <label className={styles.field}>
+                  {copy.outboundRecipientLabel}
+                  <select
+                    required
+                    value={outboundTarget}
+                    disabled={busy || readOnlyPreview}
+                    onChange={(e) => {
+                      setOutboundTarget(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
+                  >
+                    <option value="">{copy.addRecipientPlaceholder}</option>
+                    <optgroup label={copy.unitsGroup}>
+                      {directory.units.map((u) => (
+                        <option key={u.id} value={`UNIT:${u.id}`}>
+                          {u.name} ({u.memberCount})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={copy.usersGroup}>
+                      {directory.users.map((u) => (
+                        <option key={u.id} value={`USER:${u.id}`}>
+                          {u.displayName}
+                          {u.unitNames.length ? ` · ${u.unitNames.join(', ')}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  {copy.outboundSubjectLabel}
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={160}
+                    value={outboundSubject}
+                    disabled={busy || readOnlyPreview}
+                    onChange={(e) => {
+                      setOutboundSubject(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
+                  />
+                </label>
+                <label className={styles.field}>
+                  {copy.outboundNoticeLabel}
+                  <textarea
+                    rows={4}
+                    required
+                    minLength={10}
+                    maxLength={2000}
+                    value={outboundNotice}
+                    disabled={busy || readOnlyPreview}
+                    onChange={(e) => {
+                      setOutboundNotice(e.target.value);
+                      setOutboundIdempotencyKey(freshIdempotencyKey());
+                    }}
+                  />
+                </label>
+                <label className={styles.checkRow}>
+                  <input
+                    type="checkbox"
+                    required
+                    checked={outboundConfirmed}
+                    disabled={busy || readOnlyPreview}
+                    onChange={(e) => setOutboundConfirmed(e.target.checked)}
+                  />
+                  <span>{copy.outboundConfirmNoConfidential}</span>
+                </label>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    busy ||
+                    readOnlyPreview ||
+                    !outboundTarget ||
+                    !outboundConfirmed ||
+                    outboundSubject.trim().length < 3 ||
+                    outboundNotice.trim().length < 10
+                  }
+                >
+                  {copy.outboundSendButton}
+                </button>
+              </form>
+            </section>
+
+            <section className={styles.pane} aria-label={copy.outboundHistoryTitle}>
+              <h2 className={styles.subject}>{copy.outboundHistoryTitle}</h2>
+              {dispatches.length === 0 ? (
+                <p className={styles.infoBox}>{copy.outboundEmpty}</p>
+              ) : (
+                dispatches.map((d) => (
+                  <article key={d.id} className={styles.messageCard}>
+                    <div className={styles.rowBetween}>
+                      <strong className={styles.subject}>{d.subjectSummary}</strong>
+                      <span
+                        className={
+                          d.deliveryState === 'ACCEPTED'
+                            ? styles.badgeOk
+                            : d.deliveryState === 'FAILED' || d.deliveryState === 'QUARANTINED'
+                              ? styles.badgeErr
+                              : styles.badgeWarn
+                        }
+                      >
+                        {d.deliveryState === 'ACCEPTED'
+                          ? copy.statusAccepted
+                          : d.deliveryState === 'FAILED'
+                            ? copy.statusFailed
+                            : d.deliveryState === 'UNKNOWN'
+                              ? copy.statusUnknown
+                              : d.deliveryState === 'QUARANTINED'
+                                ? copy.statusQuarantined
+                                : d.deliveryState === 'SENDING'
+                                  ? copy.statusSending
+                                  : copy.statusInterrupted}
+                      </span>
+                    </div>
+                    <div className={styles.meta}>
+                      {copy.toPrefix}: {d.recipientLabel} · {copy.fromPrefix}: {d.senderName} ·{' '}
+                      {copy.attemptsLabel(d.attemptCount)}
+                    </div>
+                    <p className={styles.messageBody}>{d.noticeText}</p>
+                    {d.deliveryState === 'UNKNOWN' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundUnknownNotice}</p>
+                    )}
+                    {d.deliveryState === 'QUARANTINED' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundQuarantinedNotice}</p>
+                    )}
+                    {d.deliveryState === 'SENDING' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundSendingNotice}</p>
+                    )}
+                    {d.deliveryState === 'INTERRUPTED' && !d.reconciledAt && (
+                      <p className={styles.meta}>{copy.outboundQueuedNotice}</p>
+                    )}
+                    {d.reconciledAt && (
+                      <div className={styles.infoBox}>
+                        <strong>{copy.reconciledBadge}:</strong>{' '}
+                        {d.reconciliationResolution === 'CONFIRMED_DELIVERED'
+                          ? copy.resolutionDelivered
+                          : d.reconciliationResolution === 'CONFIRMED_NOT_DELIVERED'
+                            ? copy.resolutionNotDelivered
+                            : copy.resolutionDismissed}
+                        {d.reconciledByName ? ` · ${d.reconciledByName}` : ''}
+                        {d.reconciliationNote ? ` — ${d.reconciliationNote}` : ''}
+                      </div>
+                    )}
+                    {(d.canRetry || d.canReconcile || d.canRecoverDeadOwner) && !readOnlyPreview && (
+                      <div className={styles.actionRow}>
+                        {d.canRetry && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => void handleRetryOutbound(d.id)}
+                          >
+                            {copy.outboundRetryButton}
+                          </button>
+                        )}
+                        {d.canReconcile && reconcilingId !== d.id && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => {
+                              setReconcilingId(d.id);
+                              setRecoveringId(null);
+                              setReconcileResolution('CONFIRMED_NOT_DELIVERED');
+                              setReconcileNote('');
+                            }}
+                          >
+                            {copy.reconcileButton}
+                          </button>
+                        )}
+                        {d.canRecoverDeadOwner && recoveringId !== d.id && (
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => {
+                              setRecoveringId(d.id);
+                              setReconcilingId(null);
+                              setRecoverOwnerInput('');
+                              setRecoverConfirmed(false);
+                              setRecoverNote('');
+                            }}
+                          >
+                            {copy.recoverDeadOwnerButton}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {recoveringId === d.id && d.canRecoverDeadOwner && !readOnlyPreview && (
+                      <div className={styles.infoBox} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <label className={styles.field}>
+                          {copy.recoverDeadOwnerOwnerLabel} ({d.attemptOwnerId})
+                          <input
+                            type="text"
+                            value={recoverOwnerInput}
+                            onChange={(e) => setRecoverOwnerInput(e.target.value)}
+                            placeholder={d.attemptOwnerId ?? ''}
+                          />
+                        </label>
+                        <label className={styles.checkboxRow}>
+                          <input
+                            type="checkbox"
+                            checked={recoverConfirmed}
+                            onChange={(e) => setRecoverConfirmed(e.target.checked)}
+                          />
+                          <span>{copy.recoverDeadOwnerConfirmLabel}</span>
+                        </label>
+                        <label className={styles.field}>
+                          {copy.recoverDeadOwnerNoteLabel}
+                          <textarea
+                            rows={2}
+                            maxLength={1000}
+                            value={recoverNote}
+                            onChange={(e) => setRecoverNote(e.target.value)}
+                          />
+                        </label>
+                        <div className={styles.actionRow}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={
+                              busy ||
+                              !recoverConfirmed ||
+                              recoverOwnerInput.trim() !== (d.attemptOwnerId ?? '') ||
+                              recoverNote.trim().length < 8
+                            }
+                            onClick={() => void handleRecoverDeadOwner(d.id)}
+                          >
+                            {copy.recoverDeadOwnerSubmitButton}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            onClick={() => setRecoveringId(null)}
+                          >
+                            {copy.cancelButton}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {reconcilingId === d.id && !readOnlyPreview && (
+                      <div className={styles.infoBox} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <label className={styles.field}>
+                          {copy.reconcileResolutionLabel}
+                          <select
+                            value={reconcileResolution}
+                            onChange={(e) =>
+                              setReconcileResolution(e.target.value as OutboundReconciliationResolution)
+                            }
+                          >
+                            <option value="CONFIRMED_DELIVERED">{copy.resolutionDelivered}</option>
+                            <option value="CONFIRMED_NOT_DELIVERED">{copy.resolutionNotDelivered}</option>
+                            <option value="DISMISSED">{copy.resolutionDismissed}</option>
+                          </select>
+                        </label>
+                        <label className={styles.field}>
+                          {copy.reconcileNoteLabel}
+                          <textarea
+                            rows={2}
+                            maxLength={1000}
+                            value={reconcileNote}
+                            onChange={(e) => setReconcileNote(e.target.value)}
+                            placeholder={copy.reconcileNotePlaceholder}
+                          />
+                        </label>
+                        <div className={styles.actionRow}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busy || reconcileNote.trim().length < 5}
+                            onClick={() => void handleReconcileOutbound(d.id)}
+                          >
+                            {copy.reconcileConfirmButton}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.smallBtn}
+                            onClick={() => setReconcilingId(null)}
+                          >
+                            {copy.cancelButton}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
+            </section>
+          </div>
+        ) : (
+          <div className={styles.splitGrid}>
+            {/* Thread list */}
+            <section className={styles.pane} aria-label={copy.title}>
+              <label className={styles.field}>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={copy.searchPlaceholder}
+                  aria-label={copy.searchPlaceholder}
+                />
+              </label>
+              <div className={styles.threadList}>
+                {threads.length === 0 ? (
+                  <p className={styles.infoBox}>{copy.emptyFolder}</p>
+                ) : (
+                  threads.map((t) => (
+                    <button
+                      key={t.threadId}
+                      type="button"
+                      className={`${styles.threadItem} ${selectedThreadId === t.threadId ? styles.threadItemActive : ''}`}
+                      disabled={busy}
+                      onClick={() => void openThread(t.threadId)}
+                    >
+                      <div className={styles.rowBetween}>
+                        <span className={styles.subject}>{t.subject}</span>
+                        {t.status === 'DRAFT' ? (
+                          <span className={styles.badgeWarn}>{copy.draftBadge}</span>
+                        ) : t.unread ? (
+                          <span className={styles.badgeOk}>{copy.unreadBadge}</span>
+                        ) : null}
+                      </div>
+                      <div className={styles.meta}>
+                        {t.senderName} → {t.recipientSummary.join(', ')}
+                      </div>
+                      <div className={styles.preview}>{t.preview}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+              {totalThreads > PAGE_SIZE && (
+                <div className={styles.rowBetween} style={{ marginTop: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className={styles.smallBtn}
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    {copy.paginationPrev}
+                  </button>
+                  <span className={styles.meta}>
+                    {copy.paginationSummary(page, Math.max(1, Math.ceil(totalThreads / PAGE_SIZE)), totalThreads)}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.smallBtn}
+                    disabled={!hasMoreThreads}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    {copy.paginationNext}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Right Pane: Compose or Thread Detail */}
+            <section className={styles.pane}>
+              {composing ? (
+                <>
+                  <h2 className={styles.subject}>{copy.composeTitle}</h2>
+                  <p className={styles.meta}>{copy.teamSnapshotNotice}</p>
+                  <label className={styles.field}>
+                    {copy.recipientsLabel}
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        addRecipient(e.target.value);
+                        e.target.value = '';
+                      }}
+                    >
+                      <option value="">{copy.addRecipientPlaceholder}</option>
+                      {directory && directory.units.length > 0 && (
+                        <optgroup label={copy.unitsGroup}>
+                          {directory.units.map((u) => (
+                            <option key={u.id} value={`UNIT:${u.id}`}>
+                              {u.name} ({u.memberCount})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {directory && directory.users.length > 0 && (
+                        <optgroup label={copy.usersGroup}>
+                          {directory.users.map((u) => (
+                            <option key={u.id} value={`USER:${u.id}`}>
+                              {u.displayName}
+                              {u.unitNames.length ? ` · ${u.unitNames.join(', ')}` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </label>
+                  {composeRecipients.length > 0 && (
+                    <div className={styles.chipRow}>
+                      {composeRecipients.map((r) => (
+                        <span key={`${r.type}:${r.id}`} className={styles.chip}>
+                          <span>{recipientLabel(r)}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setComposeRecipients((prev) =>
+                                prev.filter((x) => !(x.type === r.type && x.id === r.id)),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <label className={styles.field}>
+                    {copy.subjectLabel}
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={composeSubject}
+                      onChange={(e) => setComposeSubject(e.target.value)}
+                      placeholder={copy.subjectPlaceholder}
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    {copy.bodyLabel}
+                    <textarea
+                      rows={6}
+                      maxLength={12000}
+                      value={composeBody}
+                      onChange={(e) => setComposeBody(e.target.value)}
+                      placeholder={copy.bodyPlaceholder}
+                    />
+                  </label>
+                  {directory && directory.attachableResources.length > 0 && (
+                    <label className={styles.field}>
+                      {copy.linkedRecordsLabel}
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          if (id) setComposeLinks((prev) => (prev.includes(id) ? prev : [...prev, id]));
+                          e.target.value = '';
+                        }}
+                      >
+                        <option value="">{copy.addLinkPlaceholder}</option>
+                        {directory.attachableResources.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            [{r.resourceType}] {r.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {composeLinks.length > 0 && (
+                    <div className={styles.chipRow}>
+                      {composeLinks.map((id) => (
+                        <span key={id} className={styles.chip}>
+                          <span>{resourceLabel(id)}</span>
+                          <button
+                            type="button"
+                            onClick={() => setComposeLinks((prev) => prev.filter((x) => x !== id))}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className={styles.actionRow}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()}
+                      onClick={() => void submitCompose(false)}
+                    >
+                      {copy.sendButton}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.smallBtn}
+                      disabled={busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()}
+                      onClick={() => void submitCompose(true)}
+                    >
+                      {copy.saveDraftButton}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.smallBtn}
+                      onClick={() => setComposing(false)}
+                    >
+                      {copy.cancelButton}
+                    </button>
+                  </div>
+                </>
+              ) : !threadDetail || threadDetail.threadId !== selectedThreadId ? (
+                <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
+              ) : (
+                <>
+                  <div className={styles.rowBetween}>
+                    <h2 className={styles.subject}>{threadDetail.subject}</h2>
+                    {!readOnlyPreview && (
+                      <button
+                        type="button"
+                        className={styles.smallBtn}
+                        disabled={busy}
+                        onClick={() => void handleToggleArchive()}
+                      >
+                        {threadDetail.archived ? copy.unarchiveButton : copy.archiveButton}
+                      </button>
+                    )}
+                  </div>
+                  {threadDetail.messages.map((m) => (
+                    <article key={m.id} className={styles.messageCard}>
+                      <div className={styles.rowBetween}>
+                        <span className={styles.meta}>
+                          <strong>{m.senderName}</strong> →{' '}
+                          {m.recipients.map((r) => r.label).join(', ')}
+                        </span>
+                        <span className={styles.meta}>
+                          {m.status === 'DRAFT' ? copy.draftBadge : new Date(m.sentAt ?? m.createdAt).toLocaleString(locale)}
+                        </span>
+                      </div>
+                      <p className={styles.messageBody}>{m.body}</p>
+                      {m.links.length > 0 && (
+                        <div className={styles.chipRow}>
+                          {m.links.map((lnk) =>
+                            lnk.accessible && lnk.href ? (
+                              <Link key={lnk.resourceId} href={lnk.href} className={styles.chip}>
+                                {lnk.label} ↗
+                              </Link>
+                            ) : (
+                              <span key={lnk.resourceId} className={styles.restrictedChip}>
+                                {copy.restrictedRecordLabel}
+                              </span>
+                            ),
+                          )}
+                        </div>
+                      )}
+                      {m.status === 'DRAFT' && !readOnlyPreview && (
+                        editingDraftId === m.id ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                            <label className={styles.field}>
+                              {copy.subjectLabel}
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={editDraftSubject}
+                                onChange={(e) => setEditDraftSubject(e.target.value)}
+                              />
+                            </label>
+                            <label className={styles.field}>
+                              {copy.bodyLabel}
+                              <textarea
+                                rows={4}
+                                maxLength={12000}
+                                value={editDraftBody}
+                                onChange={(e) => setEditDraftBody(e.target.value)}
+                              />
+                            </label>
+                            <div className={styles.actionRow}>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()}
+                                onClick={() => void handleSaveDraftEdit(m.id)}
+                              >
+                                {copy.draftSaveChangesButton}
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.smallBtn}
+                                onClick={() => setEditingDraftId(null)}
+                              >
+                                {copy.cancelButton}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={styles.actionRow}>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={busy}
+                              onClick={() => void handleSendDraft(m.id)}
+                            >
+                              {copy.sendDraftButton}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingDraftId(m.id);
+                                setEditDraftSubject(m.subject);
+                                setEditDraftBody(m.body);
+                              }}
+                            >
+                              {copy.draftEditButton}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => void handleDeleteDraft(m.id)}
+                            >
+                              {copy.deleteDraftButton}
+                            </button>
+                          </div>
+                        )
+                      )}
+                    </article>
+                  ))}
+
+                  {!readOnlyPreview && threadDetail.messages.some((m) => m.status === 'SENT') && (
+                    <div className={styles.messageCard}>
+                      <label className={styles.field}>
+                        {copy.replyLabel}
+                        <textarea
+                          rows={3}
+                          maxLength={12000}
+                          value={replyBody}
+                          onChange={(e) => {
+                            const body = e.target.value;
+                            updateReply((draft) => ({ ...draft, body }));
+                          }}
+                          placeholder={copy.replyPlaceholder}
+                        />
+                      </label>
+                      {directory && directory.attachableResources.length > 0 && (
+                        <label className={styles.field}>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const id = e.target.value;
+                              if (id) updateReply((draft) => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] });
+                              e.target.value = '';
+                            }}
+                          >
+                            <option value="">{copy.addLinkPlaceholder}</option>
+                            {directory.attachableResources.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                [{r.resourceType}] {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {replyLinks.length > 0 && (
+                        <div className={styles.chipRow}>
+                          {replyLinks.map((id) => (
+                            <span key={id} className={styles.chip}>
+                              <span>{resourceLabel(id)}</span>
+                              <button
+                                type="button"
+                                onClick={() => updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }))}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy || !replyBody.trim()}
+                          onClick={() => void handleReply()}
+                        >
+                          {copy.replySendButton}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

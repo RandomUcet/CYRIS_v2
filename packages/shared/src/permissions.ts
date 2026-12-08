@@ -148,6 +148,9 @@ export const Permissions = {
   COMMAND_READ: 'command.read',
   COMMAND_DEFCON_CHANGE: 'command.defcon.change',
 
+  // Internal Communications & Authorized Outbound Email
+  COMMUNICATION_EMAIL_SEND: 'communication.email.send',
+
   // Medical Response & Operations
   MEDICAL_READ: 'medical.read',
   MEDICAL_CREATE: 'medical.create',

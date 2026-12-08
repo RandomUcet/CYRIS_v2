@@ -1,26 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import type { MembershipResponse, OperationalTaskDetail, TaskAction } from '@cyris/contracts';
+import { useParams, useSearchParams } from 'next/navigation';
+import type { OperationalTaskDetail, TaskAction, TaskAssignmentOptions } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState, ErrorState } from '@/components/common/StateViews';
 import { StatusBadge, PriorityBadge, RecordIdentifier } from '@/components/common/Badges';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
-
-const labels: Record<TaskAction, [string, string]> = {
-  acknowledge: ['Potvrdit převzetí', 'Acknowledge'],
-  start: ['Zahájit práci', 'Start work'],
-  complete: ['Dokončit', 'Complete'],
-  block: ['Označit překážku', 'Block'],
-  cancel: ['Zrušit úkol', 'Cancel task'],
-  reopen: ['Znovu otevřít', 'Reopen'],
-  assign: ['Změnit přiřazení', 'Reassign'],
-};
+import { myWorkHref, readMyWorkLocation } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
+import taskDetailCopy from './task-detail-copy';
+import styles from './TaskDetail.module.css';
 
 const resourceRoutes: Record<string, string> = {
   case: 'cases',
@@ -37,55 +32,90 @@ const resourceRoutes: Record<string, string> = {
 
 export default function TaskPage() {
   const { eventId, taskId } = useParams<{ eventId: string; taskId: string }>();
-  return <TaskDetail key={eventId + taskId} eventId={eventId} taskId={taskId} />;
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const membership = currentUser?.memberships.find(info => info.eventId === eventId);
+  return <TaskDetail
+    key={JSON.stringify([eventId, taskId, currentUser?.user.id, viewAs?.id, membership?.permissions, currentUser?.platformPermissions])}
+    eventId={eventId}
+    taskId={taskId}
+  />;
 }
 
 function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   const { viewAs, previewInvalid } = useAuth();
   const readOnly = useServiceReadOnly('tasks');
-  const { locale, formatDate, formatTime } = usePreferences();
-  const cs = locale === 'cs';
+  const { locale, formatTime } = usePreferences();
+  const search = useSearchParams();
+  const copy = taskDetailCopy[resolveParticipantLocale(locale)];
   const [task, setTask] = useState<OperationalTaskDetail | null>(null);
-  const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [revision, reload] = useState(0);
   const [action, setAction] = useState<TaskAction | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState('');
+  const [actionFailed, setActionFailed] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [unit, setUnit] = useState('');
   const [person, setPerson] = useState('');
-  const [choices, setChoices] = useState<{ units: {id: string; name: string}[]; members: MembershipResponse[] } | null>(null);
+  const [choices, setChoices] = useState<TaskAssignmentOptions | null>(null);
+  const [choicesFailed, setChoicesFailed] = useState(false);
+  const [choicesRevision, reloadChoices] = useState(0);
   const root = '/events/' + eventId;
-  const timestamp = (value: string) => formatDate(value) + ' · ' + formatTime(value);
+  const fromMyWork = search.get('from') === 'my-work';
+  const workHref = fromMyWork ? myWorkHref(eventId, readMyWorkLocation(search)) : root + '/my-work';
+  const returnLabel = fromMyWork ? copy.myWork : copy.tasks;
+  const allowed = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
+  const choosingAssignee = action === 'assign' && allowed.includes('assign');
+  const dirty = Boolean(action && note.trim());
+  const canLeave = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (busy || (dirty && !window.confirm(copy.confirmLeave))) event.preventDefault();
+  };
+  useUnsavedChangesGuard(dirty || busy);
 
   useEffect(() => {
     let current = true;
-    setError('');
-    void apiClient.getTask(eventId, taskId).then(res => {
+    setLoadFailed(false);
+    void apiClient.getTask(eventId, taskId).then(response => {
       if (!current) return;
-      if (res.ok && res.data) setTask(res.data);
-      else { setTask(null); setError(res.error || 'Unable to load task'); }
-    }).catch(err => { if (current) setError(String(err)); });
+      if (response.ok && response.data) setTask(response.data);
+      else {
+        setTask(null);
+        setLoadFailed(true);
+      }
+    }).catch(() => {
+      if (!current) return;
+      setTask(null);
+      setLoadFailed(true);
+    });
     return () => { current = false; };
   }, [eventId, taskId, revision]);
 
   useEffect(() => {
-    if (action !== 'assign') return;
+    if (!choosingAssignee) return;
     let current = true;
     setChoices(null);
-    void Promise.all([apiClient.getUnits(eventId), apiClient.getMemberships(eventId)]).then(([units, members]) => {
+    setChoicesFailed(false);
+    void apiClient.getTaskAssignmentOptions(eventId, taskId).then(response => {
       if (!current) return;
-      if (units.ok && units.data && members.ok && members.data) {
-        setChoices({ units: units.data, members: members.data.filter(m => m.status === 'ACTIVE' && m.user?.status === 'ACTIVE') });
-      } else setActionError(units.error || members.error || 'Unable to load team members');
-    }).catch(err => { if (current) setActionError(String(err)); });
+      if (response.ok && response.data) setChoices(response.data);
+      else setChoicesFailed(true);
+    }).catch(() => { if (current) setChoicesFailed(true); });
     return () => { current = false; };
-  }, [action, eventId]);
+  }, [choosingAssignee, eventId, taskId, choicesRevision]);
+
+  const assignees = choices?.assignees.filter(entry => unit ? entry.unitIds.includes(unit) : choices.canAssignWithoutUnit) ?? [];
+  const selectedAssignmentAvailable = Boolean(choices
+    && (!unit || choices.units.some(choice => choice.id === unit))
+    && (!person || assignees.some(entry => entry.id === person)));
+  const assignmentValid = selectedAssignmentAvailable
+    && (unit !== (task?.assignedUnitId ?? '') || person !== (task?.assignedUserId ?? ''));
 
   async function apply(selected: TaskAction) {
-    if (!task?.availableActions.includes(selected) || readOnly || viewAs || previewInvalid || busy) return;
+    if (!allowed.includes(selected) || busy || (selected === 'assign' && !assignmentValid)) return;
     setBusy(true);
-    setActionError('');
+    setActionFailed(false);
+    setSaved(false);
     const reason = note.trim();
     try {
       const calls = {
@@ -97,59 +127,152 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
         reopen: () => apiClient.reopenTask(eventId, taskId, { reason, newStatus: 'OPEN' }),
         assign: () => apiClient.assignTask(eventId, taskId, { assignedUnitId: unit || null, assignedUserId: person || null }),
       };
-      const res = await calls[selected]();
-      if (!res.ok || !res.data) throw new Error(res.error || 'Unable to update task');
-      setTask(res.data);
+      const response = await calls[selected]();
+      if (!response.ok || !response.data) throw new Error();
+      setTask(response.data);
       setAction(null);
       setNote('');
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setSaved(true);
+    } catch {
+      setActionFailed(true);
       reload(value => value + 1);
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const actionLabel = (key: TaskAction) => key === 'start' && task?.status === 'BLOCKED'
-    ? (cs ? 'Pokračovat v práci' : 'Resume work') : labels[key][cs ? 0 : 1];
+  const actionLabel = (key: TaskAction) => key === 'start' && task?.status === 'BLOCKED' ? copy.resume : copy.actions[key];
+  const nextAction = (['acknowledge', 'start', 'complete'] as const).find(key => allowed.includes(key));
+  const actions = nextAction ? [nextAction, ...allowed.filter(key => key !== nextAction)] : allowed;
+
   function choose(key: TaskAction) {
-    setActionError('');
+    setActionFailed(false);
+    setSaved(false);
     setNote('');
-    if (key === 'start' || key === 'acknowledge') { void apply(key); return; }
-    setUnit(task?.assignedUnitId || '');
-    setPerson(task?.assignedUserId || '');
+    if (key === 'start' || key === 'acknowledge') {
+      void apply(key);
+      return;
+    }
+    setUnit(task?.assignedUnitId ?? '');
+    setPerson(task?.assignedUserId ?? '');
+    setChoices(null);
+    setChoicesFailed(false);
     setAction(key);
   }
-  const allowed = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
+
   const source = task?.sourceResource;
-  return <AppShell breadcrumbs={[{ label: cs ? 'Úkoly' : 'Tasks', href: root + '/tasks' }, { label: task?.taskNumber || (cs ? 'Úkol' : 'Task') }]}>
-    <article className="task-record">
-      <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <Link href={root + '/tasks'}>← {cs ? 'Úkoly' : 'Tasks'}</Link>
-        <Link href={root + '/my-work'}>← {cs ? 'Moje práce' : 'My work'}</Link>
-      </div>
-      {error ? <ErrorState message={error} onRetry={() => reload(n => n + 1)} /> : !task ? <LoadingState /> : <>
-        <header><div className="task-badges"><RecordIdentifier code={task.taskNumber} /><StatusBadge status={task.status} /><PriorityBadge priority={task.priority} /></div><h1>{task.title}</h1></header>
-        {task.description && <p className="task-note">{task.description}</p>}
-        <dl><dt>{cs ? 'Řešitel' : 'Assignee'}</dt><dd>{task.assignedUserDisplayName || '—'}</dd>
-          <dt>{cs ? 'Přidělený tým' : 'Assigned team'}</dt><dd>{task.assignedUnitName || '—'}</dd>
-          {task.owningUnitName && <><dt>{cs ? 'Zadávající tým' : 'Owning unit'}</dt><dd>{task.owningUnitName}</dd></>}
-          {task.dueAt && <><dt>{cs ? 'Termín' : 'Due'}</dt><dd>{timestamp(task.dueAt)}</dd></>}
-          {source && resourceRoutes[source.resourceType] && <><dt>{cs ? 'Související záznam' : 'Source record'}</dt><dd><Link href={root + '/' + resourceRoutes[source.resourceType] + '/' + source.id}>{source.title || source.identifier || (cs ? 'Otevřít záznam' : 'Open record')}</Link></dd></>}
-        </dl>
-        {task.blockedReason && <section><strong>{task.status === 'CANCELLED' ? (cs ? 'Důvod zrušení' : 'Cancellation reason') : (cs ? 'Překážka' : 'Block reason')}</strong><p className="task-note">{task.blockedReason}</p></section>}
-        {task.completionNote && <section><strong>{cs ? 'Výsledek' : 'Completion note'}</strong><p className="task-note">{task.completionNote}</p></section>}
-        {actionError && <p role="alert" className="error-text">{actionError}</p>}
-        {action && allowed.includes(action) ? <form onSubmit={e => { e.preventDefault(); void apply(action); }}>
-          <strong>{actionLabel(action)}</strong>
-          {action === 'assign' ? <>
-            <label>{cs ? 'Tým' : 'Team'}<select disabled={!choices || busy} value={unit} onChange={e => { setUnit(e.target.value); setPerson(''); }}><option value="">—</option>{choices?.units.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
-            <label>{cs ? 'Řešitel' : 'Assignee'}<select disabled={!choices || busy} value={person} onChange={e => setPerson(e.target.value)}><option value="">—</option>{choices?.members.filter(m => !unit || m.units.some(u => u.id === unit)).map(m => <option key={m.id} value={m.userId}>{m.user?.displayName || m.user?.email}</option>)}</select></label>
-          </> : <label>{action === 'complete' ? (cs ? 'Výsledek práce (nepovinné)' : 'Completion note (optional)') : (cs ? 'Důvod' : 'Reason')}<textarea required={action !== 'complete'} maxLength={action === 'complete' ? 5000 : 2000} value={note} onChange={e => setNote(e.target.value)} /></label>}
-          <div className="task-controls"><button className="btn btn-primary" disabled={busy || (action === 'assign' ? !choices : action !== 'complete' && !note.trim())}>{cs ? 'Potvrdit' : 'Confirm'}</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setAction(null)}>{cs ? 'Zpět' : 'Back'}</button></div>
-        </form> : <div className="task-controls">{allowed.map(key => <button key={key} disabled={busy} className="btn btn-secondary" onClick={() => choose(key)}>{actionLabel(key)}</button>)}</div>}
-        <details><summary>{cs ? 'Průběh úkolu' : 'Task history'}</summary><dl>
-          {([[cs ? 'Vytvořeno' : 'Created', task.createdAt], [cs ? 'Převzato' : 'Acknowledged', task.acknowledgedAt], [cs ? 'Zahájeno' : 'Started', task.startedAt], [cs ? 'Dokončeno' : 'Completed', task.completedAt]] as const).map(([label, date]) => date && <div className="task-time" key={label}><dt>{label}</dt><dd>{timestamp(date)}</dd></div>)}
-        </dl></details>
-      </>}
-    </article>
-  </AppShell>;
+  const sourceRoute = source ? resourceRoutes[source.resourceType] : undefined;
+  const crumbs = [{ label: returnLabel }, { label: task?.taskNumber || copy.task }];
+  const workLink = (
+    <Link className={styles.returnLink} href={workHref} onClick={canLeave}>
+      {fromMyWork && <span aria-hidden="true">←</span>} {copy.myWork}
+    </Link>
+  );
+  const tasksLink = (
+    <Link className={styles.returnLink} href={root + '/tasks'} onClick={canLeave}>
+      {!fromMyWork && <span aria-hidden="true">←</span>} {copy.tasks}
+    </Link>
+  );
+
+  return (
+    <AppShell breadcrumbs={crumbs}>
+      <article className={`task-record ${styles.record}`}>
+        <div className={styles.returnLinks}>
+          {fromMyWork ? <>{workLink}{tasksLink}</> : <>{tasksLink}{workLink}</>}
+        </div>
+        {loadFailed ? <ErrorState message={copy.loadError} onRetry={() => reload(value => value + 1)} /> : !task ? <LoadingState /> : (
+          <>
+            <header>
+              <div className="task-badges">
+                <RecordIdentifier code={task.taskNumber} />
+                <StatusBadge status={task.status} />
+                <PriorityBadge priority={task.priority} />
+              </div>
+              <h1>{task.title}</h1>
+            </header>
+            <div className={styles.actions} aria-busy={busy}>
+              {saved && <p role="status">{copy.saved}</p>}
+              {actionFailed && <p role="alert" className="error-text">{copy.actionError}</p>}
+              {action && allowed.includes(action) ? (
+                <form onSubmit={event => { event.preventDefault(); void apply(action); }}>
+                  <strong>{actionLabel(action)}</strong>
+                  {action === 'assign' ? (
+                    <>
+                      {!choices && !choicesFailed && <p role="status">{copy.loadingOptions}</p>}
+                      {choicesFailed && (
+                        <p role="alert" className="error-text">
+                          {copy.assignmentError}{' '}
+                          <button type="button" className="btn btn-secondary" onClick={() => reloadChoices(value => value + 1)}>{copy.retry}</button>
+                        </p>
+                      )}
+                      <label>{copy.team}
+                        <select disabled={!choices || busy} value={unit} onChange={event => { setUnit(event.target.value); setPerson(''); }}>
+                          <option value="">—</option>
+                          {choices?.units.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
+                        </select>
+                      </label>
+                      <label>{copy.assignee}
+                        <select disabled={!choices || busy || (!unit && !choices.canAssignWithoutUnit)} value={person} onChange={event => setPerson(event.target.value)}>
+                          <option value="">—</option>
+                          {assignees.map(entry => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <label>{action === 'complete' ? copy.completionNote : copy.reason}
+                      <textarea
+                        required={action !== 'complete'}
+                        maxLength={action === 'complete' ? 5000 : 2000}
+                        value={note}
+                        readOnly={busy}
+                        onChange={event => setNote(event.target.value)}
+                      />
+                    </label>
+                  )}
+                  <div className="task-controls">
+                    <button className="btn btn-primary" disabled={busy || (action === 'assign' ? !assignmentValid : action !== 'complete' && !note.trim())}>{copy.confirm}</button>
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
+                      if (dirty && !window.confirm(copy.confirmLeave)) return;
+                      setAction(null);
+                      setNote('');
+                    }}>{copy.back}</button>
+                  </div>
+                </form>
+              ) : (
+                <div className="task-controls">
+                  {actions.map(key => (
+                    <button key={key} type="button" disabled={busy} className={key === nextAction ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => choose(key)}>
+                      {actionLabel(key)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {task.description && <p className="task-note">{task.description}</p>}
+            {task.completionNote && <section><strong>{copy.result}</strong><p className="task-note">{task.completionNote}</p></section>}
+            {task.blockedReason && <section><strong>{task.status === 'CANCELLED' ? copy.cancellationReason : copy.blockReason}</strong><p className="task-note">{task.blockedReason}</p></section>}
+            <dl className={styles.metadata}>
+              <dt>{copy.assignee}</dt><dd>{task.assignedUserDisplayName || '—'}</dd>
+              <dt>{copy.assignedTeam}</dt><dd>{task.assignedUnitName || '—'}</dd>
+              {task.owningUnitName && <><dt>{copy.requestingTeam}</dt><dd>{task.owningUnitName}</dd></>}
+              {task.dueAt && <><dt>{copy.due}</dt><dd><time dateTime={task.dueAt}>{formatTime(task.dueAt)}</time></dd></>}
+              {source && sourceRoute && (
+                <><dt>{copy.source}</dt><dd>
+                  <Link onClick={canLeave} href={root + '/' + sourceRoute + '/' + source.id}>{source.title || source.identifier || copy.openRecord}</Link>
+                </dd></>
+              )}
+            </dl>
+            <details>
+              <summary>{copy.history}</summary>
+              <dl className={styles.history}>
+                {([[copy.created, task.createdAt], [copy.acknowledged, task.acknowledgedAt], [copy.started, task.startedAt], [copy.completed, task.completedAt]] as const).map(([label, date]) => date && (
+                  <div key={label} className="task-time"><dt>{label}</dt><dd><time dateTime={date}>{formatTime(date)}</time></dd></div>
+                ))}
+              </dl>
+            </details>
+          </>
+        )}
+      </article>
+    </AppShell>
+  );
 }

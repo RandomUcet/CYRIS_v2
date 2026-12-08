@@ -174,7 +174,7 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
         { id: 'nav-my-work', label: 'My Work', href: workHref, iconKey: 'briefcase' }, displayItem,
       ] });
     }
-    const supportItems=[{id:'nav-service-status',label:'Service status',href:root+'/service-status',iconKey:'activity'},{id:'nav-exercise-help',label:'Help & support',href:root+'/support',iconKey:'mail'}].filter(item=>!sectionsToRender.some(s=>s.items.some(i=>i.href===item.href)));
+    const supportItems=[{id:'nav-internal-comms',label:'Messages',href:root+'/communications',iconKey:'mail'},{id:'nav-service-status',label:'Service status',href:root+'/service-status',iconKey:'activity'},{id:'nav-exercise-help',label:'Help & support',href:root+'/support',iconKey:'mail'}].filter(item=>!sectionsToRender.some(s=>s.items.some(i=>i.href===item.href)));
     if(supportItems.length)sectionsToRender.push({id:'exercise-services',title:'Support',items:supportItems});
   }
   // Organizer shortcut stays available regardless of server-defined workspace sections.

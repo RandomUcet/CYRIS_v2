@@ -1,0 +1,47 @@
+.record {
+  gap: 12px;
+}
+
+.record header {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 12px;
+}
+
+.returnLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.returnLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+
+.actions:has(> :not(:empty)) {
+  display: grid;
+  gap: 8px;
+}
+
+.record dl.metadata {
+  margin: 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--border-subtle);
+}
+
+.record dl.history {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 600px) {
+  .returnLink,
+  .actions button {
+    min-height: 44px;
+  }
+
+  .record dl.metadata {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}

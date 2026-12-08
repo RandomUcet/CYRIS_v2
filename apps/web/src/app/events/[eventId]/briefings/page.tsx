@@ -17,6 +17,8 @@ import type {
 } from '@cyris/contracts';
 import styles from './Briefings.module.css';
 
+type ReceiptKind = 'read' | 'acknowledge';
+
 type BriefingFilter = 'all' | 'unread' | 'ack_pending' | 'acknowledged';
 
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
@@ -30,6 +32,14 @@ function resourceHref(eventId: string, resourceType: string, resourceId: string)
 }
 
 export default function BriefingsPage() {
+  const params = useParams();
+  const eventId = params.eventId as string;
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  return <ScopedBriefings key={scope} eventId={eventId} />;
+}
+
+function ScopedBriefings({ eventId }: { eventId: string }) {
   const { locale, t, formatTime } = usePreferences();
   const { viewAs } = useAuth();
   const readOnly = Boolean(viewAs);
@@ -41,13 +51,13 @@ export default function BriefingsPage() {
   const trRef = useRef(tr);
   trRef.current = tr;
 
-  const params = useParams();
-  const eventId = params.eventId as string;
-
   const [briefingsData, setBriefingsData] = useState<ParticipantBriefingsListResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const actionLock = useRef(false);
+  const [action, setAction] = useState<{ deliveryId: string; kind: ReceiptKind } | null>(null);
+  const [confirmedReceipts, setConfirmedReceipts] = useState<ReadonlyMap<string, ReceiptKind>>(() => new Map());
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [filter, setFilter] = useState<BriefingFilter>('all');
   const [query, setQuery] = useState('');
@@ -58,17 +68,28 @@ export default function BriefingsPage() {
   const fetchBriefings = useCallback(
     async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
       if (!quiet) setLoading(true);
-      setError(null);
       try {
         const res = await apiClient.getParticipantBriefings(eventId);
         if (signal.aborted) return false;
         if (res.ok && res.data) {
           const nextData = res.data;
           setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
+          setConfirmedReceipts(previous => {
+            if (!previous.size) return previous;
+            const next = new Map(previous);
+            for (const briefing of [...nextData.newBriefings, ...nextData.earlierBriefings]) {
+              const pending = next.get(briefing.deliveryId);
+              if ((pending === 'read' && briefing.readAt) || (pending === 'acknowledge' && briefing.acknowledgedAt)) {
+                next.delete(briefing.deliveryId);
+              }
+            }
+            return next.size === previous.size ? previous : next;
+          });
           setLastUpdatedAt(new Date().toISOString());
+          setLoadError(null);
           return true;
         }
-        setError(
+        setLoadError(
           res.error ||
             trRef.current(
               'Briefingy se nepodařilo načíst',
@@ -80,7 +101,7 @@ export default function BriefingsPage() {
         return false;
       } catch {
         if (!signal.aborted) {
-          setError(
+          setLoadError(
             trRef.current(
               'Briefingy se nepodařilo načíst',
               'Failed to load operational briefings',
@@ -101,7 +122,7 @@ export default function BriefingsPage() {
     mountedRef.current = true;
     setBriefingsData(null);
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     let initialLoad = true;
 
     const poller = startScopedPoller({
@@ -128,63 +149,52 @@ export default function BriefingsPage() {
     if (mountedRef.current && !quiet) setLoading(false);
   }, []);
 
-  const handleMarkRead = async (deliveryId: string) => {
-    if (readOnly || actionLoadingId) return;
-    setActionLoadingId(deliveryId);
-    setError(null);
-    const res = await apiClient.markBriefingRead(eventId, deliveryId);
-    if (!mountedRef.current) return;
-    if (res.ok) {
-      await loadBriefings(true);
-    } else {
-      setError(
-        res.error ||
-          tr(
-            'Označení přečtení se nezdařilo',
-            'Failed to mark briefing as read',
-            'Lesebestätigung fehlgeschlagen',
-            'Nie udało się oznaczyć jako przeczytane'
-          )
-      );
+  const runBriefingAction = async (deliveryId: string, kind: ReceiptKind) => {
+    const confirmed = confirmedReceipts.get(deliveryId);
+    if (readOnly || actionLock.current || confirmed === kind || confirmed === 'acknowledge') return;
+    actionLock.current = true;
+    setAction({ deliveryId, kind });
+    setActionError(null);
+    const fallback = kind === 'read'
+      ? tr('Označení přečtení se nezdařilo', 'Failed to mark briefing as read', 'Lesebestätigung fehlgeschlagen', 'Nie udało się oznaczyć jako przeczytane')
+      : tr('Potvrzení přijetí se nezdařilo', 'Failed to acknowledge briefing', 'Empfangsbestätigung fehlgeschlagen', 'Nie udało się potwierdzić odbioru');
+    try {
+      const result = kind === 'read'
+        ? await apiClient.markBriefingRead(eventId, deliveryId)
+        : await apiClient.acknowledgeBriefing(eventId, deliveryId);
+      if (!mountedRef.current) return;
+      if (result.ok) {
+        // The API has saved the receipt. Don't make the user repeat it if the list refresh fails.
+        setConfirmedReceipts(previous => new Map(previous).set(deliveryId, kind));
+        await loadBriefings(true);
+      } else setActionError(result.error ? fallback + ': ' + result.error : fallback);
+    } catch {
+      if (mountedRef.current) setActionError(fallback);
+    } finally {
+      actionLock.current = false;
+      if (mountedRef.current) setAction(null);
     }
-    if (mountedRef.current) setActionLoadingId(null);
   };
 
-  const handleAcknowledge = async (deliveryId: string) => {
-    if (readOnly || actionLoadingId) return;
-    setActionLoadingId(deliveryId);
-    setError(null);
-    const res = await apiClient.acknowledgeBriefing(eventId, deliveryId);
-    if (!mountedRef.current) return;
-    if (res.ok) {
-      await loadBriefings(true);
-    } else {
-      setError(
-        res.error ||
-          tr(
-            'Potvrzení přijetí se nezdařilo',
-            'Failed to acknowledge briefing',
-            'Empfangsbestätigung fehlgeschlagen',
-            'Nie udało się potwierdzić odbioru'
-          )
-      );
-    }
-    if (mountedRef.current) setActionLoadingId(null);
-  };
-
-  const rawNew = briefingsData?.newBriefings ?? [];
-  const rawEarlier = briefingsData?.earlierBriefings ?? [];
+  const listedNew = briefingsData?.newBriefings ?? [];
+  const rawNew = listedNew.filter(b => !confirmedReceipts.has(b.deliveryId));
+  const rawEarlier = [
+    ...listedNew.filter(b => confirmedReceipts.has(b.deliveryId)),
+    ...(briefingsData?.earlierBriefings ?? []),
+  ];
+  const isAcknowledged = (b: ParticipantBriefing) =>
+    Boolean(b.acknowledgedAt) || confirmedReceipts.get(b.deliveryId) === 'acknowledge';
   const allCount = rawNew.length + rawEarlier.length;
   const ackPendingCount = [...rawNew, ...rawEarlier].filter(
-    (b) => b.requiresAcknowledgement && !b.acknowledgedAt
+    (b) => b.requiresAcknowledgement && !isAcknowledged(b)
   ).length;
-  const ackDoneCount = [...rawNew, ...rawEarlier].filter((b) => Boolean(b.acknowledgedAt)).length;
+  const ackDoneCount = [...rawNew, ...rawEarlier].filter(isAcknowledged).length;
 
   const needle = query.trim().toLowerCase();
   const matches = (b: ParticipantBriefing, isNew: boolean) => {
     if (filter === 'unread' && !isNew) return false;
-    if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !b.acknowledgedAt)) return false;
-    if (filter === 'acknowledged' && !b.acknowledgedAt) return false;
+    if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !isAcknowledged(b))) return false;
+    if (filter === 'acknowledged' && !isAcknowledged(b)) return false;
     if (!needle) return true;
     return `${b.injectNumber} ${b.title} ${b.content ?? ''}`.toLowerCase().includes(needle);
   };
@@ -237,7 +247,9 @@ export default function BriefingsPage() {
           </p>
         )}
 
-        {error && briefingsData && (
+        {actionError && <p role="alert" className={styles.alertBox}>{actionError}</p>}
+
+        {loadError && briefingsData && (
           <div role="alert" className={styles.alertBox}>
             <span>
               {tr(
@@ -246,7 +258,7 @@ export default function BriefingsPage() {
                 'Aktualisierung fehlgeschlagen:',
                 'Aktualizacja nie powiodła się:'
               )}{' '}
-              {error}
+              {loadError}
             </span>
             <button type="button" onClick={() => void loadBriefings()} className="btn btn-secondary">
               {tr('Zkusit znovu', 'Retry', 'Erneut versuchen', 'Spróbuj ponownie')}
@@ -322,8 +334,8 @@ export default function BriefingsPage() {
               'Wczytywanie odpraw…'
             )}
           />
-        ) : error && !briefingsData ? (
-          <ErrorState message={error} onRetry={() => void loadBriefings()} />
+        ) : loadError && !briefingsData ? (
+          <ErrorState message={loadError} onRetry={() => void loadBriefings()} />
         ) : allCount === 0 ? (
           <EmptyState
             title={tr('Žádné briefingy', 'No briefings', 'Keine Briefings', 'Brak odpraw')}
@@ -362,9 +374,11 @@ export default function BriefingsPage() {
                     eventId={eventId}
                     isNew
                     readOnly={readOnly}
-                    actionLoading={actionLoadingId === b.deliveryId}
-                    onMarkRead={() => void handleMarkRead(b.deliveryId)}
-                    onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
+                    acknowledged={isAcknowledged(b)}
+                    actionsDisabled={action !== null}
+                    activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
+                    onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
+                    onAcknowledge={() => void runBriefingAction(b.deliveryId, 'acknowledge')}
                   />
                 ))}
               </section>
@@ -386,9 +400,11 @@ export default function BriefingsPage() {
                     eventId={eventId}
                     isNew={false}
                     readOnly={readOnly}
-                    actionLoading={actionLoadingId === b.deliveryId}
-                    onMarkRead={() => void handleMarkRead(b.deliveryId)}
-                    onAcknowledge={() => void handleAcknowledge(b.deliveryId)}
+                    acknowledged={isAcknowledged(b)}
+                    actionsDisabled={action !== null}
+                    activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
+                    onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
+                    onAcknowledge={() => void runBriefingAction(b.deliveryId, 'acknowledge')}
                   />
                 ))}
               </section>
@@ -405,7 +421,9 @@ function BriefingItemCard({
   eventId,
   isNew,
   readOnly,
-  actionLoading,
+  acknowledged,
+  actionsDisabled,
+  activeAction,
   onMarkRead,
   onAcknowledge,
 }: {
@@ -413,7 +431,9 @@ function BriefingItemCard({
   eventId: string;
   isNew: boolean;
   readOnly: boolean;
-  actionLoading: boolean;
+  acknowledged: boolean;
+  actionsDisabled: boolean;
+  activeAction: ReceiptKind | null;
   onMarkRead: () => void;
   onAcknowledge: () => void;
 }) {
@@ -432,8 +452,8 @@ function BriefingItemCard({
             <span className={styles.pillNew}>{tr('NOVÉ', 'NEW', 'NEU', 'NOWE')}</span>
           )}
           {briefing.requiresAcknowledgement && (
-            <span className={briefing.acknowledgedAt ? styles.pillAckDone : styles.pillAckPending}>
-              {briefing.acknowledgedAt
+            <span className={acknowledged ? styles.pillAckDone : styles.pillAckPending}>
+              {acknowledged
                 ? tr('POTVRZENO', 'ACKNOWLEDGED', 'BESTÄTIGT', 'POTWIERDZONE')
                 : tr(
                     'VYŽADUJE POTVRZENÍ',
@@ -447,14 +467,14 @@ function BriefingItemCard({
 
         {!readOnly && (
           <div className={styles.cardActions}>
-            {briefing.requiresAcknowledgement && !briefing.acknowledgedAt && (
+            {briefing.requiresAcknowledgement && !acknowledged && (
               <button
                 type="button"
-                disabled={actionLoading}
+                disabled={actionsDisabled}
                 onClick={onAcknowledge}
                 className="btn btn-primary"
               >
-                {actionLoading
+                {activeAction === 'acknowledge'
                   ? tr('Potvrzuji…', 'Acknowledging…', 'Bestätigen…', 'Potwierdzanie…')
                   : tr('Potvrdit přijetí', 'Acknowledge receipt', 'Empfang bestätigen', 'Potwierdź odbiór')}
               </button>
@@ -463,11 +483,13 @@ function BriefingItemCard({
             {isNew && (
               <button
                 type="button"
-                disabled={actionLoading}
+                disabled={actionsDisabled}
                 onClick={onMarkRead}
                 className="btn btn-secondary"
               >
-                {tr('Označit za přečtené', 'Mark read', 'Als gelesen markieren', 'Oznacz jako przeczytane')}
+                {activeAction === 'read'
+                  ? tr('Označuji…', 'Marking read…', 'Wird markiert…', 'Oznaczanie…')
+                  : tr('Označit za přečtené', 'Mark read', 'Als gelesen markieren', 'Oznacz jako przeczytane')}
               </button>
             )}
           </div>

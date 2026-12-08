@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -88,14 +88,74 @@ const medicalDialogTranslations: Record<string, string> = {
   "OTHER": "Jiné"
 };
 
+const medicalDialogAdditionalTranslations: Record<string, {de: string; pl: string}> = {
+  "Assign Triage Category": {de: "Triagekategorie festlegen", pl: "Ustaw kategorię segregacji"},
+  "Triage Category": {de: "Triagekategorie", pl: "Kategoria segregacji"},
+  "Clinical Justification / Note": {de: "Klinische Begründung / Notiz", pl: "Uzasadnienie kliniczne / uwaga"},
+  "Justification for category change...": {de: "Grund für die Änderung der Kategorie…", pl: "Uzasadnienie zmiany kategorii…"},
+  "Record Observation / Vital": {de: "Vitalwert erfassen", pl: "Zapisz parametr życiowy"},
+  "Observation Type": {de: "Messwerttyp", pl: "Rodzaj pomiaru"},
+  "Value": {de: "Wert", pl: "Wartość"},
+  "Unit": {de: "Einheit", pl: "Jednostka"},
+  "Observation Note": {de: "Notiz zum Messwert", pl: "Uwagi do pomiaru"},
+  "e.g. 115": {de: "z. B. 115", pl: "np. 115"},
+  "e.g. bpm": {de: "z. B. Schläge/min", pl: "np. uderzeń/min"},
+  "e.g. Tachycardia following chemical inhalation": {de: "z. B. Tachykardie nach Inhalation", pl: "np. tachykardia po inhalacji"},
+  "Record Medical Intervention": {de: "Medizinische Maßnahme erfassen", pl: "Zapisz interwencję medyczną"},
+  "Intervention Type": {de: "Art der Maßnahme", pl: "Rodzaj interwencji"},
+  "Description": {de: "Beschreibung", pl: "Opis"},
+  "Outcome": {de: "Ergebnis", pl: "Wynik"},
+  "e.g. OXYGEN_ADMINISTRATION, DECONTAMINATION": {de: "z. B. OXYGEN_ADMINISTRATION, DECONTAMINATION", pl: "np. OXYGEN_ADMINISTRATION, DECONTAMINATION"},
+  "Details of procedure performed...": {de: "Durchgeführte Maßnahme beschreiben…", pl: "Opisz wykonaną interwencję…"},
+  "e.g. STABILIZED, IMPROVED, UNCHANGED": {de: "z. B. STABILIZED, IMPROVED, UNCHANGED", pl: "np. STABILIZED, IMPROVED, UNCHANGED"},
+  "Transfer Casualty Disposition": {de: "Patientenübergabe", pl: "Przekazanie pacjenta"},
+  "Destination Disposition": {de: "Art des Übergabeziels", pl: "Rodzaj miejsca przekazania"},
+  "Transfer Notes / Handoff Summary": {de: "Übergabebericht", pl: "Raport przekazania"},
+  "Receiving team, transport callsign, vital trends...": {de: "Aufnehmendes Team, Transportrufzeichen, Verlauf der Vitalwerte…", pl: "Zespół przyjmujący, oznaczenie transportu, zmiany parametrów życiowych…"},
+  "Field Aid Station": {de: "Feldsanitätsstelle", pl: "Polowy punkt medyczny"},
+  "Ambulance Transport": {de: "Rettungstransport", pl: "Transport karetką"},
+  "General Hospital / Trauma Center": {de: "Krankenhaus / Traumazentrum", pl: "Szpital / centrum urazowe"},
+  "Morgue (Deceased)": {de: "Leichenhalle (verstorben)", pl: "Kostnica (zmarły)"},
+  "Discharged / Returned to Duty": {de: "Entlassen / zurück im Dienst", pl: "Wypisany / powrót do służby"},
+  "Cancel": {de: "Abbrechen", pl: "Anuluj"},
+  "Set Triage": {de: "Triage speichern", pl: "Zapisz kategorię"},
+  "Updating...": {de: "Wird gespeichert…", pl: "Zapisywanie…"},
+  "Save Observation": {de: "Messwert speichern", pl: "Zapisz pomiar"},
+  "Saving...": {de: "Wird gespeichert…", pl: "Zapisywanie…"},
+  "Record Procedure": {de: "Maßnahme speichern", pl: "Zapisz interwencję"},
+  "Recording...": {de: "Wird gespeichert…", pl: "Zapisywanie…"},
+  "Execute Transfer": {de: "Übergabe bestätigen", pl: "Potwierdź przekazanie"},
+  "Transferring...": {de: "Übergabe läuft…", pl: "Przekazywanie…"},
+  "Close": {de: "Schließen", pl: "Zamknij"},
+  "IMMEDIATE (Red - Life-threatening)": {de: "Sofort (Rot – lebensbedrohlich)", pl: "Natychmiast (czerwony – zagrożenie życia)"},
+  "DELAYED (Yellow - Serious)": {de: "Verzögert (Gelb – schwer verletzt)", pl: "Odroczona (żółty – ciężki stan)"},
+  "MINOR (Green - Walking wounded)": {de: "Leicht (Grün – gehfähige Verletzte)", pl: "Lekka (zielony – ranni chodzący)"},
+  "EXPECTANT (Black - Non-viable)": {de: "Sehr schwer (Schwarz)", pl: "Bardzo ciężka (czarny)"},
+  "UNKNOWN": {de: "Unbekannt", pl: "Nieustalona"},
+  "HEART_RATE (bpm)": {de: "Herzfrequenz (Schläge/min)", pl: "Tętno (uderzeń/min)"},
+  "BLOOD_PRESSURE (e.g. 120/80)": {de: "Blutdruck (z. B. 120/80)", pl: "Ciśnienie krwi (np. 120/80)"},
+  "SPO2 (%)": {de: "Sauerstoffsättigung (%)", pl: "Saturacja (%)"},
+  "TEMPERATURE (°C)": {de: "Körpertemperatur (°C)", pl: "Temperatura ciała (°C)"},
+  "RESPIRATORY_RATE (/min)": {de: "Atemfrequenz (/min)", pl: "Częstość oddechów (/min)"},
+  "GCS (Glasgow Coma Scale)": {de: "GCS (Glasgow-Koma-Skala)", pl: "GCS (skala Glasgow)"},
+  "OTHER": {de: "Sonstiges", pl: "Inne"},
+};
+
 export default function MedicalDetailPage() {
+  const params = useParams();
+  // Reset patient-specific drafts and asynchronous state when the route changes.
+  return <MedicalDetail key={`${params.eventId}:${params.encounterId}`} />;
+}
+
+function MedicalDetail() {
   const params = useParams();
   const router = useRouter();
   const eventId = params.eventId as string;
   const encounterId = params.encounterId as string;
   const { user, hasPermission, viewAs } = useAuth();
   const {formatTime, locale, t} = usePreferences();
-  const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value : value;
+  const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value
+    : locale === 'de' || locale === 'pl' ? medicalDialogAdditionalTranslations[value]?.[locale] ?? value : value;
   const tr = (csText: string, enText: string, deText: string, plText: string): string =>
     locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
 
@@ -202,39 +262,52 @@ export default function MedicalDetailPage() {
 
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  useDialogAccessibility(showTriageModal || showObservationModal || showInterventionModal || showTransferModal, () => { if (!actionPending) { setShowTriageModal(false); setShowObservationModal(false); setShowInterventionModal(false); setShowTransferModal(false); setActionError(null); } });
+  useDialogAccessibility(!loading && !error && (showTriageModal || showObservationModal || showInterventionModal || showTransferModal), () => { if (!actionPending) { setShowTriageModal(false); setShowObservationModal(false); setShowInterventionModal(false); setShowTransferModal(false); setActionError(null); } });
 
   const canTriage = !viewAs && hasPermission('medical.triage', eventId);
   const canObserve = !viewAs && hasPermission('medical.observe', eventId);
   const canIntervene = !viewAs && hasPermission('medical.intervene', eventId);
   const canTransfer = !viewAs && hasPermission('medical.transfer', eventId);
   const canClose = !viewAs && hasPermission('medical.close', eventId);
+  const detailReady = !loading && !error && encounter?.id === encounterId && encounter?.eventId === eventId;
+  const fetchRevision = useRef(0);
+  const clinicalActionsAvailable = !!encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status);
+  const clinicalUnavailableMessage = encounter?.status === 'TRANSFERRED'
+    ? tr('Nejprve potvrďte převzetí pacienta.', 'Acknowledge the patient handoff before recording care.', 'Bestätigen Sie zuerst die Patientenübernahme.', 'Najpierw potwierdź przejęcie pacjenta.')
+    : tr('Případ je uzavřen. Klinické záznamy jsou pouze ke čtení.', 'The encounter is finalized. Clinical records are read-only.', 'Der Fall ist abgeschlossen. Klinische Einträge sind schreibgeschützt.', 'Sprawa jest zakończona. Dane kliniczne są tylko do odczytu.');
 
   const fetchEncounter = async () => {
+    const revision = ++fetchRevision.current;
     setLoading(true);
     setError(null);
     try {
       const res = await apiClient.getMedicalEncounter(eventId, encounterId);
-      if (res.ok && res.data) {
+      if (revision !== fetchRevision.current) return;
+      if (res.ok && res.data && res.data.id === encounterId && res.data.eventId === eventId) {
         setEncounter(res.data);
       } else {
-        setError(res.error || 'Failed to load medical encounter');
+        setEncounter(null);
+        setError(res.error || tr('Záznam nelze načíst.', 'Failed to load medical encounter', 'Die Patientenakte konnte nicht geladen werden.', 'Nie udało się wczytać karty medycznej.'));
       }
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      if (revision !== fetchRevision.current) return;
+      setEncounter(null);
+      setError(err.message || tr('Chyba připojení.', 'Network error', 'Netzwerkfehler.', 'Błąd połączenia.'));
     } finally {
-      setLoading(false);
+      if (revision === fetchRevision.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (eventId && encounterId) {
-      fetchEncounter();
+      void fetchEncounter();
     }
+    return () => { fetchRevision.current++; };
   }, [eventId, encounterId]);
 
   const handleTriageSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!detailReady) return;
     if(actionPending||!canTriage||!encounter||['TRANSFERRED','CLOSED','DECEASED'].includes(encounter.status))return;
     setActionPending(true);
     setActionError(null);
@@ -259,9 +332,10 @@ export default function MedicalDetailPage() {
 
   const handleObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (actionPending || !canObserve || !encounter) return;
+    if (!detailReady) return;
+    if (actionPending || !canObserve || !encounter || !clinicalActionsAvailable) return;
     if (!obsForm.value.trim()) {
-      setActionError(locale === 'cs' ? 'Zadejte hodnotu měření.' : 'Measurement value is required');
+      setActionError(tr('Zadejte hodnotu měření.', 'Measurement value is required.', 'Geben Sie einen Messwert ein.', 'Wprowadź wartość pomiaru.'));
       return;
     }
     setActionPending(true);
@@ -278,7 +352,7 @@ export default function MedicalDetailPage() {
         setObsForm({ observationType: 'HEART_RATE', value: '', unit: 'bpm', note: '' });
         fetchEncounter();
       } else {
-        setActionError(res.error || (locale === 'cs' ? 'Pozorování se nepodařilo uložit.' : 'Failed to record vital observation'));
+        setActionError(res.error || tr('Měření se nepodařilo uložit.', 'Failed to record vital observation.', 'Der Messwert konnte nicht gespeichert werden.', 'Nie udało się zapisać pomiaru.'));
       }
     } catch (err: any) {
       setActionError(err.message);
@@ -289,8 +363,10 @@ export default function MedicalDetailPage() {
 
   const handleInterventionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!detailReady) return;
+    if (actionPending || !canIntervene || !encounter || !clinicalActionsAvailable) return;
     if (!intForm.description.trim()) {
-      setActionError('Intervention description is required');
+      setActionError(tr('Zadejte popis zákroku.', 'Intervention description is required.', 'Geben Sie eine Beschreibung der Maßnahme ein.', 'Wprowadź opis interwencji.'));
       return;
     }
     setActionPending(true);
@@ -306,7 +382,7 @@ export default function MedicalDetailPage() {
         setIntForm({ interventionType: 'AIRWAY_MANAGEMENT', description: '', outcome: 'IMPROVED' });
         fetchEncounter();
       } else {
-        setActionError(res.error || 'Failed to record medical intervention');
+        setActionError(res.error || tr('Zákrok se nepodařilo uložit.', 'Failed to record medical intervention.', 'Die Maßnahme konnte nicht gespeichert werden.', 'Nie udało się zapisać interwencji.'));
       }
     } catch (err: any) {
       setActionError(err.message);
@@ -317,7 +393,9 @@ export default function MedicalDetailPage() {
 
   const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!detailReady) return;
     if (!canTransfer || actionPending || transferOptionsLoading || transferUnitsLoading || !!transferOptionsError) return;
+    if (!clinicalActionsAvailable) return;
     if (!transferForm.locationId || !transferLocations.some(loc=>loc.id===transferForm.locationId)) {
       setActionError(t('medical.destinationRequired'));
       return;
@@ -351,7 +429,7 @@ export default function MedicalDetailPage() {
   };
 
   const handleReceive = async () => {
-    if (actionPending) return;
+    if (!detailReady || !canIntervene || encounter?.status !== 'TRANSFERRED' || actionPending) return;
     setActionPending(true);
     setActionError(null);
     setReceiveSuccess('');
@@ -373,6 +451,7 @@ export default function MedicalDetailPage() {
   };
 
   const handleStabilize = async () => {
+    if (!detailReady || !canIntervene || !encounter || !['RECEIVED', 'TRIAGED', 'UNDER_CARE'].includes(encounter.status) || actionPending) return;
     setActionPending(true);
     setActionError(null);
     try {
@@ -390,6 +469,7 @@ export default function MedicalDetailPage() {
   };
 
   const handleClose = async () => {
+    if (!detailReady || !canClose || !clinicalActionsAvailable || actionPending) return;
     setActionPending(true);
     setActionError(null);
     try {
@@ -411,29 +491,30 @@ export default function MedicalDetailPage() {
 
   return (
     <AppShell
-      title={encounter ? `${encounter.medicalNumber} — ${tr('Zdravotnický záznam', 'Casualty Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}` : tr('Zdravotnický záznam', 'Medical Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}
+      title={detailReady && encounter ? `${encounter.medicalNumber} — ${tr('Zdravotnický záznam', 'Casualty Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}` : tr('Zdravotnický záznam', 'Medical Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}
       breadcrumbs={[
         { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: `/events/${eventId}/medical` },
-        { label: encounter?.medicalNumber || tr('Detail', 'Detail', 'Detail', 'Szczegóły'), href: `/events/${eventId}/medical/${encounterId}` },
+        { label: (detailReady ? encounter?.medicalNumber : undefined) || tr('Detail', 'Detail', 'Detail', 'Szczegóły'), href: `/events/${eventId}/medical/${encounterId}` },
       ]}
       actions={
         <div className={styles.actionsBar}>
           <Link href={`/events/${eventId}/medical`} className="btn btn-ghost">
             {tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
           </Link>
-          <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
+          {detailReady && <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
             target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
             <FileText size={14}/> {tr('Vytisknout zdravotnickou zprávu', 'Print medical report', 'Sanitätsbericht drucken', 'Drukuj raport medyczny')}
-          </a>
+          </a>}
           <button
             type="button"
             onClick={fetchEncounter}
+            disabled={loading || actionPending}
             className="btn btn-secondary"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             {tr('Obnovit', 'Refresh', 'Aktualisieren', 'Odśwież')}
           </button>
-          {canTriage && encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
+          {detailReady && canTriage && encounter && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
             <button
               type="button"
               onClick={() => {setNewTriage(encounter.triageCategory);setTriageNote('');setActionError(null);setShowTriageModal(true);}}
@@ -443,7 +524,7 @@ export default function MedicalDetailPage() {
               {trDialog('Set Triage')}
             </button>
           )}
-          {canIntervene && encounter?.status === 'TRANSFERRED' && (
+          {detailReady && canIntervene && encounter?.status === 'TRANSFERRED' && (
             <button
               type="button"
               onClick={handleReceive}
@@ -456,7 +537,7 @@ export default function MedicalDetailPage() {
                 : tr('Převzít pacienta', 'Receive Patient', 'Patient übernehmen', 'Przyjmij pacjenta')}
             </button>
           )}
-          {canIntervene && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE'].includes(encounter.status) && (
+          {detailReady && canIntervene && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE'].includes(encounter.status) && (
             <button
               type="button"
               onClick={handleStabilize}
@@ -467,7 +548,7 @@ export default function MedicalDetailPage() {
               {tr('Označit jako stabilizovaného', 'Mark Stabilized', 'Als stabilisiert markieren', 'Oznacz jako ustabilizowanego')}
             </button>
           )}
-          {canTransfer && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
+          {detailReady && canTransfer && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
               type="button"
               onClick={()=>{setTransferForm(prev=>({...prev,locationId:undefined,receivingUnitId:undefined}));setTransferLocationSearch('');changeDestinationPage(0,'');setShowTransferModal(true);}}
@@ -477,7 +558,7 @@ export default function MedicalDetailPage() {
               {tr('Předat pacienta', 'Transfer', 'Übergabe', 'Przekaż')}
             </button>
           )}
-          {canClose && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
+          {detailReady && canClose && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
               type="button"
               onClick={handleClose}
@@ -641,8 +722,9 @@ export default function MedicalDetailPage() {
                   <h3 className={styles.sectionHeading}>
                     {tr('Strukturovaná pozorování a vitální funkce', 'Structured Observations & Vitals', 'Beobachtungen & Vitalwerte', 'Obserwacje i parametry życiowe')}
                   </h3>
-                  {canObserve && (
+                  {canObserve && clinicalActionsAvailable && (
                     <button
+                      disabled={actionPending}
                       type="button"
                       onClick={() => { setActionError(null); setShowObservationModal(true); }}
                       className="btn btn-primary"
@@ -652,6 +734,8 @@ export default function MedicalDetailPage() {
                     </button>
                   )}
                 </div>
+
+                {!clinicalActionsAvailable && <p className={styles.mutedCell} role="status">{clinicalUnavailableMessage}</p>}
 
                 {encounter.observations.length === 0 ? (
                   <div className={styles.emptyCard}>
@@ -698,10 +782,11 @@ export default function MedicalDetailPage() {
                   <h3 className={styles.sectionHeading}>
                     {tr('Zdravotnické výkony a zákroky', 'Medical Procedures & Interventions', 'Medizinische Maßnahmen', 'Procedury i interwencje medyczne')}
                   </h3>
-                  {canIntervene && !['TRANSFERRED', 'CLOSED', 'DECEASED'].includes(encounter.status) && (
+                  {canIntervene && clinicalActionsAvailable && (
                     <button
                       type="button"
-                      onClick={() => setShowInterventionModal(true)}
+                      disabled={actionPending}
+                      onClick={() => { setActionError(null); setShowInterventionModal(true); }}
                       className="btn btn-primary"
                     >
                       <Plus size={13} />
@@ -709,6 +794,8 @@ export default function MedicalDetailPage() {
                     </button>
                   )}
                 </div>
+
+                {!clinicalActionsAvailable && <p className={styles.mutedCell} role="status">{clinicalUnavailableMessage}</p>}
 
                 {encounter.interventions.length === 0 ? (
                   <div className={styles.emptyCard}>
@@ -801,7 +888,7 @@ export default function MedicalDetailPage() {
       </div>
 
       {/* Set Triage Modal */}
-      {showTriageModal && (
+      {detailReady && showTriageModal && (
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
             onSubmit={handleTriageSubmit}
@@ -875,7 +962,7 @@ export default function MedicalDetailPage() {
       )}
 
       {/* Record Observation Modal */}
-      {showObservationModal && (
+      {detailReady && showObservationModal && (
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
             onSubmit={handleObservationSubmit}
@@ -961,6 +1048,7 @@ export default function MedicalDetailPage() {
               </div>
             </div>
 
+            {!clinicalActionsAvailable && <p className="medical-dialog-error" role="status">{clinicalUnavailableMessage}</p>}
             {actionError && <p className="medical-dialog-error" role="alert">{actionError}</p>}
             <div className="dialog-footer medical-dialog-footer">
               <button
@@ -973,7 +1061,7 @@ export default function MedicalDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={actionPending}
+                disabled={actionPending || !canObserve || !clinicalActionsAvailable}
                 className="btn btn-primary"
               >
                 {trDialog(actionPending ? 'Saving...' : 'Save Observation')}
@@ -984,17 +1072,18 @@ export default function MedicalDetailPage() {
       )}
 
       {/* Record Intervention Modal */}
-      {showInterventionModal && (
+      {detailReady && showInterventionModal && (
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
             onSubmit={handleInterventionSubmit}
-            className="dialog-surface medical-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="intervention-dialog-title"
+            className="dialog-surface medical-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="intervention-dialog-title" aria-busy={actionPending}
           >
             <div className="dialog-header medical-dialog-header">
               <h4 id="intervention-dialog-title">{trDialog('Record Medical Intervention')}</h4>
               <button
                 type="button"
                 onClick={() => setShowInterventionModal(false)}
+                disabled={actionPending}
                 className="medical-dialog-dismiss" aria-label={trDialog("Close")}
               >
                 <X size={16} />
@@ -1006,6 +1095,7 @@ export default function MedicalDetailPage() {
                 <label className="medical-dialog-label">{trDialog("Intervention Type")}</label>
                 <input
                   type="text"
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.interventionType}
                   onChange={(e) => setIntForm({ ...intForm, interventionType: e.target.value })}
                   placeholder={trDialog("e.g. OXYGEN_ADMINISTRATION, DECONTAMINATION")}
@@ -1017,6 +1107,7 @@ export default function MedicalDetailPage() {
               <div>
                 <label className="medical-dialog-label">{trDialog("Description")} <span className="medical-required">*</span></label>
                 <textarea
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.description}
                   onChange={(e) => setIntForm({ ...intForm, description: e.target.value })}
                   rows={3}
@@ -1030,6 +1121,7 @@ export default function MedicalDetailPage() {
                 <label className="medical-dialog-label">{trDialog("Outcome")}</label>
                 <input
                   type="text"
+                  disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                   value={intForm.outcome || ''}
                   onChange={(e) => setIntForm({ ...intForm, outcome: e.target.value })}
                   placeholder={trDialog("e.g. STABILIZED, IMPROVED, UNCHANGED")}
@@ -1038,21 +1130,23 @@ export default function MedicalDetailPage() {
               </div>
             </div>
 
+            {!clinicalActionsAvailable && <p className="medical-dialog-error" role="status">{clinicalUnavailableMessage}</p>}
             {actionError && <p className="medical-dialog-error" role="alert">{actionError}</p>}
             <div className="dialog-footer medical-dialog-footer">
               <button
                 type="button"
                 onClick={() => setShowInterventionModal(false)}
+                disabled={actionPending}
                 className="btn btn-secondary"
               >
                 {trDialog("Cancel")}
               </button>
               <button
                 type="submit"
-                disabled={actionPending}
+                disabled={actionPending || !canIntervene || !clinicalActionsAvailable}
                 className="btn btn-primary"
               >
-                {actionPending ? 'Recording...' : 'Record Procedure'}
+                {actionPending ? tr('Ukládám…', 'Recording…', 'Wird gespeichert…', 'Zapisywanie…') : tr('Uložit zákrok', 'Record Procedure', 'Maßnahme speichern', 'Zapisz interwencję')}
               </button>
             </div>
           </form>
@@ -1061,7 +1155,7 @@ export default function MedicalDetailPage() {
 
       {/* Transfer Casualty Modal */}
       {handoffSuccess && <div role="status" className={styles.successBanner}>{handoffSuccess}</div>}
-      {showTransferModal && (
+      {detailReady && showTransferModal && (
         <div className="dialog-overlay medical-dialog-overlay" role="presentation">
           <form
             onSubmit={handleTransferSubmit}
@@ -1101,11 +1195,11 @@ export default function MedicalDetailPage() {
                 {transferOptionsError&&<button type="button" className="btn btn-secondary" disabled={actionPending} onClick={()=>changeDestinationPage(transferOffset)}>{t('state.retry')}</button>}
               </div>
               <div>
-                <label className="medical-dialog-label" htmlFor="transfer-receiving-team">{locale === 'cs' ? 'Přijímající tým (volitelné)' : 'Receiving team (optional)'}</label>
+                <label className="medical-dialog-label" htmlFor="transfer-receiving-team">{tr('Přijímající tým (volitelné)', 'Receiving team (optional)', 'Aufnehmendes Team (optional)', 'Zespół przyjmujący (opcjonalnie)')}</label>
                 <select id="transfer-receiving-team" value={transferForm.receivingUnitId || ''}
                   onChange={(e) => setTransferForm(prev => ({...prev, receivingUnitId: e.target.value || undefined}))}
                   className="medical-dialog-control" disabled={actionPending||transferUnitsLoading||transferUnitsUnavailable}>
-                  <option value="">{locale === 'cs' ? 'Ponechat současný tým' : 'Keep current team'}</option>
+                  <option value="">{tr('Ponechat současný tým', 'Keep current team', 'Aktuelles Team beibehalten', 'Pozostaw obecny zespół')}</option>
                   {transferUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
                 </select>
               </div>

@@ -8,9 +8,10 @@ import {
   organizationalUnits, membershipUnitAssignments, roles, roleAssignments, rolePermissions,
   cases, persons, locations, courtCases, courtCaseParties, courtDecisions,
   unitCapabilities, resources, evidence, exerciseDisruptions, operationalTasks, auditEvents, outboxEvents, forensicAnalyses, resourceAssignments, notifications as notificationRows,
+  canonicalTeamRoleProfiles,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
-import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema } from '@cyris/contracts';
+import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema, TaskAssignmentOptionsSchema } from '@cyris/contracts';
 import { DatabaseService } from '../modules/database/database.service.js';
 import { AuthorizationService } from '../modules/authorization/authorization.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
@@ -80,9 +81,9 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
   const unitB = generateId();
   const foreignUnit = generateId();
   const evidenceId = generateId();
-  const fixtureUsers: AuthenticatedUser[] = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled', 'court-reader']
-    .map((name) => ({ id: generateId(), email: `${name}-${generateId()}@example.invalid`, displayName: name, status: name === 'disabled' ? 'DISABLED' : 'ACTIVE' }));
-  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled, courtReader] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
+  const fixtureUsers = ['organizer', 'worker', 'second-worker', 'leader', 'requester', 'outsider', 'inactive', 'disabled', 'court-reader', 'crisis-coordinator']
+    .map((name): AuthenticatedUser => ({ id: generateId(), email: `${name}-${generateId()}@example.invalid`, displayName: name, status: name === 'disabled' ? 'DISABLED' : 'ACTIVE' }));
+  const [organizer, worker, secondWorker, leader, requester, outsider, inactive, disabled, courtReader, coordinator] = fixtureUsers as [AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser, AuthenticatedUser];
   const memberships = new Map<string, string>();
   const addRole = async (name: string, user: AuthenticatedUser, permissions: Array<[PermissionKey, string]>, unitId?: string) => {
     const id = generateId();
@@ -402,6 +403,61 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(detail.id, taskId);
       assert.deepEqual(detail.availableActions.sort(), ['acknowledge', 'block', 'complete', 'start']);
       assert.ok((await tasks.getTaskDetail(taskId, organizer, eventA)).availableActions.includes('assign'));
+    });
+    await t.test('canonical crisis operator can select task assignees without membership-directory access', async () => {
+      const profile = canonicalTeamRoleProfiles.find(({ slug }) => slug === 'team-crisis-operator');
+      assert.ok(profile);
+      await addRole(profile.slug, coordinator, profile.permissions.map(({ key, scope }) => [key, scope]), unitA);
+      await addRole('scoped-task-coordinator', leader, [[Permissions.TASK_READ, 'UNIT'], [Permissions.TASK_ASSIGN, 'UNIT']], unitA);
+      await db.insert(eventMemberships).values({ eventId: eventB, userId: outsider.id, status: 'ACTIVE' });
+      const archivedUnit = generateId();
+      await db.insert(organizationalUnits).values({
+        id: archivedUnit, eventId: eventA, name: 'Archived task team', slug: 'archived-task-team', archivedAt: new Date(),
+      });
+      const task = await tasks.createTask(eventA, CreateOperationalTaskRequestSchema.parse({
+        title: 'Reassignment fixture', owningUnitId: unitA, assignedUnitId: unitA, assignedUserId: worker.id,
+      }), organizer);
+      assert.equal(await auth.authorize({ user: coordinator, permission: Permissions.MEMBERSHIP_READ, context: { eventId: eventA } }), false);
+      assert.ok((await tasks.getTaskDetail(task.id, coordinator, eventA)).availableActions.includes('assign'));
+      const options = await controller.listAssignmentOptions(eventA, task.id, coordinator);
+      assert.deepEqual(options, TaskAssignmentOptionsSchema.parse(options));
+      assert.equal(options.canAssignWithoutUnit, true);
+      assert.ok(options.units.some(({ id }) => id === unitA));
+      assert.ok(options.units.some(({ id }) => id === unitB));
+      assert.ok(!options.units.some(({ id }) => id === foreignUnit || id === archivedUnit));
+      assert.deepEqual(options.assignees.find(({ id }) => id === worker.id), { id: worker.id, displayName: worker.displayName, unitIds: [unitA] });
+      assert.ok(!options.assignees.some(({ id }) => [outsider.id, inactive.id, disabled.id].includes(id)));
+      const scoped = await controller.listAssignmentOptions(eventA, task.id, leader);
+      assert.equal(scoped.canAssignWithoutUnit, false);
+      assert.deepEqual(scoped.units, [{ id: unitA, name: 'Laboratory A' }]);
+      assert.deepEqual(scoped.assignees.find(({ id }) => id === leader.id)?.unitIds, [unitA]);
+      assert.ok(!scoped.assignees.some(({ id }) => id === organizer.id));
+      await assert.rejects(controller.listAssignmentOptions(eventA, task.id, worker), ForbiddenException);
+      await assert.rejects(controller.listAssignmentOptions(eventA, task.id, outsider), NotFoundException);
+      await assert.rejects(controller.listAssignmentOptions(eventB, task.id, coordinator), NotFoundException);
+      await assert.rejects(controller.assignTask(eventA, task.id, { assignedUnitId: unitB, assignedUserId: leader.id }, leader), ForbiddenException);
+      await assert.rejects(controller.assignTask(eventA, task.id, { assignedUnitId: archivedUnit }, coordinator), BadRequestException);
+      const reassigned = await controller.assignTask(eventA, task.id, { assignedUnitId: unitA, assignedUserId: secondWorker.id }, coordinator);
+      assert.equal(reassigned.assignedUserId, secondWorker.id);
+      assert.ok((await tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ kind: 'TASK' }), secondWorker)).items.some(({ id }) => id === task.id));
+      assert.ok(!(await tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ kind: 'TASK' }), worker)).items.some(({ id }) => id === task.id));
+    });
+    await t.test('My Work returns task deadlines and priority and task details label only readable sources', async () => {
+      const dueAt = '2027-01-19T13:00:00.000Z';
+      const task = await tasks.createTask(eventA, CreateOperationalTaskRequestSchema.parse({
+        title: 'Evidence review fixture', assignedUnitId: unitA, assignedUserId: worker.id,
+        sourceResourceId: evidenceId, priority: 'URGENT', dueAt,
+      }), organizer);
+      const personal = await tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ kind: 'TASK' }), worker);
+      const item = personal.items.find(({ id }) => id === task.id);
+      assert.ok(item);
+      assert.equal(item.priority, 'URGENT');
+      assert.equal(item.dueAt, dueAt);
+      const ownerDetail = await tasks.getTaskDetail(task.id, organizer, eventA);
+      assert.deepEqual(ownerDetail.sourceResource, { id: evidenceId, resourceType: 'evidence', identifier: 'EV-TEST', title: 'Fixture sample' });
+      const workerDetail = await tasks.getTaskDetail(task.id, worker, eventA);
+      assert.equal(workerDetail.sourceResourceId, null);
+      assert.equal(workerDetail.sourceResource, null);
     });
     await t.test('membership and permission revocation deny subsequent requests using the same authenticated identity', async () => {
       const membershipId=memberships.get(worker.id)!;
@@ -913,12 +969,14 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(final.approvedAt,null);assert.equal(final.findings,report.findings);
     });
     await t.test('laboratory assignment notices follow the current analyst and do not change requester receipts', async () => {
-      const mailed: string[] = [];
       const inbox = new NotificationsService(database, {
         getUserPreferences: async () => ({ locale: 'cs', notificationChannels: { inApp: true, email: true } }),
       } as never, new InAppNotificationProvider(database), {
-        deliver: async (notice: { id: string }) => { mailed.push(notice.id); return true; },
+        enqueue: async () => {},
+        matchesMailbox: () => true,
       } as never, auth);
+      const approved = (notice: import('@cyris/contracts').NotificationItem) =>
+        inbox.approvedEmail({ ...notice, mailboxTag: 'fixture' });
       const laboratory = new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
       const request = { analysisType: 'Assignment inbox fixture', evidenceIds: [evidenceId], assignedUnitId: unitA, visibility: 'EVENT' as const };
       const original = await laboratory.createAnalysis(eventA, request, requester);
@@ -926,13 +984,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const current = previous === worker ? secondWorker : worker;
       const initial = (await inbox.getNotifications(previous.id, eventA)).newItems.find(
         item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
-      assert.ok(initial && mailed.includes(initial.id));
+      assert.ok(initial && await approved(initial));
 
       const reassignment = { assignedToUserId: current.id, reason: 'Synthetic shift change' };
       await laboratory.reassignAnalysis(eventA, original.id, reassignment, organizer);
       const received = (await inbox.getNotifications(current.id, eventA)).newItems.find(
         item => item.resourceId === original.id && item.templateKey === 'lab.assigned');
-      assert.ok(received && mailed.includes(received.id));
+      assert.ok(received && await approved(received));
       assert.equal(received.templateParams.reason, reassignment.reason);
       assert.equal((await inbox.getNotifications(previous.id, eventA)).newItems.some(item => item.id === initial.id), false);
       await assert.rejects(inbox.markRead(initial.id, previous.id), NotFoundException);
@@ -944,8 +1002,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         resourceId: original.id, templateParams: { reason: 'Stale delivery' } };
       const stale = await inbox.emit(staleNotice);
       const foreign = await inbox.emit({ ...staleNotice, userId: current.id, eventId: eventB });
-      assert.ok(stale && !mailed.includes(stale.id));
-      assert.ok(foreign && !mailed.includes(foreign.id));
+      assert.ok(stale && !await approved(stale));
+      assert.ok(foreign && !await approved(foreign));
       assert.equal((await inbox.getNotifications(current.id, eventB)).newItems.some(item => item.id === foreign.id), false);
 
       // Mark-all may acknowledge a different, currently assigned item of the same type.
@@ -971,8 +1029,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
     });
     await t.test('each actual laboratory reassignment has one audit-linked notice even on a return transfer or retry', async () => {
       const preferences = new PreferencesService(database);
-      const mailed: string[] = [];
-      const email = { deliver: async (item: { id: string }) => { mailed.push(item.id); return true; } };
+      const scheduled: string[] = [];
+      const email = { enqueue: async (item: { id: string }) => { scheduled.push(item.id); } };
       const makeLab = (provider: InAppNotificationProvider) => {
         const inbox = new NotificationsService(database, preferences, provider, email as never, auth);
         return new LaboratoryService(database, resource, access, allocator, audit, activity, indexer, inbox, auth);
@@ -1001,7 +1059,7 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal((await laboratory.getAnalysis(eventA, request.id, organizer)).assignedToUserId, first.id);
       assert.equal((await readAudits()).length, 0);
       assert.equal((await readNotices()).length, 1);
-      assert.equal(mailed.length, 1);
+      assert.equal(scheduled.length, 1);
 
       const firstShift = shift(second, 'Second analyst on day shift');
       await Promise.all([
@@ -1018,13 +1076,13 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.equal(audits.length, 3);
       assert.deepEqual(new Set(notices.map(row => row.sourceEventId)), new Set(audits.map(row => row.id)));
       assert.equal(notices.length, 3);
-      assert.equal(mailed.length, 4);
+      assert.equal(scheduled.length, 4);
       for (const notice of notices) {
         const entry = audits.find(row => row.id === notice.sourceEventId)!;
         const metadata = entry.metadata as { assignedToUserId: string; reason: string };
         assert.equal(notice.userId, metadata.assignedToUserId);
         assert.equal((notice.templateParams as { reason: string }).reason, metadata.reason);
-        assert.ok(mailed.includes(notice.id));
+        assert.ok(scheduled.includes(notice.id));
       }
       const previousChannels = (await preferences.getUserPreferences(first.id)).notificationChannels;
       try {
@@ -1032,7 +1090,7 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
         await laboratory.reassignAnalysis(eventA, request.id, shift(first, 'Recipient opted out'), organizer);
         assert.equal((await readAudits()).length, 4);
         assert.equal((await readNotices()).length, 4);
-        assert.equal(mailed.length, 4);
+        assert.equal(scheduled.length, 4);
       } finally {
         await preferences.updateUserPreferences(first.id, { notificationChannels: previousChannels });
       }
@@ -1094,6 +1152,8 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       ]);
       assert.deepEqual((await tasks.getTaskDetail(taskId, worker, eventA)).availableActions, []);
       await assert.rejects(tasks.startTask(taskId, {}, worker, eventA), ForbiddenException);
+      assert.deepEqual((await tasks.getTaskDetail(taskId, leader, eventA)).availableActions, []);
+      await assert.rejects(controller.listAssignmentOptions(eventA, taskId, leader), ForbiddenException);
       await assert.rejects(disruptions.getParticipantStatus(eventA, outsider), ForbiddenException);
       await assert.rejects(disruptions.getServiceStatus(eventB, worker), ForbiddenException);
       await assert.rejects(disruptions.restore(eventA, planned.id, { expectedRevision: 1, reason }, organizer), ForbiddenException);

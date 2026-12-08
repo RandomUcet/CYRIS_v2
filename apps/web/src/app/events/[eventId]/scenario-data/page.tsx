@@ -12,7 +12,7 @@ import type {
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { draftProgress, formatElapsed } from '@/lib/scenario-draft-progress';
+import { createDraftPollHealth, draftProgress, formatElapsed, scenarioBatchHistoryStatus, scenarioHistoryMatches } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
@@ -68,7 +68,7 @@ export default function ScenarioDataPage() {
 }
 
 function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
-  const { locale, t } = usePreferences();
+  const { locale, t, formatDate, formatTime } = usePreferences();
   const activeLocale = resolveLocale(locale);
   const copy = getScenarioCopy(activeLocale);
 
@@ -95,11 +95,14 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [qualityBusy, setQualityBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [historyError, setHistoryError] = useState('');
+  const [historyError, setHistoryError] = useState(false);
+  const [lastHistoryRefresh, setLastHistoryRefresh] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
+  const historySearch = useRef<HTMLInputElement>(null);
   const [generating, setGenerating] = useState(false);
+  const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
   const operation = useRef(false);
@@ -118,12 +121,12 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     try {
       const r = await apiClient.getScenarioDataBatches(eventId);
       if (!alive.current || request !== historyRequest.current) return;
-      if (!r.ok || !r.data) throw Error(r.error ?? copy.historyUnavailable);
+      if (!r.ok || !r.data) throw Error(copy.historyUnavailable);
       setBatches(r.data.filter(batch => batch.eventId === eventId));
-      setHistoryError('');
-    } catch (error) {
-      if (alive.current && request !== historyRequest.current) return;
-      if (alive.current) setHistoryError(error instanceof Error ? error.message : copy.historyUnavailable);
+      setLastHistoryRefresh(new Date().toISOString());
+      setHistoryError(false);
+    } catch {
+      if (alive.current && request === historyRequest.current) setHistoryError(true);
     } finally {
       if (alive.current && request === historyRequest.current) {
         setHistoryLoading(false);
@@ -143,6 +146,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     setOutputTab('preview');
     setPreview(null);
     setBatches([]);
+    setHistoryError(false);
+    setLastHistoryRefresh(null);
     setBusy(false);
     setMessage('');
     setBlueprintRevision(null);
@@ -325,12 +330,15 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
 
   const view = draft ?? preview;
   const progress = draft ? draftProgress(draft.prepared ?? 0, total(draft.configuration)) : null;
+  const historyQueryTrimmed = historyQuery.trim();
+  const hasHistoryFilters = historyFilter !== 'ALL' || historyQueryTrimmed !== '';
   const history = batches.filter(
     batch =>
-      (historyFilter === 'ALL' || batch.status === historyFilter) &&
-      [batch.identifier, batch.brief, batch.source, batch.seed].join(' ').toLowerCase().includes(historyQuery.trim().toLowerCase()),
+      (historyFilter === 'ALL' || scenarioBatchHistoryStatus(batch) === historyFilter) &&
+      scenarioHistoryMatches(batch, historyQueryTrimmed),
   );
   const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
+  const jobUpdatedAt = draft?.generation?.updatedAt;
   const activeBatches = batches.filter(b => b.generation?.state === 'QUEUED' || b.generation?.state === 'RUNNING');
   const complete = draft?.status === 'DRAFT' && draft.prepared === total(draft.configuration) && !activeJob;
 
@@ -339,26 +347,36 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
     const id = draft.id;
     let cancelled = false;
     let flight = false;
+    const health = createDraftPollHealth();
+    setStaleDraftId(null);
     const poll = async () => {
-      if (cancelled || flight) return;
+      if (cancelled || flight || document.hidden) return;
       flight = true;
       try {
         const r = await apiClient.getScenarioDataBatch(eventId, id);
-        if (!cancelled && r.ok && r.data?.eventId === eventId) {
+        if (cancelled) return;
+        if (r.ok && r.data?.eventId === eventId && r.data.id === id) {
+          health.recordSuccess();
+          setStaleDraftId(null);
           const next = r.data;
           setDraft(old=>old?.id===id?next:old);
           if (!['QUEUED', 'RUNNING'].includes(next.generation?.state ?? '')) void load();
+        } else if (health.recordFailure()) {
+          setStaleDraftId(id);
         }
       } catch {
-        /* persisted job is not affected by polling failure */
+        if (!cancelled && health.recordFailure()) setStaleDraftId(id);
       } finally {
         flight = false;
       }
     };
     void poll();
+    const onVisibilityChange = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     const timer = window.setInterval(() => void poll(), 2500);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.clearInterval(timer);
     };
   }, [eventId, draft?.id, activeJob]);
@@ -701,6 +719,15 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                       {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
                         <div className={styles.metaRow}><span>{copy.fastZeroNormal}</span></div>
                       )}
+                      {jobUpdatedAt && Number.isFinite(Date.parse(jobUpdatedAt)) && (
+                        <div className={styles.metaRow}>
+                          <span>{copy.lastJobUpdate}:</span>
+                          <time dateTime={jobUpdatedAt}>{formatDate(jobUpdatedAt)} · {formatTime(jobUpdatedAt)}</time>
+                        </div>
+                      )}
+                      {activeJob && draft && staleDraftId === draft.id && (
+                        <p className={styles.alertBox} role="status">{copy.progressStale}</p>
+                      )}
                       {draft?.generation?.error && (
                         <p className={styles.alertBox} role="alert">
                           {copy.generationErrors[draft.generation.error] ?? draft.generation.error}
@@ -849,6 +876,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               <div className={styles.historyToolbar}>
                 <input
                   type="search"
+                  ref={historySearch}
                   className={styles.historySearch}
                   aria-label={copy.findDataset}
                   value={historyQuery}
@@ -868,10 +896,34 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                 </select>
               </div>
 
-              {historyError && <p className={styles.alertBox} role="alert">{historyError}</p>}
+              {historyError && (
+                <p className={styles.alertBox} role="alert">
+                  {lastHistoryRefresh ? (
+                    <>
+                      {copy.historyStale}{' '}
+                      <time dateTime={lastHistoryRefresh}>{formatDate(lastHistoryRefresh)} · {formatTime(lastHistoryRefresh)}</time>
+                    </>
+                  ) : copy.historyUnavailable}
+                </p>
+              )}
               {historyLoading && <p className={styles.emptyText} role="status">{copy.loadingHistory}</p>}
               {!historyLoading && !historyError && history.length === 0 && (
-                <p className={styles.emptyText}>{batches.length ? copy.noFilterMatches : copy.noDatasetsYet}</p>
+                <>
+                  <p className={styles.emptyText}>{batches.length && hasHistoryFilters ? copy.noFilterMatches : copy.noDatasetsYet}</p>
+                  {hasHistoryFilters && (
+                    <button
+                      type="button"
+                      className={styles.ghostBtn}
+                      onClick={() => {
+                        setHistoryQuery('');
+                        setHistoryFilter('ALL');
+                        historySearch.current?.focus();
+                      }}
+                    >
+                      {copy.clearHistoryFilters}
+                    </button>
+                  )}
+                </>
               )}
 
               <div className={styles.batchList}>

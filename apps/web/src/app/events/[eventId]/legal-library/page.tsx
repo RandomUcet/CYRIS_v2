@@ -1,128 +1,1826 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
-import {useParams} from 'next/navigation';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import {AppShell} from '@/components/layout/AppShell';
-import {useAuth} from '@/contexts/AuthContext';
-import {usePreferences} from '@/contexts/PreferencesContext';
-import {apiClient} from '@/lib/api-client';
-import type {LegalSourceInput,LegalSearchResult,LegalResearchResult} from '@cyris/contracts';
+import { AppShell } from '@/components/layout/AppShell';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePreferences } from '@/contexts/PreferencesContext';
+import { apiClient } from '@/lib/api-client';
+import type {
+  LegalSourceInput,
+  LegalCorpusCoverageSummary,
+  LegalCatalogActItem,
+  LegalActVersionItem,
+  LegalProvisionRecord,
+  LegalUnifiedBrowseResult,
+  LegalVersionCompareResult,
+  LegalResearchResult,
+  LegalResearchNote,
+  LegalNoteCitation,
+} from '@cyris/contracts';
+import { getLegalLibraryCopy, type LegalLibraryCopy } from './legal-library-copy';
+import styles from './legal-library.module.css';
 
-export default function LegalLibraryPage(){
- const {eventId}=useParams<{eventId:string}>(),{currentUser,viewAs,hasPermission,loading}=useAuth();
- const canManage=hasPermission('scenario.manage',eventId);
- if(loading)return <AppShell title="Legal Intelligence"><p role="status">…</p></AppShell>;
- if(viewAs||!(canManage||hasPermission('court.read',eventId)||hasPermission('court.request.read',eventId)))return <AppShell title="Legal Intelligence"><p role="alert">Přístup není povolen / Access denied</p></AppShell>;
- return <Workspace key={JSON.stringify([eventId,currentUser?.user.id,canManage])} eventId={eventId} canManage={canManage}/>;
-}
-function Workspace({eventId,canManage}:{eventId:string;canManage:boolean}){
- const {locale}=usePreferences(),cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
- const [date,setDate]=useState(''),[query,setQuery]=useState(''),[results,setResults]=useState<LegalSearchResult|null>(null),[selected,setSelected]=useState<string[]>([]);
- const [autoSources,setAutoSources]=useState(true);
- const [loading,setLoading]=useState(false),[error,setError]=useState(''),[question,setQuestion]=useState(''),[answer,setAnswer]=useState<LegalResearchResult|null>(null),[busy,setBusy]=useState(false),[aiError,setAiError]=useState('');
- const request=useRef<AbortController|null>(null),alive=useRef(true),lock=useRef(false);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;request.current?.abort();};},[]);
- function reset(){request.current?.abort();setResults(null);setSelected([]);setAnswer(null);setError('');setAiError('');setLoading(false);}
- async function search(){
-  if(!date||busy)return;request.current?.abort();const controller=new AbortController();request.current=controller;
-  setLoading(true);setError('');setResults(null);setSelected([]);setAnswer(null);
-  try{const r=await apiClient.searchLegalLibrary(eventId,query,date,controller.signal);if(controller.signal.aborted)return;
-   if(r.ok&&r.data?.asOf===date&&r.data.items.every(s=>s.eventId===eventId))setResults(r.data);
-   else setError(r.error||tr('Vyhledávání selhalo','Search failed'));
-  }catch{if(!controller.signal.aborted)setError(tr('Vyhledávání selhalo','Search failed'));}
-  finally{if(!controller.signal.aborted)setLoading(false);}
- }
- async function research(){
-  if(lock.current||!date||(!autoSources&&(!results||!selected.length))||question.trim().length<10)return;
-  const asOf=autoSources?date:results!.asOf;
-  lock.current=true;setBusy(true);setAnswer(null);setAiError('');
-  try{const r=await apiClient.researchLegalLibrary(eventId,{question,asOf,sourceIds:autoSources?[]:selected,autoSources,locale:cs?'cs':'en'});if(!alive.current)return;
-   if(r.ok&&r.data?.asOf===asOf&&r.data.sources.every(s=>s.origin==='OFFICIAL_GLOBAL_CORPUS'?(autoSources&&s.eventId===null&&Boolean(s.snapshotId)):(s.origin==='EXERCISE_CURATED_OVERRIDE'&&s.eventId===eventId&&s.snapshotId===null&&(autoSources||selected.includes(s.id)))))setAnswer(r.data);
-   else setAiError(r.error||tr('Právní analýza selhala','Legal research failed'));
-  }catch{if(alive.current)setAiError(tr('Právní analýza selhala','Legal research failed'));}
-  finally{lock.current=false;if(alive.current)setBusy(false);}
- }
- return <AppShell title="Legal Intelligence"><main className="excon-optimized mx-auto max-w-[1440px] p-4 md:p-8"><div className="intel-shell">
- <header><h1>Legal Intelligence</h1><p className="intel-muted">{tr('Právní rešerše · NVIDIA DGX Spark','Legal research · NVIDIA DGX Spark')}</p><div className="intel-actions"><Link href={'/events/'+eventId+'/court'}>{tr('Soudní agenda','Court workspace')}</Link><a href="https://e-sbirka.gov.cz/" target="_blank" rel="noreferrer">e-Sbírka ↗</a></div></header>
- <section className="intel-card"><p>{tr('Automatická rešerše využívá místní oficiální korpus a podklady operace. Korpus nemusí obsahovat všechny předpisy. Přesné znění ověřte v e-Sbírce.','Automatic research uses the local official corpus and operation excerpts. The corpus may not contain every applicable statute. Verify exact wording in e-Sbírka.')}</p></section>
- <div className="legal-library-grid">
- <section className="intel-card"><h2>{tr('Vyhledávání ustanovení','Find provisions')}</h2>
- <form className="intel-form" onSubmit={e=>{e.preventDefault();void search();}}>
- <label>{tr('Rozhodné datum právního znění','Relevant legal date')}<input required type="date" min="1900-01-01" value={date} disabled={busy} onChange={e=>{reset();setDate(e.target.value);}}/></label>
- <label>{tr('Číslo předpisu, paragraf nebo výraz','Act number, provision or keyword')}<input type="search" maxLength={160} value={query} disabled={busy} onChange={e=>{reset();setQuery(e.target.value);}} placeholder="40/2009"/></label>
- <button type="submit" className="btn btn-primary" disabled={!date||busy||loading}>{loading?tr('Hledám…','Searching…'):tr('Vyhledat','Search')}</button></form>
- {error&&<p role="alert">{error}</p>}
- {results&&<><p className="intel-muted">{results.items.length} {tr('výsledků','results')} · {results.asOf} · {tr('Vybráno','Selected')}: {selected.length}/5</p>
- {results.hasMore&&<p>{tr('Další výsledky existují. Upřesněte dotaz.','More results exist. Refine the query.')}</p>}
- {!results.items.length&&<p>{tr('Žádný odpovídající vložený podklad. Neznamená to, že ustanovení neexistuje.','No matching curated source. This does not mean the provision does not exist.')}</p>}
- {results.items.map(s=><article key={s.id} className="legal-source-row"><label><input type="checkbox" checked={selected.includes(s.id)} disabled={busy||(!selected.includes(s.id)&&selected.length>=5)} onChange={e=>{setSelected(old=>e.target.checked?[...old,s.id]:old.filter(id=>id!==s.id));setAnswer(null);}}/><strong>{s.act} Sb. · {s.provision} · {s.heading}</strong></label><small>{s.effectiveFrom} – {s.effectiveTo??tr('bez uvedeného konce','no end supplied')} {tr('(konec výlučně)','(end exclusive)')}</small><details><summary>{tr('Znění a původ','Text and provenance')}</summary><p className="legal-source-text">{s.text}</p><a href={s.sourceUrl} target="_blank" rel="noreferrer">{tr('Ověřit oficiální zdroj','Check official source')}</a><p className="intel-muted">SHA-256: {s.sha256}</p></details></article>)}</>}
- </section>
- <section className="intel-card"><h2>{tr('AI právní rešerše','AI legal research')}</h2><p className="intel-muted">{tr('Spark pracuje s automaticky dohledanými nebo ručně vybranými podklady a vaším dotazem. Nevidí soukromý blueprint ani spisy. Nezadávejte skutečné osobní údaje.','Spark uses automatically retrieved or manually selected excerpts and your question. It cannot see the private blueprint or case files. Do not enter real personal data.')}</p>
- <form className="intel-form" onSubmit={e=>{e.preventDefault();void research();}}><label><input type="checkbox" checked={autoSources} disabled={busy} onChange={e=>{setAutoSources(e.target.checked);setAnswer(null);}}/>{tr('Automaticky vyhledat relevantní ustanovení','Automatically retrieve relevant provisions')}</label><label>{tr('Právní otázka a skutkové okolnosti','Legal question and facts')}<textarea value={question} minLength={10} maxLength={3000} required disabled={busy} onChange={e=>{setQuestion(e.target.value);setAnswer(null);}} placeholder={tr('Jaké znaky musí být prokázány a co ještě potřebujeme zjistit?','Which elements must be established and what facts remain missing?')}/></label>
- <button type="submit" className="btn btn-primary" disabled={busy||!date||(!autoSources&&(!results||!selected.length))||question.trim().length<10}>{busy?tr('Spark analyzuje…','Spark is analyzing…'):autoSources?tr('Vyhledat a analyzovat','Retrieve and analyze'):tr('Analyzovat vybrané podklady','Analyze selected sources')}</button></form>
- {aiError&&<p role="alert">{aiError}</p>}
- {answer&&<div><p className="intel-muted">{answer.model} · {answer.asOf} · {(answer.durationMs/1000).toFixed(1)} s</p>{answer.retrieval&&<p className="intel-muted">{answer.retrieval.snapshotId?(answer.retrieval.engine==='TYPESENSE'?tr('Vyhledávání v indexu · ověřeno v databázi','Index search · verified in database'):tr('Vyhledávání přímo v databázi','Direct database search')):tr('Oficiální korpus zatím není k dispozici','Official corpus is not yet available')}{answer.retrieval.degraded&&answer.retrieval.snapshotId?' · '+tr('Náhradní režim vyhledávání','Fallback search mode'):''}</p>}<h3>{tr('Návrh analýzy – k ověření','Draft analysis – verify')}</h3>{answer.points.map((p,i)=><article key={i} className="legal-source-row"><p>{p.analysis}</p>{p.sourceIds.map((id,j)=>{const s=answer.sources.find(x=>x.id===id);return s?<details key={id+j}><summary>{s.act} Sb. · {s.provision} · {s.origin==='OFFICIAL_GLOBAL_CORPUS'?tr('Oficiální korpus','Official corpus'):tr('Podklad operace','Operation excerpt')}</summary><p className="intel-muted">{s.effectiveFrom} – {s.effectiveTo??tr('bez uvedeného konce','no end supplied')}</p><p className="legal-source-text">{s.text}</p><a href={s.sourceUrl} target="_blank" rel="noreferrer">e-Sbírka ↗</a></details>:null;})}</article>)}<h3>{tr('Chybějící skutečnosti','Missing facts')}</h3><ul>{answer.missingFacts.map((x,i)=><li key={i}>{x}</li>)}</ul><h3>{tr('Omezení rešerše','Research limitations')}</h3><ul>{answer.limitations.map((x,i)=><li key={i}>{x}</li>)}</ul></div>}
- </section></div>
- {canManage&&<><BulkImport eventId={eventId} cs={cs} disabled={busy} onSaved={()=>reset()}/><SourceEditor eventId={eventId} cs={cs} disabled={busy} onSaved={()=>reset()}/></>}
- </div></main></AppShell>;
-}
-function SourceEditor({eventId,cs,disabled,onSaved}:{eventId:string;cs:boolean;disabled:boolean;onSaved:()=>void}){
- const tr=(c:string,e:string)=>cs?c:e;
- const empty={act:'',provision:'',heading:'',text:'',effectiveFrom:'',effectiveTo:'',sourceUrl:''};
- const [form,setForm]=useState(empty),[checked,setChecked]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState('');
- const lock=useRef(false),alive=useRef(true);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
- function change(k:keyof typeof empty,v:string){setForm(f=>({...f,[k]:v}));setChecked(false);}
- async function save(){if(lock.current||disabled||!checked)return;lock.current=true;setBusy(true);setStatus('');
-  const input:LegalSourceInput={...form,effectiveTo:form.effectiveTo||null,confirmedSource:true};
-  try{const r=await apiClient.addLegalSource(eventId,input);if(!alive.current)return;if(r.ok&&r.data?.eventId===eventId){setForm(empty);setChecked(false);setStatus(tr('Podklad uložen. Spusťte vyhledávání znovu.','Source saved. Run search again.'));onSaved();}else setStatus(r.error||tr('Uložení selhalo','Save failed'));}
-  catch{if(alive.current)setStatus(tr('Uložení selhalo','Save failed'));}finally{lock.current=false;if(alive.current)setBusy(false);}
- }
- return <section className="intel-card"><details><summary>{tr('Správa knihovny · vložit ověřený podklad','Library administration · add checked excerpt')}</summary><p className="intel-muted">{tr('Vložte přesné znění a odkaz na jeho časovou verzi. Konec účinnosti je první den, kdy znění již neplatí. Překryvy verzí nejsou povoleny; automatická aktualizace zatím není k dispozici.','Enter the exact wording and version URL. The end date is the first day the wording is no longer effective. Overlapping versions are rejected; automatic synchronization is not available yet.')}</p>
- <form className="intel-form" onSubmit={e=>{e.preventDefault();void save();}}><div className="intel-blueprint-fields"><label>{tr('Číslo předpisu','Act number')}<input required pattern="[0-9]{1,5}/[0-9]{4}" value={form.act} disabled={busy||disabled} onChange={e=>change('act',e.target.value)}/></label><label>{tr('Ustanovení','Provision')}<input required maxLength={100} value={form.provision} disabled={busy||disabled} onChange={e=>change('provision',e.target.value)}/></label><label>{tr('Účinnost od','Effective from')}<input required type="date" value={form.effectiveFrom} disabled={busy||disabled} onChange={e=>change('effectiveFrom',e.target.value)}/></label><label>{tr('Konec účinnosti (výlučně)','Effective to (exclusive)')}<input type="date" value={form.effectiveTo} disabled={busy||disabled} onChange={e=>change('effectiveTo',e.target.value)}/></label></div>
- <label>{tr('Nadpis','Heading')}<input required maxLength={250} value={form.heading} disabled={busy||disabled} onChange={e=>change('heading',e.target.value)}/></label><label>{tr('Přesné znění','Exact wording')}<textarea required minLength={20} maxLength={12000} value={form.text} disabled={busy||disabled} onChange={e=>change('text',e.target.value)}/></label><label>{tr('Oficiální URL','Official URL')}<input required type="url" maxLength={1000} value={form.sourceUrl} disabled={busy||disabled} onChange={e=>change('sourceUrl',e.target.value)} placeholder="https://e-sbirka.gov.cz/…"/></label><label className="intel-check"><input type="checkbox" required checked={checked} disabled={busy||disabled} onChange={e=>setChecked(e.target.checked)}/>{tr('Ověřil jsem znění, datum účinnosti a zdroj v e-Sbírce.','I checked the wording, effective date and source in e-Sbírka.')}</label><button type="submit" className="btn btn-primary" disabled={busy||disabled||!checked}>{tr('Uložit podklad','Save source')}</button>{status&&<p role="status">{status}</p>}</form></details></section>;
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
-function BulkImport({eventId,cs,disabled,onSaved}:{eventId:string;cs:boolean;disabled:boolean;onSaved:()=>void}){
- const tr=(c:string,e:string)=>cs?c:e;
- const [sources,setSources]=useState<LegalSourceInput[]>([]),[busy,setBusy]=useState(false),[checked,setChecked]=useState(false),[status,setStatus]=useState(''),[progress,setProgress]=useState(0);
- const alive=useRef(true),lock=useRef(false);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
- async function pick(file:File|undefined){
-  setSources([]);setChecked(false);setProgress(0);setStatus('');
-  if(!file)return;
-  try{
-   if(file.size>20*1024*1024)throw Error(tr('Soubor je příliš velký (20 MB).','File exceeds 20 MB.'));
-   const parsed:unknown=JSON.parse(await file.text());
-   if(!alive.current)return;
-   if(!Array.isArray(parsed)||!parsed.length||parsed.length>10000||!parsed.every(x=>x&&typeof x==='object'&&typeof x.text==='string'&&x.text.length<=12000))throw Error(tr('Očekáváno normalizované JSON pole právních ustanovení.','Expected a normalized JSON array of provisions.'));
-   setSources(parsed as LegalSourceInput[]);
-  }catch(cause){if(alive.current)setStatus(cause instanceof Error?cause.message:'Invalid file');}
- }
- async function run(){
-  if(disabled||lock.current||!checked||!sources.length)return;
-  lock.current=true;setBusy(true);setStatus('');setProgress(0);
-  let inserted=0,unchanged=0,processed=0;
-  try{
-   while(processed<sources.length&&alive.current){
-    const batch:LegalSourceInput[]=[];let size=0;
-    for(const source of sources.slice(processed,processed+100)){
-     if(batch.length&&size+source.text.length>350000)break;
-     batch.push({...source,confirmedSource:true});size+=source.text.length;
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightMatches(text: string, query: string): (string | JSX.Element)[] | string {
+  const terms = query
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/^§+/, '').trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 6);
+  if (terms.length === 0) return text;
+  const regex = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className={styles.highlightMark}>
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
+interface ParsedLegalRef {
+  kind: 'SECTION' | 'ACT';
+  label: string;
+  act?: string;
+  provision?: string;
+}
+
+function extractRelatedRefs(p: LegalProvisionRecord): ParsedLegalRef[] {
+  const seen = new Set<string>();
+  const refs: ParsedLegalRef[] = [];
+  const push = (ref: ParsedLegalRef) => {
+    const key = `${ref.kind}:${ref.act ?? ''}:${ref.provision ?? ref.label}`;
+    if (seen.has(key) || refs.length >= 10) return;
+    seen.add(key);
+    refs.push(ref);
+  };
+
+  // Explicit cross-references from the official corpus
+  for (const raw of p.crossReferenceIds) {
+    const actMatch = raw.match(/(\d{1,5}\/\d{4})/);
+    if (actMatch && actMatch[1] !== p.act) {
+      push({ kind: 'ACT', label: `${actMatch[1]} Sb.`, act: actMatch[1] });
+    } else if (raw.trim()) {
+      push({ kind: 'SECTION', label: raw.trim(), provision: raw.trim() });
     }
-    const result=await apiClient.importLegalSources(eventId,batch);
-    if(!alive.current)return;
-    if(!result.ok||!result.data)throw Error(result.error||tr('Import selhal','Import failed'));
-    inserted+=result.data.inserted;unchanged+=result.data.unchanged;processed+=batch.length;setProgress(processed);
-   }
-   if(alive.current){setStatus(tr('Vloženo','Inserted')+': '+inserted+' · '+tr('Beze změny','Unchanged')+': '+unchanged);onSaved();}
-  }catch(cause){if(alive.current){setStatus(tr('Zpracováno','Processed')+': '+processed+'/'+sources.length+' · '+(cause instanceof Error?cause.message:'Import failed'));onSaved();}}
-  finally{lock.current=false;if(alive.current)setBusy(false);}
- }
- return <section className="intel-card"><details><summary>{tr('Hromadný import právních podkladů','Bulk legal source import')}</summary>
-  <p>{tr('Nahrajte normalizovaný JSON soubor. Import nenahrazuje ověření původu ani účinnosti. Již uložené shodné verze se nepřidávají znovu.','Upload a normalized JSON file. Import does not replace source and effective-date verification. Identical versions are not duplicated.')}</p>
-  <label>{tr('Datová sada','Dataset')}<input type="file" accept=".json,application/json" disabled={busy||disabled} onChange={e=>void pick(e.target.files?.[0])}/></label>
-  {sources.length>0&&<><p>{progress}/{sources.length}</p><label><input type="checkbox" checked={checked} disabled={busy||disabled} onChange={e=>setChecked(e.target.checked)}/>{tr('Potvrzuji kontrolu zdroje a časového znění celé dávky.','I confirm source and version verification for the entire batch.')}</label><button className="btn btn-primary" type="button" disabled={busy||disabled||!checked} onClick={()=>void run()}>{tr('Importovat dávku','Import batch')}</button></>}
-  {status&&<p role="status">{status}</p>}
- </details></section>;
+  }
+
+  // In-text Czech statutory citations: "č. 40/2009 Sb." or "141/1961 Sb."
+  const actRegex = /\b(\d{1,5}\/\d{4})\s*Sb\./g;
+  for (const m of p.text.matchAll(actRegex)) {
+    const actNum = m[1];
+    if (actNum && actNum !== p.act) {
+      push({ kind: 'ACT', label: `${actNum} Sb.`, act: actNum });
+    }
+  }
+
+  // In-text same-act provision references: "§ 230", "§ 205a"
+  const secRegex = /§\s*(\d+[a-z]?)/gi;
+  const ownNorm = p.provision.replace(/\s+/g, '').toLowerCase();
+  for (const m of p.text.matchAll(secRegex)) {
+    const secLabel = `§ ${m[1]}`;
+    if (secLabel.replace(/\s+/g, '').toLowerCase() !== ownNorm) {
+      push({ kind: 'SECTION', label: secLabel, provision: secLabel });
+    }
+  }
+
+  return refs;
+}
+
+function effectivenessKind(p: LegalProvisionRecord, _asOf: string): 'REPEALED' | 'HISTORICAL' | 'EFFECTIVE' {
+  if (p.repealed) return 'REPEALED';
+  const today = todayIsoDate();
+  if (p.effectiveTo !== null && p.effectiveTo <= today) return 'HISTORICAL';
+  return 'EFFECTIVE';
+}
+
+export default function LegalLibraryPage() {
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, hasPermission, loading } = useAuth();
+  const { locale } = usePreferences();
+  const copy = useMemo(() => getLegalLibraryCopy(locale), [locale]);
+
+  const canManage = hasPermission('scenario.manage', eventId);
+  const canPlatformAdmin = hasPermission('platform.manage');
+  const canRead =
+    canManage ||
+    hasPermission('court.read', eventId) ||
+    hasPermission('court.request.read', eventId) ||
+    hasPermission('case.read', eventId);
+
+  if (loading) {
+    return (
+      <AppShell title={copy.title}>
+        <p role="status" className={styles.infoBox}>…</p>
+      </AppShell>
+    );
+  }
+  if (!canRead) {
+    return (
+      <AppShell title={copy.title}>
+        <p role="alert" className={styles.alertBox}>{copy.accessDenied}</p>
+      </AppShell>
+    );
+  }
+  return (
+    <LegalWorkspace
+      key={JSON.stringify([eventId, currentUser?.user.id, canManage, Boolean(viewAs)])}
+      eventId={eventId}
+      canManage={canManage && !viewAs}
+      canPlatformAdmin={canPlatformAdmin && !viewAs}
+      readOnlyPreview={Boolean(viewAs)}
+    />
+  );
+}
+
+function LegalWorkspace({
+  eventId,
+  canManage,
+  canPlatformAdmin,
+  readOnlyPreview,
+}: {
+  eventId: string;
+  canManage: boolean;
+  canPlatformAdmin: boolean;
+  readOnlyPreview: boolean;
+}) {
+  const { locale } = usePreferences();
+  const copy = useMemo(() => getLegalLibraryCopy(locale), [locale]);
+
+  // Coverage & catalog state
+  const [coverage, setCoverage] = useState<LegalCorpusCoverageSummary | null>(null);
+  const [acts, setActs] = useState<LegalCatalogActItem[]>([]);
+  const [catalogFilter, setCatalogFilter] = useState('');
+  const [leftTab, setLeftTab] = useState<'catalog' | 'search'>('catalog');
+  const [date, setDate] = useState<string>(() => todayIsoDate());
+  const [dateInitializedFromScope, setDateInitializedFromScope] = useState(false);
+
+  // Unified search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [originFilter, setOriginFilter] = useState<'ALL' | 'OFFICIAL' | 'CURATED'>('ALL');
+  const [browseResult, setBrowseResult] = useState<LegalUnifiedBrowseResult | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
+  // Center reader & version comparison state
+  const [selectedAct, setSelectedAct] = useState<string | null>(null);
+  const [actVersions, setActVersions] = useState<LegalActVersionItem[]>([]);
+  const [actProvisions, setActProvisions] = useState<LegalProvisionRecord[]>([]);
+  const [actFilter, setActFilter] = useState('');
+  const [readerLoading, setReaderLoading] = useState(false);
+  const [readerTab, setReaderTab] = useState<'provisions' | 'compare'>('provisions');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [focusedProvisionId, setFocusedProvisionId] = useState<string | null>(null);
+  const [jumpSectionInput, setJumpSectionInput] = useState('');
+
+  // Version comparison state
+  const [compareProvision, setCompareProvision] = useState('');
+  const [compareFromDate, setCompareFromDate] = useState('');
+  const [compareToDate, setCompareToDate] = useState('');
+  const [compareResult, setCompareResult] = useState<LegalVersionCompareResult | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+
+  // Right inspector: pinned sources, AI research, saved notes
+  const [inspectorTab, setInspectorTab] = useState<'research' | 'notes'>('research');
+  const [pinned, setPinned] = useState<LegalProvisionRecord[]>([]);
+  const [autoSources, setAutoSources] = useState(true);
+  const [question, setQuestion] = useState('');
+  const [answer, setAnswer] = useState<LegalResearchResult | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+
+  // Notes & case attachment state
+  const [notes, setNotes] = useState<LegalResearchNote[]>([]);
+  const [attachableCases, setAttachableCases] = useState<{
+    courtCases: Array<{ id: string; number: string; title: string; status: string }>;
+    investigationCases: Array<{ id: string; number: string; title: string; status: string }>;
+  }>({ courtCases: [], investigationCases: [] });
+  const [showNewNoteForm, setShowNewNoteForm] = useState(false);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteBody, setNoteBody] = useState('');
+  const [noteQuestion, setNoteQuestion] = useState('');
+  const [noteCitations, setNoteCitations] = useState<LegalNoteCitation[]>([]);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteStatus, setNoteStatus] = useState('');
+  const [attachPickers, setAttachPickers] = useState<Record<string, string>>({});
+
+  const aliveRef = useRef(true);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const catalogRequest = useRef(0);
+  const loadCatalogAndNotes = useCallback(async () => {
+    const request = ++catalogRequest.current;
+    const [catalogRes, notesRes, casesRes] = await Promise.all([
+      apiClient.listLegalCatalogActs(eventId, catalogFilter),
+      apiClient.listLegalResearchNotes(eventId),
+      apiClient.listAttachableLegalCases(eventId),
+    ]);
+    if (!aliveRef.current || request !== catalogRequest.current) return;
+    if (catalogRes.ok && catalogRes.data) {
+      setActs(catalogRes.data.acts);
+      setCoverage(catalogRes.data.coverage);
+      if (!dateInitializedFromScope && catalogRes.data.coverage.scopeDate) {
+        setDate(catalogRes.data.coverage.scopeDate);
+        setDateInitializedFromScope(true);
+      }
+      if (!selectedAct && catalogRes.data.acts.length > 0) {
+        setSelectedAct(catalogRes.data.acts[0]!.act);
+      }
+    }
+    if (notesRes.ok && notesRes.data) setNotes(notesRes.data);
+    if (casesRes.ok && casesRes.data) setAttachableCases(casesRes.data);
+  }, [eventId, catalogFilter, dateInitializedFromScope, selectedAct]);
+
+  useEffect(() => {
+    void loadCatalogAndNotes();
+  }, [loadCatalogAndNotes]);
+
+  // Load selected act versions & provisions whenever act, date, or actFilter changes
+  useEffect(() => {
+    if (!selectedAct || !date) return;
+    let cancelled = false;
+    setReaderLoading(true);
+    Promise.all([
+      apiClient.listLegalActVersions(eventId, selectedAct),
+      apiClient.getLegalActProvisions(eventId, selectedAct, date, actFilter),
+    ]).then(([verRes, provRes]) => {
+      if (cancelled || !aliveRef.current) return;
+      if (verRes.ok && verRes.data) {
+        setActVersions(verRes.data.versions);
+        if (verRes.data.versions.length >= 2) {
+          setCompareToDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
+          setCompareFromDate((prev) => prev || verRes.data!.versions[1]!.effectiveFrom);
+        } else if (verRes.data.versions.length === 1) {
+          setCompareToDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
+          setCompareFromDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
+        }
+      }
+      if (provRes.ok && provRes.data) {
+        setActProvisions(provRes.data.provisions);
+        if (provRes.data.provisions.length > 0 && !compareProvision) {
+          setCompareProvision(provRes.data.provisions[0]!.provision);
+        }
+      }
+      setReaderLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, selectedAct, date, actFilter, compareProvision]);
+
+  const runUnifiedSearch = async () => {
+    if (!date) return;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearchLoading(true);
+    setSearchError('');
+    try {
+      const res = await apiClient.browseLegalLibrary(
+        eventId,
+        searchQuery,
+        date,
+        originFilter,
+        controller.signal,
+      );
+      if (controller.signal.aborted || !aliveRef.current) return;
+      if (res.ok && res.data) {
+        setBrowseResult(res.data);
+        setCoverage(res.data.coverage);
+      } else {
+        setSearchError(res.error || copy.genericError);
+      }
+    } catch {
+      if (!controller.signal.aborted && aliveRef.current) setSearchError(copy.genericError);
+    } finally {
+      if (!controller.signal.aborted && aliveRef.current) setSearchLoading(false);
+    }
+  };
+
+  const runComparison = async () => {
+    if (!selectedAct || !compareProvision || !compareFromDate || !compareToDate) return;
+    setCompareLoading(true);
+    const res = await apiClient.compareLegalProvision(
+      eventId,
+      selectedAct,
+      compareProvision,
+      compareFromDate,
+      compareToDate,
+    );
+    if (!aliveRef.current) return;
+    if (res.ok && res.data) setCompareResult(res.data);
+    setCompareLoading(false);
+  };
+
+  const togglePin = (record: LegalProvisionRecord) => {
+    setPinned((prev) => {
+      if (prev.some((p) => p.id === record.id && p.origin === record.origin)) {
+        return prev.filter((p) => !(p.id === record.id && p.origin === record.origin));
+      }
+      if (prev.length >= 5) return prev;
+      return [...prev, record];
+    });
+    setAutoSources(false);
+    setAnswer(null);
+  };
+
+  const copyPinpointCitation = async (record: LegalProvisionRecord) => {
+    try {
+      await navigator.clipboard?.writeText(record.citationLabel);
+      setCopiedId(record.id);
+      setTimeout(() => {
+        if (aliveRef.current) setCopiedId((cur) => (cur === record.id ? null : cur));
+      }, 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  };
+
+  const runResearch = async () => {
+    if (readOnlyPreview || aiBusy || !date || question.trim().length < 10) return;
+    if (!autoSources && pinned.length === 0) return;
+    setAiBusy(true);
+    setAiError('');
+    setAnswer(null);
+    const curatedIds = autoSources
+      ? []
+      : pinned.filter((p) => p.origin === 'EXERCISE_CURATED_OVERRIDE').map((p) => p.id);
+    const officialIds = autoSources
+      ? []
+      : pinned.filter((p) => p.origin === 'OFFICIAL_GLOBAL_CORPUS').map((p) => p.id);
+    try {
+      const res = await apiClient.researchLegalLibrary(eventId, {
+        question,
+        asOf: date,
+        sourceIds: curatedIds,
+        ...(officialIds.length > 0 ? { officialSourceIds: officialIds } : {}),
+        autoSources,
+        locale,
+      });
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setAnswer(res.data);
+      } else if (res.errorDetails) {
+        setAiError(copy.insufficientDateOutsideScope(res.errorDetails.officialScopeDate));
+      } else {
+        setAiError(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setAiError(copy.genericError);
+    } finally {
+      if (aliveRef.current) setAiBusy(false);
+    }
+  };
+
+  const openNoteFormFromDraft = () => {
+    if (!answer) return;
+    const summaryLines = [
+      ...answer.points.map((p, idx) => `${idx + 1}. ${p.analysis}`),
+      ...(answer.missingFacts.length
+        ? ['', `${copy.missingFactsHeading}:`, ...answer.missingFacts.map((m) => `- ${m}`)]
+        : []),
+      ...(answer.limitations.length
+        ? ['', `${copy.limitationsHeading}:`, ...answer.limitations.map((l) => `- ${l}`)]
+        : []),
+    ];
+    setNoteTitle(question.trim().slice(0, 140) || `${copy.draftHeading} (${answer.asOf})`);
+    setNoteQuestion(question.trim());
+    setNoteBody(summaryLines.join('\n'));
+    setNoteCitations(
+      answer.sources.map((s) => ({
+        origin: s.origin,
+        sourceId: s.id,
+        snapshotId: s.snapshotId,
+        act: s.act,
+        provision: s.provision,
+        heading: s.heading,
+        effectiveFrom: s.effectiveFrom,
+        effectiveTo: s.effectiveTo,
+        sourceUrl: s.sourceUrl,
+        sha256: s.sha256,
+      })),
+    );
+    setInspectorTab('notes');
+    setShowNewNoteForm(true);
+  };
+
+  const openNewManualNoteForm = () => {
+    setNoteTitle('');
+    setNoteQuestion(question.trim());
+    setNoteBody('');
+    setNoteCitations(
+      pinned.map((p) => ({
+        origin: p.origin,
+        sourceId: p.id,
+        snapshotId: p.snapshotId,
+        act: p.act,
+        provision: p.provision,
+        heading: p.heading,
+        effectiveFrom: p.effectiveFrom,
+        effectiveTo: p.effectiveTo,
+        sourceUrl: p.sourceUrl,
+        sha256: p.sha256,
+      })),
+    );
+    setShowNewNoteForm(true);
+  };
+
+  const saveNewNote = async () => {
+    if (readOnlyPreview || noteBusy || noteTitle.trim().length < 3 || noteBody.trim().length < 10) return;
+    setNoteBusy(true);
+    setNoteStatus('');
+    const res = await apiClient.createLegalResearchNote(eventId, {
+      title: noteTitle.trim(),
+      question: noteQuestion.trim() || null,
+      asOf: date,
+      body: noteBody.trim(),
+      citations: noteCitations,
+    });
+    if (!aliveRef.current) return;
+    setNoteBusy(false);
+    if (res.ok && res.data) {
+      setNotes((prev) => [res.data!, ...prev]);
+      setShowNewNoteForm(false);
+      setNoteTitle('');
+      setNoteBody('');
+      setNoteStatus(copy.noteSavedStatus);
+    } else {
+      setNoteStatus(res.error || copy.genericError);
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    if (readOnlyPreview) return;
+    const res = await apiClient.deleteLegalResearchNote(eventId, noteId);
+    if (aliveRef.current && res.ok) {
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    }
+  };
+
+  const handleAttachNote = async (noteId: string, compositeTarget: string) => {
+    if (readOnlyPreview) return;
+    const payload = compositeTarget
+      ? (() => {
+          const [targetType, targetId] = compositeTarget.split(':');
+          return {
+            targetType: targetType as 'COURT_CASE' | 'INVESTIGATION_CASE',
+            targetId: targetId!,
+          };
+        })()
+      : { targetType: null, targetId: null };
+    const res = await apiClient.attachLegalResearchNote(eventId, noteId, payload);
+    if (!aliveRef.current) return;
+    if (res.ok && res.data) {
+      setNotes((prev) => prev.map((n) => (n.id === noteId ? res.data! : n)));
+      setNoteStatus(copy.noteAttachedStatus);
+    } else {
+      setNoteStatus(res.error || copy.genericError);
+    }
+  };
+
+  const selectedActMeta = acts.find((a) => a.act === selectedAct) ?? null;
+
+  const tocGroups = useMemo(() => {
+    const groups = new Map<string, LegalProvisionRecord[]>();
+    for (const p of actProvisions) {
+      const key = p.hierarchyPath?.trim() || copy.tocGeneralSection;
+      const list = groups.get(key) ?? [];
+      list.push(p);
+      groups.set(key, list);
+    }
+    return [...groups.entries()];
+  }, [actProvisions, copy.tocGeneralSection]);
+
+  const jumpToProvisionById = (id: string) => {
+    setFocusedProvisionId(id);
+    if (typeof document !== 'undefined') {
+      const el = document.getElementById(`prov-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleJumpToSection = (rawQuery: string) => {
+    const needle = rawQuery.trim().replace(/^§\s*/i, '').toLowerCase();
+    if (!needle) return;
+    const exact = actProvisions.find(
+      (p) =>
+        p.provision.replace(/^§\s*/i, '').trim().toLowerCase() === needle ||
+        p.provision.toLowerCase().includes(needle),
+    );
+    if (exact) {
+      jumpToProvisionById(exact.id);
+    } else {
+      setActFilter(rawQuery.trim());
+    }
+  };
+
+  const handleNavigateRelatedRef = (ref: ParsedLegalRef) => {
+    if (ref.kind === 'SECTION' && ref.provision) {
+      const target = actProvisions.find(
+        (p) => p.provision.replace(/\s+/g, '').toLowerCase() === ref.provision!.replace(/\s+/g, '').toLowerCase(),
+      );
+      if (target) {
+        jumpToProvisionById(target.id);
+      } else {
+        setActFilter(ref.provision);
+      }
+      return;
+    }
+    if (ref.kind === 'ACT' && ref.act) {
+      const actInCatalog = acts.find((a) => a.act === ref.act);
+      if (actInCatalog) {
+        setSelectedAct(actInCatalog.act);
+        setActFilter('');
+        setCompareProvision('');
+        setCompareResult(null);
+        setReaderTab('provisions');
+      } else {
+        setLeftTab('search');
+        setSearchQuery(ref.act);
+      }
+    }
+  };
+
+  return (
+    <AppShell title={copy.title}>
+      <div className={styles.workspace}>
+        {/* Top Corpus Coverage & Status Strip */}
+        <section className={styles.coverageBar} aria-label={copy.coverageAvailable}>
+          <div className={styles.coverageMetrics}>
+            <span className={coverage?.available ? styles.statusBadgeOk : styles.statusBadgeWarn}>
+              {coverage?.available ? copy.coverageAvailable : copy.coverageEmpty}
+            </span>
+            {coverage && (
+              <>
+                <span>
+                  {copy.coverageActs}: <strong>{coverage.acts}</strong>
+                </span>
+                <span>
+                  {copy.coverageProvisions}: <strong>{coverage.provisions.toLocaleString(locale)}</strong>
+                </span>
+                <span>
+                  {copy.coverageVersions}: <strong>{coverage.versions}</strong>
+                </span>
+                {coverage.scopeDate && (
+                  <span>
+                    {copy.coverageScopeDate}: <strong>{coverage.scopeDate}</strong>
+                  </span>
+                )}
+                <span>
+                  {copy.coverageCurated}: <strong>{coverage.curatedCount}</strong>
+                </span>
+                <span>
+                  {coverage.indexInSync && coverage.indexStatus === 'READY'
+                    ? copy.coverageEngineTypesense
+                    : copy.coverageEnginePostgres}
+                </span>
+              </>
+            )}
+          </div>
+          <div className={styles.coverageLinks}>
+            <Link href={`/events/${eventId}/court`} className={styles.smallBtn}>
+              {copy.courtWorkspace}
+            </Link>
+            {canPlatformAdmin && (
+              <Link href="/admin/settings/integrations/ai" className={styles.smallBtn}>
+                {copy.corpusControls}
+              </Link>
+            )}
+            <a
+              href="https://e-sbirka.gov.cz/"
+              target="_blank"
+              rel="noreferrer"
+              className={styles.smallBtn}
+            >
+              {copy.esbirkaExternal}
+            </a>
+          </div>
+        </section>
+
+        {coverage && (
+          <p role="status" className={styles.scopeNotice}>
+            {copy.boundedCoverageNotice(coverage.acts + coverage.curatedActs, coverage.scopeDate)}
+          </p>
+        )}
+        {coverage?.syncStatus?.paused && (
+          <p role="status" className={styles.infoBox}>
+            {copy.syncPausedNotice}
+          </p>
+        )}
+        {coverage?.syncStatus?.hasError && (
+          <p role="alert" className={styles.alertBox}>
+            {copy.syncErrorNotice}
+          </p>
+        )}
+
+        {/* Main 3-Pane Legal Information System Workspace */}
+        <div className={styles.panes}>
+          {/* LEFT PANE: Legislation Catalog & Unified Search */}
+          <section className={styles.pane} aria-label={copy.tabCatalog}>
+            <div className={styles.tabRow} role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'catalog'}
+                className={`${styles.tabButton} ${leftTab === 'catalog' ? styles.tabButtonActive : ''}`}
+                onClick={() => setLeftTab('catalog')}
+              >
+                {copy.tabCatalog} ({acts.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'search'}
+                className={`${styles.tabButton} ${leftTab === 'search' ? styles.tabButtonActive : ''}`}
+                onClick={() => setLeftTab('search')}
+              >
+                {copy.tabSearch}
+              </button>
+            </div>
+
+            <div className={styles.dateRow}>
+              <label className={styles.field} style={{ flex: 1 }}>
+                {copy.relevantDate}
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  value={date}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                    setBrowseResult(null);
+                    setAnswer(null);
+                  }}
+                />
+              </label>
+              {coverage?.scopeDate && date !== coverage.scopeDate && (
+                <button
+                  type="button"
+                  className={styles.smallBtn}
+                  onClick={() => setDate(coverage.scopeDate!)}
+                >
+                  {copy.useScopeDate}
+                </button>
+              )}
+            </div>
+
+            {leftTab === 'catalog' ? (
+              <>
+                <label className={styles.field}>
+                  <input
+                    type="search"
+                    value={catalogFilter}
+                    onChange={(e) => {
+                      catalogRequest.current++;
+                      setCatalogFilter(e.target.value);
+                    }}
+                    placeholder={copy.catalogFilterPlaceholder}
+                    aria-label={copy.catalogFilterPlaceholder}
+                  />
+                </label>
+                <div className={styles.scrollList}>
+                  {acts.length === 0 ? (
+                    <p className={styles.infoBox}>{copy.noCatalogActs}</p>
+                  ) : (
+                    acts.map((item) => (
+                      <button
+                        key={item.act}
+                        type="button"
+                        className={`${styles.actButton} ${selectedAct === item.act ? styles.actButtonActive : ''}`}
+                        onClick={() => {
+                          setSelectedAct(item.act);
+                          setCompareProvision('');
+                          setCompareResult(null);
+                          setReaderTab('provisions');
+                        }}
+                      >
+                        <div className={styles.actHeader}>
+                          <span className={styles.actNumber}>{item.act} Sb.</span>
+                          <span className={styles.metaRow}>
+                            {copy.provisionsCount(item.provisionCount)} · {copy.versionsCount(item.versionCount)}
+                          </span>
+                        </div>
+                        <span className={styles.actTitle}>{item.actTitle}</span>
+                        <div className={styles.metaRow}>
+                          {item.origins.includes('OFFICIAL_GLOBAL_CORPUS') && (
+                            <span className={styles.originOfficial}>{copy.originBadgeOfficial}</span>
+                          )}
+                          {item.origins.includes('EXERCISE_CURATED_OVERRIDE') && (
+                            <span className={styles.originCurated}>{copy.originBadgeCurated}</span>
+                          )}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runUnifiedSearch();
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+                >
+                  <label className={styles.field}>
+                    <input
+                      type="search"
+                      maxLength={160}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={copy.searchPlaceholder}
+                      aria-label={copy.searchPlaceholder}
+                    />
+                  </label>
+                  <div className={styles.pillRow} role="group">
+                    {(['ALL', 'OFFICIAL', 'CURATED'] as const).map((o) => (
+                      <button
+                        key={o}
+                        type="button"
+                        className={`${styles.pill} ${originFilter === o ? styles.pillActive : ''}`}
+                        onClick={() => setOriginFilter(o)}
+                      >
+                        {o === 'ALL'
+                          ? copy.originAll
+                          : o === 'OFFICIAL'
+                            ? copy.originOfficial
+                            : copy.originCurated}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={!date || searchLoading}
+                  >
+                    {searchLoading ? copy.searching : copy.searchButton}
+                  </button>
+                </form>
+
+                {searchError && <p role="alert" className={styles.alertBox}>{searchError}</p>}
+
+                {browseResult && (
+                  <div className={styles.scrollList}>
+                    {browseResult.insufficientDataReason === 'CORPUS_EMPTY' && (
+                      <p className={styles.infoBox}>{copy.insufficientCorpusEmpty}</p>
+                    )}
+                    {browseResult.insufficientDataReason === 'DATE_OUTSIDE_SCOPE' && (
+                      <p className={styles.infoBox}>
+                        {copy.insufficientDateOutsideScope(browseResult.coverage.scopeDate ?? date)}
+                      </p>
+                    )}
+                    {browseResult.insufficientDataReason === 'NO_MATCH' && (
+                      <p className={styles.infoBox}>{copy.insufficientNoMatch}</p>
+                    )}
+                    {browseResult.items.map((item) => {
+                      const isPinned = pinned.some(
+                        (p) => p.id === item.id && p.origin === item.origin,
+                      );
+                      return (
+                        <article key={`${item.origin}:${item.id}`} className={styles.provisionCard}>
+                          <div className={styles.provisionHead}>
+                            <strong className={styles.provisionTitle}>{item.citationLabel}</strong>
+                            <span
+                              className={
+                                item.origin === 'OFFICIAL_GLOBAL_CORPUS'
+                                  ? styles.originOfficial
+                                  : styles.originCurated
+                              }
+                            >
+                              {item.origin === 'OFFICIAL_GLOBAL_CORPUS'
+                                ? copy.originBadgeOfficial
+                                : copy.originBadgeCurated}
+                            </span>
+                          </div>
+                          <span className={styles.actTitle}>
+                            {highlightMatches(item.heading, searchQuery)}
+                          </span>
+                          <div className={styles.metaRow}>
+                            <span>{copy.effectiveRange(item.effectiveFrom, item.effectiveTo)}</span>
+                          </div>
+                          <div className={styles.actionRow}>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              onClick={() => {
+                                setSelectedAct(item.act);
+                                setActFilter(item.provision);
+                                setReaderTab('provisions');
+                              }}
+                            >
+                              {item.act} Sb.
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.smallBtn} ${isPinned ? styles.smallBtnActive : ''}`}
+                              disabled={!isPinned && pinned.length >= 5}
+                              onClick={() => togglePin(item)}
+                            >
+                              {isPinned ? copy.unpinSource : copy.pinSource}
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          {/* CENTER PANE: Structured Provision Reader & Historical Version Comparison */}
+          <section className={styles.pane} aria-label={copy.readerTabProvisions}>
+            {!selectedAct ? (
+              <p className={styles.infoBox}>{copy.readerSelectActPrompt}</p>
+            ) : (
+              <>
+                <div className={styles.provisionHead}>
+                  <div>
+                    <h2 className={styles.provisionTitle}>
+                      {selectedAct} Sb. {selectedActMeta ? `· ${selectedActMeta.actTitle}` : ''}
+                    </h2>
+                    {actVersions.length > 0 && (
+                      <div className={styles.pillRow} style={{ marginTop: '0.35rem' }}>
+                        <span className={styles.metaRow}>{copy.versionSelectorLabel}:</span>
+                        {actVersions.slice(0, 8).map((v, idx) => (
+                          <button
+                            key={`${v.origin}:${v.effectiveFrom}:${idx}`}
+                            type="button"
+                            className={`${styles.pill} ${date === v.effectiveFrom ? styles.pillActive : ''}`}
+                            onClick={() => setDate(v.effectiveFrom)}
+                            title={copy.effectiveRange(v.effectiveFrom, v.effectiveTo)}
+                          >
+                            {v.effectiveFrom} ({v.provisionCount})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className={styles.tabRow} role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={readerTab === 'provisions'}
+                    className={`${styles.tabButton} ${readerTab === 'provisions' ? styles.tabButtonActive : ''}`}
+                    onClick={() => setReaderTab('provisions')}
+                  >
+                    {copy.readerTabProvisions} ({actProvisions.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={readerTab === 'compare'}
+                    className={`${styles.tabButton} ${readerTab === 'compare' ? styles.tabButtonActive : ''}`}
+                    onClick={() => setReaderTab('compare')}
+                  >
+                    {copy.readerTabCompare}
+                  </button>
+                </div>
+
+                {readerTab === 'provisions' ? (
+                  <>
+                    <div className={styles.dateRow}>
+                      <label className={styles.field} style={{ flex: 2 }}>
+                        <input
+                          type="search"
+                          value={actFilter}
+                          onChange={(e) => setActFilter(e.target.value)}
+                          placeholder={copy.filterInActPlaceholder}
+                          aria-label={copy.filterInActPlaceholder}
+                        />
+                      </label>
+                      <form
+                        style={{ display: 'flex', gap: '0.35rem', flex: 1 }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleJumpToSection(jumpSectionInput);
+                        }}
+                      >
+                        <label className={styles.field} style={{ flex: 1 }}>
+                          <input
+                            type="text"
+                            value={jumpSectionInput}
+                            onChange={(e) => setJumpSectionInput(e.target.value)}
+                            placeholder={copy.jumpToSectionPlaceholder}
+                            aria-label={copy.jumpToSectionPlaceholder}
+                          />
+                        </label>
+                      </form>
+                    </div>
+                    {!readerLoading && actProvisions.length > 1 && (
+                      <details className={styles.tocBox} open={actProvisions.length <= 24}>
+                        <summary>
+                          {copy.tocHeading} ({actProvisions.length})
+                        </summary>
+                        <div className={styles.tocGroups}>
+                          {tocGroups.map(([groupTitle, items]) => (
+                            <div key={groupTitle}>
+                              <div className={styles.tocGroupTitle}>{groupTitle}</div>
+                              <div className={styles.tocChips}>
+                                {items.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className={styles.tocChip}
+                                    onClick={() => jumpToProvisionById(p.id)}
+                                    title={`${p.provision} · ${p.heading}`}
+                                  >
+                                    {p.provision}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                    {readerLoading ? (
+                      <p role="status" className={styles.infoBox}>{copy.searching}</p>
+                    ) : actProvisions.length === 0 ? (
+                      <p className={styles.infoBox}>{copy.insufficientNoMatch}</p>
+                    ) : (
+                      <div className={styles.scrollList}>
+                        {actProvisions.map((p) => {
+                          const isPinned = pinned.some(
+                            (x) => x.id === p.id && x.origin === p.origin,
+                          );
+                          const eff = effectivenessKind(p, date);
+                          const relatedRefs = extractRelatedRefs(p);
+                          return (
+                            <article
+                              key={`${p.origin}:${p.id}`}
+                              id={`prov-${p.id}`}
+                              className={`${styles.provisionCard} ${focusedProvisionId === p.id ? styles.provisionFocused : ''}`}
+                            >
+                              <div className={styles.provisionHead}>
+                                <div>
+                                  {p.hierarchyPath && (
+                                    <div className={styles.hierarchyPath}>{p.hierarchyPath}</div>
+                                  )}
+                                  <h3 className={styles.provisionTitle}>
+                                    {highlightMatches(`${p.provision} · ${p.heading}`, actFilter)}
+                                  </h3>
+                                </div>
+                                <div className={styles.metaRow}>
+                                  <span
+                                    className={
+                                      p.origin === 'OFFICIAL_GLOBAL_CORPUS'
+                                        ? styles.originOfficial
+                                        : styles.originCurated
+                                    }
+                                  >
+                                    {p.origin === 'OFFICIAL_GLOBAL_CORPUS'
+                                      ? copy.originBadgeOfficial
+                                      : copy.originBadgeCurated}
+                                  </span>
+                                  {eff === 'REPEALED' ? (
+                                    <span className={styles.repealedTag}>{copy.repealedBadge}</span>
+                                  ) : eff === 'HISTORICAL' ? (
+                                    <span className={styles.historicalTag}>{copy.historicalBadge}</span>
+                                  ) : (
+                                    <span className={styles.effectiveTag}>{copy.effectiveBadge}</span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className={styles.metaRow}>
+                                <span>{copy.effectiveRange(p.effectiveFrom, p.effectiveTo)}</span>
+                                <span>· {p.citationLabel}</span>
+                              </div>
+                              <p className={styles.provisionBody}>{highlightMatches(p.text, actFilter)}</p>
+                              {relatedRefs.length > 0 && (
+                                <div className={styles.relatedBox}>
+                                  <span>{copy.relatedProvisionsLabel}:</span>
+                                  {relatedRefs.map((ref) => (
+                                    <button
+                                      key={`${ref.kind}:${ref.label}`}
+                                      type="button"
+                                      className={styles.relatedChip}
+                                      onClick={() => handleNavigateRelatedRef(ref)}
+                                    >
+                                      {ref.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              <div className={styles.actionRow}>
+                                <button
+                                  type="button"
+                                  className={`${styles.smallBtn} ${isPinned ? styles.smallBtnActive : ''}`}
+                                  disabled={!isPinned && pinned.length >= 5}
+                                  onClick={() => togglePin(p)}
+                                  title={!isPinned && pinned.length >= 5 ? copy.pinLimitReached : undefined}
+                                >
+                                  {isPinned ? copy.unpinSource : copy.pinSource}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.smallBtn}
+                                  onClick={() => void copyPinpointCitation(p)}
+                                >
+                                  {copiedId === p.id ? copy.copiedCitation : copy.copyCitation}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.smallBtn}
+                                  onClick={() => {
+                                    setCompareProvision(p.provision);
+                                    setReaderTab('compare');
+                                  }}
+                                >
+                                  {copy.readerTabCompare}
+                                </button>
+                                <a
+                                  href={p.sourceUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={styles.smallBtn}
+                                >
+                                  {copy.verifyOfficial}
+                                </a>
+                              </div>
+                              <details className={styles.metaRow}>
+                                <summary>{copy.provenanceDetails}</summary>
+                                <div>
+                                  <div>SHA-256: <code>{p.sha256}</code></div>
+                                  {p.eliUri && <div>ELI: <code>{p.eliUri}</code></div>}
+                                  {p.amendmentRefs.length > 0 && (
+                                    <div>Novely: {p.amendmentRefs.join(', ')}</div>
+                                  )}
+                                </div>
+                              </details>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <div className={styles.formGrid}>
+                      <label className={styles.field}>
+                        {copy.compareProvisionLabel}
+                        <input
+                          type="text"
+                          value={compareProvision}
+                          onChange={(e) => setCompareProvision(e.target.value)}
+                          placeholder="§ 205"
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        {copy.compareFromDate}
+                        <input
+                          type="date"
+                          value={compareFromDate}
+                          onChange={(e) => setCompareFromDate(e.target.value)}
+                        />
+                      </label>
+                      <label className={styles.field}>
+                        {copy.compareToDate}
+                        <input
+                          type="date"
+                          value={compareToDate}
+                          onChange={(e) => setCompareToDate(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={compareLoading || !compareProvision || !compareFromDate || !compareToDate}
+                        onClick={() => void runComparison()}
+                      >
+                        {compareLoading ? copy.searching : copy.compareRun}
+                      </button>
+                    </div>
+                    {compareResult && (
+                      <>
+                        <p className={compareResult.changed ? styles.statusBadgeWarn : styles.statusBadgeOk}>
+                          {compareResult.changed ? copy.compareChanged : copy.compareUnchanged}
+                        </p>
+                        <div className={styles.formGrid}>
+                          <div className={styles.provisionCard}>
+                            <strong>{copy.compareVersionHeader(compareResult.fromDate)}</strong>
+                            {compareResult.from ? (
+                              <span className={styles.metaRow}>
+                                {copy.effectiveRange(
+                                  compareResult.from.effectiveFrom,
+                                  compareResult.from.effectiveTo,
+                                )}
+                              </span>
+                            ) : (
+                              <span className={styles.metaRow}>{copy.compareMissingVersion}</span>
+                            )}
+                          </div>
+                          <div className={styles.provisionCard}>
+                            <strong>{copy.compareVersionHeader(compareResult.toDate)}</strong>
+                            {compareResult.to ? (
+                              <span className={styles.metaRow}>
+                                {copy.effectiveRange(
+                                  compareResult.to.effectiveFrom,
+                                  compareResult.to.effectiveTo,
+                                )}
+                              </span>
+                            ) : (
+                              <span className={styles.metaRow}>{copy.compareMissingVersion}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={styles.diffGrid} aria-label={copy.readerTabCompare}>
+                          {compareResult.diffLines.map((line, i) => (
+                            <div
+                              key={i}
+                              className={
+                                line.kind === 'removed'
+                                  ? styles.diffRemoved
+                                  : line.kind === 'added'
+                                    ? styles.diffAdded
+                                    : styles.diffUnchanged
+                              }
+                            >
+                              {line.kind === 'removed' ? '− ' : line.kind === 'added' ? '+ ' : '  '}
+                              {line.text}
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          {/* RIGHT INSPECTOR: Grounded AI Research & Saved Notes / Case Attachment */}
+          <aside className={styles.inspectorPane} aria-label={copy.inspectorTabResearch}>
+            <div className={styles.tabRow} role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === 'research'}
+                className={`${styles.tabButton} ${inspectorTab === 'research' ? styles.tabButtonActive : ''}`}
+                onClick={() => setInspectorTab('research')}
+              >
+                {copy.inspectorTabResearch}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === 'notes'}
+                className={`${styles.tabButton} ${inspectorTab === 'notes' ? styles.tabButtonActive : ''}`}
+                onClick={() => setInspectorTab('notes')}
+              >
+                {copy.inspectorTabNotes} ({notes.length})
+              </button>
+            </div>
+
+            {inspectorTab === 'research' ? (
+              <>
+                <p className={styles.infoBox}>{copy.aiNotice}</p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runResearch();
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}
+                >
+                  <label className={styles.checkRow}>
+                    <input
+                      type="checkbox"
+                      checked={autoSources}
+                      disabled={aiBusy || readOnlyPreview}
+                      onChange={(e) => {
+                        setAutoSources(e.target.checked);
+                        setAnswer(null);
+                      }}
+                    />
+                    <span>{copy.autoRetrieveToggle}</span>
+                  </label>
+
+                  {!autoSources && (
+                    <div>
+                      <div className={styles.metaRow} style={{ marginBottom: '0.3rem' }}>
+                        <strong>{copy.pinnedSourcesLabel(pinned.length)}</strong>
+                      </div>
+                      {pinned.length === 0 ? (
+                        <p className={styles.infoBox}>{copy.noPinnedSourcesHint}</p>
+                      ) : (
+                        <div className={styles.pillRow}>
+                          {pinned.map((p) => (
+                            <span key={`${p.origin}:${p.id}`} className={styles.pinnedChip}>
+                              <span>{p.citationLabel}</span>
+                              <button
+                                type="button"
+                                aria-label={copy.unpinSource}
+                                onClick={() => togglePin(p)}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <label className={styles.field}>
+                    {copy.questionLabel}
+                    <textarea
+                      rows={4}
+                      minLength={10}
+                      maxLength={3000}
+                      required
+                      disabled={aiBusy || readOnlyPreview}
+                      value={question}
+                      onChange={(e) => {
+                        setQuestion(e.target.value);
+                        setAnswer(null);
+                      }}
+                      placeholder={copy.questionPlaceholder}
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={
+                      readOnlyPreview ||
+                      aiBusy ||
+                      !date ||
+                      question.trim().length < 10 ||
+                      (!autoSources && pinned.length === 0)
+                    }
+                  >
+                    {aiBusy
+                      ? copy.sparkAnalyzing
+                      : autoSources
+                        ? copy.runAutoResearch
+                        : copy.runPinnedResearch}
+                  </button>
+                </form>
+
+                {aiError && <p role="alert" className={styles.alertBox}>{aiError}</p>}
+
+                {answer && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                    <div className={styles.provisionHead}>
+                      <h3 className={styles.provisionTitle}>{copy.draftHeading}</h3>
+                      {answer.citationVerified && (
+                        <span className={styles.statusBadgeOk}>{copy.citationVerifiedBadge}</span>
+                      )}
+                    </div>
+                    <div className={styles.metaRow}>
+                      <span>
+                        {answer.model} · {answer.asOf} · {(answer.durationMs / 1000).toFixed(1)} s
+                      </span>
+                    </div>
+                    {!readOnlyPreview && (
+                      <button
+                        type="button"
+                        className={styles.smallBtn}
+                        onClick={openNoteFormFromDraft}
+                      >
+                        {copy.saveDraftAsNote}
+                      </button>
+                    )}
+                    {answer.points.map((pt, idx) => (
+                      <article key={idx} className={styles.noteCard}>
+                        <p className={styles.noteBody}>{pt.analysis}</p>
+                        {pt.sourceIds.map((sid, j) => {
+                          const src = answer.sources.find((s) => s.id === sid);
+                          if (!src) return null;
+                          return (
+                            <details key={`${sid}-${j}`} className={styles.metaRow}>
+                              <summary>
+                                {src.provision} zák. č. {src.act} Sb. ·{' '}
+                                {src.origin === 'OFFICIAL_GLOBAL_CORPUS'
+                                  ? copy.originBadgeOfficial
+                                  : copy.originBadgeCurated}
+                              </summary>
+                              <p className={styles.provisionBody}>{src.text}</p>
+                              <a href={src.sourceUrl} target="_blank" rel="noreferrer">
+                                {copy.verifyOfficial}
+                              </a>
+                            </details>
+                          );
+                        })}
+                      </article>
+                    ))}
+                    {answer.missingFacts.length > 0 && (
+                      <div>
+                        <strong className={styles.metaRow}>{copy.missingFactsHeading}</strong>
+                        <ul style={{ margin: '0.25rem 0 0 1rem', fontSize: '0.8rem' }}>
+                          {answer.missingFacts.map((m, i) => (
+                            <li key={i}>{m}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <div>
+                      <strong className={styles.metaRow}>{copy.limitationsHeading}</strong>
+                      <ul style={{ margin: '0.25rem 0 0 1rem', fontSize: '0.8rem' }}>
+                        {answer.limitations.map((l, i) => (
+                          <li key={i}>{l}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className={styles.actionRow}>
+                  {!readOnlyPreview && !showNewNoteForm && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={openNewManualNoteForm}
+                    >
+                      {copy.newNoteToggle}
+                    </button>
+                  )}
+                </div>
+
+                {noteStatus && <p role="status" className={styles.infoBox}>{noteStatus}</p>}
+
+                {showNewNoteForm && (
+                  <div className={styles.noteCard}>
+                    <label className={styles.field}>
+                      {copy.noteTitleLabel}
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={noteTitle}
+                        onChange={(e) => setNoteTitle(e.target.value)}
+                        placeholder={copy.noteTitlePlaceholder}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      {copy.noteBodyLabel}
+                      <textarea
+                        rows={5}
+                        maxLength={20000}
+                        value={noteBody}
+                        onChange={(e) => setNoteBody(e.target.value)}
+                        placeholder={copy.noteBodyPlaceholder}
+                      />
+                    </label>
+                    <div className={styles.metaRow}>
+                      <span>{copy.noteCitationsCount(noteCitations.length)}</span>
+                    </div>
+                    <div className={styles.actionRow}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={noteBusy || noteTitle.trim().length < 3 || noteBody.trim().length < 10}
+                        onClick={() => void saveNewNote()}
+                      >
+                        {copy.noteSave}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.smallBtn}
+                        onClick={() => setShowNewNoteForm(false)}
+                      >
+                        {copy.noteCancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className={styles.scrollList}>
+                  {notes.length === 0 ? (
+                    <p className={styles.infoBox}>{copy.notesEmpty}</p>
+                  ) : (
+                    notes.map((n) => {
+                      const hasCases =
+                        attachableCases.courtCases.length > 0 ||
+                        attachableCases.investigationCases.length > 0;
+                      const selectedTarget =
+                        attachPickers[n.id] ??
+                        (n.targetType && n.targetId ? `${n.targetType}:${n.targetId}` : '');
+                      return (
+                        <article key={n.id} className={styles.noteCard}>
+                          <div className={styles.provisionHead}>
+                            <strong className={styles.provisionTitle}>{n.title}</strong>
+                            <span className={styles.metaRow}>{n.asOf}</span>
+                          </div>
+                          <div className={styles.metaRow}>
+                            <span>{n.authorName}</span>
+                            <span>· {copy.noteCitationsCount(n.citations.length)}</span>
+                          </div>
+                          <p className={styles.noteBody}>{n.body}</p>
+                          {n.citations.length > 0 && (
+                            <div className={styles.pillRow}>
+                              {n.citations.map((c, idx) => (
+                                <a
+                                  key={`${c.sourceId}-${idx}`}
+                                  href={c.sourceUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={styles.pinnedChip}
+                                >
+                                  {c.provision} {c.act} Sb.
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                          <div className={styles.metaRow}>
+                            {n.targetLabel ? (
+                              <span className={styles.statusBadgeOk}>
+                                {copy.noteAttachedTo}: {n.targetLabel}
+                              </span>
+                            ) : (
+                              <span>{copy.noteNotAttached}</span>
+                            )}
+                          </div>
+                          {n.canEdit && !readOnlyPreview && (
+                            <div className={styles.actionRow}>
+                              {hasCases && (
+                                <>
+                                  <select
+                                    aria-label={copy.noteAttachSelectPlaceholder}
+                                    value={selectedTarget}
+                                    onChange={(e) =>
+                                      setAttachPickers((prev) => ({
+                                        ...prev,
+                                        [n.id]: e.target.value,
+                                      }))
+                                    }
+                                    className={styles.smallBtn}
+                                    style={{ maxWidth: '200px' }}
+                                  >
+                                    <option value="">{copy.noteAttachSelectPlaceholder}</option>
+                                    {attachableCases.courtCases.length > 0 && (
+                                      <optgroup label={copy.courtCasesGroup}>
+                                        {attachableCases.courtCases.map((c) => (
+                                          <option key={c.id} value={`COURT_CASE:${c.id}`}>
+                                            {c.number} · {c.title}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    {attachableCases.investigationCases.length > 0 && (
+                                      <optgroup label={copy.investigationCasesGroup}>
+                                        {attachableCases.investigationCases.map((c) => (
+                                          <option key={c.id} value={`INVESTIGATION_CASE:${c.id}`}>
+                                            {c.number} · {c.title}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className={styles.smallBtn}
+                                    onClick={() => void handleAttachNote(n.id, selectedTarget)}
+                                  >
+                                    {selectedTarget ? copy.noteAttachButton : copy.noteDetachButton}
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className={styles.smallBtn}
+                                onClick={() => void handleDeleteNote(n.id)}
+                              >
+                                {copy.noteDelete}
+                              </button>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+          </aside>
+        </div>
+
+        {/* Collapsible Operation Curated Library Administration (SCENARIO_MANAGE only) */}
+        {canManage && (
+          <details className={styles.adminDrawer}>
+            <summary>{copy.adminSectionTitle}</summary>
+            <div className={styles.adminGrid}>
+              <BulkImportPanel
+                eventId={eventId}
+                copy={copy}
+                disabled={aiBusy}
+                onSaved={() => void loadCatalogAndNotes()}
+              />
+              <SourceEditorPanel
+                eventId={eventId}
+                copy={copy}
+                disabled={aiBusy}
+                onSaved={() => void loadCatalogAndNotes()}
+              />
+            </div>
+          </details>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+function SourceEditorPanel({
+  eventId,
+  copy,
+  disabled,
+  onSaved,
+}: {
+  eventId: string;
+  copy: LegalLibraryCopy;
+  disabled: boolean;
+  onSaved: () => void;
+}) {
+  const empty = { act: '', provision: '', heading: '', text: '', effectiveFrom: '', effectiveTo: '', sourceUrl: '' };
+  const [form, setForm] = useState(empty);
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+
+  const save = async () => {
+    if (disabled || busy || !checked) return;
+    setBusy(true);
+    setStatus('');
+    const input: LegalSourceInput = { ...form, effectiveTo: form.effectiveTo || null, confirmedSource: true };
+    const r = await apiClient.addLegalSource(eventId, input);
+    setBusy(false);
+    if (r.ok && r.data?.eventId === eventId) {
+      setForm(empty);
+      setChecked(false);
+      setStatus(copy.sourceSaved);
+      onSaved();
+    } else {
+      setStatus(r.error || copy.genericError);
+    }
+  };
+
+  return (
+    <section className={styles.pane}>
+      <h3 className={styles.provisionTitle}>{copy.sourceEditorTitle}</h3>
+      <p className={styles.metaRow}>{copy.sourceEditorHint}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+      >
+        <div className={styles.formGrid}>
+          <label className={styles.field}>
+            {copy.actNumber}
+            <input
+              required
+              pattern="[0-9]{1,5}/[0-9]{4}"
+              value={form.act}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, act: e.target.value }));
+                setChecked(false);
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            {copy.provisionLabel}
+            <input
+              required
+              maxLength={100}
+              value={form.provision}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, provision: e.target.value }));
+                setChecked(false);
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            {copy.effectiveFrom}
+            <input
+              required
+              type="date"
+              value={form.effectiveFrom}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, effectiveFrom: e.target.value }));
+                setChecked(false);
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            {copy.effectiveTo}
+            <input
+              type="date"
+              value={form.effectiveTo}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setForm((f) => ({ ...f, effectiveTo: e.target.value }));
+                setChecked(false);
+              }}
+            />
+          </label>
+        </div>
+        <label className={styles.field}>
+          {copy.headingLabel}
+          <input
+            required
+            maxLength={250}
+            value={form.heading}
+            disabled={busy || disabled}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, heading: e.target.value }));
+              setChecked(false);
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          {copy.exactWording}
+          <textarea
+            required
+            rows={4}
+            minLength={20}
+            maxLength={12000}
+            value={form.text}
+            disabled={busy || disabled}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, text: e.target.value }));
+              setChecked(false);
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          {copy.officialUrl}
+          <input
+            required
+            type="url"
+            maxLength={1000}
+            value={form.sourceUrl}
+            disabled={busy || disabled}
+            placeholder="https://e-sbirka.gov.cz/…"
+            onChange={(e) => {
+              setForm((f) => ({ ...f, sourceUrl: e.target.value }));
+              setChecked(false);
+            }}
+          />
+        </label>
+        <label className={styles.checkRow}>
+          <input
+            type="checkbox"
+            required
+            checked={checked}
+            disabled={busy || disabled}
+            onChange={(e) => setChecked(e.target.checked)}
+          />
+          <span>{copy.confirmChecked}</span>
+        </label>
+        <button type="submit" className="btn btn-primary" disabled={busy || disabled || !checked}>
+          {copy.saveSource}
+        </button>
+        {status && <p role="status" className={styles.infoBox}>{status}</p>}
+      </form>
+    </section>
+  );
+}
+
+function BulkImportPanel({
+  eventId,
+  copy,
+  disabled,
+  onSaved,
+}: {
+  eventId: string;
+  copy: LegalLibraryCopy;
+  disabled: boolean;
+  onSaved: () => void;
+}) {
+  const [sources, setSources] = useState<LegalSourceInput[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [status, setStatus] = useState('');
+  const [progress, setProgress] = useState(0);
+
+  const pick = async (file: File | undefined) => {
+    setSources([]);
+    setChecked(false);
+    setProgress(0);
+    setStatus('');
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) throw Error('File exceeds 20 MB');
+      const parsed: unknown = JSON.parse(await file.text());
+      if (
+        !Array.isArray(parsed) ||
+        !parsed.length ||
+        parsed.length > 10000 ||
+        !parsed.every(
+          (x) => x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' && (x as { text: string }).text.length <= 12000,
+        )
+      ) {
+        throw Error(copy.bulkImportHint);
+      }
+      setSources(parsed as LegalSourceInput[]);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : copy.genericError);
+    }
+  };
+
+  const run = async () => {
+    if (disabled || busy || !checked || !sources.length) return;
+    setBusy(true);
+    setStatus('');
+    setProgress(0);
+    let inserted = 0;
+    let unchanged = 0;
+    let processed = 0;
+    try {
+      while (processed < sources.length) {
+        const batch: LegalSourceInput[] = [];
+        let size = 0;
+        for (const source of sources.slice(processed, processed + 100)) {
+          if (batch.length && size + source.text.length > 350000) break;
+          batch.push({ ...source, confirmedSource: true });
+          size += source.text.length;
+        }
+        const res = await apiClient.importLegalSources(eventId, batch);
+        if (!res.ok || !res.data) throw Error(res.error || copy.genericError);
+        inserted += res.data.inserted;
+        unchanged += res.data.unchanged;
+        processed += batch.length;
+        setProgress(processed);
+      }
+      setStatus(`${copy.bulkInserted}: ${inserted} · ${copy.bulkUnchanged}: ${unchanged}`);
+      onSaved();
+    } catch (cause) {
+      setStatus(`${processed}/${sources.length} · ${cause instanceof Error ? cause.message : copy.genericError}`);
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className={styles.pane}>
+      <h3 className={styles.provisionTitle}>{copy.bulkImportTitle}</h3>
+      <p className={styles.metaRow}>{copy.bulkImportHint}</p>
+      <label className={styles.field}>
+        {copy.bulkDatasetLabel}
+        <input
+          type="file"
+          accept=".json,application/json"
+          disabled={busy || disabled}
+          onChange={(e) => void pick(e.target.files?.[0])}
+        />
+      </label>
+      {sources.length > 0 && (
+        <>
+          <p className={styles.metaRow}>
+            {progress}/{sources.length}
+          </p>
+          <label className={styles.checkRow}>
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={busy || disabled}
+              onChange={(e) => setChecked(e.target.checked)}
+            />
+            <span>{copy.bulkConfirm}</span>
+          </label>
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={busy || disabled || !checked}
+            onClick={() => void run()}
+          >
+            {copy.bulkRun}
+          </button>
+        </>
+      )}
+      {status && <p role="status" className={styles.infoBox}>{status}</p>}
+    </section>
+  );
 }

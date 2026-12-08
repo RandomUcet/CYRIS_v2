@@ -1,4 +1,4 @@
-import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult} from '@cyris/contracts';
+import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult,MaintenanceAction} from '@cyris/contracts';
 import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated} from '@cyris/contracts';
 import type {ExerciseTeamSetupInput,ExerciseInjectSetupInput} from '@cyris/contracts';
 import type {ExercisePhaseSetupInput} from '@cyris/contracts';
@@ -80,6 +80,7 @@ import type {
   CreateCourtDecisionRequest,
   OperationalTaskItem,
   OperationalTaskDetail,
+  TaskAssignmentOptions,
   MyWorkResponse, MyWorkKind,
   CreateOperationalTaskRequest,
   UpdateOperationalTaskRequest,
@@ -221,6 +222,7 @@ export class CyrisApiClient {
     const params = new URLSearchParams();
     if (query.page) params.set('page', String(query.page));
     if (query.status) params.set('status', query.status);
+    if (query.queue) params.set('queue', query.queue);
     if (query.category) params.set('category', query.category);
     if (query.q) params.set('q', query.q);
     if (query.threadId) params.set('threadId', query.threadId);
@@ -267,8 +269,9 @@ export class CyrisApiClient {
 
   analyzeOperationalDiagnostics(input:DiagnosticAnalysisInput){return this.postJson<DiagnosticAnalysisResult>('/admin/diagnostics/analyze',input);}
   getLegalCorpusStatus(){return this.fetchJson<import('@cyris/contracts').LegalCorpusAdminStatus>('/admin/legal-corpus');}
+  queueLegalCorpusBootstrap(input:import('@cyris/contracts').LegalCorpusBootstrap){return this.postJson<import('@cyris/contracts').LegalCorpusBootstrapReceipt>('/admin/legal-corpus/bootstrap',input);}
   controlLegalCorpus(input:import('@cyris/contracts').LegalCorpusControl){return this.postJson<{paused:boolean}>('/admin/legal-corpus/control',input);}
-  runMaintenanceCheck(action:'API_STATUS'|'DEPENDENCY_CHECK'){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
+  runMaintenanceCheck(action:MaintenanceAction){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
   async getReadiness(): Promise<{ ok: boolean; data?: ReadinessResponse; error?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}/health/ready`, {
@@ -394,6 +397,7 @@ export class CyrisApiClient {
     if(query.category)params.set('category',query.category);
     if(query.severity)params.set('severity',query.severity);
     if(query.search)params.set('search',query.search);
+    if(query.sourceRecordId)params.set('sourceRecordId',query.sourceRecordId);
     return this.fetchJson<JsocLogPage>(`/events/${eventId}/jsoc/logs?${params}`,signal);
   }
   generateJsocLogs(eventId:string,input:GenerateJsocLogs){
@@ -838,7 +842,7 @@ export class CyrisApiClient {
     return { ok: false, error: 'Failed to fetch' };
   }
 
-  private async postJson<T>(path: string, payload: unknown): Promise<{ ok: boolean; data?: T; error?: string; status?: number }> {
+  private async postJson<T, ErrorDetails=never>(path: string, payload: unknown, decodeError?: (body:unknown)=>ErrorDetails|undefined): Promise<{ ok: boolean; data?: T; error?: string; status?: number; errorDetails?:ErrorDetails }> {
     try {
       const res = await this.request(`${this.baseUrl}${path}`, {
         method: 'POST',
@@ -848,7 +852,8 @@ export class CyrisApiClient {
       });
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { message?: string };
-        return { ok: false, status: res.status, error: errJson.message || `HTTP ${res.status}` };
+        const errorDetails=decodeError?.(errJson);
+        return { ok: false, status: res.status, error: errJson.message || `HTTP ${res.status}`,...(errorDetails===undefined?{}:{errorDetails}) };
       }
       const data = (await res.json()) as T;
       return { ok: true, data };
@@ -1133,9 +1138,10 @@ export class CyrisApiClient {
 
   async listCourtCases(
     eventId: string,
-    query?: { status?: string; originatingCaseId?: string; page?: number; limit?: number }
+    query?: { q?: string; status?: string; originatingCaseId?: string; page?: number; limit?: number }
   ): Promise<{ ok: boolean; data?: { items: CourtCaseItem[]; total: number; page: number; limit: number }; error?: string }> {
     const params = new URLSearchParams();
+    if (query?.q?.trim()) params.set('q', query.q.trim());
     if (query?.status) params.set('status', query.status);
     if (query?.originatingCaseId) params.set('originatingCaseId', query.originatingCaseId);
     if (query?.page) params.set('page', String(query.page));
@@ -1294,9 +1300,41 @@ export class CyrisApiClient {
   }
 
   searchLegalLibrary(eventId:string,q:string,asOf:string,signal?:AbortSignal){return this.fetchJson<LegalSearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library?'+new URLSearchParams({q,asOf}),signal);}
+  getLegalCoverage(eventId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').LegalCorpusCoverageSummary>('/events/'+encodeURIComponent(eventId)+'/legal-library/coverage',signal);}
+  listLegalCatalogActs(eventId:string,q='',signal?:AbortSignal){const qs=q?('?'+new URLSearchParams({q})):'';return this.fetchJson<{acts:import('@cyris/contracts').LegalCatalogActItem[];coverage:import('@cyris/contracts').LegalCorpusCoverageSummary}>('/events/'+encodeURIComponent(eventId)+'/legal-library/catalog/acts'+qs,signal);}
+  listLegalActVersions(eventId:string,act:string,signal?:AbortSignal){return this.fetchJson<{act:string;versions:import('@cyris/contracts').LegalActVersionItem[];officialScopeDate:string|null}>('/events/'+encodeURIComponent(eventId)+'/legal-library/catalog/act-versions?'+new URLSearchParams({act}),signal);}
+  getLegalActProvisions(eventId:string,act:string,asOf:string,q='',signal?:AbortSignal){return this.fetchJson<{act:string;asOf:string;provisions:import('@cyris/contracts').LegalProvisionRecord[];hasMore:boolean;officialScopeDate:string|null}>('/events/'+encodeURIComponent(eventId)+'/legal-library/catalog/act-provisions?'+new URLSearchParams({act,asOf,q}),signal);}
+  browseLegalLibrary(eventId:string,q:string,asOf:string,origin:'ALL'|'OFFICIAL'|'CURATED'='ALL',signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').LegalUnifiedBrowseResult>('/events/'+encodeURIComponent(eventId)+'/legal-library/browse?'+new URLSearchParams({q,asOf,origin}),signal);}
+  compareLegalProvision(eventId:string,act:string,provision:string,fromDate:string,toDate:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').LegalVersionCompareResult>('/events/'+encodeURIComponent(eventId)+'/legal-library/compare?'+new URLSearchParams({act,provision,fromDate,toDate}),signal);}
+  listAttachableLegalCases(eventId:string,signal?:AbortSignal){return this.fetchJson<{courtCases:Array<{id:string;number:string;title:string;status:string}>;investigationCases:Array<{id:string;number:string;title:string;status:string}>}>('/events/'+encodeURIComponent(eventId)+'/legal-library/attachable-cases',signal);}
+  listLegalResearchNotes(eventId:string,filter?:{targetType:'COURT_CASE'|'INVESTIGATION_CASE';targetId:string},signal?:AbortSignal){const qs=filter?('?'+new URLSearchParams(filter)):'';return this.fetchJson<import('@cyris/contracts').LegalResearchNote[]>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes'+qs,signal);}
+  createLegalResearchNote(eventId:string,input:import('@cyris/contracts').CreateLegalResearchNoteInput){return this.postJson<import('@cyris/contracts').LegalResearchNote>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes',input);}
+  updateLegalResearchNote(eventId:string,noteId:string,input:import('@cyris/contracts').UpdateLegalResearchNoteInput){return this.patchJson<import('@cyris/contracts').LegalResearchNote>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes/'+encodeURIComponent(noteId),input);}
+  deleteLegalResearchNote(eventId:string,noteId:string){return this.deleteJson<{deleted:true}>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes/'+encodeURIComponent(noteId));}
+  attachLegalResearchNote(eventId:string,noteId:string,input:import('@cyris/contracts').AttachLegalResearchNoteInput){return this.postJson<import('@cyris/contracts').LegalResearchNote>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes/'+encodeURIComponent(noteId)+'/attach',input);}
+  getCommunicationDirectory(eventId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationDirectory>('/events/'+encodeURIComponent(eventId)+'/communications/directory',signal);}
+  listCommunicationThreads(eventId:string,folder:import('@cyris/contracts').CommunicationFolder='INBOX',q='',page=1,limit=25,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationThreadListResponse>('/events/'+encodeURIComponent(eventId)+'/communications/threads?'+new URLSearchParams({folder,q,page:String(page),limit:String(limit)}),signal);}
+  getCommunicationThread(eventId:string,threadId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/threads/'+encodeURIComponent(threadId),signal);}
+  createInternalMessage(eventId:string,input:import('@cyris/contracts').CreateInternalMessageInput){return this.postJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/messages',input);}
+  updateInternalDraft(eventId:string,messageId:string,input:import('@cyris/contracts').UpdateInternalDraftInput){return this.patchJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/drafts/'+encodeURIComponent(messageId),input);}
+  sendInternalDraft(eventId:string,messageId:string){return this.postJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/drafts/'+encodeURIComponent(messageId)+'/send',{});}
+  deleteInternalDraft(eventId:string,messageId:string){return this.deleteJson<{deleted:true}>('/events/'+encodeURIComponent(eventId)+'/communications/drafts/'+encodeURIComponent(messageId));}
+  replyInternalThread(eventId:string,threadId:string,input:import('@cyris/contracts').ReplyInternalThreadInput){return this.postJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/threads/'+encodeURIComponent(threadId)+'/reply',input);}
+  archiveInternalThread(eventId:string,threadId:string,archived:boolean){return this.postJson<{archived:boolean}>('/events/'+encodeURIComponent(eventId)+'/communications/threads/'+encodeURIComponent(threadId)+'/archive',{archived});}
+  listOutboundEmailDispatches(eventId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').OutboundEmailDispatchRecord[]>('/events/'+encodeURIComponent(eventId)+'/communications/outbound-email',signal);}
+  sendOutboundEmailDispatch(eventId:string,input:import('@cyris/contracts').SendOutboundEmailInput){return this.postJson<import('@cyris/contracts').OutboundEmailDispatchRecord>('/events/'+encodeURIComponent(eventId)+'/communications/outbound-email',input);}
+  retryOutboundEmailDispatch(eventId:string,dispatchId:string){return this.postJson<import('@cyris/contracts').OutboundEmailDispatchRecord>('/events/'+encodeURIComponent(eventId)+'/communications/outbound-email/'+encodeURIComponent(dispatchId)+'/retry',{});}
+  reconcileOutboundEmailDispatch(eventId:string,dispatchId:string,input:import('@cyris/contracts').ReconcileOutboundEmailInput){return this.postJson<import('@cyris/contracts').OutboundEmailDispatchRecord>('/events/'+encodeURIComponent(eventId)+'/communications/outbound-email/'+encodeURIComponent(dispatchId)+'/reconcile',input);}
+  recoverInterruptedOutboundEmailDispatch(eventId:string,dispatchId:string,input:import('@cyris/contracts').RecoverInterruptedOutboundEmailInput){return this.postJson<import('@cyris/contracts').OutboundEmailDispatchRecord>('/events/'+encodeURIComponent(eventId)+'/communications/outbound-email/'+encodeURIComponent(dispatchId)+'/recover-interrupted',input);}
   addLegalSource(eventId:string,input:LegalSourceInput){return this.postJson<LegalSource>('/events/'+encodeURIComponent(eventId)+'/legal-library',input);}
   importLegalSources(eventId:string,sources:LegalSourceInput[]){return this.postJson<{inserted:number;unchanged:number}>('/events/'+encodeURIComponent(eventId)+'/legal-library/bulk',{sources});}
-  researchLegalLibrary(eventId:string,input:LegalResearchInput){return this.postJson<LegalResearchResult>('/events/'+encodeURIComponent(eventId)+'/legal-library/research',input);}
+  async researchLegalLibrary(eventId:string,input:LegalResearchInput){
+    const {LegalResearchCoverageErrorSchema}=await import('@cyris/contracts');
+    return this.postJson<LegalResearchResult,import('@cyris/contracts').LegalResearchCoverageError>('/events/'+encodeURIComponent(eventId)+'/legal-library/research',input,body=>{
+      const parsed=LegalResearchCoverageErrorSchema.safeParse(body);
+      return parsed.success?parsed.data:undefined;
+    });
+  }
   async getCourtCases(eventId: string) {
     const res = await this.listCourtCases(eventId);
     return { ok: res.ok, data: res.data?.items, error: res.error };
@@ -1380,6 +1418,10 @@ export class CyrisApiClient {
     payload: AssignOperationalTaskRequest
   ): Promise<{ ok: boolean; data?: OperationalTaskDetail; error?: string }> {
     return this.postJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}/assign`, payload);
+  }
+
+  async getTaskAssignmentOptions(eventId: string, taskId: string) {
+    return this.fetchJson<TaskAssignmentOptions>(`/events/${encodeURIComponent(eventId)}/tasks/${encodeURIComponent(taskId)}/assignment-options`);
   }
 
   async acknowledgeTask(
@@ -1560,7 +1602,7 @@ export class CyrisApiClient {
   async createEvaluationObservation(
     eventId: string,
     payload: CreateEvaluationObservationRequest
-  ): Promise<{ ok: boolean; data?: EvaluationObservationDetail; error?: string }> {
+  ): Promise<{ ok: boolean; data?: EvaluationObservationDetail; error?: string; status?: number }> {
     return this.postJson<EvaluationObservationDetail>(`/events/${eventId}/evaluation/observations`, payload);
   }
 

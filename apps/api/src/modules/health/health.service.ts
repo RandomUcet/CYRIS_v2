@@ -57,7 +57,7 @@ export class HealthService {
         redis,
         typesense,
         storage,
-        mail,
+        ...(mail ? { mail } : {}),
       },
     };
 

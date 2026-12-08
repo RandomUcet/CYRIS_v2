@@ -52,7 +52,7 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       const resetIdentity:RetentionCommitIdentity={installationId:randomUUID(),operationId:randomUUID(),eventId:a,profile:'reset',planDigest:'a'.repeat(64)};
       const removeIdentity:RetentionCommitIdentity={...resetIdentity,operationId:randomUUID(),profile:'remove',planDigest:'b'.repeat(64)};
       assert.equal(await readRetentionCommit(tx,resetIdentity),false);
-      // Populate all five shared corpus tables, including an active version and a resumable import.
+      // Populate the shared corpus, including resumable statute and edition import rows.
       // Any pre-existing state is restored by the outer transaction rollback.
       const snapshot='retention-fixture-'+randomUUID(),provision=randomUUID(),job=randomUUID(),batch=randomUUID(),localA=randomUUID(),localB=randomUUID();
       const fixtureText='Synthetic retention fixture only; not real statutory wording.';
@@ -69,6 +69,15 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
       await tx.execute(sql`INSERT INTO legal_corpus_sync_state(collection,paused,pause_reason,active_job_id,search_index_status,search_index_synced_snapshot_id)
         VALUES('CZ_STATUTE',true,'Retention fixture',${job},'READY',${snapshot})
         ON CONFLICT(collection) DO UPDATE SET paused=true,pause_reason='Retention fixture',active_job_id=${job},search_index_status='READY',search_index_synced_snapshot_id=${snapshot}`);
+      const editionPlan=randomUUID();
+      const stagedPayload=JSON.stringify([{id:provision,text:fixtureText,sha256:digest}]);
+      await tx.execute(sql`DELETE FROM legal_corpus_edition_staging_plans WHERE collection='CZ_STATUTE'`);
+      await tx.execute(sql`INSERT INTO legal_corpus_edition_staging_plans(id,collection,base_snapshot_id,base_activation_id,act,window_from,window_through,header_sha256,request_sha256)
+        SELECT ${editionPlan},collection,id,activation_id,'99999/2026','2026-01-01','2026-02-01',${digest},${digest}
+        FROM legal_corpus_snapshots WHERE id=${snapshot}`);
+      await tx.execute(sql`INSERT INTO legal_corpus_staged_editions(plan_id,version_uri,effective_from,effective_to,reason,raw_sha256,normalized_sha256,provision_count,payload_bytes,provisions_json,verified_at)
+        VALUES(${editionPlan},'/eli/cz/sb/2026/99999/2026-01-01','2026-01-01','2026-02-01','INTERVAL_CHANGED',${digest},${digest},1,${Buffer.byteLength(stagedPayload)},${stagedPayload}::jsonb,now()),
+              (${editionPlan},'/eli/cz/sb/2026/99999/2026-02-01','2026-02-01',NULL,'MISSING_EDITION',NULL,NULL,NULL,NULL,NULL,NULL)`);
       await tx.execute(sql`INSERT INTO legal_library(id,event_id,act,provision,heading,text,effective_from,source_url,sha256,created_by)
         VALUES(${localA},${a},'99999/2026','§ 1','Operation A',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/',${digest},${user}),
               (${localB},${b},'99999/2026','§ 1','Operation B',${fixtureText},'2026-01-01','https://e-sbirka.gov.cz/',${digest},${user})`);
@@ -80,9 +89,11 @@ test('real relational reset and full removal execute in disposable PostgreSQL an
         jobs:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_sync_jobs t ORDER BY id`),
         batches:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_staged_batches t ORDER BY id`),
         state:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_sync_state t ORDER BY collection`),
+        editionPlans:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_edition_staging_plans t ORDER BY id`),
+        stagedEditions:await tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_corpus_staged_editions t ORDER BY plan_id,version_uri`),
       });
       const corpusBefore=await readCorpus();
-      assert.ok(Object.values(corpusBefore).every(rows=>rows.length>0),'all five global tables must be populated');
+      assert.ok(Object.values(corpusBefore).every(rows=>rows.length>0),'all global corpus tables must be populated');
       const readForeignLegal=()=>tx.execute(sql`SELECT to_jsonb(t) AS body FROM legal_library t WHERE id=${localB}`);
       const foreignLegalBefore=await readForeignLegal();
       assert.equal(foreignLegalBefore.length,1);

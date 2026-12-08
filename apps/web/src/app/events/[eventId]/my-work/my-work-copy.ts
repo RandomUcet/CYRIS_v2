@@ -35,6 +35,7 @@ export interface MyWorkCopy {
   patientHandover: string;
   medicalEncounter: string;
   approvedReport: string;
+  due: string;
   paginationAria: string;
   guidanceAria: string;
   howToStart: string;
@@ -75,6 +76,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     patientHandover: 'Pacient čeká na převzetí',
     medicalEncounter: 'Zdravotnický případ',
     approvedReport: 'Schválený protokol',
+    due: 'Do',
     paginationAria: 'Stránkování výsledků',
     guidanceAria: 'Pracovní pomůcky',
     howToStart: 'Jak začít pracovat',
@@ -125,6 +127,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     patientHandover: 'Patient awaiting handover',
     medicalEncounter: 'Medical encounter',
     approvedReport: 'Approved report',
+    due: 'Due',
     paginationAria: 'Result pagination',
     guidanceAria: 'Work guidance',
     howToStart: 'How to get started',
@@ -175,6 +178,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     patientHandover: 'Patient wartet auf Übergabe',
     medicalEncounter: 'Sanitätsfall',
     approvedReport: 'Freigegebener Bericht',
+    due: 'Frist',
     paginationAria: 'Seitennavigation',
     guidanceAria: 'Arbeitshilfen',
     howToStart: 'Erste Schritte',
@@ -225,6 +229,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     patientHandover: 'Pacjent oczekuje na przekazanie',
     medicalEncounter: 'Przypadek medyczny',
     approvedReport: 'Zatwierdzony protokół',
+    due: 'Do',
     paginationAria: 'Stronicowanie wyników',
     guidanceAria: 'Pomoc robocza',
     howToStart: 'Jak rozpocząć pracę',

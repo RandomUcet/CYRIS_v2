@@ -42,6 +42,8 @@ export * from './exercise-advice.js';
 
 export * from './legal-library.js';
 export * from './legal-corpus.js';
+export * from './legal-research-notes.js';
+export * from './communications.js';
 
 export * from './exercise-jobs.js';
 

@@ -1014,7 +1014,6 @@ export class LaboratoryService {
     }
 
     const assigneeId = data.assignedToUserId ?? null;
-    let sendAfterCommit: (() => Promise<void>) | undefined;
     await this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${eventId}:${analysisId}`}))`);
       const [locked]=await tx.select().from(labAnalyses).where(eq(labAnalyses.id,analysisId)).for('update').limit(1);
@@ -1059,10 +1058,9 @@ export class LaboratoryService {
           userId: assigneeId, eventId, type: 'LAB_ASSIGNED', severity: 'ACTION', templateKey: 'lab.assigned',
           templateParams: { analysisNumber: existing.analysisNumber, reason: data.reason },
           resourceId: analysisId, actionUrl: `/events/${eventId}/lab/${analysisId}`, sourceEventId: auditId,
-        }, { client: tx, afterCommit: send => { sendAfterCommit = send; } });
+        }, tx);
       }
     });
-    await sendAfterCommit?.();
 
     return this.getAnalysis(eventId, analysisId, user);
   }

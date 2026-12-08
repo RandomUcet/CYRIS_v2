@@ -16,6 +16,7 @@ const baselines=[
   {version:'2.4.22',count:35,last:'0034_legal_library',database:'cyris_upgrade_2422'},
   {version:'2.5.1',count:42,last:'0041_exercise_inject_setup',database:'cyris_upgrade_251'},
   {version:'2.5.2',count:43,last:'0042_retained_exercise_audit',database:'cyris_upgrade_252'},
+  {version:'2.6.0',count:47,last:'0047_court_disclosures',database:'cyris_upgrade_260'},
 ] as const;
 for(const baseline of baselines)test('populated schema upgrade from '+baseline.version+' preserves exercise and immutable audit',{skip:!enabled},async()=>{
   if(process.env.CYRIS_TEST_DATABASE_ISOLATED!=='true'||!url)throw Error('Dedicated isolated upgrade database required');
@@ -47,10 +48,11 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
     await client`INSERT INTO audit_events(id,event_id,actor_type,action,category,metadata) VALUES(${audit},${a},'SYSTEM','upgrade.fixture','administration','{"fixture":true}'::jsonb)`;
     const before=await client`SELECT to_jsonb(e) AS event,to_jsonb(a) AS audit,to_jsonb(d) AS document FROM events e JOIN audit_events a ON a.event_id=e.id JOIN documents d ON d.event_id=e.id WHERE e.id=${a}`;
     const membershipBefore=await client`SELECT to_jsonb(m) AS membership FROM event_memberships m WHERE user_id=${user} ORDER BY id`;
-    // Populate actual pre-0047 schema before running the final migration.
+    // Populate the actual pre-0047 schema even after subsequent migrations are added.
     let legacy: {ids:string[]; target:string; absent:string; acl:string; before:unknown} | undefined;
-    if(baseline.version==='2.5.2' && journal.entries.at(-1)?.tag==='0047_court_disclosures'){
-      const prefix=journal.entries.slice(0,-1);
+    const disclosuresIndex=journal.entries.findIndex(entry=>entry.tag==='0047_court_disclosures');
+    if(baseline.version==='2.5.2' && disclosuresIndex>=baseline.count){
+      const prefix=journal.entries.slice(0,disclosuresIndex);
       await writeFile(join(temp,'meta','_journal.json'),JSON.stringify({...journal,entries:prefix}));
       for(const entry of prefix.slice(baseline.count))await copyFile(join(folder,entry.tag+'.sql'),join(temp,entry.tag+'.sql'));
       await migrate(db,{migrationsFolder:temp});
@@ -66,8 +68,45 @@ for(const baseline of baselines)test('populated schema upgrade from '+baseline.v
       const history=await client`SELECT to_jsonb(a) AS row FROM audit_events a WHERE id IN ${client(ids)} ORDER BY id`;
       legacy={ids,target,absent,acl,before:history};
     }
+    // Populate genuine pre-0052 internal mail, not post-migration rows.
+    const commsIndex=journal.entries.findIndex(entry=>entry.tag==='0052_communications_maturity');
+    assert.ok(commsIndex>=baseline.count);
+    const commsPrefix=journal.entries.slice(0,commsIndex);
+    await writeFile(join(temp,'meta','_journal.json'),JSON.stringify({...journal,entries:commsPrefix}));
+    for(const entry of commsPrefix.slice(baseline.count))await copyFile(join(folder,entry.tag+'.sql'),join(temp,entry.tag+'.sql'));
+    await migrate(db,{migrationsFolder:temp});
+    const directMsg=randomUUID(),unitMsg=randomUUID(),mixedMsg=randomUUID(),recipient=randomUUID();
+    await client`INSERT INTO users(id,email,display_name) VALUES(${recipient},${recipient+'@example.invalid'},'Migration recipient')`;
+    const [recipientMembership]=await client`INSERT INTO event_memberships(id,event_id,user_id,status) VALUES(gen_random_uuid(),${a},${recipient},'ACTIVE') RETURNING id`;
+    assert.ok(recipientMembership);
+    await client`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${recipientMembership.id},${unit})`;
+    for(const id of [directMsg,unitMsg,mixedMsg]){
+      const thread=randomUUID();
+      await client`INSERT INTO internal_threads(id,event_id,subject,created_by_user_id) VALUES(${thread},${a},'Legacy mail',${user})`;
+      await client`INSERT INTO internal_messages(id,thread_id,event_id,sender_user_id,subject,body,sent_at) VALUES(${id},${thread},${a},${user},'Legacy mail','Legacy body',now())`;
+    }
+    await client`INSERT INTO internal_message_recipients(id,message_id,event_id,recipient_type,recipient_id,folder,read_at) VALUES
+      (gen_random_uuid(),${directMsg},${a},'USER',${recipient},'ARCHIVED',now()),
+      (gen_random_uuid(),${unitMsg},${a},'UNIT',${unit},'INBOX',null),
+      (gen_random_uuid(),${mixedMsg},${a},'USER',${user},'INBOX',null),
+      (gen_random_uuid(),${mixedMsg},${a},'UNIT',${unit},'INBOX',null)`;
     await migrate(db,{migrationsFolder:folder});
     await migrate(db,{migrationsFolder:folder});
+    const migratedMessages=await client`SELECT id,audience_snapshot_status,audience_snapshotted FROM internal_messages WHERE id IN (${directMsg},${unitMsg},${mixedMsg})`;
+    const byId=new Map(migratedMessages.map(row=>[row.id,row]));
+    assert.equal(byId.get(directMsg)?.audience_snapshot_status,'DIRECT_ONLY_MIGRATED');
+    assert.equal(byId.get(unitMsg)?.audience_snapshot_status,'UNVERIFIED_LEGACY');
+    assert.equal(byId.get(mixedMsg)?.audience_snapshot_status,'DIRECT_ONLY_MIGRATED');
+    assert.equal(byId.get(unitMsg)?.audience_snapshotted,false);
+    assert.equal(byId.get(mixedMsg)?.audience_snapshotted,false);
+    const migratedDeliveries=await client`SELECT message_id,user_id,delivery_provenance,folder,read_at FROM internal_message_user_deliveries WHERE message_id IN (${directMsg},${unitMsg},${mixedMsg})`;
+    assert.equal(migratedDeliveries.length,2);
+    assert.ok(migratedDeliveries.every(row=>row.delivery_provenance==='DIRECT_RECIPIENT_BACKFILL'));
+    const direct=migratedDeliveries.find(row=>row.message_id===directMsg);
+    assert.equal(direct?.user_id,recipient);
+    assert.equal(direct?.folder,'ARCHIVED');
+    assert.ok(direct?.read_at);
+    assert.equal(migratedDeliveries.find(row=>row.message_id===mixedMsg)?.user_id,user);
     if(legacy){
       const imported=await client`SELECT id,history_only,revoked_at FROM court_disclosures WHERE id IN ${client(legacy.ids)} ORDER BY id`;
       assert.deepEqual(imported.map(r=>r.id).sort(),[legacy.ids[0],legacy.ids[1],legacy.ids[3]].sort());

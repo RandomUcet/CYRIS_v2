@@ -17,6 +17,10 @@ test('JSOC keeps synthetic-only scope checks and separate record inspector',()=>
  assert.match(s,/aria-pressed=\{selected\?\.id===entry.id\}/);
  assert.match(s,/className=\{styles.split\}/);
  assert.match(s,/current\?\.canGenerate&&!viewAs/);
+ assert.match(s,/\{allowed&&<div><strong>\{t\('jsoc.excon'\)\}/);
+ assert.match(s,/sourceRecordId:sourceFilter\?\.id/);
+ assert.doesNotMatch(s,/formatDate\((?:entry|selected)\.observedAt\)/);
+ assert.match(read('lib/api-client.ts'),/if\(query.sourceRecordId\)params.set\('sourceRecordId',query.sourceRecordId\)/);
 });
 test('new document and JSOC keys exist in all four catalogs',()=>{
  const dict=read('lib/i18n.ts');

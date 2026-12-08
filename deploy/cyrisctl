@@ -1074,6 +1074,48 @@ def cmd_cleanup(args):
             docker_compose_cmd("up","-d","--no-deps","--no-recreate","--wait","--wait-timeout","240",*writers,capture=False)
 
 
+RESTORE_EMAIL_QUARANTINE = """
+DO $quarantine$
+BEGIN
+  IF to_regclass('public.outbox_events') IS NOT NULL THEN
+    UPDATE public.outbox_events
+    SET status='MAIL_UNKNOWN', payload='{}'::jsonb, last_error='restored_snapshot', processed_at=NOW()
+    WHERE event_type='notification.email' AND status IN ('MAIL_QUEUED','MAIL_CHECKING','MAIL_SENDING');
+  END IF;
+  IF to_regclass('public.outbound_email_dispatches') IS NOT NULL THEN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='outbound_email_dispatches' AND column_name='attempt_lease_expires_at'
+    ) THEN
+      UPDATE public.outbound_email_dispatches
+      SET status='QUARANTINED', last_error='restored_snapshot', quarantined_at=NOW(), quarantine_reason='restored_snapshot',
+          attempt_owner_id=NULL, attempt_token=NULL, attempt_lease_expires_at=NULL, updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    ELSIF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='outbound_email_dispatches' AND column_name='quarantined_at'
+    ) THEN
+      UPDATE public.outbound_email_dispatches
+      SET status='QUARANTINED', last_error='restored_snapshot', quarantined_at=NOW(), quarantine_reason='restored_snapshot', updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    ELSE
+      UPDATE public.outbound_email_dispatches
+      SET status='UNKNOWN', last_error='restored_snapshot', updated_at=NOW()
+      WHERE status IN ('QUEUED','FAILED');
+    END IF;
+  END IF;
+END $quarantine$;
+"""
+
+
+def quarantine_restored_notification_email():
+    """The relay can have accepted a later attempt than the database snapshot recorded."""
+    env = load_env()
+    docker_compose_cmd("exec", "-T", "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1",
+                       "-U", env.get("POSTGRES_USER", "cyris"), "-d", env.get("POSTGRES_DB", "cyris"),
+                       "-c", RESTORE_EMAIL_QUARANTINE, capture=False)
+
+
 def cmd_restore(args):
     target = backup_target(args.backup)
     if not target.name.endswith(SNAP_EXT):
@@ -1100,6 +1142,7 @@ def cmd_restore(args):
             return
         services = running_services()
         exchanged = []
+        started_restored_postgres = False
         try:
             if services:
                 docker_compose_cmd("stop", *services, capture=False)
@@ -1110,12 +1153,23 @@ def cmd_restore(args):
                     os.replace(live, previous)
                 exchanged.append(root)
                 os.replace(directory / root, live)
-            if services:
-                docker_compose_cmd("up", "-d", "--force-recreate", "--no-deps", "--wait", "--wait-timeout", "240", *services, capture=False)
+            # Reconcile the restored mail queue before an API can resume delivery, including an offline restore.
+            started_restored_postgres = True
+            docker_compose_cmd("up", "-d", "--force-recreate", "--no-deps", "--wait", "--wait-timeout", "240", "postgres", capture=False)
+            quarantine_restored_notification_email()
+            if "postgres" not in services:
+                docker_compose_cmd("stop", "postgres", capture=False)
+                started_restored_postgres = False
+            remaining = [service for service in services if service != "postgres"]
+            if remaining:
+                docker_compose_cmd("up", "-d", "--force-recreate", "--no-deps", "--wait", "--wait-timeout", "240", *remaining, capture=False)
         except BaseException:
             recovery_complete = False
-            if exchanged and services:
-                docker_compose_cmd("stop", *services, capture=False)
+            started = [*services]
+            if started_restored_postgres and "postgres" not in started:
+                started.append("postgres")
+            if exchanged and started:
+                docker_compose_cmd("stop", *started, capture=False)
             for root in reversed(exchanged):
                 previous = staged[root] / "previous"
                 if paths[root].exists():
@@ -1166,7 +1220,8 @@ def restore_legacy(args, target):
         cmd = ["docker", "compose", "--env-file", CYRIS_ENV_FILE, "-f", CYRIS_COMPOSE_FILE, "exec", "-T",
                "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction",
                "-U", env.get("POSTGRES_USER", "cyris"), "-d", env.get("POSTGRES_DB", "cyris"),
-               "-c", "DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;", "-f", "-"]
+               "-c", "DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;", "-f", "-",
+               "-c", RESTORE_EMAIL_QUARANTINE]
         with dumps[0].open("rb") as stream:
             subprocess.run(cmd, stdin=stream, check=True)
         if bucket.is_dir():

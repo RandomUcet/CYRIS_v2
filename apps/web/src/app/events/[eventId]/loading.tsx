@@ -14,7 +14,7 @@ export default function EventLoading() {
         fontFamily: 'var(--font-sans)',
       }}
     >
-      <span>Loading exercise workspace…</span>
+      <span>Loading operational workspace…</span>
     </main>
   );
 }

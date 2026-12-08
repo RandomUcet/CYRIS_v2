@@ -46,6 +46,8 @@ monitoring connector, incident detector or source of live health information.
 
 ## Acceptance checklist
 
+The [source investigation acceptance](jsoc-source-acceptance/README.md) records the focused PostgreSQL and browser checks.
+
 - Before applying a new version, back up the isolated Preview DB.
 - Run all migrations on a disposable test database first.
 - EXCON can generate; JSOC with both conditions can read, but not

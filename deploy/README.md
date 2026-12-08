@@ -76,6 +76,34 @@ sudo cyrisctl doctor --full   # Comprehensive deep verification (Host, Infra, Ap
 sudo cyrisctl config check    # Verify /etc/cyris/cyris.env completeness and security
 ```
 
+### Optional SMTP relay
+
+Production starts with SMTP disabled. Existing installations with only `SMTP_HOST` and `SMTP_PORT` also need an explicit mode, the relay's hostname, and its permitted sender address. For an existing installation, use the matching release Compose definition that includes the SMTP settings (`cyrisctl update --refresh-compose` during the approved upgrade).
+
+Set these variables in the root-owned `/etc/cyris/cyris.env` (`0600`). Use `starttls` for required STARTTLS or `smtps` for TLS from connection start. In Compose, set `SMTP_PORT` to the relay's port, typically 587 for STARTTLS or 465 for SMTPS. Compose retains `localhost:25` for published-image upgrade and rollback compatibility when the relay address is unset. The hostname must match its certificate. For a private CA, mount its PEM under `/etc/cyris/api-ca` and set `CYRIS_API_EXTRA_CA_CERTS` to its path under `/run/cyris-ca` inside the API container.
+
+```dotenv
+SMTP_MODE=starttls
+SMTP_HOST=smtp.example.org
+SMTP_PORT=587
+SMTP_FROM=cyris@example.org
+SMTP_FROM_NAME='CYRIS System'
+SMTP_NOTIFICATIONS_ENABLED=false
+SMTP_TEST_RECIPIENT=approved-operator-mailbox@example.org
+```
+
+For relay authentication, set both `SMTP_USER` and `SMTP_PASSWORD` in the same protected file. Leave both empty for an encrypted relay that authorizes CYRIS by its source network. Credential changes require recreating the API service to load the updated environment. Use the same Compose project and environment file as `cyrisctl`.
+
+In CYRIS administration, open **System health → Maintenance console**. **Verify SMTP connection** checks the protocol, certificate trust and configured credentials without submitting a message. **Send test email** sends a fixed message to `SMTP_TEST_RECIPIENT` only. It reports relay acceptance. Confirm receipt in the approved mailbox. These actions are audited and may only be used as a platform administrator. Test sends are limited to one per minute per installation. The public readiness endpoint exposes only generic status for an enabled relay, and the optional relay cannot make core readiness fail.
+
+Leave `SMTP_NOTIFICATIONS_ENABLED=false` while verifying the relay. Enable it only once the organization approves sending sign-in reminders to user accounts with email notifications enabled. These relay notifications contain the CYRIS sign-in address and no operational record data. During development, use Mailpit with `SMTP_MODE=capture` and an isolated address such as `operator@example.invalid`.
+
+In **System health → Maintenance console**, **Email queue status** shows aggregate results for notifications queued in the last 24 hours. An accepted message has a positive SMTP reply. A failed message exhausted retries or was explicitly refused. A skipped message failed the current recipient eligibility check. An unknown result means the relay may already have accepted the message. CYRIS leaves those results alone. Confirm acceptance in the relay's own records before sending a replacement.
+
+CYRIS checks the account, membership, email preference, unchanged address and supported record authorization again before dispatch. Proven temporary rejections receive at most three attempts with backoff. Queued notifications expire after 24 hours. The queue applies to the existing notice producers that use the notification service. Other in-app records and the administrator's direct relay test do not enter the queue.
+
+An SMTP relay and the CYRIS database have separate recovery histories. During `cyrisctl restore`, queued and in-progress mail from the restored database becomes **Acceptance unknown** before the API can resume delivery. If using a different database recovery tool, keep notification mail disabled until the restored queue has been quarantined. Confirm any historical acceptance against the relay's records.
+
 ### Database & Migrations
 ```bash
 sudo cyrisctl db status       # View applied vs pending database migrations

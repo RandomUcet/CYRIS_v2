@@ -51,7 +51,7 @@ export function PriorityBadge({ priority }: { priority: string }) {
   const { t } = usePreferences();
   const p = priority.toUpperCase();
   let badgeClass = 'badge-neutral';
-  if (p === 'CRITICAL') badgeClass = 'badge-danger';
+  if (p === 'CRITICAL' || p === 'URGENT') badgeClass = 'badge-danger';
   else if (p === 'HIGH') badgeClass = 'badge-orange';
   else if (p === 'MEDIUM' || p === 'NORMAL') badgeClass = 'badge-info';
   else if (p === 'LOW') badgeClass = 'badge-neutral';

@@ -274,7 +274,13 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             <div style={{ display: 'flex', gap: '8px' }}>
               {!viewAs&&hasPermission('lab.request', eventId) && (
                 <Link className="btn btn-secondary" href={`/events/${eventId}/lab?fromEvidence=${evidenceId}`}>
-                  {locale === 'cs' ? 'Zadat laboratorní rozbor' : 'Request lab analysis'}
+                  {locale === 'cs'
+                    ? 'Zadat laboratorní rozbor'
+                    : locale === 'de'
+                      ? 'Laboranalyse anfordern'
+                      : locale === 'pl'
+                        ? 'Zleć analizę laboratoryjną'
+                        : 'Request lab analysis'}
                 </Link>
               )}
               <button

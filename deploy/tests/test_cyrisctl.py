@@ -103,6 +103,12 @@ class Operations(unittest.TestCase):
         ctl.cmd_restore(self.args)
         for path, data in originals.items():
             self.assertEqual(path.read_bytes(), data)
+        restore_calls = [call.args for call in self.docker.call_args_list]
+        quarantine = next(i for i, args in enumerate(restore_calls) if ctl.RESTORE_EMAIL_QUARANTINE in args)
+        self.assertIn("postgres", restore_calls[quarantine - 1])
+        self.assertNotIn("api", restore_calls[quarantine - 1])
+        self.assertIn("api", restore_calls[quarantine + 1])
+        self.assertNotIn("postgres", restore_calls[quarantine + 1])
         archive.write_bytes(archive.read_bytes()[:-40])
         self.docker.reset_mock()
         with self.assertRaises(subprocess.CalledProcessError):
@@ -121,6 +127,45 @@ class Operations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unhealthy"):
             ctl.cmd_restore(self.args)
         self.assertEqual(live.read_text(), "latest")
+
+    def test_offline_snapshot_quarantines_email_without_leaving_services_running(self):
+        self.args.backup = str(ctl.cmd_backup(self.args))
+        self.docker.reset_mock()
+        self.docker.return_value.stdout = ""
+        ctl.cmd_restore(self.args)
+        calls = [call.args for call in self.docker.call_args_list]
+        self.assertEqual([args[0] for args in calls], ["ps", "up", "exec", "stop"])
+        self.assertEqual(calls[1][-1], "postgres")
+        self.assertIn(ctl.RESTORE_EMAIL_QUARANTINE, calls[2])
+        self.assertEqual(calls[3], ("stop", "postgres"))
+
+    def test_restore_quarantine_sql_covers_outbound_email_dispatches(self):
+        sql_text = ctl.RESTORE_EMAIL_QUARANTINE
+        self.assertIn("public.outbox_events", sql_text)
+        self.assertIn("public.outbound_email_dispatches", sql_text)
+        self.assertIn("status='QUARANTINED'", sql_text)
+        self.assertIn("quarantine_reason='restored_snapshot'", sql_text)
+        self.assertIn("attempt_lease_expires_at=NULL", sql_text)
+        self.assertIn("attempt_token=NULL", sql_text)
+        self.assertIn("WHERE status IN ('QUEUED','FAILED')", sql_text)
+
+    def test_failed_email_quarantine_restores_previous_database_before_resuming_api(self):
+        self.args.backup = str(ctl.cmd_backup(self.args))
+        live = Path(ctl.CYRIS_VAR, "postgres", "item")
+        live.write_text("current database")
+        api_restart_values = []
+
+        def compose(*args, **kw):
+            if ctl.RESTORE_EMAIL_QUARANTINE in args:
+                raise ValueError("synthetic SQL failure")
+            if args[0] == "up" and "api" in args:
+                api_restart_values.append(live.read_text())
+            return Mock(stdout="api\npostgres\n")
+
+        self.docker.side_effect = compose
+        with self.assertRaisesRegex(ValueError, "synthetic SQL failure"):
+            ctl.cmd_restore(self.args)
+        self.assertEqual(api_restart_values, ["current database"])
 
     def test_disallowed_path_and_incomplete_snapshot(self):
         for name in ("env/../config", "/etc/shadow", "postgres/link", "env"):
