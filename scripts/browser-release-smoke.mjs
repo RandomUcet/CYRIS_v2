@@ -245,9 +245,22 @@ try{
       await staleHistory.waitFor();
       assert.equal(await currentBatch.isVisible(),true,'history outage preserves the last loaded batch');
       assert.ok(Number.isFinite(Date.parse(await staleHistory.locator('time').getAttribute('datetime'))));
+      await page.evaluate(() => {
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
       historyOutage=false;
-      await refreshHistory.click();
-      await staleHistory.waitFor({state:'hidden'});
+      try {
+        const refreshOnReturn=page.waitForResponse(r=>r.url()===batchUrl&&r.ok(),{timeout:3000});
+        await page.evaluate(() => {
+          Object.defineProperty(document,'hidden',{configurable:true,value:false});
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await refreshOnReturn;
+        await staleHistory.waitFor({state:'hidden'});
+      } finally {
+        await page.evaluate(() => { delete document.hidden; });
+      }
       await currentBatch.waitFor();
       await batchStatus.selectOption('GENERATING');
       assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');

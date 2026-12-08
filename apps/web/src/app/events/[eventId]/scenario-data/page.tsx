@@ -161,10 +161,15 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   }, [eventId]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const refreshVisibleHistory = () => {
       if (!document.hidden) void load(true);
-    }, 8000);
-    return () => window.clearInterval(timer);
+    };
+    document.addEventListener('visibilitychange', refreshVisibleHistory);
+    const timer = window.setInterval(refreshVisibleHistory, 8000);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshVisibleHistory);
+      window.clearInterval(timer);
+    };
   }, [eventId]);
 
   useEffect(() => {
