@@ -916,6 +916,32 @@ try{
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);
   await work.screenshot({path:join(output,'participant-my-work.png'),fullPage:true});
+  // Keep the real authenticated queue and inject a 503 only into its next refresh.
+  {
+    const queue=work.locator('[aria-labelledby="work-results-heading"]');
+    const task=queue.getByRole('link',{name:/Browser assigned report review/});
+    const refresh=work.getByRole('button',{name:'Refresh',exact:true});
+    const stale=queue.getByRole('status').filter({hasText:'Last known state:'});
+    const sameQueue=url=>url.origin===new URL(base).origin&&url.pathname===`/api/events/${fixture.event}/tasks/my-work`&&url.searchParams.get('view')==='personal';
+    const unavailable=route=>route.fulfill({status:503,json:{message:'Temporary browser fixture outage'}});
+    await work.setViewportSize({width:390,height:844});
+    await work.route(sameQueue,unavailable);
+    try {
+      await refresh.click();
+      await stale.waitFor();
+      assert.equal(await task.isVisible(),true,'Retain previously loaded work during a transient outage');
+      assert.ok(await stale.locator('time[datetime]').getAttribute('datetime'));
+    } finally {
+      await work.unroute(sameQueue,unavailable);
+      await work.setViewportSize({width:1440,height:1000});
+    }
+    const refreshed=work.waitForResponse(response=>sameQueue(new URL(response.url()))&&response.ok());
+    await refresh.click();
+    await refreshed;
+    await stale.waitFor({state:'hidden'});
+    await task.waitFor();
+    console.log('My Work retained the real assigned queue through a simulated server outage and recovered.');
+  }
   await work.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
@@ -955,12 +981,19 @@ try{
   await assertSearchVisible();
   assert.equal((await participant.request.get(taskEndpoint)).status(),200);
   assert.equal((await participant.request.get(base+'/api/auth/me')).status(),200);
+  await work.goto(base+'/events/'+fixture.event+'/my-work');
+  const currentWork=work.getByRole('link',{name:/Browser assigned report review/});
+  await currentWork.waitFor();
   try {
     const revoke=await revocationAdmin.context.request.patch(membershipEndpoint,{data:{status:'INACTIVE'}});
     assert.ok(revoke.ok(),'Membership deactivation HTTP '+revoke.status());
     const denied=await participant.request.get(taskEndpoint);
     assert.ok([403,404].includes(denied.status()),'Revoked participant direct task access HTTP '+denied.status());
     assert.equal((await participant.request.get(myWorkEndpoint)).status(),403);
+    const refresh=work.getByRole('button',{name:'Refresh',exact:true});
+    if (await currentWork.isVisible() && await refresh.isEnabled()) await refresh.click();
+    await currentWork.waitFor({state:'hidden'});
+    assert.equal(await work.getByText('Last known state:',{exact:false}).count(),0,'An actual access denial must never show stale tasks');
     const hidden=await searchTask();
     assert.equal(hidden.total,0,'Revoked membership must not leak search hit counts');
     assert.deepEqual(hidden.results,[],'Revoked membership must not leak indexed documents');
