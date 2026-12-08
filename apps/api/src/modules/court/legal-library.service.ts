@@ -1492,44 +1492,52 @@ export class LegalLibraryService {
     if (!event || ['CLOSED', 'ARCHIVED'].includes(event.status)) throw new ConflictException('Operation is read-only');
 
     if (input.targetType && input.targetId) {
-      if (input.targetType === 'COURT_CASE') {
-        const [target] = await this.db.client
-          .select({ id: courtCases.id })
-          .from(courtCases)
-          .where(and(eq(courtCases.id, input.targetId), eq(courtCases.eventId, eventId)))
-          .limit(1);
-        if (!target && isManager) throw new NotFoundException('Court case not found in this operation');
-        if (!target || (this.resourceAccess &&
-            !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_READ)))) {
-          throw new ForbiddenException('Access to target court case is required');
+      const isCourt = input.targetType === 'COURT_CASE';
+      const [target] = isCourt
+        ? await this.db.client
+            .select({ id: courtCases.id })
+            .from(courtCases)
+            .where(and(eq(courtCases.id, input.targetId), eq(courtCases.eventId, eventId)))
+            .limit(1)
+        : await this.db.client
+            .select({ id: cases.id })
+            .from(cases)
+            .innerJoin(resources, eq(resources.id, cases.id))
+            .where(and(eq(cases.id, input.targetId), eq(resources.eventId, eventId)))
+            .limit(1);
+      const readPermission = isCourt ? Permissions.COURT_READ : Permissions.CASE_READ;
+      const writePermissions = isCourt
+        ? [Permissions.COURT_UPDATE, Permissions.COURT_FILING_CREATE]
+        : [Permissions.CASE_UPDATE];
+      const mayWriteInOperation = async () => {
+        for (const permission of writePermissions) {
+          if (await this.auth.authorize({ user, permission, context: { eventId }, txClient: this.db.client })) return true;
         }
-
-        if (!isManager) {
-          const allowed = this.resourceAccess
-            ? (await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_UPDATE)) ||
-              (await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_FILING_CREATE))
-            : (await this.auth.authorize({ user, permission: Permissions.COURT_UPDATE, context: { eventId }, txClient: this.db.client })) ||
-              (await this.auth.authorize({ user, permission: Permissions.COURT_FILING_CREATE, context: { eventId }, txClient: this.db.client }));
-          if (!allowed) throw new ForbiddenException('Court case update or filing permission required to attach legal note');
-        }
-      } else {
-        const [target] = await this.db.client
-          .select({ id: cases.id })
-          .from(cases)
-          .innerJoin(resources, eq(resources.id, cases.id))
-          .where(and(eq(cases.id, input.targetId), eq(resources.eventId, eventId)))
-          .limit(1);
-        if (!target && isManager) throw new NotFoundException('Investigation case not found in this operation');
-        if (!target || (this.resourceAccess &&
-            !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.CASE_READ)))) {
-          throw new ForbiddenException('Access to target investigation case is required');
-        }
-
-        if (!isManager) {
-          const allowed = this.resourceAccess
-            ? await this.resourceAccess.canAccessResource(user, target.id, Permissions.CASE_UPDATE)
-            : await this.auth.authorize({ user, permission: Permissions.CASE_UPDATE, context: { eventId }, txClient: this.db.client });
-          if (!allowed) throw new ForbiddenException('Case update permission required to attach legal note');
+        return false;
+      };
+      const targetName = isCourt ? 'court case' : 'investigation case';
+      const missing = () => new NotFoundException(`Target ${targetName} not found in this operation`);
+      const noWrite = () => new ForbiddenException(isCourt
+        ? 'Court case update or filing permission required to attach legal note'
+        : 'Case update permission required to attach legal note');
+      if (!target) {
+        // Preserve the not-found contract for operation-wide writers, while
+        // masking unavailable targets for callers whose permissions are scoped.
+        if (isManager || await mayWriteInOperation()) throw missing();
+        throw noWrite();
+      }
+      if (this.resourceAccess &&
+          !(await this.resourceAccess.canAccessResource(user, target.id, readPermission))) {
+        if (!isManager && !(await mayWriteInOperation())) throw noWrite();
+        throw new ForbiddenException(`Access to target ${targetName} is required`);
+      }
+      if (!isManager) {
+        const access = this.resourceAccess;
+        if (!access) {
+          if (!(await mayWriteInOperation())) throw noWrite();
+        } else {
+          const canWrite = await access.canAccessResourcePermissions(user, target.id, writePermissions);
+          if (!writePermissions.some((permission) => canWrite.has(permission))) throw noWrite();
         }
       }
     }

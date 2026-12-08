@@ -52,8 +52,9 @@ test('unit-scoped CASE_UPDATE investigator lists and attaches notes only to upda
    return new Set<string>();
   },
   canAccessResource: async (_u: unknown, resourceId: string, permission: string) =>
-   (permission === 'case.read' && resourceId !== restrictedCaseId) ||
-   (permission === 'case.update' && resourceId !== otherUnitCaseId),
+   permission === 'case.read' && resourceId !== restrictedCaseId,
+  canAccessResourcePermissions: async (_u: unknown, resourceId: string, permissions: string[]) =>
+   new Set(permissions.filter((permission) => permission === 'case.update' && resourceId !== otherUnitCaseId)),
  };
 
  const selectResults: unknown[][] = [
