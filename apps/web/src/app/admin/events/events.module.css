@@ -31,3 +31,27 @@
 .archiveBody strong{overflow-wrap:anywhere}
 .archiveActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
 @media(max-width:700px){.rowActions{min-width:0}.secondaryActions{grid-template-columns:1fr}.secondaryActions button,.archiveActions button{min-height:44px}}
+
+
+.operationTable{background:var(--bg-panel);border:1px solid var(--border-default);border-radius:var(--radius-sm);overflow:hidden}
+.operationName{overflow-wrap:anywhere}
+
+/* Keep one accessible, sortable table. On phones, each operation uses the
+   full row width and its actions run underneath instead of off-screen. */
+@media(max-width:620px){
+  .operationTable :global(.data-table-container){border:0}
+  .operationTable :global(.data-table),
+  .operationTable :global(.data-table thead),
+  .operationTable :global(.data-table tbody){display:block}
+  .operationTable :global(.data-table tr){display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+  .operationTable :global(.data-table thead tr){background:var(--bg-surface);border-block-end:1px solid var(--border-default)}
+  .operationTable :global(.data-table tbody tr){padding:11px 12px;gap:7px 10px}
+  .operationTable :global(.data-table tbody tr + tr){border-block-start:1px solid var(--border-default)}
+  .operationTable :global(.data-table th){position:static;width:auto!important;min-height:44px;border:0;white-space:normal}
+  .operationTable :global(.data-table th:not([aria-sort])){position:absolute;width:1px!important;height:1px;min-height:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .operationTable :global(.data-table td){display:block;padding:0;min-width:0;border:0;overflow-wrap:anywhere}
+  .operationTable :global(.data-table td[data-column="status"]){align-self:start;justify-self:end}
+  .operationTable :global(.data-table td[data-column="actions"]){grid-column:1 / -1}
+  .operationName{flex-wrap:wrap}
+  .actionGroup button{padding-inline:7px}
+}

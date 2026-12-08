@@ -438,7 +438,7 @@ export default function AdminEventsPage() {
       header: t('field.name'),
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div className={styles.operationName} style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
             {item.name}
             {currentEvent?.id === item.id && (
               <span
@@ -471,6 +471,7 @@ export default function AdminEventsPage() {
       width: '120px',
     },
     {
+      key: 'localeTimezone',
       header: t('field.localeTimezone'),
       accessor: (item) => (
         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -487,6 +488,7 @@ export default function AdminEventsPage() {
       width: '160px',
     },
     {
+      key: 'schedule',
       header: t('field.schedule'),
       accessor: (item) => (
         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -505,6 +507,7 @@ export default function AdminEventsPage() {
       width: '180px',
     },
     {
+      key: 'actions',
       header: t('field.actions'),
       accessor: (item) => {
         const canExcon = isPlatformAdmin || hasPermission('scenario.manage', item.id);
@@ -673,7 +676,7 @@ export default function AdminEventsPage() {
             onAction={canManage ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+          <div className={styles.operationTable}>
             <DataTable
               columns={columns}
               data={filteredEvents}

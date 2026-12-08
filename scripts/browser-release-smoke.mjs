@@ -344,6 +344,15 @@ try{
     assert.ok(await filters.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await trigger.click();
     await panel.waitFor();
+    const mobileTable=page.getByRole('table').filter({has:trigger});
+    const tableWidth=await mobileTable.evaluate(el=>({width:el.scrollWidth,container:el.parentElement.clientWidth}));
+    assert.ok(tableWidth.width<=tableWidth.container+1);
+    const actionRect=await trigger.boundingBox();
+    assert.ok(actionRect&&actionRect.x>=0&&actionRect.x+actionRect.width<=390&&actionRect.height>=44);
+    const nameHeader=mobileTable.getByRole('columnheader').filter({has:page.getByText('Name',{exact:true})});
+    await nameHeader.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await nameHeader.getAttribute('aria-sort'),'ascending');
     await page.screenshot({path:join(output,'admin-events-actions-mobile.png'),fullPage:true});
     await trigger.click();
     await page.setViewportSize({width:1440,height:1000});
