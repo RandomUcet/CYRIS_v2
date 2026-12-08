@@ -218,6 +218,75 @@ class Operations(unittest.TestCase):
                         ctl.release_asset(rel, "asset")
 
 
+    def _self_update_release_fixture(self, *, tag="v2.7.0", manifest_version="2.7.0",
+                                     cli=b"print('verified test fixture')\n", digest=None,
+                                     prerelease=False):
+        manifest = json.dumps({
+            "version": manifest_version,
+            "images": {name: f"ghcr.io/randomucet/cyris-{name}@sha256:" + "a" * 64
+                       for name in ctl.APP_SERVICES},
+        }).encode()
+        release = {
+            "tag_name": tag, "draft": False, "prerelease": prerelease,
+            "assets": [
+                {"id": 101, "name": "release-manifest.json",
+                 "digest": "sha256:" + hashlib.sha256(manifest).hexdigest()},
+                {"id": 102, "name": "cyrisctl",
+                 "digest": digest if digest is not None else "sha256:" + hashlib.sha256(cli).hexdigest()},
+            ],
+        }
+        def get(endpoint, accept=None, **_):
+            if endpoint in {"/releases/latest", "/releases/tags/v2.7.0"}:
+                return json.dumps(release).encode()
+            self.assertEqual(accept, "application/octet-stream")
+            return {"/releases/assets/101": manifest, "/releases/assets/102": cli}[endpoint]
+        return get, cli
+
+    def test_self_update_pins_release_and_changes_only_cli(self):
+        for version, endpoint in [(None, "/releases/latest"),
+                                  ("v2.7.0", "/releases/tags/v2.7.0"),
+                                  ("2.7.0", "/releases/tags/v2.7.0")]:
+            with self.subTest(version=version):
+                cli_path = Path(ctl.CYRIS_OPT, "bin", "cyrisctl")
+                cli_path.parent.mkdir(exist_ok=True)
+                cli_path.write_bytes(b"old-cli")
+                get, cli = self._self_update_release_fixture()
+                with patch.object(ctl, "github_get", side_effect=get) as fetch, \
+                     patch.object(ctl, "run_command") as runner:
+                    ctl.cmd_self_update(argparse.Namespace(version=version))
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 [endpoint, "/releases/assets/101", "/releases/assets/102"])
+                self.assertEqual(cli_path.read_bytes(), cli)
+                self.assertEqual(cli_path.stat().st_mode & 0o777, 0o755)
+                runner.assert_not_called()
+        self.docker.assert_not_called()
+
+    def test_self_update_does_not_replace_cli_on_verification_failure(self):
+        cli_path = Path(ctl.CYRIS_OPT, "bin", "cyrisctl")
+        cli_path.parent.mkdir()
+        cli_path.write_bytes(b"old-cli")
+        for overrides, expected in [
+            ({"tag": "v2.7.1"}, ValueError),
+            ({"prerelease": True}, ValueError),
+            ({"manifest_version": "2.7.1"}, ValueError),
+            ({"digest": "sha256:" + "b" * 64}, ValueError),
+            ({"cli": b"def invalid("}, SyntaxError),
+        ]:
+            with self.subTest(overrides=overrides):
+                get, _ = self._self_update_release_fixture(**overrides)
+                with patch.object(ctl, "github_get", side_effect=get) as fetch:
+                    with self.assertRaises(expected):
+                        ctl.cmd_self_update(argparse.Namespace(version="v2.7.0"))
+                self.assertEqual(fetch.call_args_list[0].args[0], "/releases/tags/v2.7.0")
+                self.assertEqual(cli_path.read_bytes(), b"old-cli")
+        with patch.object(ctl, "github_get") as fetch:
+            for invalid in ("", "v2.7.0-rc.1", "latest"):
+                with self.subTest(version=invalid), self.assertRaises(ValueError):
+                    ctl.cmd_self_update(argparse.Namespace(version=invalid))
+            fetch.assert_not_called()
+        self.assertEqual(cli_path.read_bytes(), b"old-cli")
+        self.docker.assert_not_called()
+
     def test_ghcr_verify_inspects_all_three_images_by_digest(self):
         images = {s: f"ghcr.io/randomucet/cyris-{s}@sha256:" + "a"*64 for s in ctl.APP_SERVICES}
         release = {"tag_name": "v2.0.3"}
