@@ -25,7 +25,8 @@ export type SupportInboxQuery = z.infer<typeof SupportInboxQuerySchema>;
 export const SupportInboxSchema = z.object({
   canManage: z.boolean(), threads: z.array(SupportThreadSchema),
   page: z.number().int().optional(), pageSize: z.number().int().optional(), total: z.number().int().optional(),
-  waiting: z.number().int().optional(), queueRevision: z.string().optional(),
+  waiting: z.number().int().optional(), resolvedCount: z.number().int().nonnegative().optional(),
+  queueRevision: z.string().optional(),
   selectedThread: SupportThreadSchema.nullable().optional(),
 });
 export type SupportThread=z.infer<typeof SupportThreadSchema>;

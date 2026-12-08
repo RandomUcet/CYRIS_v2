@@ -133,6 +133,10 @@ try {
 
     const participant = await signIn(fixture.requesterEmail);
     assert.equal(await assigned(participant).count(), 0);
+    const counts = await participant.request.get(api + '?page=1&queue=ACTIVE');
+    assert.equal(counts.status(), 200);
+    assert.equal((await counts.json()).resolvedCount, 1, 'Only this participant’s resolved requests in this operation count');
+    await participant.getByRole('button', { name: 'Vyřešeno 1', exact: true }).waitFor();
     assert.equal(await requestButton(participant, otherTitle).count(), 0);
     const disallowed = await participant.request.get(api + '?page=1&queue=ASSIGNED_TO_ME');
     assert.equal(disallowed.status(), 403);
@@ -143,7 +147,7 @@ try {
     await capture(participant, 'participant-reply', [390]);
     await changeRequest(participant, 'resolve', () => participant.getByRole('button', { name: 'Označit jako vyřešené' }).click());
     await requestButton(participant, primaryTitle).waitFor({ state: 'hidden' });
-    await participant.getByRole('button', { name: 'Vyřešeno', exact: true }).click();
+    await participant.getByRole('button', { name: 'Vyřešeno 2', exact: true }).click();
     await requestButton(participant, primaryTitle).waitFor();
     console.log('Four locales, active and assigned queues, reassignment, participant reply, closure and access boundaries passed.');
   }
