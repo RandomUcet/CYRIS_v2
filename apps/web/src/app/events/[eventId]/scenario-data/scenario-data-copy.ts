@@ -102,6 +102,7 @@ type CopyTable = {
   refreshHistory: string;
   loadingHistory: string;
   historyUnavailable: string;
+  linkedBatchMissing: string;
   historyStale: string;
   noFilterMatches: string;
   clearHistoryFilters: string;
@@ -259,6 +260,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Obnovit',
     loadingHistory: 'Načítám historii…',
     historyUnavailable: 'Historie není dostupná',
+    linkedBatchMissing: 'Odkazovaná dávka v historii této operace není dostupná.',
     historyStale: 'Historii se nepodařilo obnovit. Zobrazuji poslední načtený stav z:',
     noFilterMatches: 'Žádné dávky neodpovídají filtru.',
     clearHistoryFilters: 'Zrušit filtry',
@@ -419,6 +421,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Refresh',
     loadingHistory: 'Loading history…',
     historyUnavailable: 'History unavailable',
+    linkedBatchMissing: 'The linked batch is not available in this operation’s history.',
     historyStale: 'Could not refresh history. Showing the last loaded data from:',
     noFilterMatches: 'No batches match the current filter.',
     clearHistoryFilters: 'Clear filters',
@@ -579,6 +582,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Aktualisieren',
     loadingHistory: 'Verlauf wird geladen…',
     historyUnavailable: 'Verlauf nicht verfügbar',
+    linkedBatchMissing: 'Der verlinkte Datensatz ist im Verlauf dieser Operation nicht verfügbar.',
     historyStale: 'Der Verlauf konnte nicht aktualisiert werden. Letzter geladener Stand:',
     noFilterMatches: 'Keine Datensätze entsprechen dem Filter.',
     clearHistoryFilters: 'Filter zurücksetzen',
@@ -739,6 +743,7 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     refreshHistory: 'Odśwież',
     loadingHistory: 'Ładowanie historii…',
     historyUnavailable: 'Historia niedostępna',
+    linkedBatchMissing: 'Partia z odnośnika nie jest dostępna w historii tej operacji.',
     historyStale: 'Nie udało się odświeżyć historii. Ostatnie wczytane dane z:',
     noFilterMatches: 'Brak partii spełniających filtr.',
     clearHistoryFilters: 'Wyczyść filtry',

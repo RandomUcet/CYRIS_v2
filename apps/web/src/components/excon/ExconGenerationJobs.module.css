@@ -93,6 +93,15 @@
   text-decoration: none;
 }
 
+.jobs .batchLink {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  font-weight: 650;
+  min-height: 30px;
+  max-width: 100%;
+}
+
 .jobs a:hover {
   text-decoration: underline;
 }
@@ -109,8 +118,9 @@
   .jobs li {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .jobs li strong {
+  .jobs li .batchLink {
     grid-column: 1 / -1;
+    min-height: 44px;
   }
   .jobs li button {
     min-height: 44px;

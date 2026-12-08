@@ -175,7 +175,13 @@ export function ExconGenerationJobs({
             const done = row.prepared ?? 0;
             return (
               <li key={row.id}>
-                <strong>{row.identifier}</strong>
+                <Link
+                  className={styles.batchLink}
+                  href={`/events/${eventId}/scenario-data#scenario-batch-${encodeURIComponent(row.id)}`}
+                  scroll={false}
+                >
+                  {row.identifier}
+                </Link>
                 <span className={styles.state}>
                   {row.generation?.pauseRequested
                     ? t('control.jobsPausePending')

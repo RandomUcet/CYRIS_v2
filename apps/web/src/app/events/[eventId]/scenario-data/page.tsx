@@ -98,6 +98,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
   const [historyError, setHistoryError] = useState(false);
   const [lastHistoryRefresh, setLastHistoryRefresh] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [linkedBatch, setLinkedBatch] = useState('');
+  const linkedBatchFocus = useRef('');
   const [historyFilter, setHistoryFilter] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
   const historySearch = useRef<HTMLInputElement>(null);
@@ -337,6 +339,30 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
       (historyFilter === 'ALL' || scenarioBatchHistoryStatus(batch) === historyFilter) &&
       scenarioHistoryMatches(batch, historyQueryTrimmed),
   );
+  const linkedRowExists = Boolean(linkedBatch && history.some(batch => batch.id === linkedBatch));
+  const linkedRowMissing = Boolean(linkedBatch && !historyError && !historyLoading && !batches.some(batch => batch.id === linkedBatch));
+
+  useEffect(() => {
+    const readHash = () => {
+      const match = /^#scenario-batch-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(window.location.hash);
+      const id = match?.[1]?.toLowerCase() ?? '';
+      if (id !== linkedBatchFocus.current) linkedBatchFocus.current = '';
+      setLinkedBatch(id);
+    };
+    readHash();
+    window.addEventListener('hashchange', readHash);
+    return () => window.removeEventListener('hashchange', readHash);
+  }, []);
+
+  useEffect(() => {
+    if (linkedBatchFocus.current === linkedBatch || (!linkedRowExists && !linkedRowMissing)) return;
+    const target = document.getElementById(linkedRowExists ? `scenario-batch-${linkedBatch}` : 'scenario-batch-unavailable');
+    if (!target) return;
+    linkedBatchFocus.current = linkedBatch;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  }, [linkedBatch, linkedRowExists, linkedRowMissing]);
+
   const activeJob = draft?.generation?.state === 'QUEUED' || draft?.generation?.state === 'RUNNING';
   const jobUpdatedAt = draft?.generation?.updatedAt;
   const activeBatches = batches.filter(b => b.generation?.state === 'QUEUED' || b.generation?.state === 'RUNNING');
@@ -927,17 +953,26 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               )}
 
               <div className={styles.batchList}>
+                {linkedRowMissing && (
+                  <p id="scenario-batch-unavailable" className={styles.emptyText} tabIndex={-1} role="status">
+                    {copy.linkedBatchMissing}
+                  </p>
+                )}
                 {history.map(b => {
                   const isOpened = draft?.id === b.id;
                   const isBusyJob = ['QUEUED', 'RUNNING'].includes(b.generation?.state ?? '');
                   return (
                     <div
                       key={b.id}
+                      id={`scenario-batch-${b.id}`}
+                      tabIndex={-1}
+                      role="group"
+                      aria-labelledby={`scenario-batch-label-${b.id}`}
                       className={isOpened ? `${styles.batchRow} ${styles.batchRowActive}` : styles.batchRow}
                     >
                       <div className={styles.batchMain}>
                         <div className={styles.batchTopLine}>
-                          <span className={styles.batchCode}>{b.identifier}</span>
+                          <span id={`scenario-batch-label-${b.id}`} className={styles.batchCode}>{b.identifier}</span>
                           <span className={styles.badge}>{b.source === 'SPARK' ? copy.sourceSpark : copy.sourceLocal}</span>
                           <span className={badgeClassForState(b.status)}>{statusName(b.status)}</span>
                           {b.status === 'DRAFT' && b.generation && (
