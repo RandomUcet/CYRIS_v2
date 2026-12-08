@@ -198,11 +198,37 @@ function LegalWorkspace({
   const [jumpSectionInput, setJumpSectionInput] = useState('');
 
   // Version comparison state
-  const [compareProvision, setCompareProvision] = useState('');
-  const [compareFromDate, setCompareFromDate] = useState('');
-  const [compareToDate, setCompareToDate] = useState('');
+  const [compareProvisionInput, setCompareProvisionInput] = useState<string | null>(null);
+  const [compareFromInput, setCompareFromInput] = useState<string | null>(null);
+  const [compareToInput, setCompareToInput] = useState<string | null>(null);
   const [compareResult, setCompareResult] = useState<LegalVersionCompareResult | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState(false);
+  const compareAbortRef = useRef<AbortController | null>(null);
+  const compareProvision = compareProvisionInput ?? actProvisions[0]?.provision ?? '';
+  const compareFromDate = compareFromInput ?? actVersions[1]?.effectiveFrom ?? actVersions[0]?.effectiveFrom ?? '';
+  const compareToDate = compareToInput ?? actVersions[0]?.effectiveFrom ?? '';
+
+  function clearComparison() {
+    compareAbortRef.current?.abort();
+    compareAbortRef.current = null;
+    setCompareResult(null);
+    setCompareLoading(false);
+    setCompareError(false);
+  }
+
+  function selectReaderAct(act: string) {
+    if (act !== selectedAct) {
+      clearComparison();
+      setActVersions([]);
+      setActProvisions([]);
+      setCompareProvisionInput(null);
+      setCompareFromInput(null);
+      setCompareToInput(null);
+      setSelectedAct(act);
+    }
+    setReaderTab('provisions');
+  }
 
   // Right inspector: pinned sources, AI research, saved notes
   const [inspectorTab, setInspectorTab] = useState<'research' | 'notes'>('research');
@@ -236,6 +262,7 @@ function LegalWorkspace({
     return () => {
       aliveRef.current = false;
       searchAbortRef.current?.abort();
+      compareAbortRef.current?.abort();
     };
   }, []);
 
@@ -277,28 +304,14 @@ function LegalWorkspace({
       apiClient.getLegalActProvisions(eventId, selectedAct, date, actFilter),
     ]).then(([verRes, provRes]) => {
       if (cancelled || !aliveRef.current) return;
-      if (verRes.ok && verRes.data) {
-        setActVersions(verRes.data.versions);
-        if (verRes.data.versions.length >= 2) {
-          setCompareToDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
-          setCompareFromDate((prev) => prev || verRes.data!.versions[1]!.effectiveFrom);
-        } else if (verRes.data.versions.length === 1) {
-          setCompareToDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
-          setCompareFromDate((prev) => prev || verRes.data!.versions[0]!.effectiveFrom);
-        }
-      }
-      if (provRes.ok && provRes.data) {
-        setActProvisions(provRes.data.provisions);
-        if (provRes.data.provisions.length > 0 && !compareProvision) {
-          setCompareProvision(provRes.data.provisions[0]!.provision);
-        }
-      }
+      if (verRes.ok && verRes.data) setActVersions(verRes.data.versions);
+      if (provRes.ok && provRes.data) setActProvisions(provRes.data.provisions);
       setReaderLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [eventId, selectedAct, date, actFilter, compareProvision]);
+  }, [eventId, selectedAct, date, actFilter]);
 
   const runUnifiedSearch = async () => {
     if (!date) return;
@@ -330,18 +343,31 @@ function LegalWorkspace({
   };
 
   const runComparison = async () => {
-    if (!selectedAct || !compareProvision || !compareFromDate || !compareToDate) return;
+    const provision = compareProvision.trim();
+    if (!selectedAct || !provision || !compareFromDate || !compareToDate) return;
+    clearComparison();
+    // A submitted comparison belongs to these specific inputs, not to later reader defaults.
+    setCompareProvisionInput(provision);
+    setCompareFromInput(compareFromDate);
+    setCompareToInput(compareToDate);
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
     setCompareLoading(true);
-    const res = await apiClient.compareLegalProvision(
-      eventId,
-      selectedAct,
-      compareProvision,
-      compareFromDate,
-      compareToDate,
-    );
-    if (!aliveRef.current) return;
-    if (res.ok && res.data) setCompareResult(res.data);
-    setCompareLoading(false);
+    try {
+      const res = await apiClient.compareLegalProvision(
+        eventId, selectedAct, provision, compareFromDate, compareToDate, controller.signal,
+      );
+      if (controller.signal.aborted || !aliveRef.current) return;
+      if (res.ok && res.data) {
+        setCompareResult(res.data);
+      } else {
+        setCompareError(true);
+      }
+    } catch {
+      if (!controller.signal.aborted && aliveRef.current) setCompareError(true);
+    } finally {
+      if (!controller.signal.aborted && aliveRef.current) setCompareLoading(false);
+    }
   };
 
   const togglePin = (record: LegalProvisionRecord) => {
@@ -561,11 +587,8 @@ function LegalWorkspace({
     if (ref.kind === 'ACT' && ref.act) {
       const actInCatalog = acts.find((a) => a.act === ref.act);
       if (actInCatalog) {
-        setSelectedAct(actInCatalog.act);
+        selectReaderAct(actInCatalog.act);
         setActFilter('');
-        setCompareProvision('');
-        setCompareResult(null);
-        setReaderTab('provisions');
       } else {
         setLeftTab('search');
         setSearchQuery(ref.act);
@@ -719,10 +742,8 @@ function LegalWorkspace({
                         type="button"
                         className={`${styles.actButton} ${selectedAct === item.act ? styles.actButtonActive : ''}`}
                         onClick={() => {
-                          setSelectedAct(item.act);
-                          setCompareProvision('');
-                          setCompareResult(null);
-                          setReaderTab('provisions');
+                          selectReaderAct(item.act);
+                          setActFilter('');
                         }}
                       >
                         <div className={styles.actHeader}>
@@ -835,9 +856,8 @@ function LegalWorkspace({
                               type="button"
                               className={styles.smallBtn}
                               onClick={() => {
-                                setSelectedAct(item.act);
+                                selectReaderAct(item.act);
                                 setActFilter(item.provision);
-                                setReaderTab('provisions');
                               }}
                             >
                               {item.act} Sb.
@@ -1057,7 +1077,8 @@ function LegalWorkspace({
                                   type="button"
                                   className={styles.smallBtn}
                                   onClick={() => {
-                                    setCompareProvision(p.provision);
+                                    if (p.provision !== compareProvision) clearComparison();
+                                    setCompareProvisionInput(p.provision);
                                     setReaderTab('compare');
                                   }}
                                 >
@@ -1096,7 +1117,7 @@ function LegalWorkspace({
                         <input
                           type="text"
                           value={compareProvision}
-                          onChange={(e) => setCompareProvision(e.target.value)}
+                          onChange={(e) => { clearComparison(); setCompareProvisionInput(e.target.value); }}
                           placeholder="§ 205"
                         />
                       </label>
@@ -1105,7 +1126,7 @@ function LegalWorkspace({
                         <input
                           type="date"
                           value={compareFromDate}
-                          onChange={(e) => setCompareFromDate(e.target.value)}
+                          onChange={(e) => { clearComparison(); setCompareFromInput(e.target.value); }}
                         />
                       </label>
                       <label className={styles.field}>
@@ -1113,7 +1134,7 @@ function LegalWorkspace({
                         <input
                           type="date"
                           value={compareToDate}
-                          onChange={(e) => setCompareToDate(e.target.value)}
+                          onChange={(e) => { clearComparison(); setCompareToInput(e.target.value); }}
                         />
                       </label>
                     </div>
@@ -1121,17 +1142,20 @@ function LegalWorkspace({
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={compareLoading || !compareProvision || !compareFromDate || !compareToDate}
+                        disabled={compareLoading || !compareProvision.trim() || !compareFromDate || !compareToDate}
                         onClick={() => void runComparison()}
                       >
                         {compareLoading ? copy.searching : copy.compareRun}
                       </button>
                     </div>
+                    {compareError && <p className={styles.alertBox} role="alert">{copy.compareError}</p>}
                     {compareResult && (
                       <>
-                        <p className={compareResult.changed ? styles.statusBadgeWarn : styles.statusBadgeOk}>
-                          {compareResult.changed ? copy.compareChanged : copy.compareUnchanged}
-                        </p>
+                        {(compareResult.from || compareResult.to) && (
+                          <p className={compareResult.changed ? styles.statusBadgeWarn : styles.statusBadgeOk}>
+                            {compareResult.changed ? copy.compareChanged : copy.compareUnchanged}
+                          </p>
+                        )}
                         <div className={styles.formGrid}>
                           <div className={styles.provisionCard}>
                             <strong>{copy.compareVersionHeader(compareResult.fromDate)}</strong>

@@ -64,6 +64,7 @@ export interface LegalLibraryCopy {
   compareFromDate: string;
   compareToDate: string;
   compareRun: string;
+  compareError: string;
   compareUnchanged: string;
   compareChanged: string;
   compareMissingVersion: string;
@@ -191,6 +192,7 @@ const CS: LegalLibraryCopy = {
   compareFromDate: 'Datum A (dřívější)',
   compareToDate: 'Datum B (novější)',
   compareRun: 'Porovnat znění',
+  compareError: 'Porovnání se nepodařilo načíst. Zkuste to znovu.',
   compareUnchanged: 'Znění k oběma datům je totožné (shodný SHA-256).',
   compareChanged: 'Zjištěny rozdíly mezi vybranými časovými verzemi.',
   compareMissingVersion: 'Pro toto datum není v uloženém korpusu účinná verze.',
@@ -318,6 +320,7 @@ const EN: LegalLibraryCopy = {
   compareFromDate: 'Date A (earlier)',
   compareToDate: 'Date B (later)',
   compareRun: 'Compare wording',
+  compareError: 'The comparison could not be loaded. Try again.',
   compareUnchanged: 'Wording on both dates is identical (matching SHA-256).',
   compareChanged: 'Differences detected between the selected historical versions.',
   compareMissingVersion: 'No effective version stored for this date.',
@@ -445,6 +448,7 @@ const DE: LegalLibraryCopy = {
   compareFromDate: 'Datum A (früher)',
   compareToDate: 'Datum B (später)',
   compareRun: 'Fassungen vergleichen',
+  compareError: 'Der Vergleich konnte nicht geladen werden. Versuchen Sie es erneut.',
   compareUnchanged: 'Der Wortlaut ist zu beiden Stichtagen identisch (gleicher SHA-256).',
   compareChanged: 'Unterschiede zwischen den gewählten Fassungen erkannt.',
   compareMissingVersion: 'Keine gültige Fassung für diesen Stichtag gespeichert.',
@@ -572,6 +576,7 @@ const PL: LegalLibraryCopy = {
   compareFromDate: 'Data A (wcześniejsza)',
   compareToDate: 'Data B (późniejsza)',
   compareRun: 'Porównaj brzmienie',
+  compareError: 'Nie udało się wczytać porównania. Spróbuj ponownie.',
   compareUnchanged: 'Brzmienie w obu datach jest identyczne (ten sam SHA-256).',
   compareChanged: 'Wykryto różnice między wybranymi wersjami czasowymi.',
   compareMissingVersion: 'Brak zapisanej obowiązującej wersji dla tej daty.',
