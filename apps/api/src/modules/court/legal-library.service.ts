@@ -1182,41 +1182,42 @@ export class LegalLibraryService {
     investigationCases: Array<{ id: string; number: string; title: string; status: string }>;
   }> {
     await this.read(eventId, user);
-    const [canCourt, canCase] = await Promise.all([
-      Promise.any([
-        this.auth.authorize({ user, permission: Permissions.COURT_UPDATE, context: { eventId } }).then((ok) => (ok ? true : Promise.reject())),
-        this.auth.authorize({ user, permission: Permissions.COURT_FILING_CREATE, context: { eventId } }).then((ok) => (ok ? true : Promise.reject())),
-        this.auth.authorize({ user, permission: Permissions.SCENARIO_MANAGE, context: { eventId } }).then((ok) => (ok ? true : Promise.reject())),
-      ]).catch(() => false),
-      Promise.any([
-        this.auth.authorize({ user, permission: Permissions.CASE_UPDATE, context: { eventId } }).then((ok) => (ok ? true : Promise.reject())),
-        this.auth.authorize({ user, permission: Permissions.SCENARIO_MANAGE, context: { eventId } }).then((ok) => (ok ? true : Promise.reject())),
-      ]).catch(() => false),
-    ]);
+    const isManager = await this.canManageAllNotes(eventId, user);
 
     let courtList: Array<{ id: string; number: string; title: string; status: string }> = [];
-    if (canCourt) {
+    {
       const rows = await this.db.client
         .select({ id: courtCases.id, number: courtCases.courtCaseNumber, title: courtCases.title, status: courtCases.status })
         .from(courtCases)
         .where(eq(courtCases.eventId, eventId))
         .orderBy(desc(courtCases.updatedAt))
         .limit(50);
-      if (this.resourceAccess && rows.length > 0) {
-        const allowed = await this.resourceAccess.filterAccessibleResourceIds(
-          user,
-          eventId,
-          rows.map((r) => r.id),
-          Permissions.COURT_READ,
-        );
-        courtList = rows.filter((r) => allowed.has(r.id));
-      } else {
-        courtList = rows;
+      if (rows.length > 0) {
+        const ids = rows.map((r) => r.id);
+        if (isManager) {
+          if (this.resourceAccess) {
+            const allowed = await this.resourceAccess.filterAccessibleResourceIds(user, eventId, ids, Permissions.COURT_READ);
+            courtList = rows.filter((r) => allowed.has(r.id));
+          } else {
+            courtList = rows;
+          }
+        } else if (this.resourceAccess) {
+          const [canUpdate, canFile] = await Promise.all([
+            this.resourceAccess.filterAccessibleResourceIds(user, eventId, ids, Permissions.COURT_UPDATE),
+            this.resourceAccess.filterAccessibleResourceIds(user, eventId, ids, Permissions.COURT_FILING_CREATE),
+          ]);
+          courtList = rows.filter((r) => canUpdate.has(r.id) || canFile.has(r.id));
+        } else {
+          const canCourt =
+            (await this.auth.authorize({ user, permission: Permissions.COURT_UPDATE, context: { eventId } })) ||
+            (await this.auth.authorize({ user, permission: Permissions.COURT_FILING_CREATE, context: { eventId } }));
+          courtList = canCourt ? rows : [];
+        }
       }
     }
 
     let invList: Array<{ id: string; number: string; title: string; status: string }> = [];
-    if (canCase) {
+    {
       const rows = await this.db.client
         .select({ id: cases.id, number: cases.caseNumber, title: cases.title, status: cases.status })
         .from(cases)
@@ -1224,16 +1225,22 @@ export class LegalLibraryService {
         .where(eq(resources.eventId, eventId))
         .orderBy(desc(cases.updatedAt))
         .limit(50);
-      if (this.resourceAccess && rows.length > 0) {
-        const allowed = await this.resourceAccess.filterAccessibleResourceIds(
-          user,
-          eventId,
-          rows.map((r) => r.id),
-          Permissions.CASE_READ,
-        );
-        invList = rows.filter((r) => allowed.has(r.id));
-      } else {
-        invList = rows;
+      if (rows.length > 0) {
+        const ids = rows.map((r) => r.id);
+        if (isManager) {
+          if (this.resourceAccess) {
+            const allowed = await this.resourceAccess.filterAccessibleResourceIds(user, eventId, ids, Permissions.CASE_READ);
+            invList = rows.filter((r) => allowed.has(r.id));
+          } else {
+            invList = rows;
+          }
+        } else if (this.resourceAccess) {
+          const allowed = await this.resourceAccess.filterAccessibleResourceIds(user, eventId, ids, Permissions.CASE_UPDATE);
+          invList = rows.filter((r) => allowed.has(r.id));
+        } else {
+          const canCase = await this.auth.authorize({ user, permission: Permissions.CASE_UPDATE, context: { eventId } });
+          invList = canCase ? rows : [];
+        }
       }
     }
 
@@ -1482,27 +1489,26 @@ export class LegalLibraryService {
 
     if (input.targetType && input.targetId) {
       if (input.targetType === 'COURT_CASE') {
-        const allowed =
-          isManager ||
-          (await this.auth.authorize({ user, permission: Permissions.COURT_UPDATE, context: { eventId }, txClient: this.db.client })) ||
-          (await this.auth.authorize({ user, permission: Permissions.COURT_FILING_CREATE, context: { eventId }, txClient: this.db.client }));
-        if (!allowed) throw new ForbiddenException('Court case update or filing permission required to attach legal note');
-
         const [target] = await this.db.client
           .select({ id: courtCases.id })
           .from(courtCases)
           .where(and(eq(courtCases.id, input.targetId), eq(courtCases.eventId, eventId)))
           .limit(1);
         if (!target) throw new NotFoundException('Court case not found in this operation');
-        if (this.resourceAccess && !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_READ))) {
-          throw new ForbiddenException('Access to target court case is required');
+
+        if (isManager) {
+          if (this.resourceAccess && !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_READ))) {
+            throw new ForbiddenException('Access to target court case is required');
+          }
+        } else {
+          const allowed = this.resourceAccess
+            ? (await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_UPDATE)) ||
+              (await this.resourceAccess.canAccessResource(user, target.id, Permissions.COURT_FILING_CREATE))
+            : (await this.auth.authorize({ user, permission: Permissions.COURT_UPDATE, context: { eventId }, txClient: this.db.client })) ||
+              (await this.auth.authorize({ user, permission: Permissions.COURT_FILING_CREATE, context: { eventId }, txClient: this.db.client }));
+          if (!allowed) throw new ForbiddenException('Court case update or filing permission required to attach legal note');
         }
       } else {
-        const allowed =
-          isManager ||
-          (await this.auth.authorize({ user, permission: Permissions.CASE_UPDATE, context: { eventId }, txClient: this.db.client }));
-        if (!allowed) throw new ForbiddenException('Case update permission required to attach legal note');
-
         const [target] = await this.db.client
           .select({ id: cases.id })
           .from(cases)
@@ -1510,8 +1516,16 @@ export class LegalLibraryService {
           .where(and(eq(cases.id, input.targetId), eq(resources.eventId, eventId)))
           .limit(1);
         if (!target) throw new NotFoundException('Investigation case not found in this operation');
-        if (this.resourceAccess && !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.CASE_READ))) {
-          throw new ForbiddenException('Access to target investigation case is required');
+
+        if (isManager) {
+          if (this.resourceAccess && !(await this.resourceAccess.canAccessResource(user, target.id, Permissions.CASE_READ))) {
+            throw new ForbiddenException('Access to target investigation case is required');
+          }
+        } else {
+          const allowed = this.resourceAccess
+            ? await this.resourceAccess.canAccessResource(user, target.id, Permissions.CASE_UPDATE)
+            : await this.auth.authorize({ user, permission: Permissions.CASE_UPDATE, context: { eventId }, txClient: this.db.client });
+          if (!allowed) throw new ForbiddenException('Case update permission required to attach legal note');
         }
       }
     }
