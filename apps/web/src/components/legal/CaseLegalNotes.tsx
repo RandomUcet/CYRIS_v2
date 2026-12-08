@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, FileText } from 'lucide-react';
 import { OfficialLegalUrlSchema, type LegalResearchNote } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
@@ -58,6 +58,29 @@ function ScopedNotes({ eventId, targetType, targetId }: Props) {
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const [revision, retry] = useState(0);
+  const [requestedNote, setRequestedNote] = useState<string | null>(null);
+  const completedJump = useRef(false);
+
+  useEffect(() => {
+    const requested = /^#(legal-note-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(window.location.hash)?.[1];
+    if (requested) {
+      setRequestedNote(requested);
+      setOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!requestedNote || !result || completedJump.current) return;
+    completedJump.current = true;
+    const target = document.getElementById(requestedNote);
+    const summary = (target ?? document.getElementById('case-legal-notes'))?.firstElementChild;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    if (summary instanceof HTMLElement) {
+      summary.scrollIntoView({ block: 'center' });
+      summary.focus({ preventScroll: true });
+    }
+  }, [requestedNote, result]);
+
 
   useEffect(() => {
     if (!open) return;
@@ -79,7 +102,7 @@ function ScopedNotes({ eventId, targetType, targetId }: Props) {
   }, [eventId, targetId, targetType, open, revision]);
 
   return (
-    <details className={styles.panel} onToggle={(event) => {
+    <details id="case-legal-notes" className={styles.panel} open={open} onToggle={(event) => {
       const next = event.currentTarget.open;
       setOpen(next);
       if (!next) setResult(null);
@@ -101,7 +124,7 @@ function ScopedNotes({ eventId, targetType, targetId }: Props) {
               </>
             ) : result.notes.length === 0 ? <p role="status">{copy.empty}</p>
             : result.notes.map(note => (
-              <details key={note.id} className={styles.note}>
+              <details key={note.id} id={`legal-note-${note.id}`} className={styles.note}>
                 <summary>
                   <strong>{note.title}</strong>
                   <small>{note.authorName} · {copy.asOf} <time dateTime={note.asOf}>{note.asOf}</time></small>

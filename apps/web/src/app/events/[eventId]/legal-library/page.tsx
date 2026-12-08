@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import { ArrowRight } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -21,6 +22,15 @@ import type {
 } from '@cyris/contracts';
 import { getLegalLibraryCopy, type LegalLibraryCopy } from './legal-library-copy';
 import styles from './legal-library.module.css';
+
+const resourceIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function attachedCaseHref(eventId: string, note: LegalResearchNote): string | null {
+  if (!note.targetId || !resourceIdPattern.test(note.targetId) || !resourceIdPattern.test(note.id)) return null;
+  const area = note.targetType === 'COURT_CASE' ? 'court' :
+    note.targetType === 'INVESTIGATION_CASE' ? 'cases' : null;
+  return area ? `/events/${encodeURIComponent(eventId)}/${area}/${note.targetId}#legal-note-${note.id}` : null;
+}
 
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
@@ -1423,6 +1433,7 @@ function LegalWorkspace({
                       const selectedTarget =
                         attachPickers[n.id] ??
                         (n.targetType && n.targetId ? `${n.targetType}:${n.targetId}` : '');
+                      const caseHref = attachedCaseHref(eventId, n);
                       return (
                         <article key={n.id} className={styles.noteCard}>
                           <div className={styles.provisionHead}>
@@ -1450,10 +1461,13 @@ function LegalWorkspace({
                             </div>
                           )}
                           <div className={styles.metaRow}>
-                            {n.targetLabel ? (
-                              <span className={styles.statusBadgeOk}>
+                            {n.targetLabel && caseHref ? (
+                              <Link href={caseHref} prefetch={false} scroll={false} className={styles.attachedCaseLink}>
                                 {copy.noteAttachedTo}: {n.targetLabel}
-                              </span>
+                                <ArrowRight size={14} aria-hidden="true" />
+                              </Link>
+                            ) : n.targetLabel ? (
+                              <span className={styles.statusBadgeOk}>{copy.noteAttachedTo}: {n.targetLabel}</span>
                             ) : (
                               <span>{copy.noteNotAttached}</span>
                             )}
