@@ -899,6 +899,19 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                     <option key={status} value={status}>{statusName(status)}</option>
                   ))}
                 </select>
+                {hasHistoryFilters && (
+                  <button
+                    type="button"
+                    className={styles.ghostBtn}
+                    onClick={() => {
+                      setHistoryQuery('');
+                      setHistoryFilter('ALL');
+                      historySearch.current?.focus();
+                    }}
+                  >
+                    {copy.clearHistoryFilters}
+                  </button>
+                )}
               </div>
 
               {historyError && (
@@ -913,22 +926,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
               )}
               {historyLoading && <p className={styles.emptyText} role="status">{copy.loadingHistory}</p>}
               {!historyLoading && !historyError && history.length === 0 && (
-                <>
-                  <p className={styles.emptyText}>{batches.length && hasHistoryFilters ? copy.noFilterMatches : copy.noDatasetsYet}</p>
-                  {hasHistoryFilters && (
-                    <button
-                      type="button"
-                      className={styles.ghostBtn}
-                      onClick={() => {
-                        setHistoryQuery('');
-                        setHistoryFilter('ALL');
-                        historySearch.current?.focus();
-                      }}
-                    >
-                      {copy.clearHistoryFilters}
-                    </button>
-                  )}
-                </>
+                <p className={styles.emptyText}>{batches.length && hasHistoryFilters ? copy.noFilterMatches : copy.noDatasetsYet}</p>
               )}
 
               <div className={styles.batchList}>

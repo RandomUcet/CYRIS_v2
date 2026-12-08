@@ -266,6 +266,11 @@ try{
       assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
       await batchSearch.fill('  ricni    lodz 314 ');
       await currentBatch.waitFor();
+      const clearHistoryFilters=history.getByRole('button',{name:'Clear filters',exact:true});
+      await clearHistoryFilters.click();
+      assert.equal(await batchSearch.inputValue(),'');
+      assert.equal(await batchStatus.inputValue(),'ALL');
+      assert.equal(await batchSearch.evaluate(el=>document.activeElement===el),true);
       await batchSearch.fill('ricni 315');
       await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
       await batchSearch.fill('');
