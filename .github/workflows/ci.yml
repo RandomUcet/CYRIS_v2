@@ -229,6 +229,13 @@ jobs:
           node apps/api/dist/scripts/search-reindex.js
           node scripts/browser-release-smoke.mjs
 
+          # Reuse the disposable stack, but seed support only after the release
+          # smoke so its separate tenants do not change other browser fixtures.
+          export CYRIS_SUPPORT_FIXTURE="$temp/support-fixture.json"
+          export CYRIS_SUPPORT_ORIGIN="$PUBLIC_WEB_URL"
+          pnpm exec tsx scripts/support-queue-browser-fixture.ts
+          node scripts/support-queue-browser-smoke.mjs
+
       - name: Upload browser acceptance screenshots
         if: always()
         uses: actions/upload-artifact@v4
