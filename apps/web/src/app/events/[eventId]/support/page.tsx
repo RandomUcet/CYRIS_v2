@@ -182,6 +182,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const filters: Filter[] = canManage
     ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
+  const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
   const canWrite = Boolean(inbox) && !readOnly && !accessDenied && !loadError;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
@@ -364,6 +365,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                         : value === 'ACTIVE' ? copy.activeRequests
                         : value === 'ASSIGNED_TO_ME' ? copy.assignedToMe
                         : copy.statuses[value]}
+                      {value === 'RESOLVED' && resolvedCount > 0 && (
+                        <span className={styles.resolvedCount}>{resolvedCount}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -422,7 +426,11 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       </span>
                     </button>
                   ))}
-                  {!visible.length && <p className="service-empty">{copy.noRequests}</p>}
+                  {!visible.length && (
+                    <p className="service-empty">
+                      {filter === 'ACTIVE' && resolvedCount > 0 ? copy.noActiveWithResolved : copy.noRequests}
+                    </p>
+                  )}
                 </div>
                 {Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
                   <nav className={styles.pages} aria-label={copy.pagesAria}>
