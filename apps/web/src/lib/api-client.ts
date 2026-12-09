@@ -939,7 +939,7 @@ export class CyrisApiClient {
   // Scenario Control & Exercise Orchestration
   // ============================================================================
 
-  async getScenarioControlRunSheet(eventId: string): Promise<{ ok: boolean; data?: ScenarioControlRunSheet; error?: string }> {
+  async getScenarioControlRunSheet(eventId: string) {
     return this.fetchJson<ScenarioControlRunSheet>(`/events/${eventId}/scenario/control`);
   }
 

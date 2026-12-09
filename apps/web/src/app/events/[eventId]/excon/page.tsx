@@ -633,7 +633,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         snapshot.upcomingInjects.map((item) => (
                           <Link
                             key={item.id}
-                            href={base + '/scenario/control'}
+                            href={base + '/scenario/control#scenario-inject-' + encodeURIComponent(item.id)}
                             className={styles.feedRow}
                           >
                             <div className={styles.feedMain}>
