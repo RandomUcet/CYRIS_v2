@@ -1,7 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -30,17 +30,31 @@ interface IncidentItem {
 }
 
 export default function IncidentsListPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, hasPermission, loading, viewAs } = useAuth();
+  const membership = currentUser?.memberships.find(info => info.eventId === eventId);
+  const scope = JSON.stringify([eventId, currentUser?.user.id, membership?.status, viewAs?.id, hasPermission('incident.read', eventId)]);
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  return <IncidentList key={scope} eventId={eventId} />;
+}
+
+function IncidentList({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, t, locale } = usePreferences();
   const copy = getIncidentsCopy(locale);
 
-  const [incidents, setIncidents] = useState<IncidentItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [list, setList] = useState<{
+    incidents: IncidentItem[]; loadedAt: string | null; error: string | null; revision: number;
+  }>({ incidents: [], loadedAt: null, error: null, revision: -1 });
+  const [revision, setRevision] = useState(0);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const { incidents, loadedAt } = list;
+  const error = list.revision === revision ? list.error : null;
+  const loading = list.revision !== revision;
+  const refresh = () => setRevision(value => value + 1);
 
   // Filters
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
@@ -77,28 +91,28 @@ export default function IncidentsListPage() {
 
   const canCreate = !viewAs && hasPermission('incident.create', eventId);
 
-  const fetchIncidents = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.getIncidents(eventId);
-      if (res.ok && res.data) {
-        setIncidents(res.data);
-      } else {
-        setError(res.error || t('error.incidentsLoad'));
-      }
-    } catch (err: any) {
-      setError(err.message || t('error.network'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (eventId) {
-      fetchIncidents();
-    }
-  }, [eventId]);
+    const controller = new AbortController();
+    const settleFailure = (message: string, transient: boolean) => {
+      if (controller.signal.aborted) return;
+      setList(previous => ({
+        incidents: transient ? previous.incidents : [],
+        loadedAt: transient ? previous.loadedAt : null,
+        error: message,
+        revision,
+      }));
+    };
+    void apiClient.getIncidents(eventId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setList({ incidents: result.data, loadedAt: new Date().toISOString(), error: null, revision });
+      } else {
+        const transient = result.status !== undefined && result.status >= 500 && result.status < 600;
+        settleFailure(result.error || tRef.current('error.incidentsLoad'), transient);
+      }
+    }).catch(() => settleFailure(tRef.current('error.network'), false));
+    return () => controller.abort();
+  }, [eventId, revision]);
 
   const statusCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -227,7 +241,8 @@ export default function IncidentsListPage() {
             </button>
             <button
               type="button"
-              onClick={fetchIncidents}
+              onClick={refresh}
+              disabled={loading}
               className="btn btn-secondary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -247,6 +262,13 @@ export default function IncidentsListPage() {
             )}
           </div>
         </header>
+
+        {loadedAt && (loading || error) && (
+          <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
+            {loading ? copy.refreshingList : copy.staleList}{' '}
+            <time dateTime={loadedAt}>{formatTime(loadedAt)}</time>
+          </p>
+        )}
 
         {incidents.length > 0 && (
           <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
@@ -310,13 +332,13 @@ export default function IncidentsListPage() {
             setStatusFilter('');
             setPriorityFilter('');
           }}
-          totalResults={filteredIncidents.length}
+          totalResults={loadedAt ? filteredIncidents.length : undefined}
         />
 
-        {loading ? (
+        {loading && !loadedAt ? (
           <LoadingState message={t('incidents.loading')} />
-        ) : error ? (
-          <ErrorState message={error} onRetry={fetchIncidents} />
+        ) : error && !loadedAt ? (
+          <ErrorState message={error} onRetry={refresh} />
         ) : incidents.length === 0 ? (
           <EmptyState
             title={t('empty.incidents')}
