@@ -2,69 +2,83 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/lib/api-client';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { PrintField, PrintSection, PrintSheet } from '@/components/print/PrintSheet';
-import type { ParticipantBriefing, ParticipantBriefingsListResponse } from '@cyris/contracts';
+import { ParticipantBriefingsListResponseSchema, type ParticipantBriefing, type ParticipantBriefingsListResponse } from '@cyris/contracts';
 
 export default function PrintableBriefings() {
-  const params = useParams();
-  const eventId = params.eventId as string;
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  const membership = currentUser?.memberships.find((m) => m.eventId === eventId);
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id, membership?.status, membership?.permissions]);
+
+  return <BriefingPreview key={scope} eventId={eventId} authLoading={loading} />;
+}
+
+type PrintState =
+  | { kind: 'loading' | 'unavailable' | 'failed' }
+  | { kind: 'ready'; data: ParticipantBriefingsListResponse };
+
+function BriefingPreview({ eventId, authLoading }: { eventId: string; authLoading: boolean }) {
   const { currentEvent } = useEvent();
   const { locale, formatTime } = usePreferences();
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
-  const [data, setData] = useState<ParticipantBriefingsListResponse | null>(null);
-  const [error, setError] = useState('');
+  const [result, setResult] = useState<PrintState>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    void apiClient
-      .getParticipantBriefings(eventId)
-      .then((result) => {
-        if (!active) return;
-        if (!result.ok || !result.data) {
-          throw new Error(
-            result.error ||
-              tr(
-                'Briefingy nejsou přístupné',
-                'Briefings are unavailable',
-                'Briefings sind nicht verfügbar',
-                'Odprawy są niedostępne'
-              )
-          );
-        }
-        setData(result.data);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : tr('Chyba načítání', 'Loading error', 'Ladefehler', 'Błąd ładowania'));
-      });
-    return () => {
-      active = false;
-    };
-  }, [eventId]);
+    if (authLoading) return;
+    const controller = new AbortController();
+    void apiClient.getParticipantBriefings(eventId, controller.signal).then((response) => {
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        const status = response.status;
+        const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
+        setResult({ kind: retryable ? 'failed' : 'unavailable' });
+        return;
+      }
+      const parsed = ParticipantBriefingsListResponseSchema.safeParse(response.data);
+      if (!parsed.success || [...parsed.data.newBriefings, ...parsed.data.earlierBriefings].some((item) => item.eventId !== eventId)) {
+        setResult({ kind: 'unavailable' });
+        return;
+      }
+      setResult({ kind: 'ready', data: parsed.data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ kind: 'failed' });
+    });
+    return () => controller.abort();
+  }, [eventId, authLoading, attempt]);
 
-  if (error) {
+  if (authLoading || result.kind === 'loading') {
+    return <p role="status">{tr('Načítám briefingy…', 'Loading briefings…', 'Briefings werden geladen…', 'Wczytywanie odpraw…')}</p>;
+  }
+  if (result.kind !== 'ready') {
     return (
-      <p role="alert">
-        {tr(
-          'Nelze vytvořit tiskový náhled briefingů:',
-          'Unable to prepare briefing print view:',
-          'Druckansicht der Briefings konnte nicht erstellt werden:',
-          'Nie można przygotować widoku wydruku odpraw:'
-        )}{' '}
-        {error}
-      </p>
+      <main style={{ padding: 24 }}>
+        <p role="alert">
+          {result.kind === 'failed'
+            ? tr('Tiskový náhled briefingů se nepodařilo načíst. Zkuste to znovu.', 'Unable to load briefing print preview. Try again.', 'Die Druckansicht der Briefings konnte nicht geladen werden. Versuchen Sie es erneut.', 'Nie można wczytać podglądu wydruku odpraw. Spróbuj ponownie.')
+            : tr('Tiskový náhled briefingů není dostupný.', 'The briefing print preview is unavailable.', 'Die Druckansicht der Briefings ist nicht verfügbar.', 'Podgląd wydruku odpraw jest niedostępny.')}
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+          {result.kind === 'failed' && (
+            <button type="button" className="btn btn-primary" onClick={() => { setResult({ kind: 'loading' }); setAttempt((n) => n + 1); }}>
+              {tr('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}
+            </button>
+          )}
+          <Link className="btn btn-secondary" href={`/events/${eventId}/briefings`}>
+            {tr('Zpět na briefingy', 'Back to briefings', 'Zurück zu den Briefings', 'Wróć do odpraw')}
+          </Link>
+        </div>
+      </main>
     );
   }
-  if (!data) {
-    return (
-      <p>
-        {tr('Načítám briefingy…', 'Loading briefings…', 'Briefings werden geladen…', 'Wczytywanie odpraw…')}
-      </p>
-    );
-  }
+  const { data } = result;
 
   const at = (date: string | null | undefined) => (date ? formatTime(date) : '—');
   const opName =
