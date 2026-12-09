@@ -909,6 +909,68 @@ try{
       await page.setViewportSize({width:1440,height:1000});
     }
   }
+  // The quick announcement must recover without delivering or saving anything.
+  {
+    await page.goto(base+'/events/'+fixture.event+'/my-work');
+    await page.setViewportSize({width:390,height:844});
+    const scope='/api/events/'+fixture.event+'/notifications/';
+    const teamRequest=url=>url.origin===base&&url.pathname===scope+'teams';
+    const audienceRequest=url=>url.origin===base&&url.pathname===scope+'audience';
+    const writeRequest=url=>url.origin===base&&url.pathname.startsWith(scope);
+    let failTeams=true,failPreview=true,writes=0;
+    const stopWrite=route=>{
+      if(route.request().method()==='GET')return route.fallback();
+      writes++;
+      return route.abort();
+    };
+    const teams=route=>route.fulfill(failTeams
+      ?{status:503,json:{message:'Temporary team-list fixture failure'}}
+      :{json:[{id:fixture.bpsUnit,name:'Fixture Alpha'}]});
+    const preview=route=>{
+      const params=new URL(route.request().url()).searchParams;
+      const unitId=params.get('unitId');
+      if (params.get('audience')==='UNIT') {
+        assert.equal(unitId,fixture.bpsUnit);
+        if(failPreview)return route.fulfill({status:503,json:{message:'Temporary recipient fixture failure'}});
+      }
+      return route.fulfill({json:{eligible:unitId?3:7,kind:params.get('kind'),audience:params.get('audience'),unitId}});
+    };
+    await page.route(teamRequest,teams);
+    await page.route(audienceRequest,preview);
+    await page.route(writeRequest,stopWrite);
+    try {
+      await page.getByRole('button',{name:'New operational notice',exact:true}).click();
+      const drawer=page.getByRole('dialog',{name:'New announcement',exact:true});
+      const selects=drawer.getByRole('combobox');
+      await selects.nth(0).selectOption(fixture.event);
+      await drawer.getByRole('textbox',{name:'Title',exact:true}).fill('Browser fixture notice');
+      const body=drawer.locator('textarea');
+      await body.fill('Only a synthetic draft. Never deliver.');
+      await selects.nth(2).selectOption('UNIT');
+      await drawer.getByText('Temporary team-list fixture failure',{exact:true}).waitFor();
+      failTeams=false;
+      await drawer.getByRole('button',{name:'Retry loading teams',exact:true}).click();
+      await selects.nth(3).selectOption(fixture.bpsUnit);
+      await drawer.getByText('Temporary recipient fixture failure',{exact:true}).waitFor();
+      const review=drawer.getByRole('button',{name:'Review before sending',exact:true});
+      assert.equal(await review.isEnabled(),false);
+      failPreview=false;
+      await drawer.getByRole('button',{name:'Retry checking recipients',exact:true}).click();
+      await drawer.getByText('Eligible recipients: 3',{exact:true}).waitFor();
+      assert.equal(await review.isEnabled(),true);
+      assert.equal(await body.inputValue(),'Only a synthetic draft. Never deliver.');
+      page.once('dialog',confirm=>confirm.accept());
+      await drawer.getByRole('button',{name:'Close',exact:true}).click();
+      await drawer.waitFor({state:'hidden'});
+      assert.equal(writes,0,'Retry must neither save nor send an announcement');
+      console.log('Quick announcement keeps text while both read-only audience lookups recover.');
+    } finally {
+      await page.unroute(writeRequest,stopWrite);
+      await page.unroute(teamRequest,teams);
+      await page.unroute(audienceRequest,preview);
+      await page.setViewportSize({width:1440,height:1000});
+    }
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
