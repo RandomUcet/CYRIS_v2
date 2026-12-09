@@ -826,6 +826,8 @@ export interface IncidentsCopy {
   titleRequired: string;
   createError: string;
   emptyFiltered: string;
+  refreshingList: string;
+  staleList: string;
 }
 
 const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
@@ -858,6 +860,8 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     titleRequired: 'Název incidentu je povinný.',
     createError: 'Nepodařilo se nahlásit incident.',
     emptyFiltered: 'Aktuálnímu filtru neodpovídají žádné incidenty.',
+    refreshingList: 'Obnovuji seznam. Naposledy načteno:',
+    staleList: 'Seznam se nepodařilo obnovit. Naposledy načteno:',
   },
   en: {
     breadcrumbSection: 'Investigation',
@@ -888,6 +892,8 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     titleRequired: 'Incident title is required.',
     createError: 'Failed to report incident.',
     emptyFiltered: 'No incidents match your active filters.',
+    refreshingList: 'Refreshing the list. Last loaded:',
+    staleList: 'The list could not be refreshed. Last loaded:',
   },
   de: {
     breadcrumbSection: 'Ermittlung',
@@ -918,6 +924,8 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     titleRequired: 'Vorfallstitel ist erforderlich.',
     createError: 'Vorfall konnte nicht gemeldet werden.',
     emptyFiltered: 'Keine Vorfälle entsprechen den aktiven Filtern.',
+    refreshingList: 'Liste wird aktualisiert. Zuletzt geladen:',
+    staleList: 'Die Liste konnte nicht aktualisiert werden. Zuletzt geladen:',
   },
   pl: {
     breadcrumbSection: 'Dochodzenie',
@@ -948,6 +956,8 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     titleRequired: 'Tytuł incydentu jest wymagany.',
     createError: 'Nie udało się zgłosić incydentu.',
     emptyFiltered: 'Brak incydentów spełniających kryteria filtrowania.',
+    refreshingList: 'Trwa odświeżanie listy. Ostatnie wczytanie:',
+    staleList: 'Nie udało się odświeżyć listy. Ostatnie wczytanie:',
   },
 };
 
