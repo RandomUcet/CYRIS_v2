@@ -9,12 +9,13 @@ export async function checkTimelinePagination(browser, base) {
   const makeActivity = (n, title, type = 'case.created', eventId = event) => ({
     id: '0edc0b10-2a56-45a1-8678-7d93c1e3be' + n, eventId, occurredAt: now, title, activityType: type, visibility: 'EVENT',
   });
-  const firstItem = makeActivity('34', 'Testovací založení spisu');
+  const reason = 'Důvod kontroly záznamu';
+  const firstItem = { ...makeActivity('34', 'Testovací založení spisu'), summary: 'A'.repeat(175), reason };
   const olderItem = makeActivity('35', 'Dřívější založení spisu');
   const unrelated = makeActivity('36', 'Jiná operace', 'case.created', foreign);
   const updatedItem = makeActivity('37', 'Aktualizovaný spis', 'case.updated');
   const path = '/events/' + event;
-  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 320, height: 844 } });
   try {
     await context.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
     const page = await context.newPage();
@@ -55,6 +56,19 @@ export async function checkTimelinePagination(browser, base) {
     const load = page.getByRole('button', { name: 'Načíst starší události', exact: true });
     const retryNotice = page.getByRole('alert').getByText('Starší události se nepodařilo načíst.', { exact: true });
     await first.waitFor();
+    const rowToggle = page.getByRole('button', { name: new RegExp(firstItem.title) });
+    await rowToggle.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await rowToggle.getAttribute('aria-expanded'), 'true');
+    const controlledId = await rowToggle.getAttribute('aria-controls');
+    const details = page.locator('[id=' + JSON.stringify(controlledId) + ']');
+    assert(await details.getByText(reason, { exact: false }).isVisible());
+    assert(await rowToggle.evaluate(el => el === document.activeElement));
+    const timeline = page.locator('.timeline-container');
+    assert(await timeline.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'An unbroken summary must not make the timeline scroll horizontally');
+    await page.keyboard.press('Space');
+    assert.equal(await rowToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await details.isVisible(), false);
     await load.click();
     await retryNotice.waitFor();
     assert(await first.isVisible());
@@ -73,6 +87,6 @@ export async function checkTimelinePagination(browser, base) {
     assert.equal(await changed.count(), 0);
     assert.equal(await load.count(), 0);
     assert.deepEqual(errors, []);
-    console.log('Timeline browser regression passed: response envelope, older cursor recovery, deduplication, type scope and explicit denial at 390 px.');
+    console.log('Timeline browser regression passed: response envelope, older cursor recovery, deduplication, type scope and explicit denial and keyboard/overflow at 320 px.');
   } finally { await context.close(); }
 }

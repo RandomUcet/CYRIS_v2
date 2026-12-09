@@ -197,7 +197,7 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
         { label: copy.title },
       ]}
     >
-      <div style={{ padding: '20px 24px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
+      <div style={{ padding: '20px clamp(8px, 3vw, 24px)', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
         <div
           style={{
             display: 'flex',
@@ -285,7 +285,7 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
               background: 'var(--bg-surface)',
               border: '1px solid var(--border-subtle)',
               borderRadius: 'var(--radius-md)',
-              padding: '24px 20px',
+              padding: 'clamp(8px, 3vw, 24px)',
             }}
           >
             <TimelineView
