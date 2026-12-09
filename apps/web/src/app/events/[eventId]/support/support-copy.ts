@@ -44,6 +44,8 @@ export interface SupportCopy {
   bodyPlaceholder: string;
   sendRequest: string;
   back: string;
+  backToInbox: string;
+  threadUnavailable: string;
   createError: string;
   replyError: string;
   resolveError: string;
@@ -109,6 +111,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     bodyPlaceholder: 'Kterého úkolu nebo obrazovky se to týká? Co jste zkusili?',
     sendRequest: 'Odeslat žádost',
     back: 'Zpět',
+    backToInbox: 'Zpět na žádosti',
+    threadUnavailable: 'Tato žádost není dostupná.',
     createError: 'Žádost se nepodařilo odeslat. Zkuste to znovu.',
     replyError: 'Odpověď se nepodařilo odeslat. Zkontrolujte poslední zprávy a zkuste to znovu.',
     resolveError: 'Žádost se nepodařilo uzavřít. Zkontrolujte poslední zprávy a zkuste to znovu.',
@@ -181,6 +185,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     bodyPlaceholder: 'Which task or screen is involved? What have you tried?',
     sendRequest: 'Send request',
     back: 'Back',
+    backToInbox: 'Back to requests',
+    threadUnavailable: 'This request is not available.',
     createError: 'The request could not be sent. Please try again.',
     replyError: 'The reply could not be sent. Check the latest messages and try again.',
     resolveError: 'The request could not be resolved. Check the latest messages and try again.',
@@ -253,6 +259,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     bodyPlaceholder: 'Welche Aufgabe oder Ansicht ist betroffen? Was haben Sie bereits versucht?',
     sendRequest: 'Anfrage senden',
     back: 'Zurück',
+    backToInbox: 'Zurück zu den Anfragen',
+    threadUnavailable: 'Diese Anfrage ist nicht verfügbar.',
     createError: 'Die Anfrage konnte nicht gesendet werden. Bitte versuchen Sie es erneut.',
     replyError: 'Die Antwort konnte nicht gesendet werden. Prüfen Sie die letzten Nachrichten und versuchen Sie es erneut.',
     resolveError: 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.',
@@ -325,6 +333,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     bodyPlaceholder: 'Którego zadania lub ekranu dotyczy sprawa? Co zostało już sprawdzone?',
     sendRequest: 'Wyślij zgłoszenie',
     back: 'Wstecz',
+    backToInbox: 'Wróć do zgłoszeń',
+    threadUnavailable: 'To zgłoszenie jest niedostępne.',
     createError: 'Nie udało się wysłać zgłoszenia. Spróbuj ponownie.',
     replyError: 'Nie udało się wysłać odpowiedzi. Sprawdź ostatnie wiadomości i spróbuj ponownie.',
     resolveError: 'Nie udało się zamknąć zgłoszenia. Spróbuj ponownie.',
