@@ -547,8 +547,8 @@ export class CyrisApiClient {
       `/events/${eventId}/lab/units/${unitId}/workers`
     );
   }
-  async getLabAnalysis(eventId: string, analysisId: string) {
-    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}`);
+  async getLabAnalysis(eventId: string, analysisId: string, signal?: AbortSignal) {
+    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}`, signal);
   }
   async createLabAnalysis(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/lab`, data);
