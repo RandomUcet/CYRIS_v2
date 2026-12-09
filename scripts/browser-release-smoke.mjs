@@ -3,6 +3,7 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkOverviewFeeds} from './browser-overview-feeds.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -628,6 +629,7 @@ try{
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+    await checkOverviewFeeds(page,base,fixture.event);
     const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
     const longRecordTitle='HistoricalRecordReference'.repeat(7);
     let overviewResponse=200;
