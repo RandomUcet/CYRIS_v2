@@ -524,7 +524,10 @@ try{
     const stock=(catalog.data??catalog).find(role=>role.slug==='laboratory-worker');
     assert.equal(stock?.name,'Laboratory Worker');
     const rosterUrl=base+'/api/events/'+fixture.event+'/memberships';
+    let rosterResponse=200;
     const projectStockRole=async route=>{
+      assert.equal(route.request().method(),'GET');
+      if(rosterResponse!==200)return route.fulfill({status:rosterResponse,json:{message:'Synthetic roster read failure'}});
       const response=await route.fetch();
       if(!response.ok())return route.fulfill({response});
       const json=await response.json();
@@ -581,6 +584,34 @@ try{
       await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
       await manager.getByRole('button',{name:'Zavřít',exact:true}).first().click();
       await manager.waitFor({state:'hidden'});
+
+      const refreshRoster=page.getByRole('button',{name:'Obnovit',exact:true});
+      const roleFilter=page.getByRole('combobox',{name:'Filtrovat podle role',exact:true});
+      await roleFilter.selectOption({label:'Laboratorní pracovník'});
+      await row.waitFor({state:'visible'});
+      rosterResponse=503;
+      await refreshRoster.click();
+      const lastRoster=page.getByRole('status').filter({hasText:'Seznam se nepodařilo obnovit.'});
+      await lastRoster.waitFor();
+      await row.waitFor({state:'visible'});
+      await disclosure.waitFor({state:'hidden'});
+      assert.equal(await manager.count(),0,'no role changes while the roster is stale');
+      rosterResponse=200;
+      await refreshRoster.click();
+      await lastRoster.waitFor({state:'hidden'});
+      await disclosure.waitFor();
+      await row.getByText('Laboratorní pracovník',{exact:true}).waitFor();
+      assert.equal(await roleFilter.inputValue(),'Laboratorní pracovník','a successful retry keeps the localized role filter');
+      rosterResponse=403;
+      await refreshRoster.click();
+      await page.getByText('Synthetic roster read failure',{exact:true}).waitFor();
+      assert.equal(await row.count(),0,'an explicitly denied roster cannot be shown');
+      assert.equal(await roleFilter.locator('option').count(),1,'old role names cannot remain in the selector');
+      assert.equal(await search.inputValue(),'');
+      rosterResponse=200;
+      await refreshRoster.click();
+      await row.waitFor({state:'visible'});
+      await disclosure.waitFor();
     } finally {
       await page.unroute(rosterUrl,projectStockRole);
       await page.setViewportSize({width:390,height:844});
