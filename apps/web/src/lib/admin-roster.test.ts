@@ -70,3 +70,15 @@ test('localizes roster grants by same-event catalog ID and searches original and
   assert.deepEqual(filterRoster([a, b], 'laboratorni pracovnik', 'ALL', 'ALL', labelRole), [a]);
   assert.deepEqual(filterRoster([a, b], 'laboratory worker', 'ALL', 'ALL', labelRole), [a, b]);
 });
+
+test('role names, team and account state combine with accent-insensitive Polish search', () => {
+  const active = member('alpha', 'ACTIVE', 'ACTIVE', ['a']);
+  active.user!.displayName = 'Łukasz Żółć';
+  active.roles = [{ ...active.roles[0]!, id: 'translator', name: 'Łącznik' }];
+  const inactive = { ...active, id: 'inactive', status: 'INACTIVE' } as MembershipResponse;
+  const other = { ...active, id: 'other', roles: [{ ...active.roles[0]!, id: 'training', name: 'Lacznik pomocniczy' }] };
+  const roles = (role: MembershipResponse['roles'][number]) => role.name;
+  assert.deepEqual(filterRoster([active, inactive, other], 'lukasz zolc', 'ACTIVE', 'a', roles, 'Łącznik'), [active]);
+  assert.deepEqual(filterRoster([active, inactive], 'lukasz lacznik', 'ALL', 'NONE', roles, 'Łącznik'), []);
+  assert.deepEqual(filterRoster([active, inactive], 'lukasz lacznik', 'INACTIVE', 'a', roles, 'Łącznik'), [inactive]);
+});

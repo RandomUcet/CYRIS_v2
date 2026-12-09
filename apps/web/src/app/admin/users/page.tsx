@@ -60,6 +60,8 @@ export default function AdminUsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [roleFilter, setRoleFilter] = useState('');
   const [status, setStatus] = useState<RosterStatusFilter>('ALL');
   const [team, setTeam] = useState('ALL');
   const [revision, setRevision] = useState(0);
@@ -127,6 +129,7 @@ export default function AdminUsersPage() {
     setQuery('');
     setStatus('ALL');
   }, [scope]);
+  useEffect(() => setRoleFilter(''), [scope, locale]);
 
   const [commandRole, setCommandRole] = useState<{ id: string; eventId: string } | null>(null);
   const [changingRole, setChangingRole] = useState(false);
@@ -274,10 +277,25 @@ export default function AdminUsersPage() {
     () => rosterRoleLabels(locale, canManageRoles ? eventId : undefined, roleCatalog),
     [locale, canManageRoles, eventId, roleCatalog],
   );
-  const visible = useMemo(
-    () => filterRoster(scopedMembers, query, status, team, labelRole),
-    [scopedMembers, query, status, team, labelRole],
+  const roleOptions = useMemo(
+    () => [...new Set(scopedMembers.flatMap((member) => member.roles.map(labelRole)))]
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, locale)),
+    [scopedMembers, labelRole, locale],
   );
+  const visible = useMemo(
+    () => filterRoster(scopedMembers, query, status, team, labelRole, roleFilter),
+    [scopedMembers, query, status, team, labelRole, roleFilter],
+  );
+  const filtersActive = Boolean(query || status !== 'ALL' || team !== 'ALL' || roleFilter);
+
+  function clearFilters() {
+    setQuery('');
+    setStatus('ALL');
+    setTeam('ALL');
+    setRoleFilter('');
+    searchInputRef.current?.focus();
+  }
 
   const startPreview = async (member: MembershipResponse) => {
     if (!currentEvent || mutationBusy || member.eventId !== currentEvent.id || scopeRef.current !== scope || !rosterReady) return;
@@ -518,6 +536,7 @@ export default function AdminUsersPage() {
               <label className="roster-search">
                 <Search size={16} aria-hidden="true" />
                 <input
+                  ref={searchInputRef}
                   aria-label={copy.searchAria}
                   placeholder={copy.searchPlaceholder}
                   value={query}
@@ -543,16 +562,19 @@ export default function AdminUsersPage() {
                   </option>
                 ))}
               </select>
-              {(query || status !== 'ALL' || team !== 'ALL') && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    setQuery('');
-                    setStatus('ALL');
-                    setTeam('ALL');
-                  }}
-                >
+              <select
+                className={styles.roleFilter}
+                aria-label={copy.roleFilterAria}
+                value={rosterReady ? roleFilter : ''}
+                onChange={(event) => setRoleFilter(event.target.value)}
+                disabled={!rosterReady || Boolean(error)}
+              >
+                <option value="">{copy.allRoles}</option>
+                {rosterReady && roleFilter && !roleOptions.includes(roleFilter) && <option value={roleFilter}>{roleFilter}</option>}
+                {roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}
+              </select>
+              {filtersActive && (
+                <button type="button" className="btn btn-secondary" onClick={clearFilters}>
                   {copy.clearFilters}
                 </button>
               )}
@@ -627,9 +649,9 @@ export default function AdminUsersPage() {
                   data={visible}
                   keyField="id"
                   pageSize={50}
-                  pageResetKey={JSON.stringify([scopeKey, query, status, team, revision])}
+                  pageResetKey={JSON.stringify([scopeKey, query, status, team, roleFilter, revision])}
                   emptyTitle={copy.noParticipants}
-                  emptyDescription={query || status !== 'ALL' || team !== 'ALL' ? copy.tryDiffFilter : copy.noParticipantsYet}
+                  emptyDescription={filtersActive ? copy.tryDiffFilter : copy.noParticipantsYet}
                 />
               </>
             )}

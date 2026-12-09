@@ -51,6 +51,8 @@ export interface AdminUsersCopy {
   unavailableAccount: string;
   teamFilterAria: string;
   allTeams: string;
+  roleFilterAria: string;
+  allRoles: string;
   clearFilters: string;
   refresh: string;
   updated: string;
@@ -138,6 +140,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Nedostupný účet',
     teamFilterAria: 'Filtrovat podle týmu',
     allTeams: 'Všechny týmy',
+    roleFilterAria: 'Filtrovat podle role',
+    allRoles: 'Všechny role',
     clearFilters: 'Vymazat filtry',
     refresh: 'Obnovit',
     updated: 'Aktualizováno',
@@ -223,6 +227,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Unavailable account',
     teamFilterAria: 'Filter by team',
     allTeams: 'All teams',
+    roleFilterAria: 'Filter by role',
+    allRoles: 'All roles',
     clearFilters: 'Clear filters',
     refresh: 'Refresh',
     updated: 'Updated',
@@ -308,6 +314,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Nicht verfügbares Konto',
     teamFilterAria: 'Nach Team filtern',
     allTeams: 'Alle Teams',
+    roleFilterAria: 'Nach Rolle filtern',
+    allRoles: 'Alle Rollen',
     clearFilters: 'Filter zurücksetzen',
     refresh: 'Aktualisieren',
     updated: 'Aktualisiert',
@@ -393,6 +401,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Niedostępne konto',
     teamFilterAria: 'Filtruj według zespołu',
     allTeams: 'Wszystkie zespoły',
+    roleFilterAria: 'Filtruj według roli',
+    allRoles: 'Wszystkie role',
     clearFilters: 'Wyczyść filtry',
     refresh: 'Odśwież',
     updated: 'Zaktualizowano',
