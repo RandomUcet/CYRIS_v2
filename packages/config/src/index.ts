@@ -87,6 +87,9 @@ export function getSanitizedConfig(config: EnvConfig): Record<string, unknown> {
     S3_SECRET_KEY: '***REDACTED***',
     SMTP_MODE: config.SMTP_MODE,
     SMTP_NOTIFICATIONS_ENABLED: config.SMTP_NOTIFICATIONS_ENABLED,
+    CYRIS_CYLAB_SPARK_ENABLED: config.CYRIS_CYLAB_SPARK_ENABLED,
+    CYRIS_CYLAB_SPARK_MAINTENANCE: config.CYRIS_CYLAB_SPARK_MAINTENANCE,
+    CYRIS_CYLAB_SPARK_TOKEN: config.CYRIS_CYLAB_SPARK_TOKEN ? '***REDACTED***' : undefined,
     CYRIS_MASTER_KEY: '***REDACTED***',
   };
 }

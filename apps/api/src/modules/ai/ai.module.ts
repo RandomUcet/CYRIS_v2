@@ -19,6 +19,8 @@ import { AIAdminController } from './ai-admin.controller.js';
 import { LegalCorpusAdminController } from '../legal-corpus/legal-corpus-admin.controller.js';
 import { OperationalDiagnosticsController } from './operational-diagnostics.controller.js';
 import { IntelligenceController } from './intelligence.controller.js';
+import { CylabSparkBrokerService } from './cylab-spark-broker.service.js';
+import { CylabSparkBrokerController } from './cylab-spark-broker.controller.js';
 
 @Module({
   imports: [
@@ -38,8 +40,15 @@ import { IntelligenceController } from './intelligence.controller.js';
     CaseSummarizationService,
     CatchMeUpService,
     TimelineExplainService,
+    CylabSparkBrokerService,
   ],
-  controllers: [AIAdminController, IntelligenceController, OperationalDiagnosticsController, LegalCorpusAdminController],
+  controllers: [
+    AIAdminController,
+    IntelligenceController,
+    OperationalDiagnosticsController,
+    LegalCorpusAdminController,
+    CylabSparkBrokerController,
+  ],
   exports: [
     AIGatewayService,
     AIContextService,
