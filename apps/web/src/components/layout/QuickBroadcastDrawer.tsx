@@ -32,11 +32,15 @@ export function QuickBroadcastDrawer({open,onClose}:{open:boolean;onClose:()=>vo
   const [teams,setTeams]=useState<Array<{id:string;name:string}>>([]);
   const [teamScope,setTeamScope]=useState('');
   const [teamsError,setTeamsError]=useState('');
+  const [teamsRetry,setTeamsRetry]=useState(0);
   const [title,setTitle]=useState('');
   const [message,setMessage]=useState('');
   const [step,setStep]=useState<Step>('EDIT');
   const [preview,setPreview]=useState<{key:string;eligible:number}|null>(null);
   const [previewError,setPreviewError]=useState('');
+  const [previewRetry,setPreviewRetry]=useState(0);
+  const recipientField=useRef<HTMLSelectElement>(null);
+  const audienceStatus=useRef<HTMLParagraphElement>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [success,setSuccess]=useState('');
@@ -108,7 +112,7 @@ export function QuickBroadcastDrawer({open,onClose}:{open:boolean;onClose:()=>vo
       setTeams(result.data);setTeamScope(eventId);
     }).catch(err=>{if(current)setTeamsError(err instanceof Error?err.message:'Unable to load teams');});
     return ()=>{current=false;};
-  },[open,eventId,Boolean(event)]);
+  },[open,eventId,Boolean(event),teamsRetry]);
 
   useEffect(()=>{
     if(!open||!event||viewAs||(audience==='UNIT'&&(!unitId||teamScope!==eventId))){
@@ -124,7 +128,7 @@ export function QuickBroadcastDrawer({open,onClose}:{open:boolean;onClose:()=>vo
       setPreview({key:scopeKey,eligible:result.data.eligible});
     }).catch(err=>{if(current)setPreviewError(err instanceof Error?err.message:'Unable to preview audience');});
     return ()=>{current=false;};
-  },[open,eventId,scopeKey,teamScope,Boolean(event),viewAs]);
+  },[open,eventId,scopeKey,teamScope,Boolean(event),viewAs,previewRetry]);
 
   function applyTemplate(template:(typeof templates)[number]) {
     if(sending.current||busy)return;
@@ -262,7 +266,7 @@ export function QuickBroadcastDrawer({open,onClose}:{open:boolean;onClose:()=>vo
                   </select>
                 </label>
                 <label>{tr('Příjemci','Recipients')}
-                  <select value={audience} onChange={e=>{setAudience(e.target.value as 'ALL'|'UNIT');setUnitId('');changed();}}>
+                  <select ref={recipientField} value={audience} onChange={e=>{setAudience(e.target.value as 'ALL'|'UNIT');setUnitId('');changed();}}>
                     <option value="ALL">{tr('Všichni účastníci','All participants')}</option>
                     <option value="UNIT">{tr('Vybraný tým','Selected team')}</option>
                   </select>
@@ -275,11 +279,23 @@ export function QuickBroadcastDrawer({open,onClose}:{open:boolean;onClose:()=>vo
                   {teams.map(row=><option value={row.id} key={row.id}>{row.name}</option>)}
                 </select>
               </label>}
-              {teamsError&&<p className={styles.error} role="alert">{teamsError}</p>}
-              <p className={styles.audience} role="status">{eligible===null
+              {audience==='UNIT'&&teamsError&&<div className={styles.retryRow}>
+                <p className={styles.error} role="alert">{teamsError}</p>
+                <button type="button" className={styles.secondary} onClick={()=>{
+                  recipientField.current?.focus();
+                  setTeamsRetry(value=>value+1);
+                }}>{tr('Znovu načíst týmy','Retry loading teams')}</button>
+              </div>}
+              <p ref={audienceStatus} tabIndex={-1} className={styles.audience} role="status">{eligible===null
                 ?tr('Počet příjemců se načítá nebo není dostupný.','Audience loading or unavailable.')
                 :tr('Oprávnění příjemci: ','Eligible recipients: ')+eligible}</p>
-              {previewError&&<p className={styles.error} role="alert">{previewError}</p>}
+              {previewError&&<div className={styles.retryRow}>
+                <p className={styles.error} role="alert">{previewError}</p>
+                <button type="button" className={styles.secondary} onClick={()=>{
+                  audienceStatus.current?.focus();
+                  setPreviewRetry(value=>value+1);
+                }}>{tr('Znovu ověřit příjemce','Retry checking recipients')}</button>
+              </div>}
               <div className={styles.templates}>
                 <span>{tr('Rychlé šablony (před odesláním doplňte údaje)','Quick templates (complete details before sending)')}</span>
                 <div className={styles.templateActions}>

@@ -73,3 +73,66 @@
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+.feedMessage {
+  padding: 12px 16px;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.feedMessage p {
+  margin: 0 0 8px;
+}
+
+.recordRow:global(.workspace-row) {
+  display: grid;
+  grid-template: "code text badges" auto / auto minmax(0, 1fr) minmax(0, max-content);
+  gap: 5px 12px;
+  min-height: 44px;
+}
+
+.recordRow:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.recordCode { grid-area: code; }
+
+.recordText {
+  grid-area: text;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.recordSummary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.recordBadges {
+  grid-area: badges;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 4px;
+}
+
+.recordBadges :global(.badge) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+@media (max-width: 720px) {
+  .recordRow:global(.workspace-row) {
+    grid-template: "code badges" auto "text text" auto / auto minmax(0, 1fr);
+    padding-inline: 12px;
+  }
+}

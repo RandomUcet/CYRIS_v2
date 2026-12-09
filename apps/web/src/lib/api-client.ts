@@ -494,14 +494,14 @@ export class CyrisApiClient {
   }
 
   // Incidents & Cases
-  async getIncidents(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/incidents`);
+  async getIncidents(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/incidents`, signal);
   }
   async createIncident(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/incidents`, data);
   }
-  async getCases(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/cases`);
+  async getCases(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/cases`, signal);
   }
   async getCase(eventId: string, caseId: string) {
     return this.fetchJson<any>(`/events/${eventId}/cases/${caseId}`);
@@ -514,8 +514,8 @@ export class CyrisApiClient {
   }
 
   // Evidence
-  async getEvidence(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/evidence`);
+  async getEvidence(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/evidence`, signal);
   }
   async getEvidenceItem(eventId: string, evidenceId: string) {
     return this.fetchJson<any>(`/events/${eventId}/evidence/${evidenceId}`);
@@ -539,8 +539,8 @@ export class CyrisApiClient {
   async getLabAnalyses(eventId: string,evidenceId?:string,signal?:AbortSignal) {
     return this.fetchJson<import('@cyris/contracts').LabAnalysisResponse[]>(`/events/${eventId}/lab${evidenceId?'?evidenceId='+encodeURIComponent(evidenceId):''}`,signal);
   }
-  async getLabUnits(eventId: string) {
-    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`);
+  async getLabUnits(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`, signal);
   }
   async getLabWorkers(eventId: string, unitId: string) {
     return this.fetchJson<Array<{ id: string; displayName: string }>>(
@@ -1009,8 +1009,8 @@ export class CyrisApiClient {
   // Participant Briefings
   // ============================================================================
 
-  async getParticipantBriefings(eventId: string): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string }> {
-    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`);
+  async getParticipantBriefings(eventId: string, signal?: AbortSignal): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string; status?: number }> {
+    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`, signal);
   }
 
   async markBriefingRead(eventId: string, deliveryId: string): Promise<{ ok: boolean; error?: string }> {
@@ -1378,8 +1378,9 @@ export class CyrisApiClient {
 
   async listMyWork(
     eventId: string,
-    query?: { view?: 'personal' | 'unit' | 'event' | 'requested' | 'approval'; unitId?: string; kind?:MyWorkKind; page?: number; limit?: number }
-  ): Promise<{ ok: boolean; data?: MyWorkResponse; error?: string }> {
+    query?: { view?: 'personal' | 'unit' | 'event' | 'requested' | 'approval'; unitId?: string; kind?:MyWorkKind; page?: number; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; data?: MyWorkResponse; error?: string; status?: number }> {
     const params = new URLSearchParams();
     if (query?.view) params.set('view', query.view);
     if (query?.kind) params.set('kind',query.kind);
@@ -1387,7 +1388,7 @@ export class CyrisApiClient {
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
-    return this.fetchJson<MyWorkResponse>(`/events/${eventId}/tasks/my-work${qs}`);
+    return this.fetchJson<MyWorkResponse>(`/events/${eventId}/tasks/my-work${qs}`, signal);
   }
 
   async getTask(
@@ -1570,10 +1571,11 @@ export class CyrisApiClient {
 
   async listEvaluationObjectives(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`);
+    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`, signal);
   }
 
   async createEvaluationObjective(
@@ -1593,10 +1595,11 @@ export class CyrisApiClient {
 
   async listEvaluationObservations(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`);
+    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`, signal);
   }
 
   async createEvaluationObservation(

@@ -80,7 +80,9 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const loading = fetching && !displayResult && (!needsUnitSelection || !result);
   const refreshing = fetching && !!displayResult;
   const inFlight = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string; transient: boolean } | null>(null);
+  const error = failure?.key === queryKey ? failure.message : null;
+  const stale = Boolean(failure?.key === queryKey && failure.transient && displayResult);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const requestSequence = useRef(0);
@@ -108,7 +110,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
     if (!eventId) return;
     const sequence = ++requestSequence.current;
     setFetching(true);
-    setError(null);
+    const controller = new AbortController();
     inFlight.current = true;
     apiClient
       .listMyWork(eventId, {
@@ -117,10 +119,11 @@ function WorkQueue({ eventId }: { eventId: string }) {
         page: needsUnitSelection ? 1 : page,
         limit: 50,
         kind: needsUnitSelection ? undefined : kind || undefined,
-      })
+      }, controller.signal)
       .then((response) => {
         if (sequence !== requestSequence.current) return;
         if (response.ok && response.data) {
+          setFailure(null);
           setResult(response.data);
           setResultKey(queryKey);
           setLastUpdated(new Date().toISOString());
@@ -132,14 +135,26 @@ function WorkQueue({ eventId }: { eventId: string }) {
           const lastPage = Math.max(1, Math.ceil(response.data.total / response.data.limit));
           if (page > lastPage) replaceLocation({ view, unitId, kind, page: lastPage });
         } else {
-          setResult(null);
-          setError(response.error || copyRef.current.loadError);
+          // Only a verified server outage may keep the previous same-query result.
+          const transient = response.status !== undefined && response.status >= 500 && response.status < 600;
+          if (!transient) {
+            setResult(null);
+            setResultKey('');
+            setLastUpdated(null);
+          }
+          setFailure({ key: queryKey, transient, message: response.error || copyRef.current.loadError });
         }
       })
       .catch((cause) => {
         if (sequence !== requestSequence.current) return;
         setResult(null);
-        setError(cause instanceof Error ? cause.message : copyRef.current.loadError);
+        setResultKey('');
+        setLastUpdated(null);
+        setFailure({
+          key: queryKey,
+          transient: false,
+          message: cause instanceof Error ? cause.message : copyRef.current.loadError,
+        });
       })
       .finally(() => {
         if (sequence === requestSequence.current) {
@@ -149,6 +164,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
       });
     return () => {
       requestSequence.current++;
+      controller.abort();
       inFlight.current = false;
     };
   }, [eventId, page, refreshNonce, unitId, view, kind, queryKey, needsUnitSelection, replaceLocation]);
@@ -299,7 +315,12 @@ function WorkQueue({ eventId }: { eventId: string }) {
               {copy.accessibleRecords} {displayResult.total}
             </p>
           )}
-          {!loading && error && (
+          {stale && lastUpdated && (
+            <p className={styles.staleNotice} role="status">
+              {copy.staleQueue} <time dateTime={lastUpdated}>{formatTime(lastUpdated)}</time>
+            </p>
+          )}
+          {!loading && error && !stale && (
             <ErrorState message={error} onRetry={() => setRefreshNonce((value) => value + 1)} />
           )}
           {!loading && !error && needsUnitSelection && (
@@ -333,7 +354,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
               )}
             </div>
           )}
-          {!loading && !error && !needsUnitSelection && displayResult && displayResult.items.length > 0 && (
+          {!loading && (!error || stale) && !needsUnitSelection && displayResult && displayResult.items.length > 0 && (
             <>
               <div className={`my-work-list ${styles.list}`}>
                 {displayResult.items.map((item) => (

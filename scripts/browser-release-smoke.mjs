@@ -3,6 +3,7 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkOverviewFeeds} from './browser-overview-feeds.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -384,15 +385,27 @@ try{
     const requesterId='00000000-0000-4000-8000-000000000023';
     const thread={id:threadId,eventId:fixture.event,requesterId,requesterName:'Browser requester',assignedToUserId:responderId,assignedToName:'Browser responder',category:'TECHNICAL',subject:'Browser helpdesk fixture',status:'OPEN',revision:1,createdAt:'2026-01-01T10:00:00Z',updatedAt:'2026-01-01T10:00:00Z',messages:[]};
     let inboxFailure=false,assigneeFailure=false;
+    const unexpectedWrites=[];
+    const supportPattern=url=>url.origin===base&&(
+      url.pathname===new URL(endpoint).pathname||url.pathname.startsWith(new URL(endpoint).pathname+'/')
+    );
+    const loadOnly=async route=>{
+      if(route.request().method()==='GET')return route.continue();
+      unexpectedWrites.push(route.request().method());
+      return route.abort();
+    };
     const queuePattern=url=>url.origin===base&&url.pathname===new URL(endpoint).pathname;
     const assigneePattern=endpoint+'/assignees';
     const queueRoute=async route=>{
-      if(route.request().method()!=='GET')return route.continue();
+      if(route.request().method()!=='GET')return route.fallback();
       if(inboxFailure)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Temporary test outage'})});
       const selected=new URL(route.request().url()).searchParams.get('threadId');
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({canManage:true,threads:[thread],waiting:1,page:1,pageSize:25,total:1,selectedThread:selected===threadId?thread:null})});
     };
-    const assigneeRoute=async route=>route.fulfill({status:assigneeFailure?503:200,contentType:'application/json',body:JSON.stringify(assigneeFailure?{message:'Temporary test outage'}:[{id:responderId,displayName:'Browser responder',activeLoad:1}])});
+    const assigneeRoute=async route=>route.request().method()==='GET'
+      ? route.fulfill({status:assigneeFailure?503:200,contentType:'application/json',body:JSON.stringify(assigneeFailure?{message:'Temporary test outage'}:[{id:responderId,displayName:'Browser responder',activeLoad:1}])})
+      : route.fallback();
+    await page.route(supportPattern,loadOnly);
     await page.route(queuePattern,queueRoute);
     await page.route(assigneePattern,assigneeRoute);
     try{
@@ -421,12 +434,40 @@ try{
       assert.equal(await send.isEnabled(),true);
       assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
       await page.setViewportSize({width:390,height:844});
+      const queue=page.locator('.helpdesk-inbox');
+      const conversation=page.getByRole('region',{name:'Support',exact:true});
+      const queueRow=queue.getByRole('button',{name:new RegExp(thread.subject)});
+      const goBack=conversation.getByRole('button',{name:'Back to requests',exact:true});
+      const active=queue.getByRole('button',{name:'Active',exact:true});
+      await queueRow.waitFor();
+      await reply.waitFor({state:'hidden'});
       await page.screenshot({path:join(output,'support-queue-mobile.png'),fullPage:true});
+      await queueRow.focus();
+      await page.keyboard.press('Enter');
+      await goBack.waitFor();
+      await queue.waitFor({state:'hidden'});
+      assert.equal(await conversation.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      await page.screenshot({path:join(output,'support-conversation-mobile.png'),fullPage:true});
+      await goBack.click();
+      await queueRow.waitFor();
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await queueRow.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await active.getAttribute('aria-pressed'),'true');
+      await queueRow.click();
+      await reply.waitFor();
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      await page.setViewportSize({width:1440,height:1000});
+      await queueRow.waitFor();
+      await goBack.waitFor({state:'hidden'});
+      assert.equal(await reply.isVisible(),true);
     }finally{
       await page.unroute(queuePattern,queueRoute);
       await page.unroute(assigneePattern,assigneeRoute);
+      await page.unroute(supportPattern,loadOnly);
       await page.setViewportSize({width:1440,height:1000});
     }
+    assert.deepEqual(unexpectedWrites,[],'Support mobile navigation must not send or modify a request');
   }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
@@ -588,6 +629,7 @@ try{
     await page.goto(base+'/events/'+fixture.event+'/excon');
     await page.getByRole('navigation',{name:'Pracovní agendy EXCON',exact:true}).getByRole('link',{name:'Režie scénáře',exact:true}).waitFor();
     await page.screenshot({path:join(output,'excon-agenda-cs-mobile.png'),fullPage:true});
+    await checkOverviewFeeds(page,base,fixture.event);
     const overviewTimeline=base+'/api/events/'+fixture.event+'/timeline';
     const longRecordTitle='HistoricalRecordReference'.repeat(7);
     let overviewResponse=200;
@@ -909,6 +951,68 @@ try{
       await page.setViewportSize({width:1440,height:1000});
     }
   }
+  // The quick announcement must recover without delivering or saving anything.
+  {
+    await page.goto(base+'/events/'+fixture.event+'/my-work');
+    await page.setViewportSize({width:390,height:844});
+    const scope='/api/events/'+fixture.event+'/notifications/';
+    const teamRequest=url=>url.origin===base&&url.pathname===scope+'teams';
+    const audienceRequest=url=>url.origin===base&&url.pathname===scope+'audience';
+    const writeRequest=url=>url.origin===base&&url.pathname.startsWith(scope);
+    let failTeams=true,failPreview=true,writes=0;
+    const stopWrite=route=>{
+      if(route.request().method()==='GET')return route.fallback();
+      writes++;
+      return route.abort();
+    };
+    const teams=route=>route.fulfill(failTeams
+      ?{status:503,json:{message:'Temporary team-list fixture failure'}}
+      :{json:[{id:fixture.bpsUnit,name:'Fixture Alpha'}]});
+    const preview=route=>{
+      const params=new URL(route.request().url()).searchParams;
+      const unitId=params.get('unitId');
+      if (params.get('audience')==='UNIT') {
+        assert.equal(unitId,fixture.bpsUnit);
+        if(failPreview)return route.fulfill({status:503,json:{message:'Temporary recipient fixture failure'}});
+      }
+      return route.fulfill({json:{eligible:unitId?3:7,kind:params.get('kind'),audience:params.get('audience'),unitId}});
+    };
+    await page.route(teamRequest,teams);
+    await page.route(audienceRequest,preview);
+    await page.route(writeRequest,stopWrite);
+    try {
+      await page.getByRole('button',{name:'New operational notice',exact:true}).click();
+      const drawer=page.getByRole('dialog',{name:'New announcement',exact:true});
+      const selects=drawer.getByRole('combobox');
+      await selects.nth(0).selectOption(fixture.event);
+      await drawer.getByRole('textbox',{name:'Title',exact:true}).fill('Browser fixture notice');
+      const body=drawer.locator('textarea');
+      await body.fill('Only a synthetic draft. Never deliver.');
+      await selects.nth(2).selectOption('UNIT');
+      await drawer.getByText('Temporary team-list fixture failure',{exact:true}).waitFor();
+      failTeams=false;
+      await drawer.getByRole('button',{name:'Retry loading teams',exact:true}).click();
+      await selects.nth(3).selectOption(fixture.bpsUnit);
+      await drawer.getByText('Temporary recipient fixture failure',{exact:true}).waitFor();
+      const review=drawer.getByRole('button',{name:'Review before sending',exact:true});
+      assert.equal(await review.isEnabled(),false);
+      failPreview=false;
+      await drawer.getByRole('button',{name:'Retry checking recipients',exact:true}).click();
+      await drawer.getByText('Eligible recipients: 3',{exact:true}).waitFor();
+      assert.equal(await review.isEnabled(),true);
+      assert.equal(await body.inputValue(),'Only a synthetic draft. Never deliver.');
+      page.once('dialog',confirm=>confirm.accept());
+      await drawer.getByRole('button',{name:'Close',exact:true}).click();
+      await drawer.waitFor({state:'hidden'});
+      assert.equal(writes,0,'Retry must neither save nor send an announcement');
+      console.log('Quick announcement keeps text while both read-only audience lookups recover.');
+    } finally {
+      await page.unroute(writeRequest,stopWrite);
+      await page.unroute(teamRequest,teams);
+      await page.unroute(audienceRequest,preview);
+      await page.setViewportSize({width:1440,height:1000});
+    }
+  }
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
@@ -916,6 +1020,32 @@ try{
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);
   await work.screenshot({path:join(output,'participant-my-work.png'),fullPage:true});
+  // Keep the real authenticated queue and inject a 503 only into its next refresh.
+  {
+    const queue=work.locator('[aria-labelledby="work-results-heading"]');
+    const task=queue.getByRole('link',{name:/Browser assigned report review/});
+    const refresh=work.getByRole('button',{name:'Refresh',exact:true});
+    const stale=queue.getByRole('status').filter({hasText:'Last known state:'});
+    const sameQueue=url=>url.origin===new URL(base).origin&&url.pathname===`/api/events/${fixture.event}/tasks/my-work`&&url.searchParams.get('view')==='personal';
+    const unavailable=route=>route.fulfill({status:503,json:{message:'Temporary browser fixture outage'}});
+    await work.setViewportSize({width:390,height:844});
+    await work.route(sameQueue,unavailable);
+    try {
+      await refresh.click();
+      await stale.waitFor();
+      assert.equal(await task.isVisible(),true,'Retain previously loaded work during a transient outage');
+      assert.ok(await stale.locator('time[datetime]').getAttribute('datetime'));
+    } finally {
+      await work.unroute(sameQueue,unavailable);
+      await work.setViewportSize({width:1440,height:1000});
+    }
+    const refreshed=work.waitForResponse(response=>sameQueue(new URL(response.url()))&&response.ok());
+    await refresh.click();
+    await refreshed;
+    await stale.waitFor({state:'hidden'});
+    await task.waitFor();
+    console.log('My Work retained the real assigned queue through a simulated server outage and recovered.');
+  }
   await work.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   await work.screenshot({path:join(output,'participant-outgoing.png'),fullPage:true});
@@ -955,12 +1085,19 @@ try{
   await assertSearchVisible();
   assert.equal((await participant.request.get(taskEndpoint)).status(),200);
   assert.equal((await participant.request.get(base+'/api/auth/me')).status(),200);
+  await work.goto(base+'/events/'+fixture.event+'/my-work');
+  const currentWork=work.getByRole('link',{name:/Browser assigned report review/});
+  await currentWork.waitFor();
   try {
     const revoke=await revocationAdmin.context.request.patch(membershipEndpoint,{data:{status:'INACTIVE'}});
     assert.ok(revoke.ok(),'Membership deactivation HTTP '+revoke.status());
     const denied=await participant.request.get(taskEndpoint);
     assert.ok([403,404].includes(denied.status()),'Revoked participant direct task access HTTP '+denied.status());
     assert.equal((await participant.request.get(myWorkEndpoint)).status(),403);
+    const refresh=work.getByRole('button',{name:'Refresh',exact:true});
+    if (await currentWork.isVisible() && await refresh.isEnabled()) await refresh.click();
+    await currentWork.waitFor({state:'hidden'});
+    assert.equal(await work.getByText('Last known state:',{exact:false}).count(),0,'An actual access denial must never show stale tasks');
     const hidden=await searchTask();
     assert.equal(hidden.total,0,'Revoked membership must not leak search hit counts');
     assert.deepEqual(hidden.results,[],'Revoked membership must not leak indexed documents');
@@ -1212,6 +1349,11 @@ try{
   await cp.getByRole('button',{name:'Complete analysis',exact:true}).waitFor({state:'hidden'});
   assert.equal((await readLab(chem.context)).status,'COMPLETED');
   assert.equal((await readLab(requester.context)).conclusion,null);
+  await requester.page.setViewportSize({width:390,height:844});
+  await requester.page.goto(labDetail);
+  await requester.page.getByText('The report is complete and will be available after approval.',{exact:true}).waitFor();
+  assert.equal(await requester.page.getByRole('link',{name:'Print laboratory report'}).count(),0);
+  assert.equal(await requester.page.getByText(labConclusion,{exact:true}).count(),0);
   assert.equal((await chem.context.request.patch(labEndpoint,{data:{status:'APPROVED'}})).status(),403);
   assert.equal((await chem.context.request.get(base+'/api/events/'+fixture.foreign+'/lab/'+lab.id)).status(),404);
   await cp.setViewportSize({width:390,height:844});
@@ -1231,8 +1373,11 @@ try{
   const labResult=await readLab(requester.context);
   assert.equal(labResult.reportAvailable,true);assert.equal(labResult.conclusion,labConclusion);
   await requester.page.goto(labDetail);
-  await requester.page.locator('#lab-conclusion').waitFor();
-  await requester.page.waitForFunction(value=>document.querySelector('#lab-conclusion')?.value===value,labConclusion);
+  const approvedReport=requester.page.getByRole('region',{name:'Approved laboratory report',exact:true});
+  await approvedReport.getByText(labConclusion,{exact:true}).waitFor();
+  assert.equal(await approvedReport.locator('dd').first().textContent(),labConclusion,'Requester sees the approved conclusion first');
+  await requester.page.getByRole('link',{name:'Print laboratory report'}).waitFor();
+  assert.equal(await requester.page.locator('#lab-conclusion').count(),0,'Requester does not see the editor');
   await requester.page.screenshot({path:join(output,'specialist-lab-requester-result.png'),fullPage:true});
   await requester.context.close();
 

@@ -232,3 +232,16 @@
 .workspace time{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:950px){.workspace .layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.workspace :global(.helpdesk-filters button),.workspace .actions button,.workspace .pages button{min-height:44px}.workspace :global(.helpdesk-message){max-width:100%}.workspace .toolbar a{min-height:44px}.assignmentControl{grid-template-columns:minmax(0,1fr)}}
+
+.mobileThreadNav { display: none; }
+
+@media (max-width: 950px) {
+  .layout[data-mobile-thread] > :global(.helpdesk-inbox),
+  .layout[data-mobile-queue-only] > .conversation { display: none; }
+  .mobileThreadNav {
+    display: flex;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mobileThreadNav button { min-height: 44px; }
+}

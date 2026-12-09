@@ -582,3 +582,6 @@
   color: var(--text-primary);
   cursor: pointer;
 }
+
+.attachedCaseLink{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:44px;color:var(--text-primary);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.attachedCaseLink svg{flex:none}

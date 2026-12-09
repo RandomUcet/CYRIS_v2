@@ -55,6 +55,27 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [view, setView] = useState<View>({ kind: 'home' });
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
+  const [loadedThreadId, setLoadedThreadId] = useState<string>();
+  const conversationRef = useRef<HTMLElement>(null);
+  const inboxHeadingRef = useRef<HTMLHeadingElement>(null);
+  const openedRowRef = useRef<HTMLButtonElement | null>(null);
+  const backFocus = useRef(false);
+  const narrowThread = mobileThreadOpen && view.kind === 'thread';
+
+  useEffect(() => {
+    if (!window.matchMedia('(max-width: 950px)').matches) {
+      backFocus.current = false;
+      return;
+    }
+    const row = openedRowRef.current;
+    const target = narrowThread
+      ? conversationRef.current
+      : backFocus.current ? (row?.isConnected ? row : inboxHeadingRef.current) : null;
+    backFocus.current = false;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [narrowThread]);
   const [page, setPage] = useState(1);
   const selectedId = view.kind === 'thread' ? view.id : undefined;
   const [filter, setFilter] = useState<Filter>('ACTIVE');
@@ -102,6 +123,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setPage(Math.max(1, Math.ceil(data.total / data.pageSize)));
           }
           setInbox(data);
+          setLoadedThreadId(selectedId);
           setLoadError(false);
           setAccessDenied(false);
           setLastLoadedAt(new Date().toISOString());
@@ -188,6 +210,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
 
   function navigate(next: View) {
+    setMobileThreadOpen(next.kind === 'thread');
     setView(next);
     setActionError(null);
   }
@@ -210,6 +233,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       if (!response.ok || !response.data) throw new Error();
       const id = response.data.id;
       setNewRequest(emptyRequest);
+      setMobileThreadOpen(true);
       setView((current) => (current.kind === 'create' ? { kind: 'thread', id } : current));
       setPage(1);
       setFilter('ACTIVE');
@@ -344,10 +368,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             onRetry={refresh}
           />
         )}
-        <div className={'helpdesk-layout ' + styles.layout}>
+        <div className={'helpdesk-layout ' + styles.layout} data-mobile-thread={narrowThread || undefined} data-mobile-queue-only={(view.kind === 'thread' && !narrowThread) || undefined}>
           <aside className="helpdesk-inbox" aria-labelledby="support-inbox-heading">
             <div className="helpdesk-inbox-header">
-              <h2 id="support-inbox-heading" className={styles.inboxHeading}>
+              <h2 id="support-inbox-heading" ref={inboxHeadingRef} tabIndex={-1} className={styles.inboxHeading}>
                 {canManage ? copy.queueHeading : copy.myRequestsHeading}
               </h2>
             </div>
@@ -408,7 +432,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       key={item.id}
                       aria-current={thread?.id === item.id ? 'true' : undefined}
                       className={'helpdesk-thread' + (thread?.id === item.id ? ' selected' : '')}
-                      onClick={() => navigate({ kind: 'thread', id: item.id })}
+                      onClick={(event) => {
+                        openedRowRef.current = event.currentTarget;
+                        navigate({ kind: 'thread', id: item.id });
+                      }}
                     >
                       <strong>{item.subject}</strong>
                       <small>
@@ -453,7 +480,15 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             {!inbox && !loadError && <LoadingState />}
           </aside>
 
-          <section className={'helpdesk-conversation ' + styles.conversation} aria-label={copy.supportAria}>
+          <section ref={conversationRef} tabIndex={-1} className={'helpdesk-conversation ' + styles.conversation} aria-label={copy.supportAria}>
+            {narrowThread && (
+              <div className={styles.mobileThreadNav}>
+                <button type="button" className="btn btn-ghost" onClick={() => {
+                  backFocus.current = true;
+                  setMobileThreadOpen(false);
+                }}>{copy.backToInbox}</button>
+              </div>
+            )}
             {showFaq ? (
               <SupportFaq locale={loc} onContact={canWrite ? contact : undefined} />
             ) : view.kind === 'create' && !readOnly && !accessDenied ? (
@@ -663,6 +698,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </form>
                 )}
               </>
+            ) : selectedId ? (
+              loadedThreadId !== selectedId && !loadError ? <LoadingState /> : (
+                <div className="helpdesk-empty">
+                  <Inbox size={30} aria-hidden="true" />
+                  <p>{copy.threadUnavailable}</p>
+                </div>
+              )
             ) : (
               <div className="helpdesk-empty">
                 <Inbox size={30} aria-hidden="true" />

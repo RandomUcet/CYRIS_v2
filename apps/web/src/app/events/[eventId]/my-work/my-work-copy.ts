@@ -22,6 +22,7 @@ export interface MyWorkCopy {
   allKinds: string;
   refreshing: string;
   updated: string;
+  staleQueue: string;
   accessibleRecords: string;
   loadError: string;
   selectTeamTitle: string;
@@ -63,6 +64,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     allKinds: 'Všechny agendy',
     refreshing: 'Obnovuji…',
     updated: 'Aktualizováno',
+    staleQueue: 'Frontu se nepodařilo obnovit. Poslední známý stav:',
     accessibleRecords: 'Dostupné záznamy:',
     loadError: 'Nepodařilo se načíst pracovní frontu.',
     selectTeamTitle: 'Vyber tým',
@@ -114,6 +116,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     allKinds: 'All work types',
     refreshing: 'Refreshing…',
     updated: 'Updated',
+    staleQueue: 'Could not refresh the queue. Last known state:',
     accessibleRecords: 'Accessible records:',
     loadError: 'Unable to load My Work.',
     selectTeamTitle: 'Select a team',
@@ -165,6 +168,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     allKinds: 'Alle Bereiche',
     refreshing: 'Aktualisiere…',
     updated: 'Aktualisiert',
+    staleQueue: 'Die Liste konnte nicht aktualisiert werden. Letzter bekannter Stand:',
     accessibleRecords: 'Verfügbare Einträge:',
     loadError: 'Arbeitsliste konnte nicht geladen werden.',
     selectTeamTitle: 'Team auswählen',
@@ -216,6 +220,7 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     allKinds: 'Wszystkie typy',
     refreshing: 'Odświeżanie…',
     updated: 'Zaktualizowano',
+    staleQueue: 'Nie udało się odświeżyć kolejki. Ostatni znany stan:',
     accessibleRecords: 'Dostępne zapisy:',
     loadError: 'Nie udało się załadować kolejki pracy.',
     selectTeamTitle: 'Wybierz zespół',

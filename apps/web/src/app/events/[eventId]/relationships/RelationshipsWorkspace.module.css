@@ -582,3 +582,18 @@
     min-height: 380px;
   }
 }
+
+.inspectorClose {
+  padding: 2px 5px;
+  min-height: 24px;
+}
+.selectedTitle:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 3px;
+}
+@media (max-width: 1040px) {
+  .inspectorClose {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

@@ -15,17 +15,98 @@ import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
-import { UnitCapabilityKeys, type TimelineResponse } from '@cyris/contracts';
+import { selectOverviewCases } from '@/lib/overview-cases';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
+import { UnitCapabilityKeys, type CaseResponse, type EvidenceResponse, type IncidentResponse, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
+
+type OverviewFeed<T> =
+  | { kind: 'loading' | 'error' | 'unavailable' }
+  | { kind: 'ready'; records: T[] };
+
+type RecordFetch<T> = (eventId: string, signal: AbortSignal) =>
+  Promise<{ ok: boolean; data?: T[]; status?: number }>;
+
+const fetchCases: RecordFetch<CaseResponse> = (id, signal) => apiClient.getCases(id, signal);
+const fetchIncidents: RecordFetch<IncidentResponse> = (id, signal) => apiClient.getIncidents(id, signal);
+const fetchLab: RecordFetch<LabAnalysisResponse> = (id, signal) => apiClient.getLabAnalyses(id, undefined, signal);
+
+const fetchEvidence: RecordFetch<EvidenceResponse> = (id, signal) => apiClient.getEvidence(id, signal);
+
+function useOverviewFeed<T>(eventId: string, enabled: boolean, fetchRecords: RecordFetch<T>) {
+  const [feed, setFeed] = useState<OverviewFeed<T>>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    setFeed({ kind: 'loading' });
+    if (!enabled || !eventId) return;
+    const controller = new AbortController();
+    void fetchRecords(eventId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setFeed({ kind: 'ready', records: result.data });
+      } else {
+        const denied = [401, 403, 404].includes(result.status ?? 0);
+        setFeed({ kind: denied ? 'unavailable' : 'error' });
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setFeed({ kind: 'error' });
+    });
+    return () => controller.abort();
+  }, [eventId, enabled, attempt, fetchRecords]);
+
+  return { feed, retry: () => setAttempt((n) => n + 1) };
+}
+
+function OverviewFeedNotice({ kind, loadingText, unavailableText, errorText, retryText, retry }: {
+  kind: OverviewFeed<unknown>['kind'];
+  loadingText: string;
+  unavailableText: string;
+  errorText: string;
+  retryText: string;
+  retry: () => void;
+}) {
+  if (kind === 'ready') return null;
+  if (kind === 'loading') return <p className={overviewStyles.feedMessage} role="status">{loadingText}</p>;
+  if (kind === 'unavailable') return <p className={overviewStyles.feedMessage}>{unavailableText}</p>;
+  return (
+    <div className={overviewStyles.feedMessage}>
+      <p role="status">{errorText}</p>
+      <button type="button" className="btn btn-secondary" onClick={retry}>{retryText}</button>
+    </div>
+  );
+}
 
 type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
   | { kind: 'ready'; items: TimelineResponse['items'] };
 
+function OverviewRecordRow({ href, code, title, summary, children }: {
+  href: string;
+  code: React.ReactNode;
+  title: string;
+  summary?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link href={href} className={`workspace-row ${overviewStyles.recordRow}`}>
+      <span className={overviewStyles.recordCode}>{code}</span>
+      <span className={overviewStyles.recordText}>
+        <span className={overviewStyles.title}>{title}</span>
+        {summary && <span className={overviewStyles.recordSummary}>{summary}</span>}
+      </span>
+      <span className={overviewStyles.recordBadges}>{children}</span>
+    </Link>
+  );
+}
+
 export default function OverviewPage() {
   const params = useParams();
   const eventId = params['eventId'] as string;
   const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  const scope = JSON.stringify([
+    eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find((membership) => membership.eventId === eventId)?.permissions,
+  ]);
   return <EventOverview key={scope} eventId={eventId} />;
 }
 
@@ -37,46 +118,10 @@ function EventOverview({ eventId }: { eventId: string }) {
   const hasUser = Boolean(currentUser);
   const { formatTime, locale, t } = usePreferences();
   const copy = overviewCopy(locale);
+  const evidenceTypes = getEvidenceDomainCopy(locale).types;
 
-  const [loading, setLoading] = useState(true);
-  const [incidents, setIncidents] = useState<any[]>([]);
-  const [cases, setCases] = useState<any[]>([]);
-  const [evidence, setEvidence] = useState<any[]>([]);
-  const [labAnalyses, setLabAnalyses] = useState<any[]>([]);
   const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
   const [timelineAttempt, setTimelineAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!eventId || authLoading || !hasUser) return;
-
-    let active = true;
-    const loadOverview = async () => {
-      setLoading(true);
-      try {
-        const [incRes, caseRes, evRes, labRes] = await Promise.all([
-          apiClient.getIncidents(eventId),
-          apiClient.getCases(eventId),
-          apiClient.getEvidence(eventId),
-          apiClient.getLabAnalyses(eventId),
-        ]);
-
-        if (!active) return;
-        if (incRes.ok && incRes.data) setIncidents(incRes.data);
-        if (caseRes.ok && caseRes.data) setCases(caseRes.data);
-        if (evRes.ok && evRes.data) setEvidence(evRes.data);
-        if (labRes.ok && labRes.data) setLabAnalyses(labRes.data);
-      } catch (err) {
-        console.error('Failed to load overview data:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void loadOverview();
-    return () => {
-      active = false;
-    };
-  }, [eventId, authLoading, hasUser]);
 
   // Timeline availability is independent of the other overview modules.
   useEffect(() => {
@@ -103,6 +148,7 @@ function EventOverview({ eventId }: { eventId: string }) {
   const hasInvestigation = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.INVESTIGATION));
   const hasChemical = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.CHEMICAL_ANALYSIS));
   const hasForensics = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.DIGITAL_FORENSICS));
+  const showLab = hasChemical || hasForensics;
   const hasOps =
     isPlatformAdmin ||
     (hasOperationalContext &&
@@ -117,20 +163,26 @@ function EventOverview({ eventId }: { eventId: string }) {
       hasChemical ||
       hasForensics));
 
+  const showIncidents = hasInvestigation || hasOps;
+  const sessionReady = !authLoading && hasUser;
+  const { feed: caseFeed, retry: retryCases } = useOverviewFeed(eventId, sessionReady && hasInvestigation, fetchCases);
+  const { feed: incidentFeed, retry: retryIncidents } = useOverviewFeed(eventId, sessionReady && showIncidents, fetchIncidents);
+  const { feed: labFeed, retry: retryLab } = useOverviewFeed(eventId, sessionReady && showLab, fetchLab);
+  const { feed: evidenceFeed, retry: retryEvidence } = useOverviewFeed(eventId, sessionReady && hasEvidence, fetchEvidence);
+
   // Filtered operational datasets
-  const activeCases = cases
-    .filter((c) => c.status === 'INVESTIGATING' || c.status === 'ACTIVE' || c.priority === 'CRITICAL' || c.priority === 'HIGH')
-    .slice(0, 5);
-  const activeIncidents = incidents
+  const activeCases = caseFeed.kind === 'ready' ? selectOverviewCases(caseFeed.records) : [];
+  const activeIncidents = (incidentFeed.kind === 'ready' ? incidentFeed.records : [])
     .filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED')
     .slice(0, 5);
+  const labAnalyses = labFeed.kind === 'ready' ? labFeed.records : [];
   const activeLabRequests = labAnalyses
     .filter((l) => l.status === 'REQUESTED' || l.status === 'IN_PROGRESS' || l.status === 'ACCEPTED')
     .slice(0, 5);
   const completedLabRequests = labAnalyses
     .filter((l) => l.status === 'COMPLETED' || l.status === 'APPROVED')
     .slice(0, 4);
-  const recentEvidence = evidence.slice(0, 5);
+  const recentEvidence = evidenceFeed.kind === 'ready' ? evidenceFeed.records.slice(0, 5) : [];
   const recentActivity = timeline.kind === 'ready' ? timeline.items.slice(0, 7) : [];
 
   const unitContextStr = workspace?.unitNames && workspace.unitNames.length > 0
@@ -164,7 +216,7 @@ function EventOverview({ eventId }: { eventId: string }) {
         {/* Ambient Briefing Trigger Bar */}
         <CatchMeUpWidget eventId={eventId} />
 
-        {loading ? (
+        {authLoading ? (
           <LoadingState message={copy('loading')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
@@ -176,42 +228,42 @@ function EventOverview({ eventId }: { eventId: string }) {
                     <span className="cyris-signal-marker" />
                     {t('overview.investigations')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/cases`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {t('overview.allCases')} <ArrowRight size={11} />
-                  </Link>
+                  {caseFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/cases`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {t('overview.allCases')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeCases.length === 0 ? (
+                  {caseFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={caseFeed.kind}
+                      loadingText={copy('loadingCases')}
+                      unavailableText={copy('casesUnavailable')}
+                      errorText={copy('casesError')}
+                      retryText={copy('retryCases')}
+                      retry={retryCases}
+                    />
+                  ) : activeCases.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noInvestigations')}
                     </div>
                   ) : (
                     activeCases.map((c) => (
-                      <Link
+                      <OverviewRecordRow
                         key={c.id}
                         href={`/events/${eventId}/cases/${c.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={c.caseNumber} id={c.id} prefix="CASE" />}
+                        title={c.title}
+                        summary={c.summary}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={c.caseNumber} id={c.id} prefix="CASE" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {c.title}
-                          </div>
-                          {c.summary && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {c.summary}
-                            </div>
-                          )}
-                        </div>
                         <PriorityBadge priority={c.priority} />
                         <StatusBadge status={c.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -219,44 +271,48 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 2. ACTIVE INCIDENTS (If user has investigation, ops, or platform admin) */}
-            {(hasInvestigation || hasOps) && (
+            {showIncidents && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
                     {copy('incidents')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/incidents`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allIncidents')} <ArrowRight size={11} />
-                  </Link>
+                  {incidentFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/incidents`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allIncidents')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeIncidents.length === 0 ? (
+                  {incidentFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={incidentFeed.kind}
+                      loadingText={copy('loadingIncidents')}
+                      unavailableText={copy('incidentsUnavailable')}
+                      errorText={copy('incidentsError')}
+                      retryText={copy('retryIncidents')}
+                      retry={retryIncidents}
+                    />
+                  ) : activeIncidents.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noIncidents')}
                     </div>
                   ) : (
                     activeIncidents.map((inc) => (
-                      <Link
+                      <OverviewRecordRow
                         key={inc.id}
                         href={`/events/${eventId}/incidents/${inc.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={inc.incidentNumber} id={inc.id} prefix="INC" />}
+                        title={inc.title}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={inc.incidentNumber} id={inc.id} prefix="INC" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {inc.title}
-                          </div>
-                        </div>
-                        <PriorityBadge priority={inc.severity || 'MEDIUM'} />
+                        {inc.priority && <PriorityBadge priority={inc.priority} />}
                         <StatusBadge status={inc.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -264,47 +320,48 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 3. SPECIALIST ANALYSIS / LABORATORY WORK QUEUE (If user has chemical, forensics, or platform admin) */}
-            {(hasChemical || hasForensics) && (
+            {showLab && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
                     {copy('analysis')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/lab`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allRequests')} <ArrowRight size={11} />
-                  </Link>
+                  {labFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/lab`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allRequests')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeLabRequests.length === 0 ? (
+                  {labFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={labFeed.kind}
+                      loadingText={copy('loadingLab')}
+                      unavailableText={copy('labUnavailable')}
+                      errorText={copy('labError')}
+                      retryText={copy('retryLab')}
+                      retry={retryLab}
+                    />
+                  ) : activeLabRequests.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noAnalysis')}
                     </div>
                   ) : (
                     activeLabRequests.map((lab) => (
-                      <Link
+                      <OverviewRecordRow
                         key={lab.id}
-                        href={`/events/${eventId}/lab`}
-                        className="workspace-row"
+                        href={`/events/${eventId}/lab/${lab.id}`}
+                        code={<RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />}
+                        title={lab.analysisType}
+                        summary={lab.purpose}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.title || lab.analysisType}
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {lab.analysisType}
-                          </div>
-                        </div>
-                        <PriorityBadge priority={lab.priority || 'MEDIUM'} />
                         <StatusBadge status={lab.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -312,7 +369,7 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 4. COMPLETED DETERMINATIONS (For Laboratory context) */}
-            {hasChemical && !hasInvestigation && (
+            {hasChemical && !hasInvestigation && labFeed.kind === 'ready' && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
@@ -328,22 +385,14 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     completedLabRequests.map((lab) => (
-                      <div key={lab.id} className="workspace-row">
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.title || lab.analysisType}
-                          </div>
-                          {lab.determination && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {lab.determination}
-                            </div>
-                          )}
-                        </div>
+                      <OverviewRecordRow
+                        key={lab.id}
+                        href={`/events/${eventId}/lab/${lab.id}`}
+                        code={<RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />}
+                        title={lab.analysisType}
+                      >
                         <StatusBadge status={lab.status} />
-                      </div>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -358,39 +407,41 @@ function EventOverview({ eventId }: { eventId: string }) {
                     <span className="cyris-signal-marker" />
                     {copy('evidence')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/evidence`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allEvidence')} <ArrowRight size={11} />
-                  </Link>
+                  {evidenceFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/evidence`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allEvidence')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {recentEvidence.length === 0 ? (
+                  {evidenceFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={evidenceFeed.kind}
+                      loadingText={copy('loadingEvidence')}
+                      unavailableText={copy('evidenceUnavailable')}
+                      errorText={copy('evidenceError')}
+                      retryText={copy('retryEvidence')}
+                      retry={retryEvidence}
+                    />
+                  ) : recentEvidence.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noEvidence')}
                     </div>
                   ) : (
                     recentEvidence.map((ev) => (
-                      <Link
+                      <OverviewRecordRow
                         key={ev.id}
                         href={`/events/${eventId}/evidence/${ev.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={ev.evidenceNumber} id={ev.id} prefix="E" />}
+                        title={ev.title}
+                        summary={evidenceTypes[ev.evidenceType] ?? ev.evidenceType}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={ev.evidenceNumber} id={ev.id} prefix="E" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {ev.title}
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {ev.kind} {ev.storageLocation ? `· ${copy('stored')}: ${ev.storageLocation}` : ''}
-                          </div>
-                        </div>
                         <StatusBadge status={ev.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
