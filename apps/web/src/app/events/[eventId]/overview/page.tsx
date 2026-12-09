@@ -16,11 +16,65 @@ import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
 import { selectOverviewCases } from '@/lib/overview-cases';
-import { UnitCapabilityKeys, type CaseResponse, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
+import { UnitCapabilityKeys, type CaseResponse, type EvidenceResponse, type IncidentResponse, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
 
 type OverviewFeed<T> =
   | { kind: 'loading' | 'error' | 'unavailable' }
   | { kind: 'ready'; records: T[] };
+
+type RecordFetch<T> = (eventId: string, signal: AbortSignal) =>
+  Promise<{ ok: boolean; data?: T[]; status?: number }>;
+
+const fetchCases: RecordFetch<CaseResponse> = (id, signal) => apiClient.getCases(id, signal);
+const fetchIncidents: RecordFetch<IncidentResponse> = (id, signal) => apiClient.getIncidents(id, signal);
+const fetchLab: RecordFetch<LabAnalysisResponse> = (id, signal) => apiClient.getLabAnalyses(id, undefined, signal);
+
+const fetchEvidence: RecordFetch<EvidenceResponse> = (id, signal) => apiClient.getEvidence(id, signal);
+
+function useOverviewFeed<T>(eventId: string, enabled: boolean, fetchRecords: RecordFetch<T>) {
+  const [feed, setFeed] = useState<OverviewFeed<T>>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    setFeed({ kind: 'loading' });
+    if (!enabled || !eventId) return;
+    const controller = new AbortController();
+    void fetchRecords(eventId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setFeed({ kind: 'ready', records: result.data });
+      } else {
+        const denied = [401, 403, 404].includes(result.status ?? 0);
+        setFeed({ kind: denied ? 'unavailable' : 'error' });
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setFeed({ kind: 'error' });
+    });
+    return () => controller.abort();
+  }, [eventId, enabled, attempt, fetchRecords]);
+
+  return { feed, retry: () => setAttempt((n) => n + 1) };
+}
+
+function OverviewFeedNotice({ kind, loadingText, unavailableText, errorText, retryText, retry }: {
+  kind: OverviewFeed<unknown>['kind'];
+  loadingText: string;
+  unavailableText: string;
+  errorText: string;
+  retryText: string;
+  retry: () => void;
+}) {
+  if (kind === 'ready') return null;
+  if (kind === 'loading') return <p className={overviewStyles.feedMessage} role="status">{loadingText}</p>;
+  if (kind === 'unavailable') return <p className={overviewStyles.feedMessage}>{unavailableText}</p>;
+  return (
+    <div className={overviewStyles.feedMessage}>
+      <p role="status">{errorText}</p>
+      <button type="button" className="btn btn-secondary" onClick={retry}>{retryText}</button>
+    </div>
+  );
+}
 
 type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
@@ -64,44 +118,10 @@ function EventOverview({ eventId }: { eventId: string }) {
   const hasUser = Boolean(currentUser);
   const { formatTime, locale, t } = usePreferences();
   const copy = overviewCopy(locale);
+  const evidenceTypes = getEvidenceDomainCopy(locale).types;
 
-  const [loading, setLoading] = useState(true);
-  const [incidents, setIncidents] = useState<any[]>([]);
-  const [caseFeed, setCaseFeed] = useState<OverviewFeed<CaseResponse>>({ kind: 'loading' });
-  const [caseAttempt, setCaseAttempt] = useState(0);
-  const [evidence, setEvidence] = useState<any[]>([]);
-  const [labFeed, setLabFeed] = useState<OverviewFeed<LabAnalysisResponse>>({ kind: 'loading' });
-  const [labAttempt, setLabAttempt] = useState(0);
   const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
   const [timelineAttempt, setTimelineAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!eventId || authLoading || !hasUser) return;
-
-    let active = true;
-    const loadOverview = async () => {
-      setLoading(true);
-      try {
-        const [incRes, evRes] = await Promise.all([
-          apiClient.getIncidents(eventId),
-          apiClient.getEvidence(eventId),
-        ]);
-
-        if (!active) return;
-        if (incRes.ok && incRes.data) setIncidents(incRes.data);
-        if (evRes.ok && evRes.data) setEvidence(evRes.data);
-      } catch (err) {
-        console.error('Failed to load overview data:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void loadOverview();
-    return () => {
-      active = false;
-    };
-  }, [eventId, authLoading, hasUser]);
 
   // Timeline availability is independent of the other overview modules.
   useEffect(() => {
@@ -129,38 +149,6 @@ function EventOverview({ eventId }: { eventId: string }) {
   const hasChemical = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.CHEMICAL_ANALYSIS));
   const hasForensics = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.DIGITAL_FORENSICS));
   const showLab = hasChemical || hasForensics;
-
-  useEffect(() => {
-    if (!hasInvestigation || !eventId || authLoading || !hasUser) return;
-    const controller = new AbortController();
-    setCaseFeed({ kind: 'loading' });
-    void apiClient.getCases(eventId, controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      if (result.ok && Array.isArray(result.data)) {
-        setCaseFeed({ kind: 'ready', records: result.data });
-      } else {
-        const denied = [401, 403, 404].includes(result.status ?? 0);
-        setCaseFeed({ kind: denied ? 'unavailable' : 'error' });
-      }
-    });
-    return () => controller.abort();
-  }, [eventId, authLoading, hasUser, hasInvestigation, caseAttempt]);
-
-  useEffect(() => {
-    if (!showLab || !eventId || authLoading || !hasUser) return;
-    const controller = new AbortController();
-    setLabFeed({ kind: 'loading' });
-    void apiClient.getLabAnalyses(eventId, undefined, controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      if (result.ok && Array.isArray(result.data)) {
-        setLabFeed({ kind: 'ready', records: result.data });
-      } else {
-        const denied = [401, 403, 404].includes(result.status ?? 0);
-        setLabFeed({ kind: denied ? 'unavailable' : 'error' });
-      }
-    });
-    return () => controller.abort();
-  }, [eventId, authLoading, hasUser, showLab, labAttempt]);
   const hasOps =
     isPlatformAdmin ||
     (hasOperationalContext &&
@@ -175,9 +163,16 @@ function EventOverview({ eventId }: { eventId: string }) {
       hasChemical ||
       hasForensics));
 
+  const showIncidents = hasInvestigation || hasOps;
+  const sessionReady = !authLoading && hasUser;
+  const { feed: caseFeed, retry: retryCases } = useOverviewFeed(eventId, sessionReady && hasInvestigation, fetchCases);
+  const { feed: incidentFeed, retry: retryIncidents } = useOverviewFeed(eventId, sessionReady && showIncidents, fetchIncidents);
+  const { feed: labFeed, retry: retryLab } = useOverviewFeed(eventId, sessionReady && showLab, fetchLab);
+  const { feed: evidenceFeed, retry: retryEvidence } = useOverviewFeed(eventId, sessionReady && hasEvidence, fetchEvidence);
+
   // Filtered operational datasets
   const activeCases = caseFeed.kind === 'ready' ? selectOverviewCases(caseFeed.records) : [];
-  const activeIncidents = incidents
+  const activeIncidents = (incidentFeed.kind === 'ready' ? incidentFeed.records : [])
     .filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED')
     .slice(0, 5);
   const labAnalyses = labFeed.kind === 'ready' ? labFeed.records : [];
@@ -187,7 +182,7 @@ function EventOverview({ eventId }: { eventId: string }) {
   const completedLabRequests = labAnalyses
     .filter((l) => l.status === 'COMPLETED' || l.status === 'APPROVED')
     .slice(0, 4);
-  const recentEvidence = evidence.slice(0, 5);
+  const recentEvidence = evidenceFeed.kind === 'ready' ? evidenceFeed.records.slice(0, 5) : [];
   const recentActivity = timeline.kind === 'ready' ? timeline.items.slice(0, 7) : [];
 
   const unitContextStr = workspace?.unitNames && workspace.unitNames.length > 0
@@ -221,7 +216,7 @@ function EventOverview({ eventId }: { eventId: string }) {
         {/* Ambient Briefing Trigger Bar */}
         <CatchMeUpWidget eventId={eventId} />
 
-        {loading ? (
+        {authLoading ? (
           <LoadingState message={copy('loading')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
@@ -244,17 +239,15 @@ function EventOverview({ eventId }: { eventId: string }) {
                 </div>
 
                 <div className="workspace-sheet">
-                  {caseFeed.kind === 'loading' ? (
-                    <p className={overviewStyles.feedMessage} role="status">{copy('loadingCases')}</p>
-                  ) : caseFeed.kind === 'unavailable' ? (
-                    <p className={overviewStyles.feedMessage}>{copy('casesUnavailable')}</p>
-                  ) : caseFeed.kind === 'error' ? (
-                    <div className={overviewStyles.feedMessage}>
-                      <p role="status">{copy('casesError')}</p>
-                      <button type="button" className="btn btn-secondary" onClick={() => setCaseAttempt((n) => n + 1)}>
-                        {copy('retryCases')}
-                      </button>
-                    </div>
+                  {caseFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={caseFeed.kind}
+                      loadingText={copy('loadingCases')}
+                      unavailableText={copy('casesUnavailable')}
+                      errorText={copy('casesError')}
+                      retryText={copy('retryCases')}
+                      retry={retryCases}
+                    />
                   ) : activeCases.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noInvestigations')}
@@ -278,23 +271,34 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 2. ACTIVE INCIDENTS (If user has investigation, ops, or platform admin) */}
-            {(hasInvestigation || hasOps) && (
+            {showIncidents && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
                     {copy('incidents')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/incidents`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allIncidents')} <ArrowRight size={11} />
-                  </Link>
+                  {incidentFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/incidents`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allIncidents')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeIncidents.length === 0 ? (
+                  {incidentFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={incidentFeed.kind}
+                      loadingText={copy('loadingIncidents')}
+                      unavailableText={copy('incidentsUnavailable')}
+                      errorText={copy('incidentsError')}
+                      retryText={copy('retryIncidents')}
+                      retry={retryIncidents}
+                    />
+                  ) : activeIncidents.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noIncidents')}
                     </div>
@@ -334,17 +338,15 @@ function EventOverview({ eventId }: { eventId: string }) {
                 </div>
 
                 <div className="workspace-sheet">
-                  {labFeed.kind === 'loading' ? (
-                    <p className={overviewStyles.feedMessage} role="status">{copy('loadingLab')}</p>
-                  ) : labFeed.kind === 'unavailable' ? (
-                    <p className={overviewStyles.feedMessage}>{copy('labUnavailable')}</p>
-                  ) : labFeed.kind === 'error' ? (
-                    <div className={overviewStyles.feedMessage}>
-                      <p role="status">{copy('labError')}</p>
-                      <button type="button" className="btn btn-secondary" onClick={() => setLabAttempt((n) => n + 1)}>
-                        {copy('retryLab')}
-                      </button>
-                    </div>
+                  {labFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={labFeed.kind}
+                      loadingText={copy('loadingLab')}
+                      unavailableText={copy('labUnavailable')}
+                      errorText={copy('labError')}
+                      retryText={copy('retryLab')}
+                      retry={retryLab}
+                    />
                   ) : activeLabRequests.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noAnalysis')}
@@ -405,16 +407,27 @@ function EventOverview({ eventId }: { eventId: string }) {
                     <span className="cyris-signal-marker" />
                     {copy('evidence')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/evidence`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allEvidence')} <ArrowRight size={11} />
-                  </Link>
+                  {evidenceFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/evidence`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allEvidence')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {recentEvidence.length === 0 ? (
+                  {evidenceFeed.kind !== 'ready' ? (
+                    <OverviewFeedNotice
+                      kind={evidenceFeed.kind}
+                      loadingText={copy('loadingEvidence')}
+                      unavailableText={copy('evidenceUnavailable')}
+                      errorText={copy('evidenceError')}
+                      retryText={copy('retryEvidence')}
+                      retry={retryEvidence}
+                    />
+                  ) : recentEvidence.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noEvidence')}
                     </div>
@@ -425,7 +438,7 @@ function EventOverview({ eventId }: { eventId: string }) {
                         href={`/events/${eventId}/evidence/${ev.id}`}
                         code={<RecordIdentifier value={ev.evidenceNumber} id={ev.id} prefix="E" />}
                         title={ev.title}
-                        summary={[ev.kind, ev.storageLocation && `${copy('stored')}: ${ev.storageLocation}`].filter(Boolean).join(' · ')}
+                        summary={evidenceTypes[ev.evidenceType] ?? ev.evidenceType}
                       >
                         <StatusBadge status={ev.status} />
                       </OverviewRecordRow>
