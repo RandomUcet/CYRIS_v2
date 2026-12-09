@@ -15,7 +15,12 @@ import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
-import { UnitCapabilityKeys, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
+import { selectOverviewCases } from '@/lib/overview-cases';
+import { UnitCapabilityKeys, type CaseResponse, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
+
+type OverviewFeed<T> =
+  | { kind: 'loading' | 'error' | 'unavailable' }
+  | { kind: 'ready'; records: T[] };
 
 type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
@@ -43,12 +48,10 @@ function EventOverview({ eventId }: { eventId: string }) {
 
   const [loading, setLoading] = useState(true);
   const [incidents, setIncidents] = useState<any[]>([]);
-  const [cases, setCases] = useState<any[]>([]);
+  const [caseFeed, setCaseFeed] = useState<OverviewFeed<CaseResponse>>({ kind: 'loading' });
+  const [caseAttempt, setCaseAttempt] = useState(0);
   const [evidence, setEvidence] = useState<any[]>([]);
-  const [labFeed, setLabFeed] = useState<
-    | { kind: 'loading' | 'error' | 'unavailable' }
-    | { kind: 'ready'; records: LabAnalysisResponse[] }
-  >({ kind: 'loading' });
+  const [labFeed, setLabFeed] = useState<OverviewFeed<LabAnalysisResponse>>({ kind: 'loading' });
   const [labAttempt, setLabAttempt] = useState(0);
   const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
   const [timelineAttempt, setTimelineAttempt] = useState(0);
@@ -60,15 +63,13 @@ function EventOverview({ eventId }: { eventId: string }) {
     const loadOverview = async () => {
       setLoading(true);
       try {
-        const [incRes, caseRes, evRes] = await Promise.all([
+        const [incRes, evRes] = await Promise.all([
           apiClient.getIncidents(eventId),
-          apiClient.getCases(eventId),
           apiClient.getEvidence(eventId),
         ]);
 
         if (!active) return;
         if (incRes.ok && incRes.data) setIncidents(incRes.data);
-        if (caseRes.ok && caseRes.data) setCases(caseRes.data);
         if (evRes.ok && evRes.data) setEvidence(evRes.data);
       } catch (err) {
         console.error('Failed to load overview data:', err);
@@ -111,6 +112,22 @@ function EventOverview({ eventId }: { eventId: string }) {
   const showLab = hasChemical || hasForensics;
 
   useEffect(() => {
+    if (!hasInvestigation || !eventId || authLoading || !hasUser) return;
+    const controller = new AbortController();
+    setCaseFeed({ kind: 'loading' });
+    void apiClient.getCases(eventId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setCaseFeed({ kind: 'ready', records: result.data });
+      } else {
+        const denied = [401, 403, 404].includes(result.status ?? 0);
+        setCaseFeed({ kind: denied ? 'unavailable' : 'error' });
+      }
+    });
+    return () => controller.abort();
+  }, [eventId, authLoading, hasUser, hasInvestigation, caseAttempt]);
+
+  useEffect(() => {
     if (!showLab || !eventId || authLoading || !hasUser) return;
     const controller = new AbortController();
     setLabFeed({ kind: 'loading' });
@@ -140,9 +157,7 @@ function EventOverview({ eventId }: { eventId: string }) {
       hasForensics));
 
   // Filtered operational datasets
-  const activeCases = cases
-    .filter((c) => c.status === 'INVESTIGATING' || c.status === 'ACTIVE' || c.priority === 'CRITICAL' || c.priority === 'HIGH')
-    .slice(0, 5);
+  const activeCases = caseFeed.kind === 'ready' ? selectOverviewCases(caseFeed.records) : [];
   const activeIncidents = incidents
     .filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED')
     .slice(0, 5);
@@ -199,16 +214,29 @@ function EventOverview({ eventId }: { eventId: string }) {
                     <span className="cyris-signal-marker" />
                     {t('overview.investigations')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/cases`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {t('overview.allCases')} <ArrowRight size={11} />
-                  </Link>
+                  {caseFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/cases`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {t('overview.allCases')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeCases.length === 0 ? (
+                  {caseFeed.kind === 'loading' ? (
+                    <p className={overviewStyles.feedMessage} role="status">{copy('loadingCases')}</p>
+                  ) : caseFeed.kind === 'unavailable' ? (
+                    <p className={overviewStyles.feedMessage}>{copy('casesUnavailable')}</p>
+                  ) : caseFeed.kind === 'error' ? (
+                    <div className={overviewStyles.feedMessage}>
+                      <p role="status">{copy('casesError')}</p>
+                      <button type="button" className="btn btn-secondary" onClick={() => setCaseAttempt((n) => n + 1)}>
+                        {copy('retryCases')}
+                      </button>
+                    </div>
+                  ) : activeCases.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noInvestigations')}
                     </div>
@@ -306,11 +334,11 @@ function EventOverview({ eventId }: { eventId: string }) {
 
                 <div className="workspace-sheet">
                   {labFeed.kind === 'loading' ? (
-                    <p className={overviewStyles.labFeedMessage} role="status">{copy('loadingLab')}</p>
+                    <p className={overviewStyles.feedMessage} role="status">{copy('loadingLab')}</p>
                   ) : labFeed.kind === 'unavailable' ? (
-                    <p className={overviewStyles.labFeedMessage}>{copy('labUnavailable')}</p>
+                    <p className={overviewStyles.feedMessage}>{copy('labUnavailable')}</p>
                   ) : labFeed.kind === 'error' ? (
-                    <div className={overviewStyles.labFeedMessage}>
+                    <div className={overviewStyles.feedMessage}>
                       <p role="status">{copy('labError')}</p>
                       <button type="button" className="btn btn-secondary" onClick={() => setLabAttempt((n) => n + 1)}>
                         {copy('retryLab')}
