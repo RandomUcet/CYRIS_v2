@@ -1614,10 +1614,8 @@ export class CyrisApiClient {
     return this.patchJson<EvaluationObservationDetail>(`/events/${eventId}/evaluation/observations/${observationId}`, payload);
   }
 
-  async getAfterActionReview(
-    eventId: string
-  ): Promise<{ ok: boolean; data?: AfterActionReviewResponse; error?: string }> {
-    return this.fetchJson<AfterActionReviewResponse>(`/events/${eventId}/evaluation/after-action`);
+  async getAfterActionReview(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<AfterActionReviewResponse>(`/events/${eventId}/evaluation/after-action`, signal);
   }
 
   async lockEvaluation(
