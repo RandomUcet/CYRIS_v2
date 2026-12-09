@@ -1009,8 +1009,8 @@ export class CyrisApiClient {
   // Participant Briefings
   // ============================================================================
 
-  async getParticipantBriefings(eventId: string): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string }> {
-    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`);
+  async getParticipantBriefings(eventId: string, signal?: AbortSignal): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string; status?: number }> {
+    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`, signal);
   }
 
   async markBriefingRead(eventId: string, deliveryId: string): Promise<{ ok: boolean; error?: string }> {

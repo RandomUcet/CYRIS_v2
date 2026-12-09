@@ -35,7 +35,13 @@ export default function BriefingsPage() {
   const params = useParams();
   const eventId = params.eventId as string;
   const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
   return <ScopedBriefings key={scope} eventId={eventId} />;
 }
 
@@ -64,12 +70,13 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
 
   const pollerRef = useRef<ScopedPoller | null>(null);
   const mountedRef = useRef(true);
+  const accessRevision = useRef(0);
 
   const fetchBriefings = useCallback(
     async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
       if (!quiet) setLoading(true);
       try {
-        const res = await apiClient.getParticipantBriefings(eventId);
+        const res = await apiClient.getParticipantBriefings(eventId, signal);
         if (signal.aborted) return false;
         if (res.ok && res.data) {
           const nextData = res.data;
@@ -88,6 +95,20 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           setLastUpdatedAt(new Date().toISOString());
           setLoadError(null);
           return true;
+        }
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          accessRevision.current++;
+          setBriefingsData(null);
+          setConfirmedReceipts(new Map());
+          setLastUpdatedAt(null);
+          setActionError(null);
+          setLoadError(trRef.current(
+            'Briefingy pro tuto operaci nejsou dostupné.',
+            'Briefings for this operation are no longer available.',
+            'Briefings für diesen Einsatz sind nicht mehr verfügbar.',
+            'Odprawy dla tej operacji nie są już dostępne.'
+          ));
+          return false;
         }
         setLoadError(
           res.error ||
@@ -153,6 +174,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
     const confirmed = confirmedReceipts.get(deliveryId);
     if (readOnly || actionLock.current || confirmed === kind || confirmed === 'acknowledge') return;
     actionLock.current = true;
+    const revision = accessRevision.current;
     setAction({ deliveryId, kind });
     setActionError(null);
     const fallback = kind === 'read'
@@ -162,14 +184,14 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
       const result = kind === 'read'
         ? await apiClient.markBriefingRead(eventId, deliveryId)
         : await apiClient.acknowledgeBriefing(eventId, deliveryId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || revision !== accessRevision.current) return;
       if (result.ok) {
         // The API has saved the receipt. Don't make the user repeat it if the list refresh fails.
         setConfirmedReceipts(previous => new Map(previous).set(deliveryId, kind));
         await loadBriefings(true);
       } else setActionError(result.error ? fallback + ': ' + result.error : fallback);
     } catch {
-      if (mountedRef.current) setActionError(fallback);
+      if (mountedRef.current && revision === accessRevision.current) setActionError(fallback);
     } finally {
       actionLock.current = false;
       if (mountedRef.current) setAction(null);
@@ -214,15 +236,17 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
       title={tr('Briefingy', 'Operational briefings', 'Operative Briefings', 'Odprawy operacyjne')}
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Link
-            href={`/events/${eventId}/briefings/print`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
-          >
-            <Printer size={13} /> {tr('Tisk / PDF', 'Print / PDF', 'Druck / PDF', 'Druk / PDF')}
-          </Link>
+          {briefingsData && (
+            <Link
+              href={`/events/${eventId}/briefings/print`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
+            >
+              <Printer size={13} /> {tr('Tisk / PDF', 'Print / PDF', 'Druck / PDF', 'Druk / PDF')}
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => void loadBriefings()}
