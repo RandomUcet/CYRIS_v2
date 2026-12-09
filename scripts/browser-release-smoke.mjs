@@ -3,6 +3,7 @@ import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkExconInjectLink} from './browser-excon-inject-link.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -26,6 +27,7 @@ async function login(email){
 }
 try{
   await checkCommunicationsThreads(browser,base);
+  await checkExconInjectLink(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
