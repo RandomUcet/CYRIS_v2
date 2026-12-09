@@ -1039,7 +1039,7 @@ export class CyrisApiClient {
     return this.fetchJson<{ items: DocumentItem[]; total: number; page: number; limit: number }>(`/events/${eventId}/documents${qs}`);
   }
 
-  async getDocument(eventId: string, documentId: string): Promise<{ ok: boolean; data?: DocumentDetail; error?: string }> {
+  async getDocument(eventId: string, documentId: string): Promise<{ ok: boolean; data?: DocumentDetail; error?: string; status?: number }> {
     return this.fetchJson<DocumentDetail>(`/events/${eventId}/documents/${documentId}`);
   }
 

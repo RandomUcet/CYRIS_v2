@@ -53,6 +53,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   // Selected document detail drawer
   const [selectedDoc, setSelectedDoc] = useState<DocumentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailFailure, setDetailFailure] = useState<{ retryId: string | null } | null>(null);
 
   // Upload Document Modal
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -85,6 +86,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     setLoading(true);
     setError(null);
     setDocuments([]);setTotal(0);
+    setDetailFailure(null);
     try {
       const res = await apiClient.listDocuments(eventId, {
         documentType: typeFilter || undefined,
@@ -114,13 +116,16 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
 
   const openDocumentDetail = async (docId: string) => {
     if(uploadLock.current)return;
-    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setError(null);
+    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setDetailFailure(null);
     try {
       const res=await apiClient.getDocument(eventId,docId);
       if(!alive.current||request!==detailRequest.current)return;
       if(res.ok&&res.data&&res.data.id===docId)setSelectedDoc(res.data);
-      else setError(res.error||(t('docs.detailError')));
-    }catch{if(alive.current&&request===detailRequest.current)setError(t('docs.detailError'));}
+      else {
+        const canRetry = !res.ok && (res.status == null || res.status >= 500 || res.status === 408 || res.status === 429);
+        setDetailFailure({ retryId: canRetry ? docId : null });
+      }
+    }catch{if(alive.current&&request===detailRequest.current)setDetailFailure({ retryId: docId });}
     finally{if(alive.current&&request===detailRequest.current)setDetailLoading(false);}
   };
 
@@ -329,6 +334,8 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     },
   ];
 
+  const retryDetailId = detailFailure?.retryId;
+
   return (
     <AppShell
       breadcrumbs={[
@@ -351,6 +358,12 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         <button type="submit" className="btn btn-secondary">{t('docs.apply')}</button>
         <button type="button" className="btn btn-ghost" onClick={()=>{setSearch('');setSubmitted('');setTypeFilter('');setStatusFilter('');setPage(1);}}>{t('docs.clear')}</button>
       </form>
+      {detailFailure && !loading && !error && (
+        <div className={styles.detailNotice}>
+          <span role="alert">{t('docs.detailError')}</span>
+          {retryDetailId && <button type="button" className="btn btn-secondary" onClick={() => openDocumentDetail(retryDetailId)}>{t('state.retry')}</button>}
+        </div>
+      )}
       {loading ? (
         <LoadingState message={t("docs.loading")} />
       ) : error ? (
