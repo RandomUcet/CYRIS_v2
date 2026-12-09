@@ -26,8 +26,11 @@ test('roster distinguishes disabled or missing accounts from inactive exercise m
 
 test('participant page gates list, preview and async operations by current exercise scope', () => {
   const page = readFileSync(new URL('../app/admin/users/page.tsx', import.meta.url), 'utf8');
-  assert.ok(page.includes('loadedScope === scope && loadedRevision === revision'));
-  assert.ok(page.includes('rosterReady ? memberships : []'));
+  assert.ok(page.includes('snapshot?.scope === scope'));
+  assert.ok(page.includes('settled?.scope === scope && settled.revision === revision'));
+  assert.ok(page.includes('Boolean(result && !error && scopedSnapshot)'));
+  assert.ok(page.includes('if (!rosterReady) return null;'));
+  assert.ok(page.includes("hasPermission('membership.read', currentEvent.id)"));
   assert.ok(page.includes('member.eventId === currentEvent.id'));
   assert.ok(page.includes('target&&rosterReady&&target.eventId===eventId'));
   assert.ok(page.includes('eventId: member.eventId, targetUserId: member.userId'));

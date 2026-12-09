@@ -54,10 +54,6 @@ export default function AdminUsersPage() {
   const [roleCatalogError, setRoleCatalogError] = useState('');
   const [roleCatalogLoading, setRoleCatalogLoading] = useState(false);
   const [reason, setReason] = useState('');
-  const [memberships, setMemberships] = useState<MembershipResponse[]>([]);
-  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -67,14 +63,23 @@ export default function AdminUsersPage() {
   const [revision, setRevision] = useState(0);
   const [starting, setStarting] = useState<string | null>(null);
   const [activating, setActivating] = useState<string | null>(null);
-  const scopeKey = JSON.stringify([currentUser?.user.id, currentEvent?.id, isPlatformAdmin, viewAs?.id]);
+  const rosterReadGranted = Boolean(currentEvent && hasPermission('membership.read', currentEvent.id));
+  const scopeKey = JSON.stringify([currentUser?.user.id, currentEvent?.id, isPlatformAdmin, viewAs?.id, rosterReadGranted]);
   const scopeRef = useRef({ key: scopeKey, generation: 0 });
   if (scopeRef.current.key !== scopeKey) scopeRef.current = { key: scopeKey, generation: scopeRef.current.generation + 1 };
   const scope = scopeRef.current;
-  const [loadedScope, setLoadedScope] = useState<typeof scope | null>(null);
-  const [loadedRevision, setLoadedRevision] = useState(-1);
-  const rosterReady = loadedScope === scope && loadedRevision === revision;
-  const scopedMembers = rosterReady ? memberships : [];
+  const [snapshot, setSnapshot] = useState<{
+    scope: typeof scope; members: MembershipResponse[]; loadedAt: string;
+  } | null>(null);
+  const [settled, setSettled] = useState<{
+    scope: typeof scope; revision: number; error: string | null;
+  } | null>(null);
+  const scopedSnapshot = snapshot?.scope === scope ? snapshot : null;
+  const result = settled?.scope === scope && settled.revision === revision ? settled : null;
+  const loading = Boolean(currentEvent && !result);
+  const error = result?.error;
+  const rosterReady = Boolean(result && !error && scopedSnapshot);
+  const scopedMembers = scopedSnapshot?.members ?? [];
   const operationRef = useRef<symbol | null>(null);
   const beginOperation = () => {
     if (operationRef.current) return null;
@@ -90,35 +95,39 @@ export default function AdminUsersPage() {
     let cancelled = false;
     setTarget(null);
     setRoleTarget(null);
-    setMemberships([]);
-    setError(null);
     setActionError(null);
-    setLoadedScope(null);
-    if (!currentEvent||tab!=='participants'||!currentUser||viewAs) {
-      setLoading(false);
+    if (!currentEvent || tab !== 'participants' || !currentUser || viewAs) {
+      setSnapshot(null);
+      setSettled(null);
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    const isCurrent = () => !cancelled && scopeRef.current === scope;
+    const finishFailure = (message: string, keepSnapshot: boolean) => {
+      if (!isCurrent()) return;
+      if (!keepSnapshot) {
+        setSnapshot(null);
+        setQuery('');
+        setStatus('ALL');
+        setTeam('ALL');
+        setRoleFilter('');
+      }
+      setSettled({ scope, revision, error: message });
+    };
     void apiClient.getMemberships(currentEvent.id, controller.signal).then((res) => {
-      if (cancelled || scopeRef.current !== scope) return;
-      if (res.ok && res.data) {
-        setMemberships(res.data.filter((member) => member.eventId === currentEvent.id));
-        setLastLoadedAt(new Date().toISOString());
+      if (!isCurrent()) return;
+      if (res.ok && Array.isArray(res.data)) {
+        setSnapshot({
+          scope,
+          members: res.data.filter((member) => member.eventId === currentEvent.id),
+          loadedAt: new Date().toISOString(),
+        });
+        setSettled({ scope, revision, error: null });
       } else {
-        setError(res.error || copyRef.current.loadMembersError);
+        const transient = res.status !== undefined && res.status >= 500 && res.status < 600;
+        finishFailure(res.error || copyRef.current.loadMembersError, transient);
       }
-    }).catch(err => {
-      if (!cancelled && scopeRef.current === scope) {
-        setError(err instanceof Error ? err.message : copyRef.current.membersUnavailable);
-      }
-    }).finally(() => {
-        if (!cancelled && scopeRef.current === scope) {
-          setLoadedScope(scope);
-          setLoadedRevision(revision);
-          setLoading(false);
-        }
-      });
+    }).catch(() => finishFailure(copyRef.current.membersUnavailable, false));
     return () => {
       cancelled = true;
       controller.abort();
@@ -283,11 +292,13 @@ export default function AdminUsersPage() {
       .sort((a, b) => a.localeCompare(b, locale)),
     [scopedMembers, labelRole, locale],
   );
+  const selectedTeam = team === 'NONE' || teams.some(([id]) => id === team) ? team : 'ALL';
+  const selectedRoleFilter = roleOptions.includes(roleFilter) ? roleFilter : '';
   const visible = useMemo(
-    () => filterRoster(scopedMembers, query, status, team, labelRole, roleFilter),
-    [scopedMembers, query, status, team, labelRole, roleFilter],
+    () => filterRoster(scopedMembers, query, status, selectedTeam, labelRole, selectedRoleFilter),
+    [scopedMembers, query, status, selectedTeam, labelRole, selectedRoleFilter],
   );
-  const filtersActive = Boolean(query || status !== 'ALL' || team !== 'ALL' || roleFilter);
+  const filtersActive = Boolean(query || status !== 'ALL' || selectedTeam !== 'ALL' || selectedRoleFilter);
 
   function clearFilters() {
     setQuery('');
@@ -318,7 +329,7 @@ export default function AdminUsersPage() {
   };
 
   async function activate(member: MembershipResponse) {
-    if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
+    if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
     const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const msg = copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId);
     if (!window.confirm(tr(msg, msg))) return;
@@ -340,7 +351,7 @@ export default function AdminUsersPage() {
   }
 
   async function pauseMembership(member: MembershipResponse) {
-    if (mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
+    if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
     const name = rosterIdentityLabel(member.user, copy.unnamedAccount);
     const pauseConfirm = cs
       ? `Pozastavit členství uživatele ${name} v operaci ${currentEvent?.name ?? ''}? Účet CYRIS zůstane aktivní.`
@@ -364,6 +375,7 @@ export default function AdminUsersPage() {
   }
 
   function renderRosterActions(member: MembershipResponse) {
+    if (!rosterReady) return null;
     const commandAction = commandControl(member);
     const canChangeMembership = isPlatformAdmin &&
       member.user?.status === 'ACTIVE' &&
@@ -553,7 +565,7 @@ export default function AdminUsersPage() {
                 <option value="INACTIVE">{copy.inactiveMembership}</option>
                 <option value="ACCOUNT_UNAVAILABLE">{copy.unavailableAccount}</option>
               </select>
-              <select aria-label={copy.teamFilterAria} value={team} onChange={(e) => setTeam(e.target.value)}>
+              <select aria-label={copy.teamFilterAria} value={selectedTeam} onChange={(e) => setTeam(e.target.value)}>
                 <option value="ALL">{copy.allTeams}</option>
                 <option value="NONE">{copy.noTeam}</option>
                 {teams.map(([id, name]) => (
@@ -565,12 +577,11 @@ export default function AdminUsersPage() {
               <select
                 className={styles.roleFilter}
                 aria-label={copy.roleFilterAria}
-                value={rosterReady ? roleFilter : ''}
+                value={selectedRoleFilter}
                 onChange={(event) => setRoleFilter(event.target.value)}
-                disabled={!rosterReady || Boolean(error)}
+                disabled={!scopedSnapshot}
               >
                 <option value="">{copy.allRoles}</option>
-                {rosterReady && roleFilter && !roleOptions.includes(roleFilter) && <option value={roleFilter}>{roleFilter}</option>}
                 {roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}
               </select>
               {filtersActive && (
@@ -614,14 +625,19 @@ export default function AdminUsersPage() {
                 {actionError}
               </div>
             )}
-            {loadingEvents || !currentUser || (currentEvent && (loading || !rosterReady)) ? (
+            {loadingEvents || !currentUser || (currentEvent && loading && !scopedSnapshot) ? (
               <LoadingState />
             ) : !currentEvent ? (
               <EmptyState icon={<Users size={28} />} title={copy.selectOpTitle} description={copy.selectOpDesc} />
-            ) : error ? (
+            ) : error && !scopedSnapshot ? (
               <ErrorState message={error} onRetry={() => setRevision((value) => value + 1)} />
             ) : (
               <>
+                {!rosterReady && scopedSnapshot && (
+                  <div role="status" className="roster-caption">
+                    {loading ? copy.refreshingRoster : copy.staleRoster}
+                  </div>
+                )}
                 <div className="roster-toolbar" aria-label={copy.overviewAria}>
                   <span>
                     {copy.active}: <strong>{counts.active}</strong>
@@ -635,9 +651,9 @@ export default function AdminUsersPage() {
                   <span>
                     {copy.noTeam}: <strong>{counts.withoutTeam}</strong>
                   </span>
-                  {lastLoadedAt && (
+                  {scopedSnapshot && (
                     <span style={{ marginInlineStart: 'auto', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                      {copy.updated}: {formatTime(lastLoadedAt)}
+                      {copy.updated}: {formatTime(scopedSnapshot.loadedAt)}
                     </span>
                   )}
                 </div>
