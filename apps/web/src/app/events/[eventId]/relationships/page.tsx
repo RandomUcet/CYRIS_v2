@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   RefreshCw,
@@ -87,6 +87,35 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   const [page, setPage] = useState(1);
   const [selectedEntity, setSelectedEntity] = useState<RelationshipEndpointSummary | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const inspectorTitle = useRef<HTMLHeadingElement | null>(null);
+  const inspectorOrigin = useRef<HTMLButtonElement | null>(null);
+  const moveToInspector = useRef(false);
+
+  function inspectEntity(entity: RelationshipEndpointSummary, origin?: HTMLButtonElement) {
+    // At the single-column breakpoint the detail panel sits below the results.
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      if (origin) inspectorOrigin.current = origin;
+      moveToInspector.current = true;
+    }
+    setSelectedEntity(entity);
+  }
+
+  useEffect(() => {
+    if (!selectedEntity || !moveToInspector.current) return;
+    moveToInspector.current = false;
+    inspectorTitle.current?.focus({ preventScroll: true });
+    inspectorTitle.current?.scrollIntoView({ block: 'center' });
+  }, [selectedEntity]);
+
+  function closeInspector() {
+    setSelectedEntity(null);
+    const origin = inspectorOrigin.current;
+    inspectorOrigin.current = null;
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      (origin?.isConnected ? origin : searchInput.current)?.focus();
+    }
+  }
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
 
@@ -234,7 +263,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     const summary: RelationshipEndpointSummary = { ...endpoint, type: normType };
     return (
       <div className={styles.endpointCell}>
-        <button type="button" className={styles.endpointBtn} onClick={() => setSelectedEntity(summary)}>
+        <button type="button" className={styles.endpointBtn} onClick={(event) => inspectEntity(summary, event.currentTarget)}>
           <span className={styles.dot} style={{ background: color }} aria-hidden="true" />
           <span>{endpoint.title}</span>
         </button>
@@ -318,6 +347,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
             <Search size={14} className={styles.searchIcon} aria-hidden="true" />
             <input
               type="search"
+              ref={searchInput}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label={copy.searchLabel}
@@ -510,8 +540,8 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                   <button
                                     type="button"
                                     className={styles.rowActionBtn}
-                                    onClick={() =>
-                                      setSelectedEntity({ ...tgt, type: normalizeEntityType(tgt.type) })
+                                    onClick={(event) =>
+                                      inspectEntity({ ...tgt, type: normalizeEntityType(tgt.type) }, event.currentTarget)
                                     }
                                   >
                                     {copy.inspect}
@@ -557,10 +587,9 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
               {selectedEntity && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
-                  onClick={() => setSelectedEntity(null)}
+                  className={`btn btn-ghost ${styles.inspectorClose}`}
+                  onClick={closeInspector}
                   aria-label={copy.closeInspector}
-                  style={{ padding: '2px 5px', minHeight: '24px' }}
                 >
                   <X size={14} />
                 </button>
@@ -580,7 +609,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                       />
                       {entityTypeLabel(locale, selectedEntity.type)}
                     </div>
-                    <h3 className={styles.selectedTitle}>{selectedEntity.title}</h3>
+                    <h3 className={styles.selectedTitle} ref={inspectorTitle} tabIndex={-1}>{selectedEntity.title}</h3>
                     {selectedEntity.identifier && (
                       <div className={styles.selectedId}>{selectedEntity.identifier}</div>
                     )}
@@ -628,7 +657,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectEntity({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
@@ -663,7 +692,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectEntity({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
