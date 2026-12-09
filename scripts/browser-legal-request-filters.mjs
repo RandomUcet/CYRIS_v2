@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+
+export async function checkLegalRequestFilters(browser, base) {
+  const event = 'ad577a03-3fe0-47ac-9276-3af97f662f11';
+  const user = 'ad577a03-3fe0-47ac-9276-3af97f662f12';
+  const now = new Date().toISOString();
+  const operation = { id: event, name: 'Isolated legal fixture', status: 'ACTIVE', startsAt: now, endsAt: null, timezone: 'Europe/Prague' };
+  const makeRequest = (id, status, subject, dueAt, kind = 'DOCUMENT', eventId = event) => ({
+    id, eventId, status, subject, dueAt, kind, createdAt: now, revision: 1, details: 'Synthetic fixture only',
+    history: [], canOpenCase: false, canRespond: false,
+  });
+  const overdue = makeRequest('overdue', 'OPEN', 'Neuzavřená žádost', '2020-01-01T00:00:00.000Z');
+  const completed = makeRequest('complete', 'FULFILLED', 'Vyřízený posudek', null, 'EXPERT_OPINION');
+  const pending = makeRequest('pending', 'IN_PROGRESS', 'Rozpracovaná žádost', null);
+  const foreign = makeRequest('foreign', 'OPEN', 'Jiná operace', overdue.dueAt, 'DOCUMENT', user);
+  const long = makeRequest('long', 'OPEN', 'Nezalomený'.repeat(20), null);
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 320, height: 844 } });
+  try {
+    await context.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    let listReads = 0;
+    page.on('pageerror', err => errors.push(err.message));
+    await page.route(base + '/api/**', route => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        errors.push('Unexpected request in the synthetic legal fixture');
+        return route.abort();
+      }
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['court.request.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
+      if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
+      if (url.pathname === '/api/events/' + event + '/legal-requests') {
+        ++listReads;
+        return route.fulfill({ json: [pending, overdue, completed, foreign, long] });
+      }
+      if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
+      return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
+    });
+    await page.goto(base + '/events/' + event + '/legal-requests', { timeout: 55000, waitUntil: 'domcontentloaded' });
+    const main = page.locator('.legal-inbox-workspace');
+    const status = main.getByLabel('Stav', { exact: true });
+    const deadline = main.getByLabel('Termín', { exact: true });
+    const search = main.getByRole('searchbox', { name: 'Hledat' });
+    const lateRow = main.getByRole('article').filter({ hasText: overdue.subject });
+    const doneRow = main.getByRole('article').filter({ hasText: completed.subject });
+    const lateShortcut = main.getByRole('button', { name: 'Po termínu · 1', exact: true });
+    await lateRow.waitFor();
+    assert.equal(await main.getByRole('article').count(), 4);
+    assert(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Inbox fits a 320 px viewport despite an unbroken subject');
+    const settledReads = listReads;
+    await lateShortcut.click();
+    assert.equal(await lateShortcut.getAttribute('aria-pressed'), 'true');
+    assert(await lateRow.isVisible());
+    assert.equal(await doneRow.count(), 0);
+    await status.selectOption('FULFILLED');
+    assert.equal(await deadline.inputValue(), 'ALL');
+    await doneRow.waitFor();
+    assert.equal(await lateRow.count(), 0);
+    await deadline.selectOption('OVERDUE');
+    assert.equal(await status.inputValue(), 'PENDING');
+    await lateRow.waitFor();
+    await status.selectOption('OPEN');
+    assert.equal(await deadline.inputValue(), 'OVERDUE');
+    assert.equal(await lateShortcut.getAttribute('aria-pressed'), 'false', 'Open plus overdue is narrower than the shortcut');
+    await main.getByRole('button', { name: 'Vymazat filtry', exact: true }).click();
+    assert.equal(await deadline.inputValue(), 'ALL');
+    assert.equal(await status.inputValue(), 'ALL');
+    assert(await search.evaluate(el => document.activeElement === el));
+    assert.equal(await main.getByText('Jiná operace', { exact: true }).count(), 0);
+    assert.equal(listReads, settledReads, 'Local filters must not refetch or mutate requests');
+    assert.deepEqual(errors, []);
+    console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope.');
+  } finally { await context.close(); }
+}
