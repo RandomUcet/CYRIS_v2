@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
+import type { ActivityEventItem } from '@cyris/contracts';
+import { useAuth } from '@/contexts/AuthContext';
 import { AppShell } from '@/components/layout/AppShell';
 import { TimelineView } from '@/components/common/TimelineView';
 import { FilterBar } from '@/components/common/FilterBar';
@@ -33,6 +35,9 @@ const TIMELINE_COPY = {
     emptyTitle: 'Časová osa operace je prázdná',
     emptyDescription: 'Zatím nebyly zaznamenány žádné operační aktivity.',
     loadError: 'Časovou osu se nepodařilo načíst.',
+    loadOlder: 'Načíst starší události',
+    olderError: 'Starší události se nepodařilo načíst.',
+    emptyFiltered: 'Mezi načtenými událostmi není žádná shoda.',
   },
   en: {
     ops: 'Operations',
@@ -55,6 +60,9 @@ const TIMELINE_COPY = {
     emptyTitle: 'Operational timeline is empty',
     emptyDescription: 'No operational actions have been logged yet.',
     loadError: 'Failed to load operational timeline.',
+    loadOlder: 'Load older activities',
+    olderError: 'Older activities could not be loaded.',
+    emptyFiltered: 'No matches among loaded activities.',
   },
   de: {
     ops: 'Einsatz',
@@ -77,6 +85,9 @@ const TIMELINE_COPY = {
     emptyTitle: 'Einsatz-Zeitachse ist leer',
     emptyDescription: 'Es wurden noch keine Einsatzaktivitäten protokolliert.',
     loadError: 'Zeitachse konnte nicht geladen werden.',
+    loadOlder: 'Ältere Aktivitäten laden',
+    olderError: 'Ältere Aktivitäten konnten nicht geladen werden.',
+    emptyFiltered: 'Keine Treffer unter den geladenen Aktivitäten.',
   },
   pl: {
     ops: 'Operacja',
@@ -99,59 +110,84 @@ const TIMELINE_COPY = {
     emptyTitle: 'Oś czasu operacji jest pusta',
     emptyDescription: 'Nie zarejestrowano jeszcze żadnych działań operacyjnych.',
     loadError: 'Nie udało się wczytać osi czasu.',
+    loadOlder: 'Wczytaj starsze aktywności',
+    olderError: 'Nie udało się wczytać starszych aktywności.',
+    emptyFiltered: 'Brak wyników wśród wczytanych aktywności.',
   },
 } as const;
 
 export default function EventTimelinePage() {
-  const params = useParams();
-  const eventId = params.eventId as string;
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  return <TimelineWorkspace key={JSON.stringify([eventId, currentUser?.user.id, viewAs?.id])} eventId={eventId} />;
+}
+
+function TimelineWorkspace({ eventId }: { eventId: string }) {
   const { locale } = usePreferences();
   const copy = TIMELINE_COPY[locale] ?? TIMELINE_COPY.en;
 
-  const [activities, setActivities] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const [page, setPage] = useState<{ type: string; items: ActivityEventItem[]; cursor: string | null } | null>(null);
+  const [requestState, setRequestState] = useState<'loading' | 'older' | 'ready' | 'error' | 'older-error'>('loading');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
-  const [explainActivity, setExplainActivity] = useState<any | null>(null);
+  const [explainActivity, setExplainActivity] = useState<ActivityEventItem | null>(null);
+  const request = useRef<AbortController | null>(null);
 
-  const fetchTimeline = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.getEventTimeline(eventId, typeFilter || undefined);
-      if (res.ok && res.data) {
-        setActivities(Array.isArray(res.data) ? res.data : []);
-      } else {
-        setError(res.error || copy.loadError);
-      }
-    } catch (err: any) {
-      setError(err.message || copy.loadError);
-    } finally {
-      setLoading(false);
+  const fetchTimeline = useCallback(async (cursor?: string) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setRequestState(cursor ? 'older' : 'loading');
+    if (!cursor) {
+      setPage(null);
+      setExplainActivity(null);
     }
-  }, [eventId, typeFilter, copy.loadError]);
+    const fail = (status?: number) => {
+      if (!cursor || status === 401 || status === 403 || status === 404) {
+        setPage(null);
+        setExplainActivity(null);
+        setRequestState('error');
+      } else {
+        setRequestState('older-error');
+      }
+    };
+    try {
+      const res = await apiClient.getEventTimeline(eventId, typeFilter || undefined, cursor, controller.signal);
+      if (controller.signal.aborted) return;
+      const result = res.data;
+      if (!res.ok || !result || !Array.isArray(result.items)) {
+        fail(res.status);
+        return;
+      }
+      const incoming = result.items.filter(item => item.eventId === eventId);
+      const next = result.nextCursor && result.nextCursor !== cursor ? result.nextCursor : null;
+      setPage(previous => {
+        const earlier = cursor && previous?.type === typeFilter ? previous.items : [];
+        const byId = new Map(earlier.map(item => [item.id, item]));
+        for (const item of incoming) if (!byId.has(item.id)) byId.set(item.id, item);
+        return { type: typeFilter, items: Array.from(byId.values()), cursor: next };
+      });
+      setRequestState('ready');
+    } catch {
+      if (!controller.signal.aborted) fail();
+    }
+  }, [eventId, typeFilter]);
 
   useEffect(() => {
-    if (eventId) {
-      void fetchTimeline();
-    }
+    if (eventId) void fetchTimeline();
+    return () => request.current?.abort();
   }, [eventId, fetchTimeline]);
 
+  const loading = requestState === 'loading' || (page != null && page.type !== typeFilter);
+  const scopedPage = page?.type === typeFilter ? page : null;
   const filteredActivities = useMemo(() => {
-    return activities.filter((item) => {
-      if (!search) return true;
-      const s = search.toLowerCase();
-      return (
-        item.title?.toLowerCase().includes(s) ||
-        item.summary?.toLowerCase().includes(s) ||
-        item.type?.toLowerCase().includes(s) ||
-        item.reason?.toLowerCase().includes(s) ||
-        item.resourceId?.toLowerCase().includes(s)
-      );
-    });
-  }, [activities, search]);
+    const items = scopedPage?.items ?? [];
+    const term = search.trim().toLowerCase();
+    if (!term) return items;
+    return items.filter(item => [item.title, item.summary, item.activityType, item.reason, item.actorUserId, item.resourceId]
+      .some(value => value?.toLowerCase().includes(term)));
+  }, [scopedPage, search]);
+  const nextCursor = scopedPage?.cursor;
 
   return (
     <AppShell
@@ -194,6 +230,7 @@ export default function EventTimelinePage() {
             <button
               type="button"
               onClick={() => void fetchTimeline()}
+              disabled={loading || requestState === 'older'}
               className="btn btn-secondary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -230,14 +267,14 @@ export default function EventTimelinePage() {
             setSearch('');
             setTypeFilter('');
           }}
-          totalResults={filteredActivities.length}
+          totalResults={scopedPage ? filteredActivities.length : undefined}
         />
 
         {loading ? (
           <LoadingState message={copy.loading} />
-        ) : error ? (
-          <ErrorState message={error} onRetry={fetchTimeline} />
-        ) : activities.length === 0 ? (
+        ) : requestState === 'error' ? (
+          <ErrorState message={copy.loadError} onRetry={() => void fetchTimeline()} />
+        ) : !scopedPage?.items.length && !typeFilter ? (
           <EmptyState
             title={copy.emptyTitle}
             description={copy.emptyDescription}
@@ -253,16 +290,26 @@ export default function EventTimelinePage() {
           >
             <TimelineView
               items={filteredActivities}
+              emptyTitle={copy.emptyFiltered}
+              emptyDescription=""
               onExplainActivity={(item) => setExplainActivity(item)}
             />
           </div>
         )}
 
+        {requestState === 'older-error' && <p role="alert">{copy.olderError}</p>}
+        {nextCursor && (
+          <button type="button" className="btn btn-secondary" style={{ marginTop: 12 }}
+            disabled={requestState === 'older'} onClick={() => void fetchTimeline(nextCursor)}>
+            {requestState === 'older' ? copy.loading : copy.loadOlder}
+          </button>
+        )}
+
         <ExplainTimelineModal
-          isOpen={Boolean(explainActivity)}
+          isOpen={Boolean(scopedPage && explainActivity)}
           onClose={() => setExplainActivity(null)}
           activityId={explainActivity?.id}
-          resourceId={explainActivity?.resourceId}
+          resourceId={explainActivity?.resourceId ?? undefined}
           eventTitle={explainActivity?.title}
         />
       </div>

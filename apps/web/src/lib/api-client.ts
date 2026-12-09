@@ -31,6 +31,7 @@ import type {
   WritingAssistResponse,
   SummarizeCaseResponse,
   CatchMeUpResponse,
+  TimelineResponse,
   ExplainTimelineRequest,
   ExplainTimelineResponse,
   WorkspaceResolutionResponse,
@@ -567,9 +568,12 @@ export class CyrisApiClient {
   }
 
   // Timeline
-  async getEventTimeline(eventId: string, type?: string) {
-    const q = type ? `?type=${encodeURIComponent(type)}` : '';
-    return this.fetchJson<any>(`/events/${eventId}/timeline${q}`);
+  async getEventTimeline(eventId: string, type?: string, cursor?: string, signal?: AbortSignal) {
+    const params = new URLSearchParams();
+    if (type) params.set('type', type);
+    if (cursor) params.set('cursor', cursor);
+    const q = params.size ? `?${params}` : '';
+    return this.fetchJson<TimelineResponse>(`/events/${eventId}/timeline${q}`, signal);
   }
   async getResourceTimeline(resourceId: string) {
     return this.fetchJson<any>(`/resources/${resourceId}/timeline`);
