@@ -4,16 +4,33 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
-import { RecordInspector } from '@/components/common/RecordInspector';
-import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { auditActionLabel,auditOutcomeLabel } from '@/lib/audit-labels';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { ShieldAlert, RefreshCw, Layers, FileCode, CheckCircle, AlertOctagon } from 'lucide-react';
+import styles from './audit.module.css';
 
 import type { AuditEventItem as AuditEntry } from '@cyris/contracts';
+
+function AuditDetailDialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (origin?.isConnected) origin.focus();
+    };
+  }, []);
+  return <dialog ref={ref} className={styles.detail} aria-label={title} onCancel={event => {
+    event.preventDefault();
+    onClose();
+  }}>{children}</dialog>;
+}
 
 export default function AdminAuditPage() {
   const {currentUser,viewAs,loading}=useAuth();
@@ -310,15 +327,9 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
 
           {/* Right Inspector: Audit Event Payload Inspector */}
           {selectedEntry && (
-            <div
-              style={{
-                width: '380px',
-                background: 'var(--color-bg-surface)',
-                borderLeft: '1px solid var(--color-border-subtle)',
-                display: 'flex',
-                flexDirection: 'column',
-                boxShadow: 'var(--shadow-md)',
-              }}
+            <AuditDetailDialog
+              title={tr('Detail auditní události','Audit record inspector')}
+              onClose={() => setSelectedEntry(null)}
             >
               <div
                 style={{
@@ -337,8 +348,9 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedEntry(null)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer', fontSize: '11px' }}
+                  className={styles.close}
                 >
                   {tr('Zavřít','Close')}
                 </button>
@@ -414,7 +426,7 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
                   </pre>
                 </div>
               </div>
-            </div>
+            </AuditDetailDialog>
           )}
         </div>
       </div>
