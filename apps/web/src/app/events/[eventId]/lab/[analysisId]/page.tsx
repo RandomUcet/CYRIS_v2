@@ -347,6 +347,44 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   const actions: LabAnalysisDetail['actions'] = analysisData.actions;
   const canEdit = !viewAs && actions?.work && ['REQUESTED','ACCEPTED','IN_PROGRESS'].includes(analysisData.status);
 
+  const objectiveCard = (
+    <div
+      style={{
+        background: 'var(--color-bg-surface)',
+        border: '1px solid var(--color-border-subtle)',
+        borderRadius: 'var(--radius-md)',
+        padding: '16px 20px',
+      }}
+    >
+      <div
+        style={{
+          fontSize: '11px',
+          fontWeight: 700,
+          textTransform: 'uppercase',
+          color: 'var(--color-text-dim)',
+          letterSpacing: '0.06em',
+          marginBottom: '8px',
+        }}
+      >
+        {copy.report.objective}
+      </div>
+      <div style={{ fontSize: '13px', color: 'var(--color-text-main)', lineHeight: '1.6' }}>
+        {analysisData.purpose || copy.report.noPurpose}
+      </div>
+    </div>
+  );
+  const reportFields = [
+    { label: copy.report.conclusion, value: analysisData.conclusion },
+    { label: copy.report.findings, value: analysisData.findings },
+    { label: copy.report.method, value: analysisData.method },
+  ].filter((field) => Boolean(field.value?.trim()));
+  const reportTitle = analysisData.reportAvailable
+    ? copy.approvedReport
+    : reportFields.length > 0 ? copy.internalReport : copy.report.results;
+  const reportEmpty = analysisData.reportAvailable
+    ? copy.noReportText
+    : analysisData.status === 'COMPLETED' ? copy.waitingForApproval : copy.noReport;
+
   return (
     <AppShell
       breadcrumbs={[
@@ -493,34 +531,9 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
             {/* WORKFLOW TAB */}
             {activeTab === 'workflow' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                {/* Objective Card */}
-                <div
-                  style={{
-                    background: 'var(--color-bg-surface)',
-                    border: '1px solid var(--color-border-subtle)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '16px 20px',
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      color: 'var(--color-text-dim)',
-                      letterSpacing: '0.06em',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    {copy.report.objective}
-                  </div>
-                  <div style={{ fontSize: '13px', color: 'var(--color-text-main)', lineHeight: '1.6' }}>
-                    {analysisData.purpose || copy.report.noPurpose}
-                  </div>
-                </div>
+                {!analysisData.reportAvailable && objectiveCard}
 
-                {/* Method & Findings Editor */}
-                <div
+                {canEdit ? <div
                   style={{
                     background: 'var(--color-bg-surface)',
                     border: '1px solid var(--color-border-subtle)',
@@ -539,16 +552,15 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-text-main)' }}>
                       {copy.report.results}
                     </span>
-                    {canEdit && (
-                      <button
-                        onClick={handleSaveDraft}
-                        disabled={updating}
-                        className="btn btn-secondary"
-                        style={{ fontSize: '11px' }}
-                      >
-                        {copy.report.save}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleSaveDraft}
+                      disabled={updating}
+                      className="btn btn-secondary"
+                      style={{ fontSize: '11px' }}
+                    >
+                      {copy.report.save}
+                    </button>
                   </div>
 
                   <div style={{ marginBottom: '16px' }}>
@@ -560,7 +572,6 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                       placeholder={copy.report.methodHint}
                       value={method}
                       onChange={(e) => setMethod(e.target.value)}
-                      readOnly={!canEdit}
                       className="input-field"
                       style={{ width: '100%', resize: 'vertical' }}
                     />
@@ -575,7 +586,6 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                       placeholder={copy.report.findingsHint}
                       value={findings}
                       onChange={(e) => setFindings(e.target.value)}
-                      readOnly={!canEdit}
                       className="input-field"
                       style={{ width: '100%', resize: 'vertical' }}
                     />
@@ -590,12 +600,28 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                       placeholder={copy.report.conclusionHint}
                       value={conclusion}
                       onChange={(e) => setConclusion(e.target.value)}
-                      readOnly={!canEdit}
                       className="input-field"
                       style={{ width: '100%', resize: 'vertical' }}
                     />
                   </div>
-                </div>
+                </div> : (
+                  <section className={styles.result} aria-labelledby="lab-result-heading">
+                    <h2 id="lab-result-heading">{reportTitle}</h2>
+                    {reportFields.length > 0 ? (
+                      <dl>
+                        {reportFields.map(({ label, value }) => (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p>{reportEmpty}</p>
+                    )}
+                  </section>
+                )}
+                {analysisData.reportAvailable && objectiveCard}
               </div>
             )}
 

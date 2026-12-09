@@ -1307,6 +1307,11 @@ try{
   await cp.getByRole('button',{name:'Complete analysis',exact:true}).waitFor({state:'hidden'});
   assert.equal((await readLab(chem.context)).status,'COMPLETED');
   assert.equal((await readLab(requester.context)).conclusion,null);
+  await requester.page.setViewportSize({width:390,height:844});
+  await requester.page.goto(labDetail);
+  await requester.page.getByText('The report is complete and will be available after approval.',{exact:true}).waitFor();
+  assert.equal(await requester.page.getByRole('link',{name:'Print laboratory report'}).count(),0);
+  assert.equal(await requester.page.getByText(labConclusion,{exact:true}).count(),0);
   assert.equal((await chem.context.request.patch(labEndpoint,{data:{status:'APPROVED'}})).status(),403);
   assert.equal((await chem.context.request.get(base+'/api/events/'+fixture.foreign+'/lab/'+lab.id)).status(),404);
   await cp.setViewportSize({width:390,height:844});
@@ -1326,8 +1331,11 @@ try{
   const labResult=await readLab(requester.context);
   assert.equal(labResult.reportAvailable,true);assert.equal(labResult.conclusion,labConclusion);
   await requester.page.goto(labDetail);
-  await requester.page.locator('#lab-conclusion').waitFor();
-  await requester.page.waitForFunction(value=>document.querySelector('#lab-conclusion')?.value===value,labConclusion);
+  const approvedReport=requester.page.getByRole('region',{name:'Approved laboratory report',exact:true});
+  await approvedReport.getByText(labConclusion,{exact:true}).waitFor();
+  assert.equal(await approvedReport.locator('dd').first().textContent(),labConclusion,'Requester sees the approved conclusion first');
+  await requester.page.getByRole('link',{name:'Print laboratory report'}).waitFor();
+  assert.equal(await requester.page.locator('#lab-conclusion').count(),0,'Requester does not see the editor');
   await requester.page.screenshot({path:join(output,'specialist-lab-requester-result.png'),fullPage:true});
   await requester.context.close();
 
