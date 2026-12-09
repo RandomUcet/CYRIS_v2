@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+
+// Entirely synthetic operation: even registration is intercepted, never forwarded.
+export async function checkEvidenceCasePicker(browser, base) {
+  const event='0edc0b10-2a56-45a1-8678-7d93c1e3be31',user='0edc0b10-2a56-45a1-8678-7d93c1e3be32';
+  const path='/api/events/'+event+'/evidence';
+  const selected='0edc0b10-2a56-45a1-8678-7d93c1e3be80',valid='0edc0b10-2a56-45a1-8678-7d93c1e3be81',foreign='0edc0b10-2a56-45a1-8678-7d93c1e3be82';
+  const now=new Date().toISOString();
+  const operation={id:event,name:'Isolated operation',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
+  const caseItem={id:valid,eventId:event,caseNumber:'CS-41',title:'Ověřený spis'};
+  let state='failure',posts=[];
+  const context=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
+  try {
+    await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
+    const page=await context.newPage(),errors=[];
+    page.setDefaultTimeout(12000);
+    page.on('pageerror',err=>errors.push(err.message));
+    await page.route(base+'/api/**',async route=>{
+     const u=new URL(route.request().url()),p=u.pathname,method=route.request().method();
+     if(p===path&&method==='POST'){
+       posts.push(route.request().postDataJSON());
+       return route.fulfill({status:503,json:{message:'Synthetic failed response'}});
+     }
+     if(method!=='GET'){errors.push('Unexpected request in the synthetic evidence fixture');return route.abort();}
+     if(p==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'isolated@example.invalid',displayName:'Fixture participant'},memberships:[{eventId:event,status:'ACTIVE',permissions:['case.read','evidence.read','evidence.create'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
+     if(p==='/api/events')return route.fulfill({json:[operation]});
+     if(p==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
+     if(p==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
+     if(p.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
+     if(p===path)return route.fulfill({json:[]});
+     if(p.endsWith('/cases')){
+       if(state==='failure')return route.fulfill({status:503,json:{message:'Synthetic failed lookup'}});
+       return route.fulfill({json:[caseItem,{...caseItem,id:foreign,eventId:foreign,title:'Cizí spis'}]});
+     }
+     return route.fulfill({status:404,json:{message:'Not mocked'}});
+    });
+    const target=base+'/events/'+event+'/evidence?caseId='+selected;
+    await page.goto(target,{timeout:55000,waitUntil:'domcontentloaded'});
+    const dialog=page.getByRole('dialog',{name:'Zaregistrovat důkaz',exact:true});
+    const title=dialog.getByRole('textbox',{name:'Název důkazu *',exact:true});
+    const field=dialog.getByRole('combobox',{name:'Propojený případ (nepovinné)',exact:true});
+    const submit=dialog.getByRole('button',{name:'Secure & Register',exact:true});
+    await title.fill('Fotografie štítku');
+    const checks=dialog.locator('select[id^="collection-"]');
+    for(const c of await checks.all())await c.selectOption('DONE');
+    await dialog.getByText('Případy se nepodařilo načíst.',{exact:true}).waitFor();
+    assert(await submit.isDisabled());assert(await field.isDisabled());
+    assert.equal(posts.length,0);
+    state='ready';
+    await dialog.getByRole('button',{name:'Načíst případy znovu',exact:true}).click();
+    await dialog.getByText('Vybraný případ nelze ověřit.',{exact:true}).last().waitFor();
+    assert.equal(await title.inputValue(),'Fotografie štítku');
+    assert.equal(await field.inputValue(),selected);
+    assert(await submit.isDisabled());
+    assert.equal(await field.locator('option[value="'+foreign+'"]').count(),0);
+    await dialog.getByRole('button',{name:'Pokračovat bez propojení',exact:true}).click();
+    assert.equal(await field.inputValue(),'');
+    assert(await submit.isEnabled());
+    assert.equal(posts.length,0);
+    await field.selectOption(valid);
+    await submit.click();
+    await dialog.getByRole('alert').getByText('Synthetic failed response',{exact:true}).waitFor();
+    assert.equal(posts.length,1);
+    assert.equal(posts[0].caseId,valid);
+    assert.equal(posts[0].title,'Fotografie štítku');
+    assert.equal(posts[0].collectionChecklist.answers.length,await checks.count());
+    assert(await checks.count()>0);
+    assert.equal(await field.inputValue(),valid);
+    assert.deepEqual(errors,[]);
+    console.log('PASS 390px cs: failed case lookup and unavailable preselection block linked save; retry preserves draft and checklist, no foreign option; explicit unlink and verified choice send only the selected case to a mock.');
+  } finally {
+    await context.close();
+  }
+}
