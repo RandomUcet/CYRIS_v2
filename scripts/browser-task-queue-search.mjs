@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+
+export async function checkTaskQueueSearch(browser, base) {
+  const event = 'ad577a03-3fe0-47ac-9276-3af97f662f71';
+  const user = 'ad577a03-3fe0-47ac-9276-3af97f662f72';
+  const now = new Date().toISOString();
+  const operation = { id: event, name: 'Isolated task fixture', status: 'ACTIVE', startsAt: now, endsAt: null, timezone: 'Europe/Prague' };
+  const path = '/events/' + event + '/tasks';
+  const task = { id: 'ad577a03-3fe0-47ac-9276-3af97f662f73', eventId: event, taskNumber: 'TASK-018', title: 'Převzít záznam', sourceIdentifier: 'CAS-042', assignedUnitName: 'Łódź', status: 'OPEN', priority: 'HIGH', createdAt: now, updatedAt: now };
+  const other = { ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f662f74', taskNumber: 'TASK-019', title: 'Doplnit záznam', assignedUnitName: 'Tým Pražský', status: 'COMPLETED', priority: 'NORMAL' };
+  const foreign = { ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f662f75', eventId: user, taskNumber: 'TASK-018', title: 'Jiná operace' };
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
+  try {
+    await context.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    let listReads = 0;
+    page.on('pageerror', err => errors.push(err.message));
+    await page.route(base + '/api/**', route => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        errors.push('Unexpected request in the synthetic task fixture');
+        return route.abort();
+      }
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['task.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
+      if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
+      if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: [task, other, foreign] }); }
+      if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
+      if (url.pathname.endsWith('/units') || url.pathname.endsWith('/memberships')) return route.fulfill({ json: [] });
+      return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
+    });
+    await page.goto(base + path + '?q=task-018+prevzit+lodz&priority=HIGH', { timeout: 55000, waitUntil: 'domcontentloaded' });
+    const main = page.locator('#workspace-main');
+    const match = main.getByRole('link', { name: task.title, exact: true });
+    const nonMatch = main.getByRole('link', { name: other.title, exact: true });
+    const search = main.getByRole('searchbox');
+    const priority = main.getByRole('combobox');
+    const empty = main.getByText('Žádný úkol neodpovídá filtrům', { exact: true });
+    await match.waitFor();
+    assert.equal(await nonMatch.count(), 0);
+    const settledReads = listReads;
+    await search.fill('cas-042   prevzit');
+    await page.waitForURL(url => url.searchParams.get('q') === 'cas-042   prevzit');
+    assert(await match.isVisible());
+    await priority.selectOption('NORMAL');
+    await empty.waitFor();
+    await main.getByRole('button', { name: 'Vymazat filtry', exact: true }).click();
+    await nonMatch.waitFor();
+    await page.waitForURL(url => !url.searchParams.has('q') && !url.searchParams.has('priority'));
+    assert.equal(await priority.inputValue(), '');
+    assert.equal(await search.inputValue(), '');
+    assert(await search.evaluate(el => el === document.activeElement));
+    assert.equal(await main.getByText(foreign.title, { exact: true }).count(), 0);
+    assert.equal(listReads, settledReads, 'Local filters should reuse scoped task data');
+    assert.deepEqual(errors, []);
+    console.log('Task queue browser check passed: combined readable IDs, accent folding, filters, reset focus and event boundary.');
+  } finally { await context.close(); }
+}
