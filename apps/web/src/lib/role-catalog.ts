@@ -15,8 +15,13 @@ export function permissionsWithinScope(entries: readonly RolePermissionEntry[], 
   return scope === 'ALL' ? entries : entries.filter(grant => grant.scope === scope);
 }
 
+export function filterRoleGrants(entries: readonly RolePermissionEntry[], scope: string, permissionKey: string) {
+  const scoped = permissionsWithinScope(entries, scope);
+  return permissionKey ? scoped.filter(grant => grant.permissionKey === permissionKey) : scoped;
+}
+
 export function roleSearchText(value: string) {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').trim();
 }
 
 type Labels=readonly [string,string,string,string];

@@ -11,7 +11,7 @@ import { TeamRoleReview } from '@/components/admin/TeamRoleReview';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
-import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, permissionsWithinScope, permissionDisplay } from '@/lib/role-catalog';
+import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, filterRoleGrants, permissionDisplay } from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 const ALL_SCOPES = ['ALL', 'PLATFORM', 'EVENT', 'UNIT', 'OWN', 'ASSIGNED'] as const;
@@ -36,16 +36,21 @@ export default function AdminRolesPage() {
   const [query, setQuery] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('ALL');
+  const [permissionKey, setPermissionKey] = useState('');
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     setQuery('');
     setScopeFilter('ALL');
+    setPermissionKey('');
+    setExpanded(null);
   }, [currentEvent?.id]);
 
   function clearFilters() {
     setQuery('');
     setScopeFilter('ALL');
+    setPermissionKey('');
+    setExpanded(null);
     searchField.current?.focus();
   }
 
@@ -69,7 +74,7 @@ export default function AdminRolesPage() {
           setError(result.error || tRef.current('roles.loadError'));
           return;
         }
-        setRoles(result.data as RoleResponse[]);
+        setRoles(result.data.filter(role => role.eventId === eventId));
         setLoadedEvent(eventId);
         setLastLoadedAt(new Date().toISOString());
       })
@@ -93,30 +98,47 @@ export default function AdminRolesPage() {
     return ALL_SCOPES.filter((s) => s === 'ALL' || present.has(s));
   }, [records]);
 
+  const availablePermissions = useMemo(
+    () => rolePermissionKeys(records.flatMap(role => role.permissions ?? []))
+      .map(key => ({ key, label: permissionDisplay(locale, key) }))
+      .sort((a, b) => a.label.localeCompare(b.label, locale) || a.key.localeCompare(b.key)),
+    [records, locale],
+  );
+
   const matching = useMemo(() => {
     const text = roleSearchText(query);
-    return records.filter((r) => {
-      const grants = permissionsWithinScope(r.permissions, scopeFilter);
-      if (scopeFilter !== 'ALL' && grants.length === 0) return false;
-      if (!text) return true;
-      const permissionKeys = rolePermissionKeys(grants);
-      const scopes = roleScopes(grants);
-      return [
-        r.name,
-        r.slug,
-        r.description ?? '',
-        roleDisplayDescription(locale, r.slug, r.name, r.description) ?? '',
-        roleDisplayName(locale, r.slug, r.name),
-        ...permissionKeys,
-        ...permissionKeys.map((key) => permissionDisplay(locale, key)),
-        ...scopes,
-        ...scopes.map((scope) => t('roles.scope.' + scope)),
-      ].some((part) => roleSearchText(part).includes(text));
+    return records.flatMap(role => {
+      const grants = filterRoleGrants(role.permissions ?? [], scopeFilter, permissionKey);
+      if ((scopeFilter !== 'ALL' || permissionKey) && grants.length === 0) return [];
+      if (text) {
+        const keys = rolePermissionKeys(grants);
+        const scopes = roleScopes(grants);
+        const found = [
+          role.name,
+          role.slug,
+          role.description ?? '',
+          roleDisplayDescription(locale, role.slug, role.name, role.description) ?? '',
+          roleDisplayName(locale, role.slug, role.name),
+          ...keys,
+          ...keys.map(key => permissionDisplay(locale, key)),
+          ...scopes,
+          ...scopes.map(scope => t('roles.scope.' + scope)),
+        ].some(part => roleSearchText(part).includes(text));
+        if (!found) return [];
+      }
+      return [{ role, grants }];
     });
-  }, [records, query, scopeFilter, t, locale]);
+  }, [records, query, scopeFilter, permissionKey, t, locale]);
 
   const allLabel = locale === 'cs' ? 'Vše' : locale === 'de' ? 'Alle' : locale === 'pl' ? 'Wszystkie' : 'All';
   const clearLabel = locale === 'cs' ? 'Vymazat filtry' : locale === 'de' ? 'Filter zurücksetzen' : locale === 'pl' ? 'Wyczyść filtry' : 'Clear filters';
+  const permissionFilterCopy = {
+    cs: { label: 'Konkrétní oprávnění', all: 'Všechna oprávnění' },
+    en: { label: 'Specific permission', all: 'All permissions' },
+    de: { label: 'Bestimmte Berechtigung', all: 'Alle Berechtigungen' },
+    pl: { label: 'Konkretne uprawnienie', all: 'Wszystkie uprawnienia' },
+  };
+  const filterCopy = permissionFilterCopy[locale as keyof typeof permissionFilterCopy] ?? permissionFilterCopy.en;
   const updatedLabel = locale === 'cs' ? 'Aktualizováno' : locale === 'de' ? 'Aktualisiert' : locale === 'pl' ? 'Zaktualizowano' : 'Updated';
 
   return (
@@ -200,11 +222,11 @@ export default function AdminRolesPage() {
             <div className={styles.summary}>
               <div>
                 <span>{t('roles.count')}</span>
-                <strong>{records.length}</strong>
+                <strong>{loadedEvent === currentEvent.id ? records.length : '—'}</strong>
               </div>
               <div>
                 <span>{t('roles.entries')}</span>
-                <strong>{records.reduce((sum, r) => sum + (r.permissions?.length ?? 0), 0)}</strong>
+                <strong>{loadedEvent === currentEvent.id ? records.reduce((sum, r) => sum + (r.permissions?.length ?? 0), 0) : '—'}</strong>
               </div>
               <label>
                 <Search size={15} aria-hidden="true" />
@@ -219,29 +241,50 @@ export default function AdminRolesPage() {
               </label>
             </div>
           )}
-          {currentEvent?.id && availableScopes.length > 2 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }} role="group" aria-label={t('roles.scope')}>
-              {availableScopes.map((scope) => (
-                <button
-                  key={scope}
-                  type="button"
-                  className="btn btn-secondary"
-                  aria-pressed={scopeFilter === scope}
-                  style={{
-                    minHeight: '30px',
-                    fontSize: '12px',
-                    padding: '3px 10px',
-                    borderColor: scopeFilter === scope ? 'var(--accent-primary)' : undefined,
-                    background: scopeFilter === scope ? 'var(--accent-subtle)' : undefined,
-                  }}
-                  onClick={() => setScopeFilter(scope)}
-                >
-                  {scope === 'ALL' ? allLabel : t('roles.scope.' + scope)}
-                </button>
-              ))}
+          {records.length > 0 && (
+            <div className={styles.filters}>
+              {availablePermissions.length > 0 && (
+                <label className={styles.permissionFilter}>
+                  {filterCopy.label}
+                  <select value={permissionKey} onChange={(e) => {
+                    setPermissionKey(e.target.value);
+                    setExpanded(null);
+                  }}>
+                    <option value="">{filterCopy.all}</option>
+                    {availablePermissions.map(({ key, label }) => (
+                      <option key={key} value={key}>{label === key ? key : label + ' (' + key + ')'}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {availableScopes.length > 1 && (
+                <div className={styles.scopeFilters} role="group" aria-label={t('roles.scope')}>
+                  {availableScopes.map((scope) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      className="btn btn-secondary"
+                      aria-pressed={scopeFilter === scope}
+                      style={{
+                        minHeight: '30px',
+                        fontSize: '12px',
+                        padding: '3px 10px',
+                        borderColor: scopeFilter === scope ? 'var(--accent-primary)' : undefined,
+                        background: scopeFilter === scope ? 'var(--accent-subtle)' : undefined,
+                      }}
+                      onClick={() => setScopeFilter(scope)}
+                    >
+                      {scope === 'ALL' ? allLabel : t('roles.scope.' + scope)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {matching.length > 0 && Boolean(query || permissionKey || scopeFilter !== 'ALL') && (
+                <button type="button" className="btn btn-secondary" onClick={clearFilters}>{clearLabel}</button>
+              )}
             </div>
           )}
-          {loadingEvents || loading ? (
+          {loadingEvents || loading || (currentEvent && !loadedEvent && !error) ? (
             <LoadingState message={t('roles.loading')} />
           ) : !currentEvent ? (
             <EmptyState icon={<Shield size={25} />} title={t('roles.select')} description={t('roles.selectHelp')} />
@@ -262,9 +305,8 @@ export default function AdminRolesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {matching.map((role) => {
-                    const scopes = roleScopes(role.permissions);
-                    const grants = permissionsWithinScope(role.permissions, scopeFilter);
+                  {matching.map(({ role, grants }) => {
+                    const scopes = roleScopes(grants);
                     const permissions = rolePermissionKeys(grants);
                     const open = expanded === role.id;
                     const description = roleDisplayDescription(locale, role.slug, role.name, role.description);

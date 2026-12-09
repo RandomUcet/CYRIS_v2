@@ -732,6 +732,18 @@ try{
         const fullMatrix=catalog.getByRole('region',{name:/Permissions \(2\)$/});
         await fullMatrix.getByText('lab.read',{exact:true}).waitFor();
         await fullMatrix.getByText('lab.request',{exact:true}).waitFor();
+        const permission=page.getByRole('combobox',{name:'Specific permission',exact:true});
+        await permission.selectOption('lab.request');
+        await requester.getByRole('button',{name:'Permissions (1)',exact:true}).click();
+        const exactMatrix=requester.locator('xpath=following-sibling::tr[1]').getByRole('region');
+        await exactMatrix.getByText('lab.request',{exact:true}).waitFor();
+        assert.equal(await exactMatrix.getByText('lab.read',{exact:true}).count(),0);
+        await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'Own records',exact:true}).click();
+        await requester.waitFor({state:'hidden'});
+        await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+        await requester.waitFor();
+        assert.equal(await permission.inputValue(),'');
+        assert.equal(await search.evaluate(el=>document.activeElement===el),true);
       }
       if(locale==='cs') {
         await search.fill('zpracovava laboratorni praci');

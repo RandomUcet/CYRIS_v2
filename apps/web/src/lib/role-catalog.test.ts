@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionsWithinScope,permissionDisplay} from './role-catalog.js';
+import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionsWithinScope,filterRoleGrants,permissionDisplay} from './role-catalog.js';
 test('empty roles are explicitly unprivileged, not mislabelled Standard',()=>{
   assert.deepEqual(roleScopes([]),[]);
   assert.deepEqual(rolePermissionKeys([]),[]);
@@ -41,6 +41,7 @@ test('canonical role descriptions localize without touching custom labels or tex
 test('role catalog search accepts unaccented input without rewriting display labels', () => {
   const label = 'Laboratorní pracovník';
   assert.equal(roleSearchText(label), roleSearchText('  LABORATORNI PRACOVNIK  '));
+  assert.equal(roleSearchText('Łączność'), 'lacznosc');
   assert.equal(roleSearchText(''), '');
 });
 
@@ -54,4 +55,17 @@ test('scope filter displays and counts only granted permissions at the selected 
   assert.deepEqual(permissionsWithinScope(view, 'UNIT'), []);
   assert.equal(permissionsWithinScope(view, 'ALL'), view);
   assert.equal(view.length, 2);
+});
+
+
+test('a permission filter intersects exact grant and scope without adding or changing grants', () => {
+  const entries = [
+    {permissionKey:'case.read',scope:'UNIT' as const},
+    {permissionKey:'case.read',scope:'OWN' as const},
+    {permissionKey:'case.update',scope:'OWN' as const},
+  ];
+  assert.deepEqual(filterRoleGrants(entries,'OWN','case.read'),[entries[1]]);
+  assert.deepEqual(filterRoleGrants(entries,'UNIT','case.update'),[]);
+  assert.deepEqual(filterRoleGrants(entries,'ALL','case.read'),entries.slice(0,2));
+  assert.equal(filterRoleGrants(entries,'ALL',''),entries);
 });
