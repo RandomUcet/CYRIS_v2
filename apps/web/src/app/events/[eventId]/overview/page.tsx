@@ -26,6 +26,25 @@ type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
   | { kind: 'ready'; items: TimelineResponse['items'] };
 
+function OverviewRecordRow({ href, code, title, summary, children }: {
+  href: string;
+  code: React.ReactNode;
+  title: string;
+  summary?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link href={href} className={`workspace-row ${overviewStyles.recordRow}`}>
+      <span className={overviewStyles.recordCode}>{code}</span>
+      <span className={overviewStyles.recordText}>
+        <span className={overviewStyles.title}>{title}</span>
+        {summary && <span className={overviewStyles.recordSummary}>{summary}</span>}
+      </span>
+      <span className={overviewStyles.recordBadges}>{children}</span>
+    </Link>
+  );
+}
+
 export default function OverviewPage() {
   const params = useParams();
   const eventId = params['eventId'] as string;
@@ -242,27 +261,16 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     activeCases.map((c) => (
-                      <Link
+                      <OverviewRecordRow
                         key={c.id}
                         href={`/events/${eventId}/cases/${c.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={c.caseNumber} id={c.id} prefix="CASE" />}
+                        title={c.title}
+                        summary={c.summary}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={c.caseNumber} id={c.id} prefix="CASE" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {c.title}
-                          </div>
-                          {c.summary && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {c.summary}
-                            </div>
-                          )}
-                        </div>
                         <PriorityBadge priority={c.priority} />
                         <StatusBadge status={c.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -292,22 +300,15 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     activeIncidents.map((inc) => (
-                      <Link
+                      <OverviewRecordRow
                         key={inc.id}
                         href={`/events/${eventId}/incidents/${inc.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={inc.incidentNumber} id={inc.id} prefix="INC" />}
+                        title={inc.title}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={inc.incidentNumber} id={inc.id} prefix="INC" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {inc.title}
-                          </div>
-                        </div>
-                        <PriorityBadge priority={inc.severity || 'MEDIUM'} />
+                        {inc.priority && <PriorityBadge priority={inc.priority} />}
                         <StatusBadge status={inc.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -350,26 +351,15 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     activeLabRequests.map((lab) => (
-                      <Link
+                      <OverviewRecordRow
                         key={lab.id}
                         href={`/events/${eventId}/lab/${lab.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />}
+                        title={lab.analysisType}
+                        summary={lab.purpose}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.analysisType}
-                          </div>
-                          {lab.purpose && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {lab.purpose}
-                            </div>
-                          )}
-                        </div>
                         <StatusBadge status={lab.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -393,17 +383,14 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     completedLabRequests.map((lab) => (
-                      <Link key={lab.id} href={`/events/${eventId}/lab/${lab.id}`} className="workspace-row">
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.analysisType}
-                          </div>
-                        </div>
+                      <OverviewRecordRow
+                        key={lab.id}
+                        href={`/events/${eventId}/lab/${lab.id}`}
+                        code={<RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />}
+                        title={lab.analysisType}
+                      >
                         <StatusBadge status={lab.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
@@ -433,24 +420,15 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     recentEvidence.map((ev) => (
-                      <Link
+                      <OverviewRecordRow
                         key={ev.id}
                         href={`/events/${eventId}/evidence/${ev.id}`}
-                        className="workspace-row"
+                        code={<RecordIdentifier value={ev.evidenceNumber} id={ev.id} prefix="E" />}
+                        title={ev.title}
+                        summary={[ev.kind, ev.storageLocation && `${copy('stored')}: ${ev.storageLocation}`].filter(Boolean).join(' · ')}
                       >
-                        <div style={{ minWidth: '90px' }}>
-                          <RecordIdentifier value={ev.evidenceNumber} id={ev.id} prefix="E" />
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {ev.title}
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {ev.kind} {ev.storageLocation ? `· ${copy('stored')}: ${ev.storageLocation}` : ''}
-                          </div>
-                        </div>
                         <StatusBadge status={ev.status} />
-                      </Link>
+                      </OverviewRecordRow>
                     ))
                   )}
                 </div>
