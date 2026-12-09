@@ -8,7 +8,7 @@ import { type CurrentOperationalHolds, serviceModuleLabels, type ServiceModule }
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { arePayloadsStructurallyEqual, buildScopeKey, startScopedPoller } from '@/lib/runtime-polling';
+import { arePayloadsStructurallyEqual, buildScopeKey, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 import styles from './OperationalHoldNotice.module.css';
 
 type HoldRecord = {scope: string; status: CurrentOperationalHolds | null; unavailable: boolean};
@@ -31,7 +31,7 @@ const translatedModules:Record<ServiceModule,readonly [string,string]>={
  tasks:['Aufgaben','Zadania'],cases:['Fälle','Sprawy'],incidents:['Vorfälle','Incydenty'],registry:['Register','Rejestry'],relationships:['Beziehungen','Powiązania'],evidence:['Beweise','Dowody'],documents:['Dokumente','Dokumenty'],lab:['Labor','Laboratorium'],forensics:['Digitale Forensik','Informatyka śledcza'],court:['Gericht','Sąd'],medical:['Medizinische Einsätze','Operacje medyczne'],briefings:['Briefings','Odprawy'],timeline:['Zeitleiste','Oś czasu'],intelligence:['KI-Assistent','Asystent AI'],evaluation:['Auswertung','Ocena'],command:['Führung','Dowodzenie'],scenario:['Szenariosteuerung','Sterowanie scenariuszem'],
 };
 type HoldState='checking'|'clear'|'active'|'unknown';
-function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord|null;inline:boolean}) {
+function HoldIndicator({eventId,record,inline,refresh}:{eventId:string;record:HoldRecord|null;inline:boolean;refresh:()=>Promise<void>}) {
  const {locale,formatDate,formatTime}=usePreferences();
  const {isPlatformAdmin,viewAs,hasPermission}=useAuth();
  const lang=locale==='cs'||locale==='de'||locale==='pl'?locale:'en';
@@ -40,6 +40,16 @@ function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord
  const state:HoldState=record?.unavailable?'unknown':!record?.status?'checking':holds.length?'active':'clear';
  const label=c[state];
  const [open,setOpen]=useState(false);
+ const [refreshing,setRefreshing]=useState(false);
+ const {retry,retrying}={
+   cs:{retry:'Ověřit znovu',retrying:'Ověřuji…'},en:{retry:'Check again',retrying:'Checking…'},
+   de:{retry:'Erneut prüfen',retrying:'Prüfung läuft…'},pl:{retry:'Sprawdź ponownie',retrying:'Sprawdzanie…'},
+ }[lang];
+ const retryStatus=async()=>{
+   if(refreshing)return;
+   setRefreshing(true);
+   try{await refresh();}finally{setRefreshing(false);}
+ };
  const host=useRef<HTMLDivElement>(null),button=useRef<HTMLButtonElement>(null);
  const panelId=useId();
  useEffect(()=>{
@@ -70,6 +80,7 @@ function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord
        </li>)}</ul>
      </>}
      <div className={styles.links}>
+       <button type="button" className={styles.retry} aria-disabled={refreshing} onClick={()=>void retryStatus()}>{refreshing?retrying:retry}</button>
        <Link href={'/events/'+eventId+'/support'} onClick={()=>setOpen(false)}>{c.support}</Link>
        {admin&&hasPermission('scenario.manage',eventId)&&<Link href={'/events/'+eventId+'/excon/availability'} onClick={()=>setOpen(false)}>{c.manage}</Link>}
      </div>
@@ -81,32 +92,38 @@ export function EventOperationalHoldNotice({eventId,children}:{eventId:string;ch
  const {currentUser,viewAs}=useAuth();
  const userId=currentUser?.user.id;
  const scopeKey=buildScopeKey(userId,viewAs?.id,eventId);
+ const activePoller=useRef<{scope:string;poller:ScopedPoller}|null>(null);
  const [record,setRecord]=useState<HoldRecord>(EMPTY_RECORD);
  const [host,setHost]=useState<HTMLDivElement|null>(null);
  const register=useCallback((node:HTMLDivElement|null)=>setHost(node),[]);
  useEffect(()=>{
    if(!userId||!eventId){setRecord(EMPTY_RECORD);return;}
-   const markUnavailable=()=>setRecord(prev=>{
-     const status=prev.scope===scopeKey?prev.status:null;
-     return prev.scope===scopeKey&&prev.unavailable?prev:{scope:scopeKey,status,unavailable:true};
+   const markUnavailable=(retainLastKnown=true)=>setRecord(prev=>{
+     const status=retainLastKnown?(prev.scope===scopeKey?prev.status:null):null;
+     return prev.scope===scopeKey&&prev.unavailable&&prev.status===status?prev:{scope:scopeKey,status,unavailable:true};
    });
    const poller=startScopedPoller({
      intervalMs:15000,focusCooldownMs:3000,customEvents:['cyris:operational-hold-updated'],
      fetcher:async signal=>{
        try{
-         const response=await apiClient.getOperationalHoldsCurrent(eventId);
+         const response=await apiClient.getOperationalHoldsCurrent(eventId,signal);
          if(signal.aborted)return false;
-         if(!response.ok||response.data?.eventId!==eventId||!Array.isArray(response.data.holds)){markUnavailable();return false;}
+         if(!response.ok){
+           markUnavailable(![401,403,404].includes(response.status??0));
+           return false;
+         }
+         if(response.data?.eventId!==eventId||!Array.isArray(response.data.holds)){markUnavailable(false);return false;}
          const status=response.data;
          setRecord(prev=>prev.scope===scopeKey&&!prev.unavailable&&arePayloadsStructurallyEqual(prev.status?.holds,status.holds)?prev:{scope:scopeKey,status,unavailable:false});
          return true;
        }catch{if(!signal.aborted)markUnavailable();return false;}
      }
    });
-   return()=>poller.stop();
+   activePoller.current={scope:scopeKey,poller};
+   return()=>{activePoller.current=null;poller.stop();};
  },[userId,eventId,scopeKey]);
  const scopedRecord=record.scope===scopeKey?record:null;
- const indicator=userId?<HoldIndicator key={scopeKey} eventId={eventId} record={scopedRecord} inline={Boolean(host)}/>:null;
+ const indicator=userId?<HoldIndicator key={scopeKey} eventId={eventId} record={scopedRecord} inline={Boolean(host)} refresh={async()=>{if(activePoller.current?.scope===scopeKey)await activePoller.current.poller.trigger({force:false});}}/>:null;
  return <HostContext.Provider value={register}>
    {children}
    {host?createPortal(indicator,host):indicator}
