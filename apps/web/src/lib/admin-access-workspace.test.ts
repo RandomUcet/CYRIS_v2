@@ -130,7 +130,7 @@ test('provider editor keeps LDAP Save/Cancel accessible with long group mappings
 test('access management handles network failures and confirms command or membership changes',()=>{
   const users=readFileSync(new URL('../app/admin/users/page.tsx',import.meta.url),'utf8');
   const admins=readFileSync(new URL('../components/admin/PlatformAdministrators.tsx',import.meta.url),'utf8');
-  assert.ok(users.includes('}).catch(err => {'),'participant fetch needs a network catch');
+  assert.match(users, /\.catch\(\(\) => finishFailure\(copyRef\.current\.membersUnavailable, false\)\)/, 'a transport error must settle the request and discard an unverified roster');
   assert.ok(users.includes("setChangingRole(true);"),'role operations still available');
   assert.ok(users.includes("if (!window.confirm(operation + target"),'exercise-command grant requires confirmation');
   assert.ok(users.includes("if (!window.confirm(tr("),'membership activation requires confirmation');
