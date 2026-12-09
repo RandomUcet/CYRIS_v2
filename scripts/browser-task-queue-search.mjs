@@ -40,6 +40,26 @@ export async function checkTaskQueueSearch(browser, base) {
     const empty = main.getByText('Žádný úkol neodpovídá filtrům', { exact: true });
     await match.waitFor();
     assert.equal(await nonMatch.count(), 0);
+    assert.equal(await match.getAttribute('href'), path + '/' + task.id);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const results = main.getByRole('list', { name: 'Úkoly', exact: true });
+      const row = results.getByRole('listitem');
+      assert.equal(await row.count(), 1);
+      assert(await row.getByText('Łódź', { exact: true }).isVisible());
+      assert(await row.getByText('Otevřeno', { exact: true }).isVisible());
+      assert(await row.getByText('Vysoká', { exact: true }).isVisible());
+      assert.equal(await main.getByRole('table').count(), 0);
+      assert(await results.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await match.focus();
+      assert(await match.evaluate(el => el === document.activeElement));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const grid = main.getByRole('table');
+    assert(await grid.isVisible());
+    assert(await grid.getByText('Łódź', { exact: true }).isVisible());
+    assert.equal(await main.getByRole('list', { name: 'Úkoly', exact: true }).count(), 0);
+    await page.setViewportSize({ width: 390, height: 844 });
     const settledReads = listReads;
     await search.fill('cas-042   prevzit');
     await page.waitForURL(url => url.searchParams.get('q') === 'cas-042   prevzit');
