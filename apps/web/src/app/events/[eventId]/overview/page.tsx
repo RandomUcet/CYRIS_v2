@@ -15,7 +15,7 @@ import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
-import { UnitCapabilityKeys, type TimelineResponse } from '@cyris/contracts';
+import { UnitCapabilityKeys, type LabAnalysisResponse, type TimelineResponse } from '@cyris/contracts';
 
 type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
@@ -25,7 +25,10 @@ export default function OverviewPage() {
   const params = useParams();
   const eventId = params['eventId'] as string;
   const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  const scope = JSON.stringify([
+    eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find((membership) => membership.eventId === eventId)?.permissions,
+  ]);
   return <EventOverview key={scope} eventId={eventId} />;
 }
 
@@ -42,7 +45,11 @@ function EventOverview({ eventId }: { eventId: string }) {
   const [incidents, setIncidents] = useState<any[]>([]);
   const [cases, setCases] = useState<any[]>([]);
   const [evidence, setEvidence] = useState<any[]>([]);
-  const [labAnalyses, setLabAnalyses] = useState<any[]>([]);
+  const [labFeed, setLabFeed] = useState<
+    | { kind: 'loading' | 'error' | 'unavailable' }
+    | { kind: 'ready'; records: LabAnalysisResponse[] }
+  >({ kind: 'loading' });
+  const [labAttempt, setLabAttempt] = useState(0);
   const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
   const [timelineAttempt, setTimelineAttempt] = useState(0);
 
@@ -53,18 +60,16 @@ function EventOverview({ eventId }: { eventId: string }) {
     const loadOverview = async () => {
       setLoading(true);
       try {
-        const [incRes, caseRes, evRes, labRes] = await Promise.all([
+        const [incRes, caseRes, evRes] = await Promise.all([
           apiClient.getIncidents(eventId),
           apiClient.getCases(eventId),
           apiClient.getEvidence(eventId),
-          apiClient.getLabAnalyses(eventId),
         ]);
 
         if (!active) return;
         if (incRes.ok && incRes.data) setIncidents(incRes.data);
         if (caseRes.ok && caseRes.data) setCases(caseRes.data);
         if (evRes.ok && evRes.data) setEvidence(evRes.data);
-        if (labRes.ok && labRes.data) setLabAnalyses(labRes.data);
       } catch (err) {
         console.error('Failed to load overview data:', err);
       } finally {
@@ -103,6 +108,23 @@ function EventOverview({ eventId }: { eventId: string }) {
   const hasInvestigation = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.INVESTIGATION));
   const hasChemical = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.CHEMICAL_ANALYSIS));
   const hasForensics = isPlatformAdmin || (hasOperationalContext && caps.includes(UnitCapabilityKeys.DIGITAL_FORENSICS));
+  const showLab = hasChemical || hasForensics;
+
+  useEffect(() => {
+    if (!showLab || !eventId || authLoading || !hasUser) return;
+    const controller = new AbortController();
+    setLabFeed({ kind: 'loading' });
+    void apiClient.getLabAnalyses(eventId, undefined, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setLabFeed({ kind: 'ready', records: result.data });
+      } else {
+        const denied = [401, 403, 404].includes(result.status ?? 0);
+        setLabFeed({ kind: denied ? 'unavailable' : 'error' });
+      }
+    });
+    return () => controller.abort();
+  }, [eventId, authLoading, hasUser, showLab, labAttempt]);
   const hasOps =
     isPlatformAdmin ||
     (hasOperationalContext &&
@@ -124,6 +146,7 @@ function EventOverview({ eventId }: { eventId: string }) {
   const activeIncidents = incidents
     .filter((i) => i.status !== 'CLOSED' && i.status !== 'RESOLVED')
     .slice(0, 5);
+  const labAnalyses = labFeed.kind === 'ready' ? labFeed.records : [];
   const activeLabRequests = labAnalyses
     .filter((l) => l.status === 'REQUESTED' || l.status === 'IN_PROGRESS' || l.status === 'ACCEPTED')
     .slice(0, 5);
@@ -264,23 +287,36 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 3. SPECIALIST ANALYSIS / LABORATORY WORK QUEUE (If user has chemical, forensics, or platform admin) */}
-            {(hasChemical || hasForensics) && (
+            {showLab && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
                     <span className="cyris-signal-marker" />
                     {copy('analysis')}
                   </span>
-                  <Link
-                    href={`/events/${eventId}/lab`}
-                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    {copy('allRequests')} <ArrowRight size={11} />
-                  </Link>
+                  {labFeed.kind !== 'unavailable' && (
+                    <Link
+                      href={`/events/${eventId}/lab`}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copy('allRequests')} <ArrowRight size={11} />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="workspace-sheet">
-                  {activeLabRequests.length === 0 ? (
+                  {labFeed.kind === 'loading' ? (
+                    <p className={overviewStyles.labFeedMessage} role="status">{copy('loadingLab')}</p>
+                  ) : labFeed.kind === 'unavailable' ? (
+                    <p className={overviewStyles.labFeedMessage}>{copy('labUnavailable')}</p>
+                  ) : labFeed.kind === 'error' ? (
+                    <div className={overviewStyles.labFeedMessage}>
+                      <p role="status">{copy('labError')}</p>
+                      <button type="button" className="btn btn-secondary" onClick={() => setLabAttempt((n) => n + 1)}>
+                        {copy('retryLab')}
+                      </button>
+                    </div>
+                  ) : activeLabRequests.length === 0 ? (
                     <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-dim)' }}>
                       {t('overview.noAnalysis')}
                     </div>
@@ -288,7 +324,7 @@ function EventOverview({ eventId }: { eventId: string }) {
                     activeLabRequests.map((lab) => (
                       <Link
                         key={lab.id}
-                        href={`/events/${eventId}/lab`}
+                        href={`/events/${eventId}/lab/${lab.id}`}
                         className="workspace-row"
                       >
                         <div style={{ minWidth: '90px' }}>
@@ -296,13 +332,14 @@ function EventOverview({ eventId }: { eventId: string }) {
                         </div>
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.title || lab.analysisType}
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                             {lab.analysisType}
                           </div>
+                          {lab.purpose && (
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                              {lab.purpose}
+                            </div>
+                          )}
                         </div>
-                        <PriorityBadge priority={lab.priority || 'MEDIUM'} />
                         <StatusBadge status={lab.status} />
                       </Link>
                     ))
@@ -312,7 +349,7 @@ function EventOverview({ eventId }: { eventId: string }) {
             )}
 
             {/* 4. COMPLETED DETERMINATIONS (For Laboratory context) */}
-            {hasChemical && !hasInvestigation && (
+            {hasChemical && !hasInvestigation && labFeed.kind === 'ready' && (
               <div>
                 <div className="cyris-section-header">
                   <span className="cyris-section-title">
@@ -328,22 +365,17 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     completedLabRequests.map((lab) => (
-                      <div key={lab.id} className="workspace-row">
+                      <Link key={lab.id} href={`/events/${eventId}/lab/${lab.id}`} className="workspace-row">
                         <div style={{ minWidth: '90px' }}>
                           <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
                         </div>
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {lab.title || lab.analysisType}
+                            {lab.analysisType}
                           </div>
-                          {lab.determination && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {lab.determination}
-                            </div>
-                          )}
                         </div>
                         <StatusBadge status={lab.status} />
-                      </div>
+                      </Link>
                     ))
                   )}
                 </div>
