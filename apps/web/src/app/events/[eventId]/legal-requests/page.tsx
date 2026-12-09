@@ -112,6 +112,22 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     copyLocale === 'cs' ? c : copyLocale === 'de' ? d : copyLocale === 'pl' ? p : e;
   const copy = emptyCopy[copyLocale];
   const picker = casePickerCopy[copyLocale];
+  const scopeSupportsOverdue = (value: string) => ['ALL', 'PENDING', 'OPEN', 'IN_PROGRESS'].includes(value);
+  const selectStatus = (value: string) => {
+    setStatus(value);
+    if (!scopeSupportsOverdue(value)) setDeadline('ALL');
+  };
+  const selectDeadline = (value: string) => {
+    if (value === 'OVERDUE' && !scopeSupportsOverdue(status)) setStatus('PENDING');
+    setDeadline(value);
+  };
+  const overdueLabel = tr4('Po termínu','Overdue','Überfällig','Po terminie');
+  const shortcuts = [
+    { key: 'ALL', count: counts.total, label: display('ALL') },
+    { key: 'PENDING', count: counts.pending, label: display('PENDING') },
+    { key: 'OVERDUE', count: counts.overdue, label: overdueLabel },
+    { key: 'FULFILLED', count: counts.fulfilled, label: display('FULFILLED') },
+  ];
   const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
   const clearFilters = () => {
     setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
@@ -155,27 +171,28 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
         {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={()=>setRefresh(v=>v+1)}/>}
       </section>}
-      <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'16px 0'}}>
-        {[[tr('Všechny','All'),counts.total,'ALL'],[tr('Nevyřízené','Pending'),counts.pending,'PENDING'],[tr('Po termínu','Overdue'),counts.overdue,'OVERDUE'],[tr('Vyřízené','Fulfilled'),counts.fulfilled,'FULFILLED']].map(([label,count,key])=><button type="button" key={key} className="btn btn-secondary" aria-pressed={key==='OVERDUE'?deadline==='OVERDUE':status===key&&deadline==='ALL'} onClick={()=>{setStatus(key==='OVERDUE'?'PENDING':String(key));setDeadline(key==='OVERDUE'?'OVERDUE':'ALL');}}>{label} · {count}</button>)}
+      <div className="legal-inbox-shortcuts" role="group" aria-label={tr4('Rychlé filtry','Quick filters','Schnellfilter','Szybkie filtry')}>
+        {shortcuts.map(({label,count,key})=><button type="button" key={key} className="btn btn-secondary"
+          aria-pressed={key==='OVERDUE' ? deadline==='OVERDUE' && (status==='ALL'||status==='PENDING') : status===key&&deadline==='ALL'}
+          onClick={()=>{setStatus(key==='OVERDUE'?'PENDING':key);setDeadline(key==='OVERDUE'?'OVERDUE':'ALL');}}>
+          {label}{!loading&&!error ? ' · '+count : ''}
+        </button>)}
       </div>
-      <div style={{display:'flex',gap:12,flexWrap:'wrap',margin:'16px 0'}}>
-        <label style={{display:'grid',flex:'1 1 220px',gap:5}}>
-          {tr('Hledat','Search')}
-          <input ref={searchField} style={{width:'100%',padding:9,background:'var(--bg-panel)',color:'var(--text-primary)',
-            border:'1px solid var(--border-default)',borderRadius:6}} value={query} type="search"
-            onChange={e=>setQuery(e.target.value)}
-            placeholder={tr('Předmět nebo typ žádosti…','Request subject or type…')}/>
+      <div className="legal-inbox-filters">
+        <label className="legal-inbox-search">
+          {tr4('Hledat','Search','Suchen','Szukaj')}
+          <input ref={searchField} className="field-input" value={query} type="search" onChange={e=>setQuery(e.target.value)}
+            placeholder={tr4('Předmět nebo typ žádosti…','Request subject or type…','Betreff oder Art der Anfrage…','Temat lub rodzaj wniosku…')}/>
         </label>
-        <label style={{display:'grid',gap:5,minWidth:160}}>
-          {tr('Stav','Status')}
-          <select style={{padding:9,background:'var(--bg-panel)',color:'var(--text-primary)',
-            border:'1px solid var(--border-default)',borderRadius:6}} value={status} onChange={e=>setStatus(e.target.value)}>
+        <label>
+          <span id="legal-filter-status">{tr4('Stav','Status','Status','Status')}</span>
+          <select aria-labelledby="legal-filter-status" className="field-input" value={status} onChange={e=>selectStatus(e.target.value)}>
             {['ALL','PENDING','OPEN','IN_PROGRESS','FULFILLED','DECLINED','CANCELLED'].map(value=>
               <option key={value} value={value}>{display(value)}</option>)}
           </select>
         </label>
-        <label style={{display:'grid',gap:5,minWidth:160}}>{tr('Typ podkladu','Material type')}<select className="field-input" value={kind} onChange={e=>setKind(e.target.value)}>{['ALL','EVIDENCE','DOCUMENT','FORENSIC_REPORT','LAB_REPORT','MEDICAL_REPORT','EXPERT_OPINION','OTHER'].map(value=><option key={value} value={value}>{display(value)}</option>)}</select></label>
-        <label style={{display:'grid',gap:5,minWidth:140}}>{tr('Termín','Deadline')}<select className="field-input" value={deadline} onChange={e=>setDeadline(e.target.value)}><option value="ALL">{tr('Všechny','All')}</option><option value="OVERDUE">{tr('Po termínu','Overdue')}</option></select></label>
+        <label><span id="legal-filter-kind">{tr4('Typ podkladu','Material type','Unterlagenart','Rodzaj materiału')}</span><select aria-labelledby="legal-filter-kind" className="field-input" value={kind} onChange={e=>setKind(e.target.value)}>{['ALL','EVIDENCE','DOCUMENT','FORENSIC_REPORT','LAB_REPORT','MEDICAL_REPORT','EXPERT_OPINION','OTHER'].map(value=><option key={value} value={value}>{display(value)}</option>)}</select></label>
+        <label><span id="legal-filter-deadline">{tr4('Termín','Deadline','Frist','Termin')}</span><select aria-labelledby="legal-filter-deadline" className="field-input" value={deadline} onChange={e=>selectDeadline(e.target.value)}><option value="ALL">{display('ALL')}</option><option value="OVERDUE">{overdueLabel}</option></select></label>
         {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
       </div>
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr('žádostí','requests')}</p>}
@@ -187,7 +204,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
           {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" onClick={openComposer}>{copy.newRequest}</button>}
         </div>
-        :<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id}
+        :<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id} className="legal-inbox-request"
           style={{padding:15,background:'var(--bg-panel)',border:'1px solid var(--border-default)',
             borderRadius:8,display:'grid',gap:9}}>
           <div style={{display:'flex',gap:12,justifyContent:'space-between',flexWrap:'wrap'}}>
