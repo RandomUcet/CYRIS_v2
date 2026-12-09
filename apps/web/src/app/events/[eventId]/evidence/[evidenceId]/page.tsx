@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -59,7 +59,19 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const { currentEvent } = useEvent();
   const { formatTime, locale,t } = usePreferences();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'custody' | 'timeline' | 'relations' | 'lab' | 'forensics'>('overview');
+  const searchParams = useSearchParams();
+  const canSeeForensics = hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId);
+  const canSeeLab = hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId);
+  const validTabs = ['overview','custody','timeline','relations',...(canSeeForensics?['forensics']:[]),...(canSeeLab?['lab']:[])];
+  const paramTab = searchParams.get('tab');
+  const activeTab = paramTab && validTabs.includes(paramTab) ? paramTab : 'overview';
+  const selectTab = (tab: string) => {
+    if (!validTabs.includes(tab) || tab === activeTab) return;
+    const url = new URL(window.location.href);
+    if (tab === 'overview') url.searchParams.delete('tab');
+    else url.searchParams.set('tab',tab);
+    window.history.pushState(null,'',url.pathname+url.search+url.hash);
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,7 +80,16 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [timelineLoading, setTimelineLoading] = useState(false);
 
   // Inspector & Modals
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOverride, setInspectorOpen] = useState<boolean | null>(null);
+  const [desktopInspector, setDesktopInspector] = useState(false);
+  const inspectorOpen = inspectorOverride ?? desktopInspector;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)');
+    const update = () => setDesktopInspector(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferData, setTransferData] = useState<{type:'USER'|'UNIT'|'STORAGE';id:string;reason:string}>({type:'USER',id:'',reason:''});
@@ -346,11 +367,11 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             { id: 'custody', label: 'Chain of Custody', count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
             { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
             { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
-            ...(hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId)?[{id:'forensics',label:locale==='cs'?'Digitální forenzní analýzy':'Digital forensic requests'}]:[]),
-            ...(hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId)?[{id:'lab',label:locale==='cs'?'Laboratorní rozbory':'Lab requests'}]:[]),
+            ...(canSeeForensics?[{id:'forensics',label:locale==='cs'?'Digitální forenzní analýzy':'Digital forensic requests'}]:[]),
+            ...(canSeeLab?[{id:'lab',label:locale==='cs'?'Laboratorní rozbory':'Lab requests'}]:[]),
           ]}
           activeTab={activeTab}
-          onChange={(tab) => setActiveTab(tab as any)}
+          onChange={selectTab}
         />
 
         {/* Workbench Body */}
@@ -472,8 +493,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               </div>
             )}
 
-            {activeTab==='forensics'&&(hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId))&&<EvidenceForensicRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('forensics.request',eventId)}/>}
-            {activeTab==='lab'&&(hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId))&&<EvidenceLabRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('lab.request',eventId)}/>}
+            {activeTab==='forensics'&&canSeeForensics&&<EvidenceForensicRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('forensics.request',eventId)}/>}
+            {activeTab==='lab'&&canSeeLab&&<EvidenceLabRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('lab.request',eventId)}/>}
             {/* CHAIN OF CUSTODY TAB */}
             {activeTab === 'custody' && (
               <div>
