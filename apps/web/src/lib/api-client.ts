@@ -1808,7 +1808,7 @@ export class CyrisApiClient {
       '/events/' + encodeURIComponent(eventId) + '/notifications/broadcasts');
   }
 
-  async getNotifications(eventId?: string): Promise<{ ok: boolean; data?: NotificationListResponse; error?: string }> {
+  async getNotifications(eventId?: string): Promise<{ ok: boolean; data?: NotificationListResponse; error?: string; status?: number }> {
     const q = eventId ? `?eventId=${encodeURIComponent(eventId)}` : '';
     return this.fetchJson<NotificationListResponse>(`/notifications${q}`);
   }
