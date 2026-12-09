@@ -500,8 +500,8 @@ export class CyrisApiClient {
   async createIncident(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/incidents`, data);
   }
-  async getCases(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/cases`);
+  async getCases(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/cases`, signal);
   }
   async getCase(eventId: string, caseId: string) {
     return this.fetchJson<any>(`/events/${eventId}/cases/${caseId}`);
