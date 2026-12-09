@@ -539,8 +539,8 @@ export class CyrisApiClient {
   async getLabAnalyses(eventId: string,evidenceId?:string,signal?:AbortSignal) {
     return this.fetchJson<import('@cyris/contracts').LabAnalysisResponse[]>(`/events/${eventId}/lab${evidenceId?'?evidenceId='+encodeURIComponent(evidenceId):''}`,signal);
   }
-  async getLabUnits(eventId: string) {
-    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`);
+  async getLabUnits(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`, signal);
   }
   async getLabWorkers(eventId: string, unitId: string) {
     return this.fetchJson<Array<{ id: string; displayName: string }>>(

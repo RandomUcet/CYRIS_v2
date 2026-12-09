@@ -483,7 +483,11 @@ export interface LabDomainCopy {
   modalTitle: string;
   responsibleLab: string;
   selectLab: string;
-  autoAssign: string;
+  unitsLoading: string;
+  unitsError: string;
+  unitsEmpty: string;
+  unitsRetry: string;
+  unitNoLongerAvailable: string;
   analysisTypeLabel: string;
   analysisTypePlaceholder: string;
   presets: string[];
@@ -532,7 +536,11 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     modalTitle: 'Nový laboratorní požadavek',
     responsibleLab: 'Odpovědná laboratoř',
     selectLab: 'Vyberte laboratoř',
-    autoAssign: 'Automatické přiřazení',
+    unitsLoading: 'Načítám laboratoře…',
+    unitsError: 'Seznam laboratoří se nepodařilo načíst.',
+    unitsEmpty: 'Pro tuto operaci není dostupná žádná laboratoř.',
+    unitsRetry: 'Načíst laboratoře znovu',
+    unitNoLongerAvailable: 'Vybraná laboratoř už není dostupná. Vyberte jinou.',
     analysisTypeLabel: 'Typ rozboru *',
     analysisTypePlaceholder: 'Např. daktyloskopie, DNA, toxikologie…',
     presets: ['Daktyloskopie', 'DNA analýza', 'Toxikologie', 'Chemický rozbor', 'Biologický rozbor', 'Balistický rozbor', 'Analýza stop'],
@@ -579,7 +587,11 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     modalTitle: 'New laboratory request',
     responsibleLab: 'Responsible laboratory',
     selectLab: 'Select a laboratory',
-    autoAssign: 'Automatic assignment',
+    unitsLoading: 'Loading laboratories…',
+    unitsError: 'The list of laboratories could not be loaded.',
+    unitsEmpty: 'No laboratory is available for this operation.',
+    unitsRetry: 'Reload laboratories',
+    unitNoLongerAvailable: 'The selected laboratory is no longer available. Choose another.',
     analysisTypeLabel: 'Analysis type *',
     analysisTypePlaceholder: 'E.g. fingerprints, DNA, toxicology…',
     presets: ['Fingerprint comparison', 'DNA analysis', 'Toxicology', 'Chemical analysis', 'Biological analysis', 'Ballistics', 'Trace evidence analysis'],
@@ -626,7 +638,11 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     modalTitle: 'Neuer Laborauftrag',
     responsibleLab: 'Zuständiges Labor',
     selectLab: 'Labor auswählen',
-    autoAssign: 'Automatische Zuweisung',
+    unitsLoading: 'Labore werden geladen…',
+    unitsError: 'Die Laborliste konnte nicht geladen werden.',
+    unitsEmpty: 'Für diese Operation ist kein Labor verfügbar.',
+    unitsRetry: 'Labore neu laden',
+    unitNoLongerAvailable: 'Das ausgewählte Labor ist nicht mehr verfügbar. Wählen Sie ein anderes.',
     analysisTypeLabel: 'Analysetyp *',
     analysisTypePlaceholder: 'Z. B. Daktyloskopie, DNA, Toxikologie…',
     presets: ['Daktyloskopie', 'DNA-Analyse', 'Toxikologie', 'Chemische Analyse', 'Biologische Analyse', 'Ballistik', 'Spurenanalyse'],
@@ -673,7 +689,11 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     modalTitle: 'Nowe zlecenie laboratoryjne',
     responsibleLab: 'Odpowiedzialne laboratorium',
     selectLab: 'Wybierz laboratorium',
-    autoAssign: 'Przypisanie automatyczne',
+    unitsLoading: 'Wczytywanie laboratoriów…',
+    unitsError: 'Nie udało się wczytać listy laboratoriów.',
+    unitsEmpty: 'Dla tej operacji nie ma dostępnych laboratoriów.',
+    unitsRetry: 'Wczytaj laboratoria ponownie',
+    unitNoLongerAvailable: 'Wybrane laboratorium nie jest już dostępne. Wybierz inne.',
     analysisTypeLabel: 'Typ badania *',
     analysisTypePlaceholder: 'Np. daktyloskopia, DNA, toksykologia…',
     presets: ['Daktyloskopia', 'Analiza DNA', 'Toksykologia', 'Analiza chemiczna', 'Analiza biologiczna', 'Balistyka', 'Analiza śladów'],

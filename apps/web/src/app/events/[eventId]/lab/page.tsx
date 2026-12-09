@@ -1,7 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -44,7 +44,11 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   const [evidenceLabel, setEvidenceLabel] = useState('');
 
   const [analyses, setAnalyses] = useState<LabItem[]>([]);
-  const [labUnits, setLabUnits] = useState<Array<{ id: string; name: string }>>([]);
+  const [unitsResult, setUnitsResult] = useState<{
+    attempt: number;
+    units: Array<{ id: string; name: string }> | null;
+  } | null>(null);
+  const [unitsAttempt, setUnitsAttempt] = useState(0);
   const [workspace, setWorkspace] = useState<'all' | 'mine' | 'requested' | 'unassigned' | 'unit' | 'completed'>('all');
   const [selectedUnitId, setSelectedUnitId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -69,13 +73,38 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   });
 
   const canRequest = !viewAs && hasPermission('lab.request', eventId);
+  const needsUnits = (showCreateModal && canRequest) || workspace === 'unit';
+  const unitLoad = unitsResult?.attempt === unitsAttempt ? unitsResult : null;
+  const labUnits = unitLoad?.units ?? [];
+  const selectedLab = formData.assignedUnitId
+    ? labUnits.find(({ id }) => id === formData.assignedUnitId)
+    : labUnits.length === 1 ? labUnits[0] : undefined;
+
+  const retryUnits = useCallback(() => setUnitsAttempt((attempt) => attempt + 1), []);
+  const openRequest = useCallback(() => {
+    retryUnits();
+    setShowCreateModal(true);
+  }, [retryUnits]);
+
+  useEffect(() => {
+    if (!needsUnits) return;
+    const controller = new AbortController();
+    void apiClient.getLabUnits(eventId, controller.signal).then((response) => {
+      if (!controller.signal.aborted) {
+        const units = response.ok && Array.isArray(response.data) ? response.data : null;
+        setUnitsResult({ attempt: unitsAttempt, units });
+        if (units) setSelectedUnitId((current) => units.some(({ id }) => id === current) ? current : '');
+      }
+    });
+    return () => controller.abort();
+  }, [eventId, needsUnits, unitsAttempt]);
 
   useEffect(() => {
     if (!sourceEvidence || !canRequest) return;
     let active = true;
     apiClient.getEvidenceItem(eventId, encodeURIComponent(sourceEvidence)).then((response) => {
       if (!active) return;
-      setShowCreateModal(true);
+      openRequest();
       const record = response.data?.evidence ?? response.data;
       if (response.ok && record?.id === sourceEvidence) {
         setFormData((current) => ({ ...current, evidenceId: record.id }));
@@ -88,7 +117,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
     return () => {
       active = false;
     };
-  }, [sourceEvidence, canRequest, eventId, router]);
+  }, [sourceEvidence, canRequest, eventId, router, openRequest, copy.evidenceLoadError]);
 
   const fetchAnalyses = async () => {
     setLoading(true);
@@ -100,8 +129,6 @@ function LabWorkspace({ eventId }: { eventId: string }) {
       } else {
         setError(res.error || copy.loadError);
       }
-      const units = await apiClient.getLabUnits(eventId);
-      if (units.ok && units.data) setLabUnits(units.data);
     } catch (err: any) {
       setError(err.message || copy.networkError);
     } finally {
@@ -134,7 +161,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
         (workspace === 'mine' && a.assignedToUserId === user?.user.id) ||
         (workspace === 'requested' && a.requestedByUserId === user?.user.id) ||
         (workspace === 'unassigned' && !a.assignedToUserId) ||
-        (workspace === 'unit' && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
+        (workspace === 'unit' && Boolean(a.assignedUnitId) && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
         (workspace === 'completed' && ['COMPLETED', 'APPROVED'].includes(a.status));
       const q = search.trim().toLowerCase();
       const matchSearch =
@@ -150,7 +177,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
 
   const handleCreateAnalysis = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canRequest || submitting) return;
+    if (!canRequest || submitting || !selectedLab) return;
     if (!formData.analysisType.trim()) {
       setFormError(copy.typeRequired);
       return;
@@ -167,7 +194,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
         analysisType: formData.analysisType.trim(),
         purpose: formData.purpose.trim() || undefined,
         evidenceIds: [formData.evidenceId.trim()],
-        assignedUnitId: formData.assignedUnitId || (labUnits.length === 1 ? labUnits[0]?.id : undefined),
+        assignedUnitId: selectedLab.id,
       });
 
       if (res.ok && res.data) {
@@ -253,7 +280,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
           <div className={workStyles.actions}>
             <button
               type="button"
-              onClick={fetchAnalyses}
+              onClick={() => { void fetchAnalyses(); if (needsUnits) retryUnits(); }}
               className="btn btn-secondary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -263,7 +290,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             {canRequest && (
               <button
                 type="button"
-                onClick={() => setShowCreateModal(true)}
+                onClick={openRequest}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
@@ -280,14 +307,17 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             <button
               key={value}
               type="button"
-              onClick={() => setWorkspace(value)}
+              onClick={() => {
+                if (value === 'unit' && workspace !== 'unit' && !needsUnits) retryUnits();
+                setWorkspace(value);
+              }}
               className={workStyles.view}
               aria-pressed={workspace === value}
             >
               {copy.views[value]} ({viewCounts[value]})
             </button>
           ))}
-          {workspace === 'unit' && (
+          {workspace === 'unit' && unitLoad?.units && (
             <select
               aria-label={copy.labUnitAria}
               value={selectedUnitId}
@@ -301,6 +331,10 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                 </option>
               ))}
             </select>
+          )}
+          {workspace === 'unit' && !unitLoad && <span role="status">{copy.unitsLoading}</span>}
+          {workspace === 'unit' && unitLoad && !unitLoad.units && (
+            <button type="button" className="btn btn-secondary" onClick={retryUnits}>{copy.unitsRetry}</button>
           )}
         </div>
 
@@ -339,7 +373,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             title={copy.emptyTitle}
             description={copy.emptyDesc}
             actionLabel={canRequest ? copy.emptyAction : undefined}
-            onAction={canRequest ? () => setShowCreateModal(true) : undefined}
+            onAction={canRequest ? openRequest : undefined}
           />
         ) : (
           <div
@@ -420,33 +454,41 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                 )}
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  <label htmlFor="lab-request-unit" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     {copy.responsibleLab}
                   </label>
                   <select
-                    required={labUnits.length > 1}
-                    value={formData.assignedUnitId}
-                    onChange={(e) => setFormData({ ...formData, assignedUnitId: e.target.value })}
+                    id="lab-request-unit"
+                    required
+                    disabled={submitting || !labUnits.length}
+                    aria-describedby="lab-unit-status"
+                    value={selectedLab?.id ?? ''}
+                    onChange={(e) => setFormData((current) => ({ ...current, assignedUnitId: e.target.value }))}
                     className="input-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="">
-                      {labUnits.length > 1 ? copy.selectLab : labUnits[0]?.name ?? copy.autoAssign}
-                    </option>
-                    {labUnits.length > 1 &&
-                      labUnits.map((unit) => (
-                        <option key={unit.id} value={unit.id}>
-                          {unit.name}
-                        </option>
-                      ))}
+                    <option value="" disabled>{copy.selectLab}</option>
+                    {labUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
                   </select>
+                  <div id="lab-unit-status">
+                    {!unitLoad && <p role="status">{copy.unitsLoading}</p>}
+                    {unitLoad && !unitLoad.units && <p role="alert">{copy.unitsError}</p>}
+                    {unitLoad?.units?.length === 0 && <p role="status">{copy.unitsEmpty}</p>}
+                    {labUnits.length > 0 && formData.assignedUnitId && !selectedLab && (
+                      <p role="status">{copy.unitNoLongerAvailable}</p>
+                    )}
+                    {unitLoad && !labUnits.length && (
+                      <button type="button" className="btn btn-secondary" onClick={retryUnits}>{copy.unitsRetry}</button>
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  <label htmlFor="lab-request-type" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     {copy.analysisTypeLabel}
                   </label>
                   <input
+                    id="lab-request-type"
                     type="text"
                     required
                     placeholder={copy.analysisTypePlaceholder}
@@ -493,10 +535,11 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  <label htmlFor="lab-request-purpose" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     {copy.purposeLabel}
                   </label>
                   <textarea
+                    id="lab-request-purpose"
                     rows={4}
                     placeholder={copy.purposePlaceholder}
                     maxLength={10000}
@@ -516,7 +559,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                   >
                     {copy.cancel}
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  <button type="submit" className="btn btn-primary" disabled={submitting || !selectedLab}>
                     {submitting ? '…' : copy.submit}
                   </button>
                 </div>
