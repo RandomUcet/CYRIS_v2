@@ -15,7 +15,8 @@ import { workspaceItemLabel } from '@/lib/workspace-navigation';
 import { workViewCopy } from '@/lib/work-view-copy';
 import { myWorkHref, readMyWorkLocation, taskFromMyWorkHref, type MyWorkLocation } from '@/lib/my-work-location';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { serviceModuleLabels, type MyWorkResponse, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
+import type { MyWorkResponse, MyWorkView, MyWorkKind } from '@cyris/contracts';
+import { serviceModuleLabel } from '@/lib/service-availability-labels';
 import { getMyWorkCopy, resolveParticipantLocale } from './my-work-copy';
 
 export default function MyWorkPage() {
@@ -206,7 +207,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 : serviceStatus
                   ? serviceStatus.items.length
                     ? serviceStatus.items
-                        .map((item) => serviceModuleLabels[item.service][cs ? 'cs' : 'en'])
+                        .map((item) => serviceModuleLabel(item.service, locale))
                         .join(' · ')
                     : copy.allServicesAvailable
                   : t('serviceStatus.loading')}
