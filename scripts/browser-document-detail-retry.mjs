@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+
+export async function checkDocumentDetailRetry(browser, base) {
+  const event = '0edc0b10-2a56-45a1-8678-7d93c1e3be31';
+  const user = '0edc0b10-2a56-45a1-8678-7d93c1e3be32';
+  const now = new Date().toISOString();
+  const operation = { id: event, name: 'Isolated document fixture', status: 'ACTIVE', startsAt: now, endsAt: null, timezone: 'Europe/Prague' };
+  const makeDocument = (key, title) => ({
+    id: '0edc0b10-2a56-45a1-8678-7d93c1e3be' + key, eventId: event,
+    documentNumber: 'DOC-' + key, title, originalFilename: 'fixture.pdf', documentType: 'REPORT',
+    status: 'FINAL', visibility: 'EVENT', byteSize: 1024, sha256: '0'.repeat(64),
+    textExtractionStatus: 'NO_TEXT', createdAt: now, versions: [],
+  });
+  const a = makeDocument('34', 'Testovací zpráva');
+  const b = makeDocument('35', 'Druhý dokument');
+  const path = '/api/events/' + event + '/documents';
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
+  try {
+    await context.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    let listReads = 0, detailReads = 0;
+    page.on('pageerror', err => errors.push(err.message));
+    await page.route(base + '/api/**', async route => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        errors.push('Unexpected request in the synthetic document fixture');
+        return route.abort();
+      }
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['document.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
+      if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
+      if (url.pathname === '/api/notifications') return route.fulfill({ json: { unreadCount: 0, newItems: [], earlierItems: [] } });
+      if (url.pathname === '/api/events/' + event + '/operational-holds/current') return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
+      if (url.pathname === path) {
+        listReads++;
+        return route.fulfill({ json: { items: [a, b], total: 2, page: 1, limit: 20 } });
+      }
+      if (url.pathname === path + '/' + a.id) {
+        detailReads++;
+        if (detailReads === 1) return route.fulfill({ status: 503, json: { message: 'Synthetic temporary failure' } });
+        return route.fulfill({ json: a });
+      }
+      if (url.pathname === path + '/' + b.id) {
+        return route.fulfill({ status: 403, json: { message: 'Synthetic denial' } });
+      }
+      return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
+    });
+    await page.goto(base + '/events/' + event + '/documents', { timeout: 55000, waitUntil: 'domcontentloaded' });
+    const first = page.getByText(a.title, { exact: true });
+    const second = page.getByText(b.title, { exact: true });
+    const notice = page.getByRole('alert').getByText('Detail dokumentu není dostupný.', { exact: true });
+    const retry = page.getByRole('button', { name: 'Zkusit znovu', exact: true });
+    await first.click();
+    await notice.waitFor();
+    assert(await first.isVisible());
+    assert(await second.isVisible());
+    assert(await page.getByText('Odpovídající dokumenty: 2', { exact: true }).isVisible());
+    const beforeRetry = listReads;
+    await retry.click();
+    const detail = page.getByRole('dialog', { name: a.title, exact: true });
+    await detail.waitFor();
+    assert.equal(detailReads, 2);
+    assert.equal(listReads, beforeRetry);
+    await detail.getByRole('button', { name: 'Zavřít dokument', exact: true }).click();
+    await second.click();
+    await notice.waitFor();
+    assert.equal(await retry.count(), 0);
+    assert(await first.isVisible());
+    assert(await second.isVisible());
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('Document browser check passed: transient detail retry keeps list and pagination; denial cannot open a drawer or offer retry.');
+  } finally {
+    await context.close();
+  }
+}
