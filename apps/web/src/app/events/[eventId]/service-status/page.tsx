@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Activity, AlertTriangle, CircleCheck, RefreshCw } from 'lucide-react';
-import { serviceModuleLabels } from '@cyris/contracts';
+import { serviceModuleLabel } from '@/lib/service-availability-labels';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingState, ErrorState } from '@/components/common/StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -89,7 +89,6 @@ export default function ServiceStatusPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { locale, t, formatTime } = usePreferences();
   const { data, error, refresh } = useServiceStatus();
-  const cs = locale === 'cs';
   const copy = SERVICE_COPY[locale] ?? SERVICE_COPY.en!;
 
   return (
@@ -133,7 +132,7 @@ export default function ServiceStatusPage() {
             {data.items.map((item) => (
               <article key={item.service} className={styles.row}>
                 <div>
-                  <strong>{serviceModuleLabels[item.service][cs ? 'cs' : 'en']}</strong>
+                  <strong>{serviceModuleLabel(item.service, locale)}</strong>
                   <p>{item.impact === 'READ_ONLY' ? copy.readOnlyDesc : copy.unavailableDesc}</p>
                 </div>
                 <span className="service-pill restricted">

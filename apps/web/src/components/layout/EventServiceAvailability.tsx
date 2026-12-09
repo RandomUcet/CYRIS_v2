@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { CirclePause, RefreshCw } from 'lucide-react';
-import { serviceModuleLabels, type ServiceModule } from '@cyris/contracts';
+import type { ServiceModule } from '@cyris/contracts';
+import { serviceModuleLabel } from '@/lib/service-availability-labels';
 import { AppShell } from './AppShell';
 import { DefconPanel } from '@/components/command/DefconPanel';
 import { useAuth } from '@/contexts/AuthContext';
@@ -46,8 +47,7 @@ function ModuleContent({
   const impact = data?.items.find((item) => item.service === service)?.impact;
   if (impact !== 'UNAVAILABLE') return <>{children}</>;
 
-  const cs = locale === 'cs';
-  const label = serviceModuleLabels[service][cs ? 'cs' : 'en'];
+  const label = serviceModuleLabel(service, locale);
 
   return (
     <AppShell title={label} breadcrumbs={[{ label }]}>
@@ -55,19 +55,17 @@ function ModuleContent({
         <section className={styles.message} aria-live="polite">
           <CirclePause size={25} aria-hidden />
           <div>
-            <h2>{cs ? 'Služba je dočasně nedostupná' : 'Service temporarily unavailable'}</h2>
+            <h2>{t('serviceStatus.unavailableTitle')}</h2>
             <p>
-              {cs
-                ? 'Můžete pokračovat v jiné části pracovního prostoru nebo se obrátit na podporu.'
-                : 'You can continue in another part of your workspace or contact support.'}
+              {t('serviceStatus.unavailableHelp')}
             </p>
             <div className={styles.actions}>
               <button type="button" className="btn btn-secondary" onClick={refresh}>
                 <RefreshCw size={14} />
-                {cs ? 'Zkusit znovu' : 'Try again'}
+                {t('state.retry')}
               </button>
               <Link href={`/events/${eventId}/service-status`}>{t('serviceStatus.title')}</Link>
-              <Link href={`/events/${eventId}/support`}>{cs ? 'Kontaktovat podporu' : 'Contact support'}</Link>
+              <Link href={`/events/${eventId}/support`}>{t('serviceStatus.contactSupport')}</Link>
             </div>
           </div>
         </section>

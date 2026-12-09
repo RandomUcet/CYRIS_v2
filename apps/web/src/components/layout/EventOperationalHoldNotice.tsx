@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, CirclePause, Clock } from 'lucide-react';
-import { type CurrentOperationalHolds, serviceModuleLabels, type ServiceModule } from '@cyris/contracts';
+import type { CurrentOperationalHolds } from '@cyris/contracts';
+import { serviceModuleLabel } from '@/lib/service-availability-labels';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -27,9 +28,6 @@ const copy = {
  de: {checking:'Prüfung',clear:'Keine Pause',active:'Betriebspause',unknown:'Nicht geprüft',detail:'Status der Betriebspausen',checkingText:'Aktueller Status wird geprüft.',clearText:'Derzeit gilt für Sie keine Betriebspause.',unknownText:'Einschränkungen konnten nicht geprüft werden. Verbindung wiederherstellen oder Support kontaktieren.',lastKnown:'Zuletzt bekannte Einschränkungen',admin:'Schreibzugriffe betroffener Teilnehmer sind gesperrt. Verwaltung bleibt verfügbar.',participant:'Schreiben und Uploads sind in betroffenen Funktionen eingeschränkt. Lesen bleibt möglich.',all:'Alle Funktionen',until:'Geplantes Ende',manual:'Bis zur Aufhebung',support:'Support kontaktieren',manage:'Verfügbarkeit verwalten'},
  pl: {checking:'Sprawdzanie',clear:'Bez przerwy',active:'Przerwa operacyjna',unknown:'Niezweryfikowany',detail:'Stan przerw operacyjnych',checkingText:'Sprawdzanie aktualnego stanu.',clearText:'Obecnie nie dotyczy Cię żadna przerwa operacyjna.',unknownText:'Nie można zweryfikować ograniczeń. Przywróć połączenie lub skontaktuj się ze wsparciem.',lastKnown:'Ostatnie znane ograniczenia',admin:'Zapis dla objętych uczestników jest zablokowany. Administracja pozostaje dostępna.',participant:'Zapis i przesyłanie plików w objętych funkcjach są ograniczone. Odczyt pozostaje dostępny.',all:'Wszystkie funkcje',until:'Planowany koniec',manual:'Do odwołania',support:'Kontakt ze wsparciem',manage:'Zarządzaj dostępnością'},
 } as const;
-const translatedModules:Record<ServiceModule,readonly [string,string]>={
- tasks:['Aufgaben','Zadania'],cases:['Fälle','Sprawy'],incidents:['Vorfälle','Incydenty'],registry:['Register','Rejestry'],relationships:['Beziehungen','Powiązania'],evidence:['Beweise','Dowody'],documents:['Dokumente','Dokumenty'],lab:['Labor','Laboratorium'],forensics:['Digitale Forensik','Informatyka śledcza'],court:['Gericht','Sąd'],medical:['Medizinische Einsätze','Operacje medyczne'],briefings:['Briefings','Odprawy'],timeline:['Zeitleiste','Oś czasu'],intelligence:['KI-Assistent','Asystent AI'],evaluation:['Auswertung','Ocena'],command:['Führung','Dowodzenie'],scenario:['Szenariosteuerung','Sterowanie scenariuszem'],
-};
 type HoldState='checking'|'clear'|'active'|'unknown';
 function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord|null;inline:boolean}) {
  const {locale,formatDate,formatTime}=usePreferences();
@@ -50,7 +48,7 @@ function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord
    return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
  },[open]);
  const Icon=state==='active'?CirclePause:state==='unknown'?AlertTriangle:state==='clear'?CheckCircle2:Clock;
- const moduleLabel=(module:CurrentOperationalHolds['holds'][number]['module'])=>module==='ALL'?c.all:lang==='de'?translatedModules[module][0]:lang==='pl'?translatedModules[module][1]:serviceModuleLabels[module][lang];
+ const moduleLabel=(module:CurrentOperationalHolds['holds'][number]['module'])=>module==='ALL'?c.all:serviceModuleLabel(module,lang);
  const admin=isPlatformAdmin&&!viewAs;
  // Standalone displays without AppShell keep an out-of-flow warning, not a second toolbar.
  if(!inline&&state!=='active'&&state!=='unknown')return null;
