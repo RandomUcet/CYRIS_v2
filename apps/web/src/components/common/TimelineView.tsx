@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { ChevronRight, ChevronDown, HelpCircle } from 'lucide-react';
 import type { ActivityEventItem } from '@cyris/contracts';
 import { EmptyState } from './StateViews';
@@ -20,6 +20,7 @@ export function TimelineView({
   onExplainActivity,
 }: TimelineViewProps) {
   const { locale, timezone } = usePreferences();
+  const instanceId = useId();
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   const toggleExpand = (id: string) => {
@@ -31,11 +32,12 @@ export function TimelineView({
   }
 
   return (
-    <div className="timeline-container" style={{ padding: '16px 20px', position: 'relative' }}>
+    <div className="timeline-container">
       <div className="timeline-spine" />
 
       {items.map((item) => {
         const isExpanded = Boolean(expandedIds[item.id]);
+        const detailsId = `${instanceId}-${item.id}`;
         const dateObj = new Date(item.occurredAt);
         let timeStr = '—';
         let dateStr = '—';
@@ -63,35 +65,22 @@ export function TimelineView({
             <div className={`timeline-node ${nodeClass}`} />
 
             <div className="timeline-content">
-              <div
+              <button
+                type="button"
                 className="timeline-header"
+                aria-expanded={isExpanded}
+                aria-controls={detailsId}
                 onClick={() => toggleExpand(item.id)}
-                style={{ cursor: 'pointer', userSelect: 'none' }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ color: 'var(--text-muted)', display: 'flex', alignItems: 'center' }}>
-                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </span>
+                <span className="timeline-label">
+                  {isExpanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
                   <span className="timeline-title">{item.title}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                </span>
+                <span className="timeline-tags">
                   <span className="timeline-type">{item.activityType}</span>
-                  {item.visibility !== 'EVENT' && (
-                    <span
-                      style={{
-                        fontSize: '9px',
-                        fontWeight: 600,
-                        padding: '1px 4px',
-                        borderRadius: '2px',
-                        background: 'var(--status-restricted-bg)',
-                        color: 'var(--status-restricted)',
-                      }}
-                    >
-                      {item.visibility}
-                    </span>
-                  )}
-                </div>
-              </div>
+                  {item.visibility !== 'EVENT' && <span className="timeline-visibility">{item.visibility}</span>}
+                </span>
+              </button>
 
               {item.summary && <div className="timeline-body">{item.summary}</div>}
 
@@ -101,62 +90,64 @@ export function TimelineView({
                 </div>
               )}
 
-              {isExpanded && (
-                <div className="timeline-details">
-                  {item.reason && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Reason:</strong> {item.reason}
-                    </div>
-                  )}
-
-                  {item.actorUserId && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Actor ID:</strong> <code>{item.actorUserId}</code>
-                    </div>
-                  )}
-
-                  {item.causationId && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Triggered / Caused by:</strong>{' '}
-                      <code>{item.causationId}</code>
-                    </div>
-                  )}
-
-                  {item.relatedResourceIds && item.relatedResourceIds.length > 0 && (
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '2px' }}>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Related Resources:</strong>
-                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                        {item.relatedResourceIds.map((rid) => (
-                          <code key={rid}>{rid.slice(0, 8)}…</code>
-                        ))}
+              <div id={detailsId} hidden={!isExpanded}>
+                {isExpanded && (
+                  <div className="timeline-details">
+                    {item.reason && (
+                      <div>
+                        <strong style={{ color: 'var(--text-secondary)' }}>Reason:</strong> {item.reason}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {item.source && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Source:</strong> {item.source}
-                    </div>
-                  )}
+                    {item.actorUserId && (
+                      <div>
+                        <strong style={{ color: 'var(--text-secondary)' }}>Actor ID:</strong> <code>{item.actorUserId}</code>
+                      </div>
+                    )}
 
-                  {onExplainActivity && (
-                    <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onExplainActivity(item);
-                        }}
-                        className="btn btn-secondary"
-                        style={{ fontSize: '11px', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <HelpCircle size={11} style={{ color: 'var(--accent-active)' }} />
-                        Explain Causation
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+                    {item.causationId && (
+                      <div>
+                        <strong style={{ color: 'var(--text-secondary)' }}>Triggered / Caused by:</strong>{' '}
+                        <code>{item.causationId}</code>
+                      </div>
+                    )}
+
+                    {item.relatedResourceIds && item.relatedResourceIds.length > 0 && (
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '2px' }}>
+                        <strong style={{ color: 'var(--text-secondary)' }}>Related Resources:</strong>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {item.relatedResourceIds.map((rid) => (
+                            <code key={rid}>{rid.slice(0, 8)}…</code>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {item.source && (
+                      <div>
+                        <strong style={{ color: 'var(--text-secondary)' }}>Source:</strong> {item.source}
+                      </div>
+                    )}
+
+                    {onExplainActivity && (
+                      <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onExplainActivity(item);
+                          }}
+                          className="btn btn-secondary"
+                          style={{ fontSize: '11px', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        >
+                          <HelpCircle size={11} style={{ color: 'var(--accent-active)' }} />
+                          Explain Causation
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );
