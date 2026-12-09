@@ -384,15 +384,27 @@ try{
     const requesterId='00000000-0000-4000-8000-000000000023';
     const thread={id:threadId,eventId:fixture.event,requesterId,requesterName:'Browser requester',assignedToUserId:responderId,assignedToName:'Browser responder',category:'TECHNICAL',subject:'Browser helpdesk fixture',status:'OPEN',revision:1,createdAt:'2026-01-01T10:00:00Z',updatedAt:'2026-01-01T10:00:00Z',messages:[]};
     let inboxFailure=false,assigneeFailure=false;
+    const unexpectedWrites=[];
+    const supportPattern=url=>url.origin===base&&(
+      url.pathname===new URL(endpoint).pathname||url.pathname.startsWith(new URL(endpoint).pathname+'/')
+    );
+    const loadOnly=async route=>{
+      if(route.request().method()==='GET')return route.continue();
+      unexpectedWrites.push(route.request().method());
+      return route.abort();
+    };
     const queuePattern=url=>url.origin===base&&url.pathname===new URL(endpoint).pathname;
     const assigneePattern=endpoint+'/assignees';
     const queueRoute=async route=>{
-      if(route.request().method()!=='GET')return route.continue();
+      if(route.request().method()!=='GET')return route.fallback();
       if(inboxFailure)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({message:'Temporary test outage'})});
       const selected=new URL(route.request().url()).searchParams.get('threadId');
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({canManage:true,threads:[thread],waiting:1,page:1,pageSize:25,total:1,selectedThread:selected===threadId?thread:null})});
     };
-    const assigneeRoute=async route=>route.fulfill({status:assigneeFailure?503:200,contentType:'application/json',body:JSON.stringify(assigneeFailure?{message:'Temporary test outage'}:[{id:responderId,displayName:'Browser responder',activeLoad:1}])});
+    const assigneeRoute=async route=>route.request().method()==='GET'
+      ? route.fulfill({status:assigneeFailure?503:200,contentType:'application/json',body:JSON.stringify(assigneeFailure?{message:'Temporary test outage'}:[{id:responderId,displayName:'Browser responder',activeLoad:1}])})
+      : route.fallback();
+    await page.route(supportPattern,loadOnly);
     await page.route(queuePattern,queueRoute);
     await page.route(assigneePattern,assigneeRoute);
     try{
@@ -421,12 +433,40 @@ try{
       assert.equal(await send.isEnabled(),true);
       assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
       await page.setViewportSize({width:390,height:844});
+      const queue=page.locator('.helpdesk-inbox');
+      const conversation=page.getByRole('region',{name:'Support',exact:true});
+      const queueRow=queue.getByRole('button',{name:new RegExp(thread.subject)});
+      const goBack=conversation.getByRole('button',{name:'Back to requests',exact:true});
+      const active=queue.getByRole('button',{name:'Active',exact:true});
+      await queueRow.waitFor();
+      await reply.waitFor({state:'hidden'});
       await page.screenshot({path:join(output,'support-queue-mobile.png'),fullPage:true});
+      await queueRow.focus();
+      await page.keyboard.press('Enter');
+      await goBack.waitFor();
+      await queue.waitFor({state:'hidden'});
+      assert.equal(await conversation.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      await page.screenshot({path:join(output,'support-conversation-mobile.png'),fullPage:true});
+      await goBack.click();
+      await queueRow.waitFor();
+      await reply.waitFor({state:'hidden'});
+      assert.equal(await queueRow.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await active.getAttribute('aria-pressed'),'true');
+      await queueRow.click();
+      await reply.waitFor();
+      assert.equal(await reply.inputValue(),'Unsaved browser fixture draft');
+      await page.setViewportSize({width:1440,height:1000});
+      await queueRow.waitFor();
+      await goBack.waitFor({state:'hidden'});
+      assert.equal(await reply.isVisible(),true);
     }finally{
       await page.unroute(queuePattern,queueRoute);
       await page.unroute(assigneePattern,assigneeRoute);
+      await page.unroute(supportPattern,loadOnly);
       await page.setViewportSize({width:1440,height:1000});
     }
+    assert.deepEqual(unexpectedWrites,[],'Support mobile navigation must not send or modify a request');
   }
   await page.goto(base+'/admin/events/'+fixture.archived+'/data');
   await page.getByRole('heading',{name:/Data administration|Správa dat/,exact:true}).waitFor();
