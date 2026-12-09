@@ -12,6 +12,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { caseSearchTerms, matchesCaseSearch } from '@/lib/case-list-search';
 import { getCasesCopy } from '@/lib/investigation-copy';
 import { Briefcase, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
 import { WritingAssistModal } from '@/components/intelligence/WritingAssistModal';
@@ -106,13 +107,9 @@ export default function CasesPage() {
   }, [cases]);
 
   const filteredCases = useMemo(() => {
+    const terms = caseSearchTerms(search);
     return cases.filter((c) => {
-      const q = search.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        c.caseNumber?.toLowerCase().includes(q) ||
-        c.title?.toLowerCase().includes(q) ||
-        c.summary?.toLowerCase().includes(q);
+      const matchSearch = matchesCaseSearch(c, terms);
 
       const matchStatus = !statusFilter || c.status === statusFilter;
       const matchPriority = !priorityFilter || c.priority === priorityFilter;
