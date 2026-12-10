@@ -13,6 +13,7 @@ import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { labSearchTerms, matchesLabSearch } from '@/lib/lab-queue-search';
 import { getLabDomainCopy } from '@/lib/domain-workspaces-copy';
 import { FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
 
@@ -128,6 +129,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   }, [analyses, user?.user.id]);
 
   const filteredAnalyses = useMemo(() => {
+    const terms = labSearchTerms(search);
     return analyses.filter((a) => {
       const workspaceMatch =
         workspace === 'all' ||
@@ -136,12 +138,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
         (workspace === 'unassigned' && !a.assignedToUserId) ||
         (workspace === 'unit' && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
         (workspace === 'completed' && ['COMPLETED', 'APPROVED'].includes(a.status));
-      const q = search.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        a.analysisNumber?.toLowerCase().includes(q) ||
-        a.analysisType?.toLowerCase().includes(q) ||
-        a.purpose?.toLowerCase().includes(q);
+      const matchSearch = matchesLabSearch(a, terms);
 
       const matchStatus = !statusFilter || a.status === statusFilter;
       return workspaceMatch && matchSearch && matchStatus;
