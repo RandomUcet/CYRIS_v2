@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkLegalCatalogComparison} from './browser-legal-catalog-comparison.mjs';
+import {checkLegalCatalogRecovery} from './browser-legal-catalog-recovery.mjs';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkLegalCorpusStatus} from './browser-legal-corpus-status.mjs';
+import {checkEvaluationObjective} from './browser-evaluation-objective.mjs';
+import {checkAfterActionPublication} from './browser-after-action-publication.mjs';
+import {checkAfterActionMetrics} from './browser-after-action-metrics.mjs';
+import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
+import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
+import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
+import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
+import {checkTaskActionReconciliation} from './browser-task-action-reconciliation.mjs';
+import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
+import {checkTaskQueueSearch} from './browser-task-queue-search.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -26,6 +39,19 @@ async function login(email){
 }
 try{
   await checkCommunicationsThreads(browser,base);
+  await checkLegalCorpusStatus(browser,base);
+  await checkLegalCatalogRecovery(browser,base);
+  await checkLegalCatalogComparison(browser,base);
+  await checkEvaluationObjective(browser,base);
+  await checkAfterActionPublication(browser,base);
+  await checkAfterActionMetrics(browser,base);
+  await checkLabPrintRetry(browser,base);
+  await checkEvidenceReportTabs(browser,base);
+  await checkEvidenceCasePicker(browser,base);
+  await checkCombinedEvidencePrint(browser,base);
+  await checkTaskActionReconciliation(browser,base);
+  await checkTaskQueueSearch(browser,base);
+  await checkTaskQueueCompletion(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
@@ -119,7 +145,12 @@ try{
     } finally {
       await page.unroute(eventListUrl,projectEventList);
     }
-    await controlLink.click();
+    // Start the next journey with an unmocked document after the admin outage test.
+    // The verified link still selects the operation, without reusing prefetched fixture data.
+    const controlHref=await controlLink.getAttribute('href');
+    assert.equal(controlHref,'/events/'+fixture.event+'/excon');
+    await page.goto(base+controlHref,{waitUntil:'domcontentloaded'});
+    await page.waitForURL(url=>url.pathname===controlHref);
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();
     await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();

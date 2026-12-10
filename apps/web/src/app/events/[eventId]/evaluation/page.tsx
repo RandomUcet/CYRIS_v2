@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -29,6 +29,7 @@ import {
   type EvaluationObservationItem,
 } from '@cyris/contracts';
 import { observationCopy } from './observation-copy';
+import { objectiveCopy } from './objective-copy';
 import styles from './observations.module.css';
 
 const observationRecordRoutes: Record<EvaluationObservationRecordType, string> = {
@@ -48,22 +49,36 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 
 export default function EvaluationPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
+  return <EvaluationWorkspace key={scope} eventId={eventId} />;
+}
+
+function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
   const copy = observationCopy[locale];
   const formId = useId();
+  const objective = objectiveCopy[locale];
 
   const activeTab = pathname.endsWith('/observations') ? 'OBSERVATIONS' : 'OBJECTIVES';
 
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+  const ready = !loading && !loadError;
 
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
@@ -83,42 +98,55 @@ export default function EvaluationPage() {
   const [newObjDesc, setNewObjDesc] = useState('');
   const [newObjWeight, setNewObjWeight] = useState('1.0');
   const [submittingObj, setSubmittingObj] = useState(false);
-  useDialogAccessibility(showAddObjModal, () => { if (!submittingObj) setShowAddObjModal(false); });
+  const [objectiveError, setObjectiveError] = useState<string | null>(null);
+  const restoreObjectiveFocus = useRef(false);
+  const newObjectiveButton = useRef<HTMLButtonElement>(null);
+  const refreshEvaluationButton = useRef<HTMLButtonElement>(null);
 
   const [locking, setLocking] = useState(false);
 
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
+  useDialogAccessibility(showAddObjModal && canManage, () => { if (!submittingObj) setShowAddObjModal(false); });
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    const fail = (status?: number) => {
+      setObjectives([]);
+      setObservations([]);
+      setLoadError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'unavailable');
+    };
     try {
       const [objsRes, obsRes] = await Promise.all([
-        apiClient.listEvaluationObjectives(eventId),
-        apiClient.listEvaluationObservations(eventId),
+        apiClient.listEvaluationObjectives(eventId, undefined, controller.signal),
+        apiClient.listEvaluationObservations(eventId, undefined, controller.signal),
       ]);
-
-      if (objsRes.ok && objsRes.data) {
-        setObjectives(objsRes.data);
+      if (controller.signal.aborted) return;
+      if (!objsRes.ok || !Array.isArray(objsRes.data) || !obsRes.ok || !Array.isArray(obsRes.data)) {
+        const denied = [objsRes.status, obsRes.status].find(status => status === 401 || status === 403 || status === 404);
+        fail(denied);
+        return;
       }
-      if (obsRes.ok && obsRes.data) {
-        setObservations(obsRes.data);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to load evaluation data');
+      const nextObjectives = objsRes.data;
+      setObjectives(nextObjectives);
+      setObservations(obsRes.data);
+      setSelectedObjectiveId(current => nextObjectives.some(objective => objective.id === current) ? current : '');
+    } catch {
+      if (!controller.signal.aborted) fail();
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (eventId) {
-      setRelatedRecordId('');
-      fetchData();
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [eventId]);
+
+  useEffect(() => {
+    void fetchData();
+    return () => loadRequest.current?.abort();
+  }, [fetchData]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,27 +186,50 @@ export default function EvaluationPage() {
     }
   };
 
+  useEffect(() => {
+    if (loading || !restoreObjectiveFocus.current) return;
+    restoreObjectiveFocus.current = false;
+    if (document.activeElement === document.body) {
+      (newObjectiveButton.current ?? refreshEvaluationButton.current)?.focus();
+    }
+  }, [loading]);
+
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newObjCode.trim() || !newObjTitle.trim()) return;
+    if (!canManage || submittingObj) return;
+    if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim()) {
+      setObjectiveError(objective.required);
+      return;
+    }
+    const weight = Number(newObjWeight);
+    if (!Number.isInteger(weight) || weight < 1 || weight > 10) {
+      setObjectiveError(objective.weightHint);
+      return;
+    }
 
+    setObjectiveError(null);
     setSubmittingObj(true);
     try {
       const res = await apiClient.createEvaluationObjective(eventId, {
         code: newObjCode.trim(),
         title: newObjTitle.trim(),
         description: newObjDesc.trim(),
-        weight: Number(newObjWeight) || 1,
+        weight,
         status: 'ACTIVE',
       });
 
       if (res.ok && res.data) {
+        restoreObjectiveFocus.current = true;
         setShowAddObjModal(false);
         setNewObjCode('');
         setNewObjTitle('');
         setNewObjDesc('');
         fetchData();
+      } else {
+        setObjectiveError(!res.status || res.status >= 500 ? objective.unconfirmed : objective.rejected);
       }
+    } catch {
+      setObjectiveError(objective.unconfirmed);
     } finally {
       setSubmittingObj(false);
     }
@@ -202,7 +253,9 @@ export default function EvaluationPage() {
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
+            ref={refreshEvaluationButton}
             onClick={fetchData}
+            disabled={loading}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -217,17 +270,18 @@ export default function EvaluationPage() {
             <Award size={13} style={{ color: 'var(--color-accent-ops)' }} />
             After Action Review
           </button>
-          {canManage && (
+          {canManage && ready && (
             <button
-              onClick={() => setShowAddObjModal(true)}
+              ref={newObjectiveButton}
+              onClick={() => { setObjectiveError(null); setShowAddObjModal(true); }}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <Plus size={14} />
-              New Objective
+              {objective.open}
             </button>
           )}
-          {canLock && (
+          {canLock && ready && (
             <button
               onClick={handleLockEvaluation}
               disabled={locking}
@@ -269,7 +323,7 @@ export default function EvaluationPage() {
               }}
             >
               <Eye size={14} />
-              Live Observations & Field Notes ({observations.length})
+              Live Observations & Field Notes{ready ? ` (${observations.length})` : ''}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/evaluation`)}
@@ -287,7 +341,7 @@ export default function EvaluationPage() {
               }}
             >
               <Target size={14} />
-              Exercise Objectives ({objectives.length})
+              Exercise Objectives{ready ? ` (${objectives.length})` : ''}
             </button>
           </div>
 
@@ -298,8 +352,8 @@ export default function EvaluationPage() {
 
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
-        ) : error ? (
-          <ErrorState message={error} onRetry={fetchData} />
+        ) : loadError ? (
+          <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={fetchData} />
         ) : activeTab === 'OBSERVATIONS' ? (
           <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
@@ -653,28 +707,31 @@ export default function EvaluationPage() {
       </div>
 
       {/* New Objective Modal */}
-      {showAddObjModal && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setShowAddObjModal(false)}>
-          <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Add Evaluation Objective" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
+      {showAddObjModal && canManage && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={`${formId}-obj-heading`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
-                Add Evaluation Objective
+              <h3 id={`${formId}-obj-heading`} style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                {objective.title}
               </h3>
-              <button className="btn btn-ghost" type="button" onClick={() => setShowAddObjModal(false)}>
+              <button className="btn btn-ghost" type="button" aria-label={objective.close} disabled={submittingObj} onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
                 <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateObjective} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <form onSubmit={handleCreateObjective} aria-busy={submittingObj} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  Objective Code *
+                <label htmlFor={`${formId}-obj-code`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.code} *
                 </label>
                 <input
                   type="text"
+                  id={`${formId}-obj-code`}
+                  disabled={submittingObj}
+                  maxLength={64}
                   value={newObjCode}
                   onChange={(e) => setNewObjCode(e.target.value)}
-                  placeholder="e.g. OBJ-INC-01"
+                  placeholder="OBJ-01"
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -690,14 +747,16 @@ export default function EvaluationPage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  Title *
+                <label htmlFor={`${formId}-obj-name`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.name} *
                 </label>
                 <input
                   type="text"
+                  id={`${formId}-obj-name`}
+                  disabled={submittingObj}
+                  maxLength={255}
                   value={newObjTitle}
                   onChange={(e) => setNewObjTitle(e.target.value)}
-                  placeholder="e.g. Timely Initial Incident Assessment"
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -712,14 +771,17 @@ export default function EvaluationPage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  {tr("Description")}
+                <label htmlFor={`${formId}-obj-description`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.description} *
                 </label>
                 <textarea
+                  id={`${formId}-obj-description`}
+                  disabled={submittingObj}
+                  maxLength={5000}
+                  required
                   value={newObjDesc}
                   onChange={(e) => setNewObjDesc(e.target.value)}
                   rows={3}
-                  placeholder="Details of performance expectations..."
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -733,13 +795,17 @@ export default function EvaluationPage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  {tr("Weight")}
+                <label htmlFor={`${formId}-obj-weight`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.weight}
                 </label>
                 <input
                   type="number"
-                  step="0.1"
-                  min="0.1"
+                  id={`${formId}-obj-weight`}
+                  disabled={submittingObj}
+                  aria-describedby={`${formId}-obj-weight-hint`}
+                  required
+                  step="1"
+                  min="1"
                   max="10"
                   value={newObjWeight}
                   onChange={(e) => setNewObjWeight(e.target.value)}
@@ -756,12 +822,14 @@ export default function EvaluationPage() {
                 />
               </div>
 
+              <p id={`${formId}-obj-weight-hint`} style={{ margin: 0 }}>{objective.weightHint}</p>
+              {objectiveError && <p role="alert" style={{ margin: 0, color: 'var(--color-danger)' }}>{objectiveError}</p>}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowAddObjModal(false)}>
+                <button type="button" className="btn btn-secondary" disabled={submittingObj} onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
                   {tr("Cancel")}
                 </button>
                 <button type="submit" disabled={submittingObj} className="btn btn-primary">
-                  {submittingObj ? 'Creating...' : 'Create Objective'}
+                  {submittingObj ? objective.pending : objective.create}
                 </button>
               </div>
             </form>
