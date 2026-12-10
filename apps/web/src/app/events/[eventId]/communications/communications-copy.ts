@@ -22,6 +22,7 @@ export interface CommunicationsCopy {
   bodyPlaceholder: string;
   linkedRecordsLabel: string;
   addLinkPlaceholder: string;
+  removeLinkLabel: string;
   sendButton: string;
   saveDraftButton: string;
   sendDraftButton: string;
@@ -110,6 +111,7 @@ const CS: CommunicationsCopy = {
   bodyPlaceholder: 'Napište interní zprávu…',
   linkedRecordsLabel: 'Oprávněné odkazy na záznamy (bez kopírování obsahu)',
   addLinkPlaceholder: 'Připojit odkaz na spis, incident nebo dokument…',
+  removeLinkLabel: 'Odebrat odkaz: {record}',
   sendButton: 'Odeslat zprávu',
   saveDraftButton: 'Uložit koncept',
   sendDraftButton: 'Odeslat koncept',
@@ -198,6 +200,7 @@ const EN: CommunicationsCopy = {
   bodyPlaceholder: 'Write your internal message…',
   linkedRecordsLabel: 'Scoped record links (never copies confidential text)',
   addLinkPlaceholder: 'Attach link to case, incident or document…',
+  removeLinkLabel: 'Remove link: {record}',
   sendButton: 'Send message',
   saveDraftButton: 'Save draft',
   sendDraftButton: 'Send draft',
@@ -287,6 +290,7 @@ const DE: CommunicationsCopy = {
   bodyPlaceholder: 'Interne Nachricht eingeben…',
   linkedRecordsLabel: 'Berechtigte Datensatz-Links (ohne Kopie vertraulicher Inhalte)',
   addLinkPlaceholder: 'Link zu Akte, Vorfall oder Dokument anhängen…',
+  removeLinkLabel: 'Link entfernen: {record}',
   sendButton: 'Nachricht senden',
   saveDraftButton: 'Entwurf speichern',
   sendDraftButton: 'Entwurf senden',
@@ -376,6 +380,7 @@ const PL: CommunicationsCopy = {
   bodyPlaceholder: 'Wpisz wiadomość wewnętrzną…',
   linkedRecordsLabel: 'Uprawnione linki do rekordów (bez kopiowania treści)',
   addLinkPlaceholder: 'Dołącz link do sprawy, incydentu lub dokumentu…',
+  removeLinkLabel: 'Usuń link: {record}',
   sendButton: 'Wyślij wiadomość',
   saveDraftButton: 'Zapisz szkic',
   sendDraftButton: 'Wyślij szkic',

@@ -62,6 +62,8 @@ export default function CommunicationsPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   // Reply state
+  const composeLinkPicker = useRef<HTMLSelectElement>(null);
+  const replyLinkPicker = useRef<HTMLSelectElement>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, { body: string; links: string[] }>>({});
   const replyKey = JSON.stringify([eventId, selectedThreadId]);
   const { body: replyBody, links: replyLinks } = replyDrafts[replyKey] ?? { body: '', links: [] };
@@ -185,6 +187,7 @@ export default function CommunicationsPage() {
 
   const resourceLabel = (id: string): string =>
     directory?.attachableResources.find((r) => r.id === id)?.label ?? id.slice(0, 8);
+  const removeLinkLabel = (id: string) => copy.removeLinkLabel.replace('{record}', () => resourceLabel(id));
 
   const submitCompose = async (saveAsDraft: boolean) => {
     if (readOnlyPreview || busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()) {
@@ -914,6 +917,7 @@ export default function CommunicationsPage() {
                     <label className={styles.field}>
                       {copy.linkedRecordsLabel}
                       <select
+                        ref={composeLinkPicker}
                         value=""
                         onChange={(e) => {
                           const id = e.target.value;
@@ -937,7 +941,11 @@ export default function CommunicationsPage() {
                           <span>{resourceLabel(id)}</span>
                           <button
                             type="button"
-                            onClick={() => setComposeLinks((prev) => prev.filter((x) => x !== id))}
+                            aria-label={removeLinkLabel(id)}
+                            onClick={() => {
+                              setComposeLinks((prev) => prev.filter((x) => x !== id));
+                              composeLinkPicker.current?.focus();
+                            }}
                           >
                             ×
                           </button>
@@ -1107,7 +1115,9 @@ export default function CommunicationsPage() {
                       </label>
                       {directory && directory.attachableResources.length > 0 && (
                         <label className={styles.field}>
+                          {copy.linkedRecordsLabel}
                           <select
+                            ref={replyLinkPicker}
                             value=""
                             onChange={(e) => {
                               const id = e.target.value;
@@ -1131,7 +1141,11 @@ export default function CommunicationsPage() {
                               <span>{resourceLabel(id)}</span>
                               <button
                                 type="button"
-                                onClick={() => updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }))}
+                                aria-label={removeLinkLabel(id)}
+                                onClick={() => {
+                                  updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }));
+                                  replyLinkPicker.current?.focus();
+                                }}
                               >
                                 ×
                               </button>
