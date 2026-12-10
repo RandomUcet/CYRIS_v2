@@ -3,6 +3,8 @@ import type { SupportedLocale } from '@/lib/i18n';
 
 const en = {
   heading: 'Record an observation',
+    emptyWithAuthoring: 'No observations yet. Use the form to record one.',
+    emptyReadOnly: 'No observations recorded.',
   objective: 'Objective',
   general: 'General observation',
   recordType: 'Record type',
@@ -35,6 +37,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
   en,
   cs: {
     heading: 'Zaznamenat pozorování',
+    emptyWithAuthoring: 'Zatím tu nejsou žádná pozorování. První můžete přidat ve formuláři.',
+    emptyReadOnly: 'Nejsou zaznamenána žádná pozorování.',
     objective: 'Cíl',
     general: 'Obecné pozorování',
     recordType: 'Typ záznamu',
@@ -64,6 +68,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
   },
   de: {
     heading: 'Beobachtung erfassen',
+    emptyWithAuthoring: 'Noch keine Beobachtungen. Erfassen Sie die erste im Formular.',
+    emptyReadOnly: 'Keine Beobachtungen erfasst.',
     objective: 'Ziel',
     general: 'Allgemeine Beobachtung',
     recordType: 'Datensatztyp',
@@ -93,6 +99,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
   },
   pl: {
     heading: 'Zarejestruj obserwację',
+    emptyWithAuthoring: 'Brak obserwacji. Dodaj pierwszą w formularzu.',
+    emptyReadOnly: 'Nie zarejestrowano obserwacji.',
     objective: 'Cel',
     general: 'Obserwacja ogólna',
     recordType: 'Typ rekordu',
