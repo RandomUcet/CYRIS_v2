@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -49,10 +49,21 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 
 export default function EvaluationPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
+  return <EvaluationWorkspace key={scope} eventId={eventId} />;
+}
+
+function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
@@ -65,7 +76,9 @@ export default function EvaluationPage() {
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+  const ready = !loading && !loadError;
 
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
@@ -86,6 +99,9 @@ export default function EvaluationPage() {
   const [newObjWeight, setNewObjWeight] = useState('1.0');
   const [submittingObj, setSubmittingObj] = useState(false);
   const [objectiveError, setObjectiveError] = useState<string | null>(null);
+  const restoreObjectiveFocus = useRef(false);
+  const newObjectiveButton = useRef<HTMLButtonElement>(null);
+  const refreshEvaluationButton = useRef<HTMLButtonElement>(null);
 
   const [locking, setLocking] = useState(false);
 
@@ -94,34 +110,43 @@ export default function EvaluationPage() {
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    const fail = (status?: number) => {
+      setObjectives([]);
+      setObservations([]);
+      setLoadError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'unavailable');
+    };
     try {
       const [objsRes, obsRes] = await Promise.all([
-        apiClient.listEvaluationObjectives(eventId),
-        apiClient.listEvaluationObservations(eventId),
+        apiClient.listEvaluationObjectives(eventId, undefined, controller.signal),
+        apiClient.listEvaluationObservations(eventId, undefined, controller.signal),
       ]);
-
-      if (objsRes.ok && objsRes.data) {
-        setObjectives(objsRes.data);
+      if (controller.signal.aborted) return;
+      if (!objsRes.ok || !Array.isArray(objsRes.data) || !obsRes.ok || !Array.isArray(obsRes.data)) {
+        const denied = [objsRes.status, obsRes.status].find(status => status === 401 || status === 403 || status === 404);
+        fail(denied);
+        return;
       }
-      if (obsRes.ok && obsRes.data) {
-        setObservations(obsRes.data);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to load evaluation data');
+      const nextObjectives = objsRes.data;
+      setObjectives(nextObjectives);
+      setObservations(obsRes.data);
+      setSelectedObjectiveId(current => nextObjectives.some(objective => objective.id === current) ? current : '');
+    } catch {
+      if (!controller.signal.aborted) fail();
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (eventId) {
-      setRelatedRecordId('');
-      fetchData();
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [eventId]);
+
+  useEffect(() => {
+    void fetchData();
+    return () => loadRequest.current?.abort();
+  }, [fetchData]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +186,14 @@ export default function EvaluationPage() {
     }
   };
 
+  useEffect(() => {
+    if (loading || !restoreObjectiveFocus.current) return;
+    restoreObjectiveFocus.current = false;
+    if (document.activeElement === document.body) {
+      (newObjectiveButton.current ?? refreshEvaluationButton.current)?.focus();
+    }
+  }, [loading]);
+
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage || submittingObj) return;
@@ -186,6 +219,7 @@ export default function EvaluationPage() {
       });
 
       if (res.ok && res.data) {
+        restoreObjectiveFocus.current = true;
         setShowAddObjModal(false);
         setNewObjCode('');
         setNewObjTitle('');
@@ -219,7 +253,9 @@ export default function EvaluationPage() {
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
+            ref={refreshEvaluationButton}
             onClick={fetchData}
+            disabled={loading}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -234,8 +270,9 @@ export default function EvaluationPage() {
             <Award size={13} style={{ color: 'var(--color-accent-ops)' }} />
             After Action Review
           </button>
-          {canManage && (
+          {canManage && ready && (
             <button
+              ref={newObjectiveButton}
               onClick={() => { setObjectiveError(null); setShowAddObjModal(true); }}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
@@ -244,7 +281,7 @@ export default function EvaluationPage() {
               {objective.open}
             </button>
           )}
-          {canLock && (
+          {canLock && ready && (
             <button
               onClick={handleLockEvaluation}
               disabled={locking}
@@ -286,7 +323,7 @@ export default function EvaluationPage() {
               }}
             >
               <Eye size={14} />
-              Live Observations & Field Notes ({observations.length})
+              Live Observations & Field Notes{ready ? ` (${observations.length})` : ''}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/evaluation`)}
@@ -304,7 +341,7 @@ export default function EvaluationPage() {
               }}
             >
               <Target size={14} />
-              Exercise Objectives ({objectives.length})
+              Exercise Objectives{ready ? ` (${objectives.length})` : ''}
             </button>
           </div>
 
@@ -315,8 +352,8 @@ export default function EvaluationPage() {
 
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
-        ) : error ? (
-          <ErrorState message={error} onRetry={fetchData} />
+        ) : loadError ? (
+          <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={fetchData} />
         ) : activeTab === 'OBSERVATIONS' ? (
           <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
