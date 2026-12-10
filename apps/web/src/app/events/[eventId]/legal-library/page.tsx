@@ -654,7 +654,7 @@ function LegalWorkspace({
                 className={`${styles.tabButton} ${leftTab === 'catalog' ? styles.tabButtonActive : ''}`}
                 onClick={() => setLeftTab('catalog')}
               >
-                {copy.tabCatalog} ({acts.length})
+                {copy.tabCatalog}{catalogStatus === 'ready' ? ` (${acts.length})` : ''}
               </button>
               <button
                 type="button"
