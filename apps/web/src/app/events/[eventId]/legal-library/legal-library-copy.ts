@@ -29,6 +29,11 @@ export interface LegalLibraryCopy {
   searchButton: string;
   searching: string;
   noCatalogActs: string;
+  catalogLoading: string;
+  catalogLoadFailed: string;
+  catalogAccessUnavailable: string;
+  catalogRetry: string;
+  coverageUnknown: string;
   originBadgeOfficial: string;
   originBadgeCurated: string;
   provisionsCount: (n: number) => string;
@@ -155,6 +160,11 @@ const CS: LegalLibraryCopy = {
   searchButton: 'Hledat',
   searching: 'Vyhledávám…',
   noCatalogActs: 'Žádné předpisy neodpovídají filtru.',
+  catalogLoading: 'Načítám předpisy…',
+  catalogLoadFailed: 'Katalog předpisů se nepodařilo načíst.',
+  catalogAccessUnavailable: 'Katalog předpisů není dostupný.',
+  catalogRetry: 'Zkusit načíst předpisy znovu',
+  coverageUnknown: 'Stav korpusu neověřen',
   originBadgeOfficial: 'Oficiální korpus',
   originBadgeCurated: 'Podklad operace',
   provisionsCount: (n) => `${n} ust.`,
@@ -282,6 +292,11 @@ const EN: LegalLibraryCopy = {
   searchButton: 'Search',
   searching: 'Searching…',
   noCatalogActs: 'No acts match the current filter.',
+  catalogLoading: 'Loading legislation…',
+  catalogLoadFailed: 'The legislation catalog could not be loaded.',
+  catalogAccessUnavailable: 'The legislation catalog is unavailable.',
+  catalogRetry: 'Retry loading legislation',
+  coverageUnknown: 'Corpus status not verified',
   originBadgeOfficial: 'Official corpus',
   originBadgeCurated: 'Operation excerpt',
   provisionsCount: (n) => `${n} prov.`,
@@ -409,6 +424,11 @@ const DE: LegalLibraryCopy = {
   searchButton: 'Suchen',
   searching: 'Suche läuft…',
   noCatalogActs: 'Keine Gesetze entsprechen dem Filter.',
+  catalogLoading: 'Rechtsvorschriften werden geladen…',
+  catalogLoadFailed: 'Der Rechtskatalog konnte nicht geladen werden.',
+  catalogAccessUnavailable: 'Der Rechtskatalog ist nicht verfügbar.',
+  catalogRetry: 'Rechtsvorschriften erneut laden',
+  coverageUnknown: 'Korpusstatus nicht überprüft',
   originBadgeOfficial: 'Amtlicher Korpus',
   originBadgeCurated: 'Einsatzunterlage',
   provisionsCount: (n) => `${n} Vorschr.`,
@@ -536,6 +556,11 @@ const PL: LegalLibraryCopy = {
   searchButton: 'Szukaj',
   searching: 'Wyszukiwanie…',
   noCatalogActs: 'Brak aktów spełniających kryteria.',
+  catalogLoading: 'Wczytywanie aktów prawnych…',
+  catalogLoadFailed: 'Nie udało się wczytać katalogu aktów prawnych.',
+  catalogAccessUnavailable: 'Katalog aktów prawnych jest niedostępny.',
+  catalogRetry: 'Ponów wczytywanie aktów prawnych',
+  coverageUnknown: 'Nie zweryfikowano stanu korpusu',
   originBadgeOfficial: 'Oficjalny korpus',
   originBadgeCurated: 'Materiał operacji',
   provisionsCount: (n) => `${n} przep.`,
