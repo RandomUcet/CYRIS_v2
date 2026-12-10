@@ -17,6 +17,8 @@ export async function checkEvidenceReportTabs(browser, base) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let mayReadLab = true;
+    let mayReadForensics = false;
+    let locale = 'cs';
     let labReads = 0;
     let forensicReads = 0;
     page.on('pageerror', err => errors.push(err.message));
@@ -26,9 +28,9 @@ export async function checkEvidenceReportTabs(browser, base) {
         errors.push('Unexpected request in the synthetic evidence fixture');
         return route.abort();
       }
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['evidence.read', ...(mayReadLab ? ['lab.read'] : [])], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['evidence.read', ...(mayReadLab ? ['lab.read'] : []), ...(mayReadForensics ? ['forensics.read'] : [])], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
-      if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
+      if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale, timezone: 'Europe/Prague' } });
       if (url.pathname === '/api' + path) return route.fulfill({ json: { evidence, custodyHistory: [], relationships: [] } });
       if (url.pathname === '/api/events/' + event + '/lab') {
         ++labReads;
@@ -43,7 +45,7 @@ export async function checkEvidenceReportTabs(browser, base) {
     await page.goto(direct, { timeout: 55000, waitUntil: 'domcontentloaded' });
     const sections = page.getByRole('group', { name: 'Části záznamu' });
     const lab = sections.getByRole('button', { name: 'Laboratorní rozbory' });
-    const overview = sections.getByRole('button', { name: 'Overview', exact: true });
+    const overview = sections.getByRole('button', { name: 'Přehled', exact: true });
     const result = page.getByText(report.conclusion);
     await result.waitFor();
     assert.equal(await lab.getAttribute('aria-pressed'), 'true');
@@ -73,6 +75,31 @@ export async function checkEvidenceReportTabs(browser, base) {
     await page.goto(base + path + '?tab=unknown', { waitUntil: 'domcontentloaded' });
     await overview.waitFor();
     assert.equal(await overview.getAttribute('aria-pressed'), 'true');
+    mayReadLab = true;
+    mayReadForensics = true;
+    for (const [language, name, labels] of [
+      ['cs', 'Části záznamu', ['Přehled', 'Řetězec předání 0', 'Časová osa 0', 'Vazby 0', 'Digitální forenzní analýzy', 'Laboratorní rozbory']],
+      ['en', 'Record sections', ['Overview', 'Chain of Custody 0', 'Timeline 0', 'Relations 0', 'Digital forensic requests', 'Lab requests']],
+      ['de', 'Abschnitte des Eintrags', ['Übersicht', 'Beweismittelkette 0', 'Zeitleiste 0', 'Verknüpfungen 0', 'Digitale Forensik', 'Laboranalysen']],
+      ['pl', 'Sekcje rekordu', ['Przegląd', 'Łańcuch przekazania 0', 'Oś czasu 0', 'Powiązania 0', 'Analizy informatyki śledczej', 'Analizy laboratoryjne']],
+    ]) {
+      locale = language;
+      await page.goto(direct, { waitUntil: 'domcontentloaded' });
+      await result.waitFor();
+      const translated = page.getByRole('group', { name, exact: true });
+      const expected = [...labels];
+      // The timeline can include a registration event. Verify its label independently from the count.
+      expected[2] = expected[2].replace(/ 0$/, '');
+      for (const [index, label] of expected.entries()) {
+        const button = index === 2 ? translated.getByRole('button', { name: new RegExp('^' + label + ' [0-9]+$') }) : translated.getByRole('button', { name: label, exact: true });
+        await button.waitFor();
+        assert.equal(await button.getAttribute('aria-pressed'), String(index === 5));
+      }
+      assert.equal(await translated.getByRole('button').count(), labels.length);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      assert.equal(page.url(), direct);
+    }
+    assert.equal(forensicReads, 0, 'Showing a translated tab must not fetch it');
     assert.deepEqual(errors, []);
     console.log('Evidence browser check passed: navigable lab deep link and print target, scoped fallback, history at 390 px.');
   } finally { await context.close(); }
