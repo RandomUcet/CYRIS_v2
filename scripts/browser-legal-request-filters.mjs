@@ -21,6 +21,7 @@ export async function checkLegalRequestFilters(browser, base) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0;
+    let mode = "normal";
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', route => {
       const url = new URL(route.request().url());
@@ -28,12 +29,16 @@ export async function checkLegalRequestFilters(browser, base) {
         errors.push('Unexpected request in the synthetic legal fixture');
         return route.abort();
       }
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['court.request.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['court.request.read', 'court.request.create', 'court.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api/events/' + event + '/legal-requests') {
         ++listReads;
-        return route.fulfill({ json: [pending, overdue, completed, foreign, long] });
+        if (mode === 'outage' || mode === 'denied') return route.fulfill({
+          status: mode === 'outage' ? 503 : 403, json: { message: 'Fixture implementation detail (not for display)' },
+        });
+        if (mode === 'malformed') return route.fulfill({ json: { unexpected: true } });
+        return route.fulfill({ json: mode === 'empty' ? [] : [pending, overdue, completed, foreign, long] });
       }
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
@@ -70,7 +75,39 @@ export async function checkLegalRequestFilters(browser, base) {
     assert(await search.evaluate(el => document.activeElement === el));
     assert.equal(await main.getByText('Jiná operace', { exact: true }).count(), 0);
     assert.equal(listReads, settledReads, 'Local filters must not refetch or mutate requests');
+    const refresh = main.getByRole('button', { name: 'Obnovit', exact: true });
+    const retry = main.getByRole('button', { name: 'Zkusit znovu', exact: true });
+    const create = main.getByRole('button', { name: 'Nová žádost', exact: true });
+    await create.waitFor();
+    await search.fill('Vyřízený');
+    await doneRow.waitFor();
+    mode = 'outage';
+    await refresh.click();
+    await main.getByText('Žádosti se nepodařilo načíst.', { exact: true }).waitFor();
+    assert.equal(await doneRow.count(), 0);
+    assert.equal(await main.getByText('Fixture implementation detail (not for display)', { exact: true }).count(), 0);
+    assert.equal(await main.getByText('Zatím žádné žádosti', { exact: true }).count(), 0);
+
+    mode = 'normal';
+    await retry.click();
+    await doneRow.waitFor();
+    assert.equal(await search.inputValue(), 'Vyřízený');
+    assert.equal(await main.getByRole('article').count(), 1);
+    mode = 'denied';
+    await refresh.click();
+    await main.getByText('Přístup k žádostem není povolen.', { exact: true }).waitFor();
+    assert.equal(await retry.count(), 0);
+    assert.equal(await create.count(), 0);
+    assert.equal(await doneRow.count(), 0);
+    mode = 'malformed';
+    await refresh.click();
+    await main.getByText('Žádosti se nepodařilo načíst.', { exact: true }).waitFor();
+    assert.equal(await main.getByText('Zatím žádné žádosti', { exact: true }).count(), 0);
+    mode = 'empty';
+    await retry.click();
+    await main.getByText('Zatím žádné žádosti', { exact: true }).waitFor();
+    assert.equal(await search.inputValue(), 'Vyřízený');
     assert.deepEqual(errors, []);
-    console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope.');
+    console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery, denial, and confirmed empty.');
   } finally { await context.close(); }
 }

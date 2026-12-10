@@ -27,12 +27,21 @@ const casePickerCopy = {
   de: { more: 'Weitere Akten laden', nextHint: 'Bisher wurde keine offene Gerichtsakte geladen. Laden Sie weitere Akten.', retry: 'Erneut versuchen', error: 'Die Akten konnten nicht geladen werden.', searchLabel: 'Gerichtsakte suchen', searchPlaceholder: 'Aktenzeichen oder Titel', search: 'Akten suchen', clearSearch: 'Aktensuche zurücksetzen', noMatches: 'Keine zugängliche offene Gerichtsakte entspricht der Suche.' },
   pl: { more: 'Wczytaj więcej spraw', nextHint: 'Nie wczytano jeszcze żadnej otwartej sprawy. Wczytaj więcej spraw.', retry: 'Spróbuj ponownie', error: 'Nie udało się wczytać spraw.', searchLabel: 'Znajdź sprawę sądową', searchPlaceholder: 'Sygnatura lub tytuł sprawy', search: 'Szukaj spraw', clearSearch: 'Wyczyść wyszukiwanie spraw', noMatches: 'Żadna dostępna otwarta sprawa nie odpowiada wyszukiwaniu.' },
 } as const;
+const inboxLoadCopy = {
+  cs: { unavailable: 'Žádosti se nepodařilo načíst.', denied: 'Přístup k žádostem není povolen.', retry: 'Zkusit znovu', loading: 'Načítám žádosti…' },
+  en: { unavailable: 'Unable to load requests.', denied: 'Request access denied.', retry: 'Try again', loading: 'Loading requests…' },
+  de: { unavailable: 'Die Anfragen konnten nicht geladen werden.', denied: 'Zugriff auf Anfragen verweigert.', retry: 'Erneut versuchen', loading: 'Anfragen werden geladen…' },
+  pl: { unavailable: 'Nie udało się wczytać wniosków.', denied: 'Brak dostępu do wniosków.', retry: 'Spróbuj ponownie', loading: 'Wczytywanie wniosków…' },
+} as const;
 const CASE_PAGE_SIZE = 20;
 
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
   const {currentUser,viewAs}=useAuth();
-  return <LegalRequestInbox key={[eventId,currentUser?.user.id??'',viewAs?.id??''].join(':')} eventId={eventId}/>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
+  return <LegalRequestInbox key={scope} eventId={eventId}/>;
 }
 function LegalRequestInbox({eventId}:{eventId:string}) {
   const {locale,formatTime,formatDate}=usePreferences();
@@ -86,7 +95,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const cs=locale==='cs', tr=(c:string,e:string)=>cs?c:e;
   const display=(value:string)=>legalRequestLabel(locale,value);
   const [requests,setRequests]=useState<InboxRequest[]>([]);
-  const [loading,setLoading]=useState(true),[error,setError]=useState('');
+  const [loading,setLoading]=useState(true),[error,setError]=useState<'unavailable' | 'denied' | null>(null);
   const [status,setStatus]=useState('ALL'),[query,setQuery]=useState('');
   const [refresh,setRefresh]=useState(0);
   const [kind,setKind]=useState('ALL'),[deadline,setDeadline]=useState('ALL');
@@ -96,13 +105,21 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     if(authLoading||!mayRead)return;
     let active=true;
     const controller=new AbortController();
-    setLoading(true);setError('');
+    const fail = (status?: number) => {
+      if (!active || controller.signal.aborted) return;
+      const denied = status === 401 || status === 403 || status === 404;
+      setRequests([]);
+      setError(denied ? 'denied' : 'unavailable');
+      if (denied) { setComposer(false); setCaseId(''); setCases(null); }
+    };
+    setLoading(true);
     void apiClient.listLegalRequests(eventId,controller.signal).then(res=>{
-      if(!active)return;
-      if(!res.ok)throw new Error(res.error||'Unable to load legal requests');
-      setRequests((res.data??[]).filter(row=>row.eventId===eventId));setError('');setNow(Date.now());
-    }).catch(e=>{if(active&&!controller.signal.aborted){setRequests([]);setError(e instanceof Error?e.message:'Error');}})
-      .finally(()=>{if(active)setLoading(false)});
+      if (!active || controller.signal.aborted) return;
+      if (!res.ok || !Array.isArray(res.data)) { fail(res.status); return; }
+      setRequests(res.data.filter(row => row?.eventId === eventId));
+      setError(null);
+      setNow(Date.now());
+    }).catch(() => fail()).finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false;controller.abort();};
   },[eventId,refresh,authLoading,mayRead]);
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
@@ -112,6 +129,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     copyLocale === 'cs' ? c : copyLocale === 'de' ? d : copyLocale === 'pl' ? p : e;
   const copy = emptyCopy[copyLocale];
   const picker = casePickerCopy[copyLocale];
+  const loadCopy = inboxLoadCopy[copyLocale];
   const scopeSupportsOverdue = (value: string) => ['ALL', 'PENDING', 'OPEN', 'IN_PROGRESS'].includes(value);
   const selectStatus = (value: string) => {
     setStatus(value);
@@ -147,12 +165,12 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           'Beweise, Gutachten, Berichte und Dokumente über Gerichtsakten hinweg.',
           'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
-        <div className="legal-inbox-actions">{!viewAs&&mayRead&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
-        {mayCreate&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : openComposer}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
+        <div className="legal-inbox-actions">{!viewAs&&mayRead&&error!=='denied'&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
+        {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : openComposer}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
       </header>
-      {mayCreate&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
+      {mayCreate&&error!=='denied'&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
         <form className="legal-inbox-actions" role="search" aria-label={picker.searchLabel} style={{ marginBottom: 12 }}
           onSubmit={e=>{ e.preventDefault(); searchCases(caseSearchInput); }}>
           <input type="search" className="field-input" aria-label={picker.searchLabel} placeholder={picker.searchPlaceholder}
@@ -196,8 +214,8 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
       </div>
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr('žádostí','requests')}</p>}
-      {error&&<div role="alert" className="legal-inbox-empty"><strong>{tr('Žádosti se nepodařilo načíst','Unable to load requests')}</strong><p>{error}</p><button type="button" className="btn btn-secondary" onClick={()=>setRefresh(x=>x+1)}>{tr('Zkusit znovu','Try again')}</button></div>}
-      {loading?<p role="status">{tr('Načítám…','Loading…')}</p>:error?null:visible.length===0
+      {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<button type="button" className="btn btn-secondary" onClick={()=>setRefresh(x=>x+1)}>{loadCopy.retry}</button>}</div>}
+      {loading?<p role="status">{loadCopy.loading}</p>:error?null:visible.length===0
         ?<div className="legal-inbox-empty"><FileText size={28} aria-hidden="true"/>
           <strong>{counts.total > 0 ? copy.filtered : copy.empty}</strong>
           <p>{counts.total > 0 ? copy.adjust : mayCreate ? copy.createHint : copy.readHint}</p>
