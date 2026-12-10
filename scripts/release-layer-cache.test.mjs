@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 
 const release=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
 test('release builds use per-image GHA layer cache without relaxing dual-architecture digest pins',()=>{
@@ -62,7 +63,7 @@ test('next release rehearses the latest immutable published baseline and derives
   const ci=readFileSync(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
   const smoke=readFileSync(new URL('../deploy/tests/upgrade-image-smoke.sh',import.meta.url),'utf8');
   const db=readFileSync(new URL('../packages/db/src/retention-upgrade.test.ts',import.meta.url),'utf8');
-  assert.ok(ci.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0; do'));
+  assert.ok(ci.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0 2.7.0; do'));
   assert.ok(ci.includes('createdb -U cyris_test -T template0 cyris_upgrade_252'));
   assert.ok(ci.includes('createdb -U cyris_test -T template0 cyris_upgrade_260'));
   assert.ok(ci.includes('CYRIS_VERSION="$(cat VERSION)"'));
@@ -75,11 +76,41 @@ test('next release rehearses the latest immutable published baseline and derives
   assert.ok(smoke.includes('verify_running_images baseline'));
   assert.ok(smoke.includes('verify_running_images candidate'));
   assert.ok(smoke.includes('verify_running_images rollback'));
-  assert.ok(smoke.includes('if [[ "$candidate" == "$baseline" ]]; then [[ "$candidate_count" -gt "$count" ]]; fi'));
+  assert.ok(smoke.includes('2.7.0) checksum=6a7988e524c6834c7de8bae969012835724568806e253529012797e8f1ec8520; count=53'));
   assert.ok(db.includes("version:'2.6.0',count:47,last:'0047_court_disclosures'"));
   assert.ok(smoke.includes('probe "$candidate"'));
   assert.ok(smoke.includes('== "$candidate_count"'));
   assert.ok(db.includes("version:'2.5.2',count:43,last:'0042_retained_exercise_audit'"));
+});
+
+test('same-label rehearsal accepts only explicit rebuilds of the unchanged latest migration tree',()=>{
+  const smoke=readFileSync(new URL('../deploy/tests/upgrade-image-smoke.sh',import.meta.url),'utf8');
+  // Run only the argument guard, never the Docker, registry, or restore operations.
+  const start=smoke.indexOf('\nbaseline=');
+  const end=smoke.indexOf('\nstage=',start);
+  assert.ok(start>=0&&end>start,'isolated argument guard has defined boundaries');
+  const script=[
+    'set -euo pipefail',
+    'cat() { printf "%s\\n" "$FIXTURE_VERSION"; }',
+    'python3() { printf "%s\\n" "$FIXTURE_COUNT"; }',
+    'git() { printf "%s\\n" "$FIXTURE_TREE"; }',
+    smoke.slice(start,end),
+  ].join('\n');
+  const sameTree='468e6c0fb3b4d780b071023ff1b3fb3ec7a273b5';
+  const check=(version,count,tree,args,expected)=>{
+    const result=spawnSync('bash',['-c',script,'guard',...args],{env:{
+      ...process.env,FIXTURE_VERSION:version,FIXTURE_COUNT:String(count),FIXTURE_TREE:tree,
+    }});
+    assert.ifError(result.error);
+    assert.equal(result.status===0,expected,args.join(' ')+' for '+version+' schema '+count);
+  };
+  check('2.7.0',53,sameTree,['2.7.0','--same-schema-rebuild'],true);
+  check('2.7.0',53,sameTree,['2.7.0'],false);
+  check('2.7.0',53,'changed-tree',['2.7.0','--same-schema-rebuild'],false);
+  check('2.7.0',52,sameTree,['2.7.0','--same-schema-rebuild'],false);
+  check('2.7.0',54,'changed-tree',['2.7.0'],true);
+  check('2.7.1',53,sameTree,['2.7.0'],true);
+  check('2.6.0',47,sameTree,['2.6.0','--same-schema-rebuild'],false);
 });
 
 test('upgrade smoke Python snippets separate path arguments from version argument',()=>{
@@ -104,7 +135,7 @@ test('candidate cache keeps all three locally built runtime images and mandatory
   assert.ok(step.includes('cache-to: type=gha,mode=max,scope=cyris-ci-'+role+',ignore-error=true'));
  }
  assert.ok(upgrade.includes('docker image inspect "cyris-upgrade-candidate-$role:local"'));
- assert.ok(upgrade.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0; do'));
+ assert.ok(upgrade.includes('for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0 2.7.0; do'));
  assert.ok(!upgrade.includes('continue-on-error'));
 });
 
