@@ -119,6 +119,28 @@ export async function checkEvaluationObjective(browser, base) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('Kontrola druhého cíle', { exact: true }).waitFor();
     assert.equal(await open.count(), 0);
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    const main = page.locator('#workspace-main');
+    const navigation = main.getByRole('navigation', { name: 'Pohledy hodnocení' });
+    const observations = navigation.getByRole('link', { name: 'Pozorování (0)', exact: true });
+    const objectives = navigation.getByRole('link', { name: 'Cíle (1)', exact: true });
+    const afterAction = main.getByRole('link', { name: 'Vyhodnocení cvičení', exact: true });
+    assert.equal(await objectives.getAttribute('aria-current'), 'page');
+    assert.equal(await afterAction.getAttribute('href'), path + '/after-action');
+    for (const link of [afterAction, observations, objectives]) {
+      const box = await link.boundingBox();
+      assert(box && box.x >= 0 && box.x + box.width <= 320, 'Evaluation link fits at 320 px');
+    }
+    await observations.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(base + path + '/observations');
+    await main.getByText('Nejsou zaznamenána žádná pozorování.', { exact: true }).waitFor();
+    assert.equal(await observations.getAttribute('aria-current'), 'page');
+    await page.goBack();
+    await main.getByText('Kontrola druhého cíle', { exact: true }).waitFor();
+    assert.equal(await objectives.getAttribute('aria-current'), 'page');
+    assert.equal(posted.length, 4);
     assert.deepEqual(errors, []);
     console.log('Evaluation objective at 390 px: labels and keyboard focus, required description and whole-number weight, refusal preserves draft; reader has no create action.');
   } finally {
