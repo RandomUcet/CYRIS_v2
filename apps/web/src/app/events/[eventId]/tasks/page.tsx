@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
@@ -18,6 +18,7 @@ import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-r
 import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
 
 const TASKS_PAGE_SIZE = 50;
+const searchFold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');
 const TASK_QUICK_FILTERS = ['ALL', 'MINE', 'MY_TEAM', 'MY_SUBTEAM', 'UNASSIGNED', 'OPEN', 'BLOCKED', 'COMPLETED'] as const;
 type TaskQuickFilter = (typeof TASK_QUICK_FILTERS)[number];
 
@@ -32,6 +33,8 @@ const TASK_COPY: Record<
     sourceDirect: string;
     close: string;
     modalAria: string;
+    clearFilters: string;
+    noResults: string;
     medicalLabel: string;
     paginationAria: string;
     showingRange: (start: number, end: number, total: number) => string;
@@ -48,6 +51,8 @@ const TASK_COPY: Record<
     sourceDirect: 'Zdrojový pokyn',
     close: 'Zavřít',
     modalAria: 'Vytvořit operační úkol',
+    clearFilters: 'Vymazat filtry',
+    noResults: 'Žádný úkol neodpovídá filtrům',
     medicalLabel: 'Zdravotnický',
     paginationAria: 'Stránkování úkolů',
     showingRange: (s, e, total) => `Zobrazeno ${s}–${e} z ${total}`,
@@ -63,6 +68,8 @@ const TASK_COPY: Record<
     sourceDirect: 'Operational Brief',
     close: 'Close',
     modalAria: 'Create Operational Task',
+    clearFilters: 'Clear filters',
+    noResults: 'No task matches the filters',
     medicalLabel: 'Medical',
     paginationAria: 'Tasks pagination',
     showingRange: (s, e, total) => `Showing ${s}–${e} of ${total}`,
@@ -78,6 +85,8 @@ const TASK_COPY: Record<
     sourceDirect: 'Einsatzlage',
     close: 'Schließen',
     modalAria: 'Operative Aufgabe erstellen',
+    clearFilters: 'Filter zurücksetzen',
+    noResults: 'Keine Aufgabe entspricht den Filtern',
     medicalLabel: 'Medizinisch',
     paginationAria: 'Aufgaben-Seitennavigation',
     showingRange: (s, e, total) => `${s}–${e} von ${total} angezeigt`,
@@ -93,6 +102,8 @@ const TASK_COPY: Record<
     sourceDirect: 'Zlecenie operacyjne',
     close: 'Zamknij',
     modalAria: 'Utwórz zadanie operacyjne',
+    clearFilters: 'Wyczyść filtry',
+    noResults: 'Żadne zadanie nie pasuje do filtrów',
     medicalLabel: 'Medyczny',
     paginationAria: 'Stronicowanie zadań',
     showingRange: (s, e, total) => `Wyświetlono ${s}–${e} z ${total}`,
@@ -128,6 +139,12 @@ export default function TasksPage() {
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
   const [page, setPage] = useState(1);
+  const searchField = useRef<HTMLInputElement>(null);
+  const hasFilters = Boolean(search.trim() || priorityFilter || quickFilter !== 'ALL');
+  const clearFilters = () => {
+    setSearch(''); setPriorityFilter(''); setQuickFilter('ALL'); setPage(1);
+    searchField.current?.focus();
+  };
 
   useEffect(() => {
     setPage(1);
@@ -179,7 +196,7 @@ export default function TasksPage() {
     try {
       const res = await apiClient.listTasks(eventId);
       if (res.ok && res.data) {
-        setTasks(res.data);
+        setTasks(res.data.filter(item => item.eventId === eventId));
       } else {
         setError(res.error || t('error.tasksLoad'));
       }
@@ -218,15 +235,11 @@ export default function TasksPage() {
   }, [searchParams, canCreate, eventId]);
 
   const filteredTasks = useMemo(() => {
+    const terms = searchFold(search).split(/\s+/).filter(Boolean);
     return tasks.filter((item) => {
-      if (search) {
-        const q = search.toLowerCase();
-        const matches =
-          item.taskNumber.toLowerCase().includes(q) ||
-          item.title.toLowerCase().includes(q) ||
-          (item.assignedUnitName && item.assignedUnitName.toLowerCase().includes(q)) ||
-          (item.owningUnitName && item.owningUnitName.toLowerCase().includes(q));
-        if (!matches) return false;
+      if (terms.length) {
+        const searchable = searchFold([item.taskNumber, item.title, item.sourceIdentifier, item.assignedUnitName, item.owningUnitName, item.assignedUserDisplayName].filter(Boolean).join(' '));
+        if (!terms.every(term => searchable.includes(term))) return false;
       }
 
       if (priorityFilter && item.priority !== priorityFilter) return false;
@@ -235,7 +248,7 @@ export default function TasksPage() {
         return item.assignedUserId === user?.user?.id;
       }
       if (quickFilter === 'MY_TEAM' || quickFilter === 'MY_SUBTEAM') {
-        const myUnitIds = user?.memberships.flatMap((m) => m.unitIds) || [];
+        const myUnitIds = user?.memberships.filter(m => m.eventId === eventId && m.status === 'ACTIVE').flatMap((m) => m.unitIds) || [];
         const eligibleIds =
           quickFilter === 'MY_SUBTEAM'
             ? myUnitIds.filter((id) => units.find((unit) => unit.id === id)?.parentUnitId)
@@ -257,7 +270,7 @@ export default function TasksPage() {
 
       return true;
     });
-  }, [tasks, search, priorityFilter, quickFilter, user, units]);
+  }, [tasks, search, priorityFilter, quickFilter, user, units, eventId]);
 
   const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / TASKS_PAGE_SIZE));
   const safeTaskPage = Math.min(page, totalTaskPages);
@@ -377,6 +390,7 @@ export default function TasksPage() {
             <div className={styles.searchWrap}>
               <Search size={13} className={styles.searchIcon} aria-hidden="true" />
               <input
+                ref={searchField}
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -398,6 +412,7 @@ export default function TasksPage() {
               <option value="CRITICAL">{tr('Critical')}</option>
               <option value="URGENT">{tr('Urgent')}</option>
             </select>
+            {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{tc.clearFilters}</button>}
           </div>
         </div>
 
@@ -407,69 +422,98 @@ export default function TasksPage() {
         ) : error ? (
           <ErrorState message={error} onRetry={fetchTasks} />
         ) : filteredTasks.length === 0 ? (
-          <EmptyState title={t('empty.tasks')} description={t('empty.tasks.desc')} />
+          <EmptyState title={hasFilters ? tc.noResults : t('empty.tasks')} description={hasFilters ? undefined : t('empty.tasks.desc')} />
         ) : (
-          <div className={styles.tableWrap} role="region" aria-label={t('nav.tasks')} tabIndex={0}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th style={{ width: '115px' }}>{tr('Identifier')}</th>
-                  <th>{tr('Title & Summary')}</th>
-                  <th style={{ width: '125px' }}>{tr('Source')}</th>
-                  <th style={{ width: '95px' }}>{tr('Priority')}</th>
-                  <th style={{ width: '120px' }}>{tr('Status')}</th>
-                  <th style={{ width: '150px' }}>{tr('Assigned Unit')}</th>
-                  <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
-                  <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
-                  <th style={{ width: '120px' }}>{tr('Due')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleTasks.map((item) => {
-                  const href = `/events/${eventId}/tasks/${item.id}`;
-                  const isBlocked = item.status === 'BLOCKED';
-                  return (
-                    <tr
-                      key={item.id}
-                      onClick={() => router.push(href)}
-                      className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
-                    >
-                      <td>
-                        <RecordIdentifier code={item.taskNumber} />
-                      </td>
-                      <td>
-                        <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
-                          {item.title}
-                        </Link>
-                        {item.blockedReason && (
-                          <div className={styles.blockedNote}>
-                            <AlertTriangle size={11} />
-                            {item.blockedReason}
-                          </div>
-                        )}
-                      </td>
-                      <td className={styles.monoMeta}>{item.sourceIdentifier || item.sourceType || '—'}</td>
-                      <td>
-                        <PriorityBadge priority={item.priority} />
-                      </td>
-                      <td>
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td className={styles.monoMeta}>
-                        {item.assignedUnitName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td style={{ fontSize: '12px' }}>
-                        {item.assignedUserDisplayName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td className={styles.monoMeta}>
-                        {item.owningUnitName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td className={styles.monoMeta}>{item.dueAt ? formatTime(item.dueAt) : '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className={styles.results}>
+            <ul className={styles.mobileTasks} role="list" aria-label={t('nav.tasks')}>
+              {visibleTasks.map((item) => (
+                <li key={item.id} className={item.status === 'BLOCKED' ? styles.rowBlocked : undefined}>
+                  <RecordIdentifier code={item.taskNumber} />
+                  <Link href={`/events/${eventId}/tasks/${item.id}`} className={styles.mobileTitle}>
+                    {item.title}
+                  </Link>
+                  <div className={styles.mobileBadges}>
+                    <StatusBadge status={item.status} />
+                    <PriorityBadge priority={item.priority} />
+                  </div>
+                  {item.blockedReason && (
+                    <div className={styles.blockedNote}>
+                      <AlertTriangle size={11} aria-hidden="true" />
+                      {item.blockedReason}
+                    </div>
+                  )}
+                  <dl className={styles.mobileMeta}>
+                    {(item.sourceIdentifier || item.sourceType) && <div><dt>{tr('Source')}</dt><dd>{item.sourceIdentifier || item.sourceType}</dd></div>}
+                    {item.assignedUnitName && <div><dt>{tr('Assigned Unit')}</dt><dd>{item.assignedUnitName}</dd></div>}
+                    {item.assignedUserDisplayName && <div><dt>{tr('Assigned User')}</dt><dd>{item.assignedUserDisplayName}</dd></div>}
+                    {item.owningUnitName && <div><dt>{tr('Owning Unit')}</dt><dd>{item.owningUnitName}</dd></div>}
+                    {item.dueAt && <div><dt>{tr('Due')}</dt><dd>{formatTime(item.dueAt)}</dd></div>}
+                  </dl>
+                </li>
+              ))}
+            </ul>
+            <div className={styles.tableScroll} role="region" aria-label={t('nav.tasks')} tabIndex={0}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th style={{ width: '115px' }}>{tr('Identifier')}</th>
+                    <th>{tr('Title & Summary')}</th>
+                    <th style={{ width: '125px' }}>{tr('Source')}</th>
+                    <th style={{ width: '95px' }}>{tr('Priority')}</th>
+                    <th style={{ width: '120px' }}>{tr('Status')}</th>
+                    <th style={{ width: '150px' }}>{tr('Assigned Unit')}</th>
+                    <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
+                    <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
+                    <th style={{ width: '120px' }}>{tr('Due')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleTasks.map((item) => {
+                    const href = `/events/${eventId}/tasks/${item.id}`;
+                    const isBlocked = item.status === 'BLOCKED';
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => router.push(href)}
+                        className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
+                      >
+                        <td>
+                          <RecordIdentifier code={item.taskNumber} />
+                        </td>
+                        <td>
+                          <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
+                            {item.title}
+                          </Link>
+                          {item.blockedReason && (
+                            <div className={styles.blockedNote}>
+                              <AlertTriangle size={11} />
+                              {item.blockedReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className={styles.monoMeta}>{item.sourceIdentifier || item.sourceType || '—'}</td>
+                        <td>
+                          <PriorityBadge priority={item.priority} />
+                        </td>
+                        <td>
+                          <StatusBadge status={item.status} />
+                        </td>
+                        <td className={styles.monoMeta}>
+                          {item.assignedUnitName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td style={{ fontSize: '12px' }}>
+                          {item.assignedUserDisplayName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td className={styles.monoMeta}>
+                          {item.owningUnitName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td className={styles.monoMeta}>{item.dueAt ? formatTime(item.dueAt) : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             {filteredTasks.length > TASKS_PAGE_SIZE && (
               <nav className="data-table-pagination" aria-label={tc.paginationAria}>
                 <span role="status">
@@ -573,8 +617,8 @@ export default function TasksPage() {
                     <option value="LOW">{tr('Low')}</option>
                     <option value="NORMAL">{tr('Normal')}</option>
                     <option value="HIGH">{tr('High')}</option>
-                    <option value="CRITICAL">{tr('Critical')}</option>
-                    <option value="URGENT">{tr('Urgent')}</option>
+              <option value="CRITICAL">{tr('Critical')}</option>
+                          <option value="URGENT">{tr('Urgent')}</option>
                   </select>
                 </div>
 

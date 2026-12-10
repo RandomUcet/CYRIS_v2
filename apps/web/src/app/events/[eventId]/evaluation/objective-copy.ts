@@ -1,0 +1,38 @@
+export const objectiveCopy = {
+  cs: {
+    open: 'Nový cíl', title: 'Přidat cíl hodnocení', close: 'Zavřít',
+    code: 'Kód cíle', name: 'Název', description: 'Popis', weight: 'Váha',
+    create: 'Vytvořit cíl', pending: 'Vytvářím cíl…',
+    required: 'Vyplňte kód, název a popis cíle.',
+    weightHint: 'Zadejte celé číslo od 1 do 10.',
+    rejected: 'Cíl se nepodařilo uložit. Zkontrolujte zadané údaje.',
+    unconfirmed: 'Uložení se nepodařilo ověřit. Před dalším pokusem zkontrolujte seznam cílů. Koncept zůstane ve formuláři.',
+  },
+  en: {
+    open: 'New Objective', title: 'Add Evaluation Objective', close: 'Close',
+    code: 'Objective Code', name: 'Title', description: 'Description', weight: 'Weight',
+    create: 'Create Objective', pending: 'Creating objective…',
+    required: 'Enter the objective code, title and description.',
+    weightHint: 'Enter a whole number from 1 to 10.',
+    rejected: 'The objective could not be saved. Check the information you entered.',
+    unconfirmed: 'The save could not be confirmed. Check the objectives list before retrying. Your draft will remain in the form.',
+  },
+  de: {
+    open: 'Neues Ziel', title: 'Bewertungsziel hinzufügen', close: 'Schließen',
+    code: 'Zielcode', name: 'Titel', description: 'Beschreibung', weight: 'Gewichtung',
+    create: 'Ziel erstellen', pending: 'Ziel wird erstellt…',
+    required: 'Geben Sie Code, Titel und Beschreibung des Ziels ein.',
+    weightHint: 'Geben Sie eine ganze Zahl zwischen 1 und 10 ein.',
+    rejected: 'Das Ziel konnte nicht gespeichert werden. Prüfen Sie Ihre Eingaben.',
+    unconfirmed: 'Das Speichern konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch die Zielliste. Ihr Entwurf bleibt im Formular erhalten.',
+  },
+  pl: {
+    open: 'Nowy cel', title: 'Dodaj cel oceny', close: 'Zamknij',
+    code: 'Kod celu', name: 'Tytuł', description: 'Opis', weight: 'Waga',
+    create: 'Utwórz cel', pending: 'Tworzenie celu…',
+    required: 'Wpisz kod, tytuł i opis celu.',
+    weightHint: 'Wpisz liczbę całkowitą od 1 do 10.',
+    rejected: 'Nie udało się zapisać celu. Sprawdź wprowadzone dane.',
+    unconfirmed: 'Nie udało się potwierdzić zapisu. Sprawdź listę celów przed ponowieniem. Szkic pozostanie w formularzu.',
+  },
+} as const;
