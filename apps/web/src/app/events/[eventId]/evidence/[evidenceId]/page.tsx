@@ -18,6 +18,7 @@ import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { EvidenceLabel } from '@/components/common/EvidenceLabel';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -268,9 +269,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   }
 
   const evidence = evidenceData.evidence || evidenceData;
+  const evCopy = getEvidenceDomainCopy(locale);
+  const typeCode = evidence.evidenceType ?? evidence.type;
+  const typeLabel = typeCode ? evCopy.types[typeCode] ?? typeCode : '—';
   const custodyHistory = evidenceData.custodyHistory ?? evidenceData.custody ?? evidenceData.transfers ?? [];
   const pending:import('@cyris/contracts').PendingEvidenceCustody|null=evidence.pendingCustody??null;
-  const holderLabel=evidence.currentHolderName||(evidence.currentHolderType==='STORAGE'?(evidence.currentHolderId||'Storage'):'Unavailable holder');
+  const holderLabel=evidence.currentHolderName||(evidence.currentHolderType==='STORAGE'?(evidence.currentHolderId||'Storage'):evCopy.holderUnavailable);
   const linkedCase = evidenceData.case;
   const relationships = evidenceData.relationships || [];
 
@@ -288,11 +292,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
           identifier={evidence.evidenceNumber || evidence.id}
           title={evidence.title}
           status={<StatusBadge status={evidence.status} />}
-          priority={<span className="badge badge-neutral">{evidence.type}</span>}
-          classification={<span className="badge badge-neutral">FORENSIC CUSTODY</span>}
+          priority={<span className="badge badge-neutral">{typeLabel}</span>}
+          classification={<span className="badge badge-neutral">{t('evidence.detail.custodyBadge')}</span>}
           lead={holderLabel}
+          leadLabel={t('evidence.detail.holder')}
           actions={
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
               {!viewAs&&hasPermission('lab.request', eventId) && (
                 <Link className="btn btn-secondary" href={`/events/${eventId}/lab?fromEvidence=${evidenceId}`}>
                   {locale === 'cs'
@@ -308,10 +313,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 onClick={() => setShowPrintModal(true)}
                 className="btn btn-secondary"
                 style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                title="Print physical evidence identification label"
               >
                 <Printer size={13} />
-                Print Label
+                {t('evidence.detail.openLabel')}
               </button>
               {canTransfer && !pending && (
                 <button
@@ -329,7 +333,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {t(inspectorOpen ? 'evidence.detail.hideInspector' : 'evidence.detail.inspect')}
               </button>
             </div>
           }
@@ -544,8 +548,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   <div className="custody-stream" style={{ maxWidth: '800px' }}>
                     {custodyHistory.map((entry: any, index: number) => {
                       const timeStr = formatTime(entry.occurredAt);
-                      const fromStr = entry.fromHolderName??(entry.fromHolderType==='STORAGE'?entry.fromHolderId:'Unavailable holder');
-                      const toStr=entry.toHolderName??(entry.toHolderType==='STORAGE'?entry.toHolderId:'Unavailable holder');
+                      const fromStr = entry.fromHolderName??(entry.fromHolderType==='STORAGE'?entry.fromHolderId:evCopy.holderUnavailable);
+                      const toStr=entry.toHolderName??(entry.toHolderType==='STORAGE'?entry.toHolderId:evCopy.holderUnavailable);
                       const action=entry.fromHolderId==='SCENE_ORIGIN'?'SECURED':'TRANSFER';
 
                       return (
@@ -628,18 +632,18 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Evidence Vault Inspector"
+            title={t('evidence.detail.inspector')}
             isOpen={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
             rows={[
-              { label: 'Evidence Number', value: evidence.evidenceNumber || evidence.id, copyable: true },
+              { label: evCopy.colIdentifier, value: evidence.evidenceNumber || evidence.id, copyable: true },
               
-              { label: 'Category / Type', value: evidence.type },
-              { label: 'Custody Status', value: <StatusBadge status={evidence.status} /> },
+              { label: evCopy.typeLabel, value: typeLabel },
+              { label: evCopy.statusLabel, value: <StatusBadge status={evidence.status} /> },
               { label: 'Associated Case', value: linkedCase?.caseNumber || 'None' },
-              { label: 'Current Holder', value: holderLabel },
+              { label: t('evidence.detail.holder'), value: holderLabel },
               { label: 'Storage Location', value: evidence.currentHolderType==='STORAGE'?holderLabel:'—' },
-              { label: 'Secured At', value: formatTime(evidence.createdAt) },
+              { label: t('evidence.detail.securedAt'), value: evidence.securedAt ? <time dateTime={evidence.securedAt}>{formatTime(evidence.securedAt)}</time> : '—' },
             ]}
             actions={
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -649,7 +653,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   style={{ width: '100%', justifyContent: 'center' }}
                 >
                   <Printer size={13} style={{ marginRight: '6px' }} />
-                  Print Forensic Label
+                  {t('evidence.detail.openLabel')}
                 </button>
                 {canTransfer && !pending && (
                   <button
@@ -777,6 +781,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             }}
           >
             <div
+              role="dialog" aria-modal="true" aria-label={t('evidence.detail.labelTitle')}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -798,11 +803,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Printer size={16} color="var(--color-accent-ops)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Forensic Physical Label
+                    {t('evidence.detail.labelTitle')}
                   </span>
                 </div>
                 <button
                   onClick={() => setShowPrintModal(false)}
+                  aria-label={t('evidence.detail.closeLabel')}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
                 >
                   <X size={16} />
@@ -812,11 +818,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               {/* The SVG QR & Barcode Evidence Label */}
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
                 <EvidenceLabel
-                  evidenceNumber={evidence.evidenceNumber || 'E-0001'}
+                  evidenceNumber={evidence.evidenceNumber || evidence.id}
+                  evidenceType={typeLabel}
                   title={evidence.title}
                   eventName={currentEvent?.name || 'CZECH CYBERTRON 2027'}
                   caseNumber={linkedCase?.caseNumber}
-                  securedAt={evidence.createdAt}
+                  securedAt={evidence.securedAt}
                 />
               </div>
 
@@ -825,7 +832,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   onClick={() => setShowPrintModal(false)}
                   className="btn btn-secondary"
                 >
-                  Close
+                  {t('evidence.detail.closeLabel')}
                 </button>
                 <button
                   onClick={() => window.print()}
@@ -833,7 +840,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                 >
                   <Printer size={14} />
-                  Print Label Now
+                  {t('evidence.detail.printLabel')}
                 </button>
               </div>
             </div>
