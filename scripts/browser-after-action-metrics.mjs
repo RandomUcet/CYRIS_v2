@@ -45,6 +45,17 @@ export async function checkAfterActionMetrics(browser, base) {
     await scoring.getByRole('rowheader', { name: 'Bez týmu', exact: true }).waitFor();
     const [a,b] = await Promise.all([tasks.boundingBox(), scoring.boundingBox()]);
     assert(a && b && a.y < b.y && a.x >= 0 && b.x + b.width <= 320, 'Mobile metrics stack without clipping');
+    const table = scoring.getByRole('table');
+    assert(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Mobile metrics stay inside the table');
+    for (const name of ['Zaznamenáno', 'Bodováno']) {
+      const header = scoring.getByRole('columnheader', { name, exact: true });
+      const lines = await header.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set([...range.getClientRects()].map(rect => rect.top)).size;
+      });
+      assert.equal(lines, 1, 'Keep ' + name + ' on one line on the Czech 320px layout');
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
     const [left,right] = await Promise.all([tasks.boundingBox(), scoring.boundingBox()]);
     assert(left && right && left.x < right.x && Math.abs(left.y - right.y) <= 1, 'Desktop metrics sit side by side');

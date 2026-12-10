@@ -75,6 +75,10 @@
   overflow-wrap: anywhere;
 }
 
+.metric thead th {
+  overflow-wrap: normal;
+}
+
 .metric th:first-child {
   width: 50%;
 }
