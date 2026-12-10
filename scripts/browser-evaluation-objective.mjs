@@ -19,7 +19,7 @@ export async function checkEvaluationObjective(browser, base) {
     await page.route(base + '/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       const method = route.request().method();
-      if (path.endsWith('/evaluation/objectives') && method === 'POST') {
+      if (path === '/api/events/' + event + '/evaluation/objectives' && method === 'POST') {
         const payload = route.request().postDataJSON();
         posted.push(payload);
         await waitSend;
@@ -91,11 +91,18 @@ export async function checkEvaluationObjective(browser, base) {
 
     failRefreshAfterSave = true;
     await open.click();
+    await page.waitForFunction(() => document.activeElement?.id.endsWith('-obj-code'));
     await code.fill('OBJ-43');
     await title.fill('Kontrola druhého cíle');
     await desc.fill('Ověřit uložení po výpadku čtení.');
     await weight.fill('2');
-    await create.click();
+    assert(await create.evaluate(button => button.form?.checkValidity()), 'Second objective form must be valid before submission');
+    const [savedResponse] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/events/' + event + '/evaluation/objectives'),
+      create.press('Enter'),
+    ]);
+    assert.equal(savedResponse.status(), 201, 'Mutation succeeds before the subsequent read outage');
     await dialog.waitFor({ state: 'hidden' });
     const refresh = page.getByRole('button', { name: 'Obnovit', exact: true });
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Obnovit');
