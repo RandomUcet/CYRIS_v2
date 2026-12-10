@@ -362,13 +362,14 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
         {/* Local Navigation Tabs */}
         <RecordTabs
+          ariaLabel={t('evidence.detail.sections')}
           tabs={[
-            { id: 'overview', label: 'Overview', icon: <FolderOpen size={14} /> },
-            { id: 'custody', label: 'Chain of Custody', count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
-            { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
-            { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
-            ...(canSeeForensics?[{id:'forensics',label:locale==='cs'?'Digitální forenzní analýzy':'Digital forensic requests'}]:[]),
-            ...(canSeeLab?[{id:'lab',label:locale==='cs'?'Laboratorní rozbory':'Lab requests'}]:[]),
+            { id: 'overview', label: t('evidence.detail.overview'), icon: <FolderOpen size={14} /> },
+            { id: 'custody', label: t('evidence.detail.custody'), count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
+            { id: 'timeline', label: t('evidence.detail.timeline'), count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'relations', label: t('evidence.detail.relations'), count: relationships.length, icon: <Share2 size={14} /> },
+            ...(canSeeForensics?[{id:'forensics',label:t('evidence.detail.forensics')}]:[]),
+            ...(canSeeLab?[{id:'lab',label:t('evidence.detail.lab')}]:[]),
           ]}
           activeTab={activeTab}
           onChange={selectTab}
