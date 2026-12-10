@@ -165,6 +165,8 @@ function LegalWorkspace({
   const [coverage, setCoverage] = useState<LegalCorpusCoverageSummary | null>(null);
   const [acts, setActs] = useState<LegalCatalogActItem[]>([]);
   const [catalogFilter, setCatalogFilter] = useState('');
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'failed' | 'unavailable'>('loading');
+  const catalogFilterInput = useRef<HTMLInputElement>(null);
   const [leftTab, setLeftTab] = useState<'catalog' | 'search'>('catalog');
   const [date, setDate] = useState<string>(() => todayIsoDate());
   const [dateInitializedFromScope, setDateInitializedFromScope] = useState(false);
@@ -240,6 +242,7 @@ function LegalWorkspace({
     if (!aliveRef.current || request !== catalogRequest.current) return;
     if (catalogRes.ok && catalogRes.data) {
       setActs(catalogRes.data.acts);
+      setCatalogStatus('ready');
       setCoverage(catalogRes.data.coverage);
       if (!dateInitializedFromScope && catalogRes.data.coverage.scopeDate) {
         setDate(catalogRes.data.coverage.scopeDate);
@@ -248,6 +251,10 @@ function LegalWorkspace({
       if (!selectedAct && catalogRes.data.acts.length > 0) {
         setSelectedAct(catalogRes.data.acts[0]!.act);
       }
+    } else {
+      setActs([]);
+      setCoverage(null);
+      setCatalogStatus(catalogRes.status === 401 || catalogRes.status === 403 ? 'unavailable' : 'failed');
     }
     if (notesRes.ok && notesRes.data) setNotes(notesRes.data);
     if (casesRes.ok && casesRes.data) setAttachableCases(casesRes.data);
@@ -570,7 +577,7 @@ function LegalWorkspace({
         <section className={styles.coverageBar} aria-label={copy.coverageAvailable}>
           <div className={styles.coverageMetrics}>
             <span className={coverage?.available ? styles.statusBadgeOk : styles.statusBadgeWarn}>
-              {coverage?.available ? copy.coverageAvailable : copy.coverageEmpty}
+              {coverage ? (coverage.available ? copy.coverageAvailable : copy.coverageEmpty) : copy.coverageUnknown}
             </span>
             {coverage && (
               <>
@@ -690,9 +697,11 @@ function LegalWorkspace({
                 <label className={styles.field}>
                   <input
                     type="search"
+                    ref={catalogFilterInput}
                     value={catalogFilter}
                     onChange={(e) => {
                       catalogRequest.current++;
+                      setCatalogStatus('loading');
                       setCatalogFilter(e.target.value);
                     }}
                     placeholder={copy.catalogFilterPlaceholder}
@@ -700,7 +709,26 @@ function LegalWorkspace({
                   />
                 </label>
                 <div className={styles.scrollList}>
-                  {acts.length === 0 ? (
+                  {catalogStatus === 'loading' ? (
+                    <p role="status" className={styles.infoBox}>{copy.catalogLoading}</p>
+                  ) : catalogStatus === 'unavailable' ? (
+                    <p role="alert" className={styles.alertBox}>{copy.catalogAccessUnavailable}</p>
+                  ) : catalogStatus === 'failed' ? (
+                    <>
+                      <p role="alert" className={styles.alertBox}>{copy.catalogLoadFailed}</p>
+                      <button
+                        type="button"
+                        className={styles.smallBtn}
+                        onClick={() => {
+                          catalogFilterInput.current?.focus();
+                          setCatalogStatus('loading');
+                          void loadCatalogAndNotes();
+                        }}
+                      >
+                        {copy.catalogRetry}
+                      </button>
+                    </>
+                  ) : acts.length === 0 ? (
                     <p className={styles.infoBox}>{copy.noCatalogActs}</p>
                   ) : (
                     acts.map((item) => (
