@@ -8,7 +8,8 @@ export async function checkEvidenceReportTabs(browser, base) {
   const now = new Date().toISOString();
   const operation = { id: event, name: 'Isolated evidence fixture', status: 'ACTIVE', startsAt: now, endsAt: null, timezone: 'Europe/Prague' };
   const path = '/events/' + event + '/evidence/' + id;
-  const evidence = { id, eventId: event, title: 'Testovací inventární položka', evidenceNumber: 'EVD-443', status: 'REGISTERED', type: 'DOCUMENT', createdAt: now, updatedAt: now, currentHolderName: 'Fixture custody' };
+  const securedAt = '2026-12-10T02:23:00.000Z';
+  const evidence = { id, eventId: event, title: 'Testovací inventární položka', evidenceNumber: 'EVD-443', status: 'REGISTERED', evidenceType: 'DOCUMENT', createdAt: now, updatedAt: now, currentHolderName: 'Fixture custody' };
   const report = { id: analysisId, eventId: event, analysisNumber: 'LAB-448', evidenceIds: [id], analysisType: 'Fixture analysis', status: 'APPROVED', reportAvailable: true, conclusion: 'Schválený závěr testovací žádanky' };
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
   try {
@@ -18,6 +19,7 @@ export async function checkEvidenceReportTabs(browser, base) {
     const errors = [];
     let mayReadLab = true;
     let mayReadForensics = false;
+    let evidenceSecuredAt = securedAt;
     let locale = 'cs';
     let labReads = 0;
     let forensicReads = 0;
@@ -31,7 +33,7 @@ export async function checkEvidenceReportTabs(browser, base) {
       if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['evidence.read', ...(mayReadLab ? ['lab.read'] : []), ...(mayReadForensics ? ['forensics.read'] : [])], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale, timezone: 'Europe/Prague' } });
-      if (url.pathname === '/api' + path) return route.fulfill({ json: { evidence, custodyHistory: [], relationships: [] } });
+      if (url.pathname === '/api' + path) return route.fulfill({ json: { ...evidence, securedAt: evidenceSecuredAt, custodyHistory: [], relationships: [] } });
       if (url.pathname === '/api/events/' + event + '/lab') {
         ++labReads;
         assert.equal(url.searchParams.get('evidenceId'), id);
@@ -100,6 +102,28 @@ export async function checkEvidenceReportTabs(browser, base) {
       assert.equal(page.url(), direct);
     }
     assert.equal(forensicReads, 0, 'Showing a translated tab must not fetch it');
+
+    locale = 'cs';
+    await page.goto(direct, { waitUntil: 'domcontentloaded' });
+    const header = page.locator('.record-header');
+    await header.getByText('Dokument', { exact: true }).waitFor();
+    await header.getByRole('button', { name: 'Podrobnosti záznamu', exact: true }).click();
+    const inspector = page.getByRole('complementary', { name: 'Podrobnosti důkazu' });
+    await inspector.getByText('Dokument', { exact: true }).waitFor();
+    assert.equal(await inspector.locator('time').getAttribute('datetime'), securedAt);
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({ state: 'hidden' });
+    const openLabel = header.getByRole('button', { name: 'Vytisknout štítek důkazu', exact: true });
+    const sticker = page.getByRole('dialog', { name: 'Identifikační štítek důkazu' });
+    await openLabel.click();
+    await sticker.getByText('Typ: Dokument', { exact: true }).waitFor();
+    assert.equal(await sticker.locator('[class~="evidence-label-box"] time').getAttribute('datetime'), securedAt);
+    assert.equal(await sticker.getByText('ID:', { exact: true }).count(), 0);
+    evidenceSecuredAt = null;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLabel.click();
+    await sticker.getByText('Typ: Dokument', { exact: true }).waitFor();
+    assert.equal(await sticker.locator('[class~="evidence-label-box"] time').count(), 0, 'Registration time is not a fallback for an unsecured item');
     assert.deepEqual(errors, []);
     console.log('Evidence browser check passed: navigable lab deep link and print target, scoped fallback, history at 390 px.');
   } finally { await context.close(); }
