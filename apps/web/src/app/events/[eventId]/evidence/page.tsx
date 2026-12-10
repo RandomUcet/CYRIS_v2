@@ -197,7 +197,7 @@ function EvidenceList({ eventId }: { eventId: string }) {
     e.preventDefault();
     if (!canCreate || submittingRef.current || caseUnverified) return;
     if (!formData.title.trim()) {
-      setFormError('Evidence title is required');
+      setFormError(evCopy.titleRequired);
       return;
     }
 
@@ -223,10 +223,10 @@ function EvidenceList({ eventId }: { eventId: string }) {
         setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: '' });
         router.push(`/events/${eventId}/evidence/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to register evidence');
+        setFormError(res.error || evCopy.createError);
       }
-    } catch (err: any) {
-      setFormError(err.message || 'Error registering evidence');
+    } catch {
+      setFormError(evCopy.createError);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -502,7 +502,7 @@ function EvidenceList({ eventId }: { eventId: string }) {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label htmlFor="evidence-type" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {cs ? 'Typ důkazu' : 'Evidence Type'}
+                      {evCopy.registration.typeLabel}
                     </label>
                     <select
                       id="evidence-type" disabled={submitting} value={formData.evidenceType}
@@ -510,7 +510,7 @@ function EvidenceList({ eventId }: { eventId: string }) {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      {Object.entries(evidenceTypes).map(([value, labels]) => <option key={value} value={value}>{cs ? labels.cs : labels.en}</option>)}
+                      {Object.entries(evidenceTypes).map(([value, labels]) => <option key={value} value={value}>{evCopy.types[value] ?? (cs ? labels.cs : labels.en)}</option>)}
                     </select>
                   </div>
 
@@ -559,11 +559,11 @@ function EvidenceList({ eventId }: { eventId: string }) {
 
                 <div style={{ marginBottom: '18px' }}>
                   <label htmlFor="evidence-description" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Popis / okolnosti zajištění' : 'Description / Seizure Notes'}
+                    {evCopy.registration.descriptionLabel}
                   </label>
                   <textarea
                     id="evidence-description" disabled={submitting} rows={3}
-                    placeholder="Physical condition, serial numbers, seizure circumstances..."
+                    placeholder={evCopy.registration.descriptionPlaceholder}
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="input-field"
@@ -583,17 +583,17 @@ function EvidenceList({ eventId }: { eventId: string }) {
                   </div>)}
                 </fieldset>
                 </div>
-                <div className="dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <div className="dialog-footer" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' }}>
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {evCopy.registration.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting || caseUnverified}>
-                    {submitting ? 'Registering...' : 'Secure & Register'}
+                    {submitting ? evCopy.registration.submitting : evCopy.registration.submit}
                   </button>
                 </div>
               </form>
