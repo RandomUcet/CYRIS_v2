@@ -202,6 +202,7 @@ export interface EvidenceDomainCopy {
   closeLabel: string;
   fieldTitle: string;
   fieldTitlePlaceholder: string;
+  registration: { typeLabel: string; descriptionLabel: string; descriptionPlaceholder: string; cancel: string; submit: string; submitting: string };
   titleRequired: string;
   loadError: string;
   createError: string;
@@ -262,6 +263,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zavřít',
     fieldTitle: 'Název důkazu *',
     fieldTitlePlaceholder: 'Např. USB disk 64 GB zajištěný v serverovně',
+    registration: {
+      typeLabel: 'Typ důkazu',
+      descriptionLabel: 'Popis / okolnosti zajištění',
+      descriptionPlaceholder: 'Fyzický stav, sériová čísla, okolnosti zajištění…',
+      cancel: 'Zrušit',
+      submit: 'Zaregistrovat důkaz',
+      submitting: 'Registruji…',
+    },
     titleRequired: 'Název důkazu je povinný.',
     loadError: 'Nepodařilo se načíst registr důkazů.',
     createError: 'Nepodařilo se zaregistrovat důkaz.',
@@ -331,6 +340,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Close',
     fieldTitle: 'Evidence title *',
     fieldTitlePlaceholder: 'E.g. 64GB USB drive recovered from server room',
+    registration: {
+      typeLabel: 'Evidence type',
+      descriptionLabel: 'Description / Seizure notes',
+      descriptionPlaceholder: 'Physical condition, serial numbers, seizure circumstances…',
+      cancel: 'Cancel',
+      submit: 'Secure & Register',
+      submitting: 'Registering…',
+    },
     titleRequired: 'Evidence title is required.',
     loadError: 'Failed to load evidence register.',
     createError: 'Failed to register evidence.',
@@ -400,6 +417,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Schließen',
     fieldTitle: 'Bezeichnung *',
     fieldTitlePlaceholder: 'Z. B. USB-Stick 64 GB aus dem Serverraum',
+    registration: {
+      typeLabel: 'Art des Beweismittels',
+      descriptionLabel: 'Beschreibung / Umstände der Sicherstellung',
+      descriptionPlaceholder: 'Physischer Zustand, Seriennummern, Umstände der Sicherstellung…',
+      cancel: 'Abbrechen',
+      submit: 'Beweismittel erfassen',
+      submitting: 'Wird erfasst…',
+    },
     titleRequired: 'Bezeichnung ist erforderlich.',
     loadError: 'Beweismittelregister konnte nicht geladen werden.',
     createError: 'Beweismittel konnte nicht erfasst werden.',
@@ -469,6 +494,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zamknij',
     fieldTitle: 'Nazwa dowodu *',
     fieldTitlePlaceholder: 'Np. Pendrive 64 GB zabezpieczony w serwerowni',
+    registration: {
+      typeLabel: 'Rodzaj dowodu',
+      descriptionLabel: 'Opis / okoliczności zabezpieczenia',
+      descriptionPlaceholder: 'Stan fizyczny, numery seryjne, okoliczności zabezpieczenia…',
+      cancel: 'Anuluj',
+      submit: 'Zarejestruj dowód',
+      submitting: 'Rejestrowanie…',
+    },
     titleRequired: 'Nazwa dowodu jest wymagana.',
     loadError: 'Nie udało się załadować rejestru dowodów.',
     createError: 'Nie udało się zarejestrować dowodu.',

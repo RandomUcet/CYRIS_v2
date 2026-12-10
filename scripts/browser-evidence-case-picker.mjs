@@ -9,6 +9,9 @@ export async function checkEvidenceCasePicker(browser, base) {
   const operation={id:event,name:'Isolated operation',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
   const caseItem={id:valid,eventId:event,caseNumber:'CS-41',title:'Ověřený spis'};
   let state='failure',posts=[];
+  let locale='cs';
+  let finishWrite;
+  const pendingWrite=new Promise(resolve=>{finishWrite=resolve;});
   const context=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
   try {
     await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
@@ -19,12 +22,13 @@ export async function checkEvidenceCasePicker(browser, base) {
      const u=new URL(route.request().url()),p=u.pathname,method=route.request().method();
      if(p===path&&method==='POST'){
        posts.push(route.request().postDataJSON());
+       await pendingWrite;
        return route.fulfill({status:503,json:{message:'Synthetic failed response'}});
      }
      if(method!=='GET'){errors.push('Unexpected request in the synthetic evidence fixture');return route.abort();}
      if(p==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'isolated@example.invalid',displayName:'Fixture participant'},memberships:[{eventId:event,status:'ACTIVE',permissions:['case.read','evidence.read','evidence.create'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
      if(p==='/api/events')return route.fulfill({json:[operation]});
-     if(p==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
+     if(p==='/api/preferences/me')return route.fulfill({json:{locale,timezone:'Europe/Prague'}});
      if(p==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
      if(p.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
      if(p===path)return route.fulfill({json:[]});
@@ -39,7 +43,7 @@ export async function checkEvidenceCasePicker(browser, base) {
     const dialog=page.getByRole('dialog',{name:'Zaregistrovat důkaz',exact:true});
     const title=dialog.getByRole('textbox',{name:'Název důkazu *',exact:true});
     const field=dialog.getByRole('combobox',{name:'Propojený případ (nepovinné)',exact:true});
-    const submit=dialog.getByRole('button',{name:'Secure & Register',exact:true});
+    const submit=dialog.getByRole('button',{name:'Zaregistrovat důkaz',exact:true});
     await title.fill('Fotografie štítku');
     const checks=dialog.locator('select[id^="collection-"]');
     for(const c of await checks.all())await c.selectOption('DONE');
@@ -59,6 +63,11 @@ export async function checkEvidenceCasePicker(browser, base) {
     assert.equal(posts.length,0);
     await field.selectOption(valid);
     await submit.click();
+    const pending=dialog.getByRole('button',{name:'Registruji…',exact:true});
+    await pending.waitFor();
+    assert(await pending.isDisabled());
+    assert(await dialog.getByRole('button',{name:'Zrušit',exact:true}).isDisabled());
+    finishWrite();
     await dialog.getByRole('alert').getByText('Synthetic failed response',{exact:true}).waitFor();
     assert.equal(posts.length,1);
     assert.equal(posts[0].caseId,valid);
@@ -66,9 +75,30 @@ export async function checkEvidenceCasePicker(browser, base) {
     assert.equal(posts[0].collectionChecklist.answers.length,await checks.count());
     assert(await checks.count()>0);
     assert.equal(await field.inputValue(),valid);
+    for (const [language, name, type, description, cancel, save, document] of [
+      ['cs','Zaregistrovat důkaz','Typ důkazu','Popis / okolnosti zajištění','Zrušit','Zaregistrovat důkaz','Dokument'],
+      ['en','Register evidence','Evidence type','Description / Seizure notes','Cancel','Secure & Register','Document'],
+      ['de','Beweismittel erfassen','Art des Beweismittels','Beschreibung / Umstände der Sicherstellung','Abbrechen','Beweismittel erfassen','Dokument'],
+      ['pl','Zarejestruj dowód','Rodzaj dowodu','Opis / okoliczności zabezpieczenia','Anuluj','Zarejestruj dowód','Dokument'],
+    ]) {
+      locale=language;
+      await page.setViewportSize({width:320,height:844});
+      await page.goto(target,{waitUntil:'domcontentloaded'});
+      const localized=page.getByRole('dialog',{name,exact:true});
+      await localized.getByRole('button',{name:save,exact:true}).waitFor();
+      const kinds=localized.getByRole('combobox',{name:type,exact:true});
+      const notes=localized.getByRole('textbox',{name:description,exact:true});
+      await kinds.getByRole('option',{name:document,exact:true}).waitFor({state:'attached'});
+      await notes.waitFor();
+      assert(await localized.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await localized.getByRole('button',{name:cancel,exact:true}).click();
+      await localized.waitFor({state:'hidden'});
+    }
+    assert.equal(posts.length,1);
     assert.deepEqual(errors,[]);
     console.log('PASS 390px cs: failed case lookup and unavailable preselection block linked save; retry preserves draft and checklist, no foreign option; explicit unlink and verified choice send only the selected case to a mock.');
   } finally {
+    finishWrite();
     await context.close();
   }
 }
