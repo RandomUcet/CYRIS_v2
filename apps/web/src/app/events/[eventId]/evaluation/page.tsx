@@ -115,13 +115,18 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
 
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
-  useDialogAccessibility(showAddObjModal && canManage, () => { if (!submittingObj) setShowAddObjModal(false); });
+
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId) && !previewInvalid;
   const lockEligible = canLock && ready && objectives.length > 0 && !finalPhase;
   useDialogAccessibility(showLockDialog && canLock, () => {
     if (!lockInFlight.current) setShowLockDialog(false);
   });
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
+  const authoringReady = ready && !finalPhase && !locking && lockOutcome !== 'unknown';
+  const canAddObjective = canManage && authoringReady;
+  const canAddObservation = canObserve && authoringReady;
+  useDialogAccessibility(showAddObjModal && canAddObjective, () => { if (!submittingObj) setShowAddObjModal(false); });
+
 
   const fetchData = useCallback(async () => {
     loadRequest.current?.abort();
@@ -165,7 +170,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canObserve || savingObservation) return;
+    if (!canAddObservation || savingObservation) return;
     if (!note.trim()) {
       setSaveError(copy.missingNote);
       return;
@@ -211,7 +216,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManage || submittingObj) return;
+    if (!canAddObjective || submittingObj) return;
     if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim()) {
       setObjectiveError(objective.required);
       return;
@@ -311,7 +316,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             <Award size={13} style={{ color: 'var(--color-accent-ops)' }} />
             After Action Review
           </button>
-          {canManage && ready && (
+          {canAddObjective && (
             <button
               ref={newObjectiveButton}
               onClick={() => { setObjectiveError(null); setShowAddObjModal(true); }}
@@ -402,7 +407,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         ) : loadError ? (
           <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={handleRefresh} />
         ) : activeTab === 'OBSERVATIONS' ? (
-          <div className={canObserve ? styles.withAuthoring : undefined}>
+          <div className={canAddObservation ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
             <div
               style={{
@@ -436,7 +441,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                  No evaluator observations recorded yet. Use the logger on the right to record field observations.
+                  {canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -522,7 +527,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             </div>
 
             {/* Right Column: Fast Live Observation Form */}
-            {canObserve && <div
+            {canAddObservation && <div
               style={{
                 backgroundColor: 'var(--color-bg-surface)',
                 border: '1px solid var(--color-border-subtle)',
@@ -769,7 +774,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         </div>
       )}
       {/* New Objective Modal */}
-      {showAddObjModal && canManage && (
+      {showAddObjModal && canAddObjective && (
         <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={`${formId}-obj-heading`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
