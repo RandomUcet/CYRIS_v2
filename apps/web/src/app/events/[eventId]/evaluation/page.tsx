@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter, usePathname } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -63,7 +63,6 @@ export default function EvaluationPage() {
 }
 
 function EvaluationWorkspace({ eventId }: { eventId: string }) {
-  const router = useRouter();
   const pathname = usePathname();
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
@@ -297,7 +296,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       title="Exercise Evaluation"
       breadcrumbs={[{ label: 'Evaluation', href: `/events/${eventId}/evaluation` }]}
       actions={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className={styles.actions}>
           <button
             ref={refreshEvaluationButton}
             onClick={handleRefresh}
@@ -308,14 +307,10 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             {tr("Refresh")}
           </button>
-          <button
-            onClick={() => router.push(`/events/${eventId}/evaluation/after-action`)}
-            className="btn btn-secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
-          >
-            <Award size={13} style={{ color: 'var(--color-accent-ops)' }} />
-            After Action Review
-          </button>
+          <Link href={`/events/${eventId}/evaluation/after-action`} className="btn btn-secondary">
+            <Award size={13} aria-hidden="true" style={{ color: 'var(--color-accent-ops)' }} />
+            {copy.afterAction}
+          </Link>
           {canAddObjective && (
             <button
               ref={newObjectiveButton}
@@ -341,65 +336,27 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         </div>
       }
     >
-      <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1400px' }}>
+      <div className={styles.workspace}>
         {ready && finalPhase && (
           <p role="status" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[finalPhase]}</p>
         )}
         {canLock && lockOutcome && (
           <p role="alert" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[lockOutcome]}</p>
         )}
-        {/* Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '13px' }}>
-            <button
-              onClick={() => router.push(`/events/${eventId}/evaluation/observations`)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 10px',
-                background: 'transparent',
-                border: 'none',
-                borderBottom: activeTab === 'OBSERVATIONS' ? '2px solid var(--color-accent-ops)' : '2px solid transparent',
-                color: activeTab === 'OBSERVATIONS' ? 'var(--color-accent-ops)' : 'var(--color-text-dim)',
-                fontWeight: activeTab === 'OBSERVATIONS' ? 700 : 500,
-                cursor: 'pointer',
-              }}
-            >
-              <Eye size={14} />
-              Live Observations & Field Notes{ready ? ` (${observations.length})` : ''}
-            </button>
-            <button
-              onClick={() => router.push(`/events/${eventId}/evaluation`)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 10px',
-                background: 'transparent',
-                border: 'none',
-                borderBottom: activeTab === 'OBJECTIVES' ? '2px solid var(--color-accent-ops)' : '2px solid transparent',
-                color: activeTab === 'OBJECTIVES' ? 'var(--color-accent-ops)' : 'var(--color-text-dim)',
-                fontWeight: activeTab === 'OBJECTIVES' ? 700 : 500,
-                cursor: 'pointer',
-              }}
-            >
-              <Target size={14} />
-              Exercise Objectives{ready ? ` (${objectives.length})` : ''}
-            </button>
-          </div>
-
-          <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-            Confidential · Evaluator / Exercise Control Access Only
-          </div>
+        <div className={styles.navigationRow}>
+          <nav aria-label={copy.navigation} className={styles.navigation}>
+            <Link href={`/events/${eventId}/evaluation/observations`}
+              aria-current={activeTab === 'OBSERVATIONS' ? 'page' : undefined}>
+              <Eye size={14} aria-hidden="true" />
+              <span>{copy.observations}{ready ? ` (${observations.length})` : ''}</span>
+            </Link>
+            <Link href={`/events/${eventId}/evaluation`}
+              aria-current={activeTab === 'OBJECTIVES' ? 'page' : undefined}>
+              <Target size={14} aria-hidden="true" />
+              <span>{copy.objectives}{ready ? ` (${objectives.length})` : ''}</span>
+            </Link>
+          </nav>
+          <p className={styles.confidential}>{copy.confidential}</p>
         </div>
 
         {loading ? (
@@ -435,7 +392,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               >
                 <span>{tr("Recorded Live Observations")}</span>
                 <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
-                  {observations.length} total
+                  {copy.total}: {observations.length}
                 </span>
               </div>
 
@@ -458,8 +415,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                         gap: '8px',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div className={styles.recordMetadata}>
+                        <div>
                           <span style={{ color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)' }}>
                             {formatTime(obs.observedAt)}
                           </span>
@@ -468,11 +425,11 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                           )}
                           {obs.targetUnitName && (
                             <span style={{ color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                              Unit: {obs.targetUnitName}
+                              {copy.unit}: {obs.targetUnitName}
                             </span>
                           )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div>
                           {obs.result && (
                             <span
                               style={{
@@ -500,7 +457,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                                 fontFamily: 'var(--font-mono)',
                               }}
                             >
-                              Score: {obs.score}
+                              {copy.scoreLabel}: {obs.score}
                             </span>
                           )}
                         </div>
