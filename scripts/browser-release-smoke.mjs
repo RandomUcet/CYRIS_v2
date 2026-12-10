@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkEvaluationObjective} from './browser-evaluation-objective.mjs';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
@@ -26,6 +27,7 @@ async function login(email){
 }
 try{
   await checkCommunicationsThreads(browser,base);
+  await checkEvaluationObjective(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
