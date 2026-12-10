@@ -140,6 +140,22 @@ export async function checkEvaluationObjective(browser, base) {
     await page.goBack();
     await main.getByText('Kontrola druhého cíle', { exact: true }).waitFor();
     assert.equal(await objectives.getAttribute('aria-current'), 'page');
+    const table = main.getByRole('table', { name: 'Cíle', exact: true });
+    const row = table.getByRole('row').filter({ hasText: 'Kontrola druhého cíle' });
+    const cells = row.getByRole('cell');
+    assert.equal(await cells.count(), 5);
+    assert.deepEqual(await cells.allTextContents(), [
+      'OBJ-43', 'Kontrola druhého cíleOvěřit uložení po výpadku čtení.', 'KategorieObecná', 'Váha2', 'Kritéria0',
+    ]);
+    const visibleCells = await Promise.all((await cells.all()).map(cell => cell.boundingBox()));
+    assert(visibleCells.every(box => box && box.x >= 0 && box.x + box.width <= 320), 'All objective values fit on mobile');
+    const [mobileCode, mobileName] = visibleCells;
+    assert(mobileName.y > mobileCode.y, 'On mobile, name and description stack under the code');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const [desktopCode, desktopName] = await Promise.all([cells.nth(0).boundingBox(), cells.nth(1).boundingBox()]);
+    assert(desktopCode && desktopName && desktopCode.y === desktopName.y && desktopName.x > desktopCode.x,
+      'On desktop, name and code stay on the same table row');
+    assert.equal(await table.getByRole('columnheader', { name: 'Kritéria', exact: true }).count(), 1);
     assert.equal(posted.length, 4);
     assert.deepEqual(errors, []);
     console.log('Evaluation objective at 390 px: labels and keyboard focus, required description and whole-number weight, refusal preserves draft; reader has no create action.');

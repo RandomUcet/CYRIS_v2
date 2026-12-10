@@ -658,59 +658,47 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             </div>}
           </div>
         ) : (
-          /* OBJECTIVES TAB */
-          <div
-            style={{
-              backgroundColor: 'var(--color-bg-surface)',
-              border: '1px solid var(--color-border-subtle)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse', fontSize: '12px' }}>
-              <thead>
-                <tr style={{ backgroundColor: 'var(--color-bg-panel)', borderBottom: '1px solid var(--color-border-subtle)', color: 'var(--color-text-dim)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                  <th style={{ padding: '10px 16px', width: '120px' }}>{tr("Code")}</th>
-                  <th style={{ padding: '10px 16px' }}>{tr("Title & Description")}</th>
-                  <th style={{ padding: '10px 16px', width: '120px' }}>{tr("Category")}</th>
-                  <th style={{ padding: '10px 16px', width: '90px' }}>{tr("Weight")}</th>
-                  <th style={{ padding: '10px 16px', width: '130px' }}>{tr("Criteria Count")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {objectives.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-dim)' }}>
-                      No evaluation objectives registered for this event.
-                    </td>
+          <div className={styles.objectivesPanel}>
+            {objectives.length === 0 ? (
+              <p className={styles.noObjectives}>{objective.empty}</p>
+            ) : (
+              <table className={styles.objectivesTable} role="table" aria-label={copy.objectives}>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader">{objective.code}</th>
+                    <th scope="col" role="columnheader">{objective.titleAndDescription}</th>
+                    <th scope="col" role="columnheader">{objective.category}</th>
+                    <th scope="col" role="columnheader">{objective.weight}</th>
+                    <th scope="col" role="columnheader">{objective.criteria}</th>
                   </tr>
-                ) : (
-                  objectives.map((obj) => (
-                    <tr key={obj.id} style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--color-accent-ops)' }}>
-                        <RecordIdentifier id={obj.code} prefix="" />
+                </thead>
+                <tbody role="rowgroup">
+                  {objectives.map((obj) => (
+                    <tr role="row" key={obj.id}>
+                      <td role="cell" className={styles.objectiveCode}>
+                        <span className={styles.objectiveIdentifier}>{obj.code}</span>
                       </td>
-                      <td style={{ padding: '12px 16px' }}>
-                        <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{obj.title}</div>
-                        {obj.description && (
-                          <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px', marginTop: '2px' }}>{obj.description}</div>
-                        )}
+                      <td role="cell" className={styles.objectiveName}>
+                        <strong>{obj.title}</strong>
+                        {obj.description && <div className={styles.objectiveDescription}>{obj.description}</div>}
                       </td>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-                        {obj.category || 'GENERAL'}
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.category}</span>
+                        <span>{!obj.category || obj.category === 'GENERAL' ? objective.general : obj.category}</span>
                       </td>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--color-text-main)' }}>
-                        {obj.weight ?? 1.0}
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.weight}</span>
+                        <span>{obj.weight ?? 1}</span>
                       </td>
-                      <td style={{ padding: '12px 16px', color: 'var(--color-text-dim)' }}>
-                        {obj.criteria?.length || 0} criteria
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.criteria}</span>
+                        <span>{obj.criteria?.length ?? 0}</span>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
       </div>
