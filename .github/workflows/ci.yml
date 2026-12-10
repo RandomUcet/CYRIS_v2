@@ -370,10 +370,19 @@ jobs:
             done
           } > "$evidence_dir/identity.txt"
           printf 'baseline\tduration_seconds\tstatus\n' > "$evidence_dir/rehearsals.tsv"
-          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0; do
+          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0 2.7.0; do
+            flags=()
+            if [[ "$baseline" == 2.7.0 && "$(cat VERSION)" == "$baseline" ]]; then
+              # This exact published tree has no candidate change to rehearse.
+              if [[ "$(git rev-parse HEAD^{tree})" == c6fd848fa0b0f4a39ae2c6987ed55bd4d130f3d9 ]]; then
+                printf '%s\t0\tskipped-identical-tree\n' "$baseline" >> "$evidence_dir/rehearsals.tsv"
+                continue
+              fi
+              flags+=(--same-schema-rebuild)
+            fi
             started=$SECONDS
             result=0
-            sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" || result=$?
+            sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" "${flags[@]}" || result=$?
             printf '%s\t%s\t%s\n' "$baseline" "$((SECONDS-started))" "$result" >> "$evidence_dir/rehearsals.tsv"
             if [[ "$result" != 0 ]]; then exit "$result"; fi
           done
