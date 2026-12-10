@@ -9,6 +9,7 @@ export async function checkEvaluationObjective(browser, base) {
   const ctx = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
   const errors = [], posted = [];
   let saved = null, status = 422, canManage = true, releaseSend;
+  let observationsStatus = 200, failRefreshAfterSave = false;
   const waitSend = new Promise(resolve => { releaseSend = resolve; });
   try {
     await ctx.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
@@ -24,6 +25,7 @@ export async function checkEvaluationObjective(browser, base) {
         await waitSend;
         if (status !== 201) return route.fulfill({ status, json: { message: 'Synthetic rejection' } });
         saved = { ...payload, id, eventId: event, criteria: [] };
+        if (failRefreshAfterSave) observationsStatus = 503;
         return route.fulfill({ status, json: saved });
       }
       if (method !== 'GET') {
@@ -35,7 +37,9 @@ export async function checkEvaluationObjective(browser, base) {
       if (path === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (path === '/api/notifications') return route.fulfill({ json: { unreadCount: 0, newItems: [], earlierItems: [] } });
       if (path.endsWith('/evaluation/objectives')) return route.fulfill({ json: saved ? [saved] : [] });
-      if (path.endsWith('/evaluation/observations')) return route.fulfill({ json: [] });
+      if (path.endsWith('/evaluation/observations')) return route.fulfill({
+        status: observationsStatus, json: observationsStatus === 200 ? [] : { message: 'Synthetic refresh failure' },
+      });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
     });
     const path = '/events/' + event + '/evaluation';
@@ -84,9 +88,29 @@ export async function checkEvaluationObjective(browser, base) {
     assert.equal(posted.length, 3);
     assert.deepEqual(posted[2], { code: 'OBJ-42', title: 'Kontrola evidence', description: 'Ověřit úplnost záznamu.', weight: 3, status: 'ACTIVE' });
     assert(await open.evaluate(node => document.activeElement === node));
+
+    failRefreshAfterSave = true;
+    await open.click();
+    await code.fill('OBJ-43');
+    await title.fill('Kontrola druhého cíle');
+    await desc.fill('Ověřit uložení po výpadku čtení.');
+    await weight.fill('2');
+    await create.click();
+    await dialog.waitFor({ state: 'hidden' });
+    const refresh = page.getByRole('button', { name: 'Obnovit', exact: true });
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Obnovit');
+    assert(await refresh.isVisible());
+    assert.equal(await open.count(), 0);
+    assert.equal(await page.getByText('Kontrola druhého cíle', { exact: true }).count(), 0);
+    assert.equal(posted.length, 4);
+    observationsStatus = 200;
+    await refresh.click();
+    await page.getByText('Kontrola druhého cíle', { exact: true }).waitFor();
+    assert.equal(posted.length, 4);
+
     canManage = false;
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText('Kontrola evidence', { exact: true }).waitFor();
+    await page.getByText('Kontrola druhého cíle', { exact: true }).waitFor();
     assert.equal(await open.count(), 0);
     assert.deepEqual(errors, []);
     console.log('Evaluation objective at 390 px: labels and keyboard focus, required description and whole-number weight, refusal preserves draft; reader has no create action.');

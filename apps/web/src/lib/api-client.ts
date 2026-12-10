@@ -1570,10 +1570,11 @@ export class CyrisApiClient {
 
   async listEvaluationObjectives(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`);
+    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`, signal);
   }
 
   async createEvaluationObjective(
@@ -1593,10 +1594,11 @@ export class CyrisApiClient {
 
   async listEvaluationObservations(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`);
+    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`, signal);
   }
 
   async createEvaluationObservation(
