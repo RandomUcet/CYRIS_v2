@@ -11,6 +11,10 @@ export interface CommunicationsCopy {
   searchPlaceholder: string;
   emptyFolder: string;
   selectThreadPrompt: string;
+  threadLoading: string;
+  threadRetryMessage: string;
+  threadUnavailable: string;
+  threadRetry: string;
   composeTitle: string;
   recipientsLabel: string;
   usersGroup: string;
@@ -100,6 +104,10 @@ const CS: CommunicationsCopy = {
   searchPlaceholder: 'Hledat ve zprávách…',
   emptyFolder: 'V této složce nejsou žádné zprávy.',
   selectThreadPrompt: 'Vyberte vlákno vlevo nebo vytvořte novou interní zprávu.',
+  threadLoading: 'Načítám konverzaci…',
+  threadRetryMessage: 'Konverzaci se nepodařilo načíst.',
+  threadUnavailable: 'Konverzace není dostupná.',
+  threadRetry: 'Zkusit znovu',
   composeTitle: 'Nová interní zpráva',
   recipientsLabel: 'Příjemci (účastníci nebo týmy)',
   usersGroup: 'Účastníci operace',
@@ -189,6 +197,10 @@ const EN: CommunicationsCopy = {
   searchPlaceholder: 'Search messages…',
   emptyFolder: 'No messages in this folder.',
   selectThreadPrompt: 'Select a conversation on the left or compose a new internal message.',
+  threadLoading: 'Loading conversation…',
+  threadRetryMessage: 'The conversation could not be loaded.',
+  threadUnavailable: 'This conversation is unavailable.',
+  threadRetry: 'Try again',
   composeTitle: 'Compose internal message',
   recipientsLabel: 'Recipients (participants or teams)',
   usersGroup: 'Operation participants',
@@ -279,6 +291,10 @@ const DE: CommunicationsCopy = {
   searchPlaceholder: 'Nachrichten durchsuchen…',
   emptyFolder: 'Keine Nachrichten in diesem Ordner.',
   selectThreadPrompt: 'Wählen Sie links eine Unterhaltung oder verfassen Sie eine neue Nachricht.',
+  threadLoading: 'Unterhaltung wird geladen…',
+  threadRetryMessage: 'Die Unterhaltung konnte nicht geladen werden.',
+  threadUnavailable: 'Diese Unterhaltung ist nicht verfügbar.',
+  threadRetry: 'Erneut versuchen',
   composeTitle: 'Interne Nachricht verfassen',
   recipientsLabel: 'Empfänger (Teilnehmer oder Teams)',
   usersGroup: 'Einsatzteilnehmer',
@@ -369,6 +385,10 @@ const PL: CommunicationsCopy = {
   searchPlaceholder: 'Szukaj w wiadomościach…',
   emptyFolder: 'Brak wiadomości w tym folderze.',
   selectThreadPrompt: 'Wybierz wątek po lewej lub utwórz nową wiadomość wewnętrzną.',
+  threadLoading: 'Wczytywanie rozmowy…',
+  threadRetryMessage: 'Nie udało się wczytać rozmowy.',
+  threadUnavailable: 'Ta rozmowa jest niedostępna.',
+  threadRetry: 'Spróbuj ponownie',
   composeTitle: 'Nowa wiadomość wewnętrzna',
   recipientsLabel: 'Odbiorcy (uczestnicy lub zespoły)',
   usersGroup: 'Uczestnicy operacji',
