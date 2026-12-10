@@ -125,7 +125,12 @@ try{
     } finally {
       await page.unroute(eventListUrl,projectEventList);
     }
-    await controlLink.click();
+    // Start the next journey with an unmocked document after the admin outage test.
+    // The verified link still selects the operation, without reusing prefetched fixture data.
+    const controlHref=await controlLink.getAttribute('href');
+    assert.equal(controlHref,'/events/'+fixture.event+'/excon');
+    await page.goto(base+controlHref,{waitUntil:'domcontentloaded'});
+    await page.waitForURL(url=>url.pathname===controlHref);
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();
     await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();
