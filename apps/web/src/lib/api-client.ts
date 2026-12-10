@@ -1579,7 +1579,7 @@ export class CyrisApiClient {
   async createEvaluationObjective(
     eventId: string,
     payload: CreateEvaluationObjectiveRequest
-  ): Promise<{ ok: boolean; data?: EvaluationObjective; error?: string }> {
+  ): Promise<{ ok: boolean; data?: EvaluationObjective; error?: string; status?: number }> {
     return this.postJson<EvaluationObjective>(`/events/${eventId}/evaluation/objectives`, payload);
   }
 
