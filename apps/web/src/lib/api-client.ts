@@ -1624,8 +1624,8 @@ export class CyrisApiClient {
   async lockEvaluation(
     eventId: string,
     payload?: LockEvaluationRequest
-  ): Promise<{ ok: boolean; data?: { locked: boolean; lockedAt: string }; error?: string }> {
-    return this.postJson<{ locked: boolean; lockedAt: string }>(`/events/${eventId}/evaluation/lock`, payload ?? {});
+  ): Promise<{ ok: boolean; data?: { status: string; message: string }; error?: string; status?: number }> {
+    return this.postJson<{ status: string; message: string }>(`/events/${eventId}/evaluation/lock`, payload ?? {});
   }
 
   async publishEvaluation(

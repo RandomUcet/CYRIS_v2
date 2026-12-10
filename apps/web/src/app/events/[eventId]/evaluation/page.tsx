@@ -30,6 +30,7 @@ import {
 } from '@cyris/contracts';
 import { observationCopy } from './observation-copy';
 import { objectiveCopy } from './objective-copy';
+import { lockCopy } from './lock-copy';
 import styles from './observations.module.css';
 
 const observationRecordRoutes: Record<EvaluationObservationRecordType, string> = {
@@ -70,6 +71,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const copy = observationCopy[locale];
   const formId = useId();
   const objective = objectiveCopy[locale];
+  const lock = lockCopy[locale];
 
   const activeTab = pathname.endsWith('/observations') ? 'OBSERVATIONS' : 'OBJECTIVES';
 
@@ -104,10 +106,21 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const refreshEvaluationButton = useRef<HTMLButtonElement>(null);
 
   const [locking, setLocking] = useState(false);
+  const [showLockDialog, setShowLockDialog] = useState(false);
+  const [lockOutcome, setLockOutcome] = useState<'unknown' | 'rejected' | null>(null);
+  const lockInFlight = useRef(false);
+  const restoreLockFocus = useRef(false);
+  const finalPhase = objectives.some(item => item.status === 'PUBLISHED') ? 'published'
+    : objectives.some(item => item.status === 'LOCKED') ? 'locked' : null;
+
 
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
   useDialogAccessibility(showAddObjModal && canManage, () => { if (!submittingObj) setShowAddObjModal(false); });
-  const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
+  const canLock = !viewAs && hasPermission('evaluation.lock', eventId) && !previewInvalid;
+  const lockEligible = canLock && ready && objectives.length > 0 && !finalPhase;
+  useDialogAccessibility(showLockDialog && canLock, () => {
+    if (!lockInFlight.current) setShowLockDialog(false);
+  });
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
   const fetchData = useCallback(async () => {
@@ -136,6 +149,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       setObjectives(nextObjectives);
       setObservations(obsRes.data);
       setSelectedObjectiveId(current => nextObjectives.some(objective => objective.id === current) ? current : '');
+      return nextObjectives;
+
     } catch {
       if (!controller.signal.aborted) fail();
     } finally {
@@ -235,13 +250,39 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     }
   };
 
+  const handleRefresh = async () => {
+    if (lockInFlight.current) return;
+    if (await fetchData()) setLockOutcome(null);
+  };
+
+  useEffect(() => {
+    if (!restoreLockFocus.current || locking || loading) return;
+    restoreLockFocus.current = false;
+    if (document.activeElement === document.body) refreshEvaluationButton.current?.focus();
+  }, [locking, loading]);
+
   const handleLockEvaluation = async () => {
-    if (!confirm('Lock evaluation? This prevents further edits to live observations.')) return;
+    if (!showLockDialog || !lockEligible || lockOutcome === 'unknown' || lockInFlight.current) return;
+    lockInFlight.current = true;
     setLocking(true);
+    setLockOutcome(null);
+    let response: Awaited<ReturnType<typeof apiClient.lockEvaluation>> | undefined;
     try {
-      await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
-      fetchData();
+      response = await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
+    } catch {
+      // A transport failure does not determine whether the write reached the server.
+    }
+    restoreLockFocus.current = true;
+    setShowLockDialog(false);
+    try {
+      const current = await fetchData();
+      const confirmed = current?.some(item => item.status === 'LOCKED' || item.status === 'PUBLISHED');
+      if (!confirmed) {
+        const rejected = !response?.ok && !!response?.status && response.status >= 400 && response.status < 500;
+        setLockOutcome(rejected ? 'rejected' : 'unknown');
+      }
     } finally {
+      lockInFlight.current = false;
       setLocking(false);
     }
   };
@@ -254,8 +295,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
             ref={refreshEvaluationButton}
-            onClick={fetchData}
-            disabled={loading}
+            onClick={handleRefresh}
+            disabled={loading || locking}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -281,21 +322,27 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               {objective.open}
             </button>
           )}
-          {canLock && ready && (
+          {lockEligible && (
             <button
-              onClick={handleLockEvaluation}
-              disabled={locking}
+              onClick={() => { setLockOutcome(null); setShowLockDialog(true); }}
+              disabled={locking || lockOutcome === 'unknown'}
               className="btn btn-ghost"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <Lock size={13} />
-              Lock
+              {lock.action}
             </button>
           )}
         </div>
       }
     >
       <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1400px' }}>
+        {ready && finalPhase && (
+          <p role="status" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[finalPhase]}</p>
+        )}
+        {canLock && lockOutcome && (
+          <p role="alert" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[lockOutcome]}</p>
+        )}
         {/* Navigation Tabs */}
         <div
           style={{
@@ -353,7 +400,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
         ) : loadError ? (
-          <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={fetchData} />
+          <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={handleRefresh} />
         ) : activeTab === 'OBSERVATIONS' ? (
           <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
@@ -706,6 +753,21 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         )}
       </div>
 
+      {showLockDialog && canLock && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!lockInFlight.current) setShowLockDialog(false); }}>
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={`${formId}-lock-heading`}
+            aria-describedby={`${formId}-lock-description`} onClick={event => event.stopPropagation()} style={{ maxWidth: '440px' }}>
+            <h3 id={`${formId}-lock-heading`} style={{ margin: '0 0 8px', fontSize: '15px' }}>{lock.heading}</h3>
+            <p id={`${formId}-lock-description`} style={{ margin: '0 0 16px', color: 'var(--color-text-secondary)' }}>{lock.explanation}</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px' }}>
+              <button type="button" className="btn btn-secondary" disabled={locking} onClick={() => setShowLockDialog(false)}>{lock.cancel}</button>
+              <button type="button" className="btn btn-primary" disabled={locking || !lockEligible} onClick={() => void handleLockEvaluation()}>
+                {locking ? lock.pending : lock.confirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* New Objective Modal */}
       {showAddObjModal && canManage && (
         <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
