@@ -45,6 +45,9 @@ export default function CommunicationsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [threadDetail, setThreadDetail] = useState<CommunicationThreadDetail | null>(null);
+  const [threadLoad, setThreadLoad] = useState<{ id: string; state: 'loading' | 'retrying' | 'retry' | 'unavailable' } | null>(null);
+  const focusAfterRetry = useRef<string | null>(null);
+  const selectedLoad = threadLoad?.id === selectedThreadId ? threadLoad.state : null;
   const [composing, setComposing] = useState(false);
 
   // Inline draft editing state
@@ -149,23 +152,28 @@ export default function CommunicationsPage() {
   const threadRequest = useRef(0);
   const threadEvent = useRef(eventId);
   threadEvent.current = eventId;
-  const openThread = async (threadId: string) => {
+  const openThread = async (threadId: string, retry = false) => {
     if (busy) return;
     const request = ++threadRequest.current;
     setComposing(false);
     setEditingDraftId(null);
     setSelectedThreadId(threadId);
     setThreadDetail(null);
+    setThreadLoad({ id: threadId, state: retry ? 'retrying' : 'loading' });
+    focusAfterRetry.current = retry ? threadId : null;
     setErrorMsg('');
     const res = await apiClient.getCommunicationThread(eventId, threadId);
     if (!aliveRef.current || request !== threadRequest.current || threadEvent.current !== eventId) return;
     if (res.ok && res.data?.threadId === threadId) {
+      setThreadLoad(null);
       setThreadDetail(res.data);
       if (activeView !== 'OUTBOUND_EMAIL') {
         void loadFolder(activeView, searchQuery, page);
       }
     } else {
-      setErrorMsg(res.error || copy.genericError);
+      focusAfterRetry.current = null;
+      const transient = !res.ok && (res.status == null || res.status === 408 || res.status === 429 || res.status >= 500);
+      setThreadLoad({ id: threadId, state: transient ? 'retry' : 'unavailable' });
     }
   };
 
@@ -448,6 +456,8 @@ export default function CommunicationsPage() {
               disabled={busy}
               onClick={() => {
                 threadRequest.current++;
+                focusAfterRetry.current = null;
+                setThreadLoad(null);
                 setComposing(true);
                 setSelectedThreadId(null);
                 setThreadDetail(null);
@@ -980,11 +990,34 @@ export default function CommunicationsPage() {
                   </div>
                 </>
               ) : !threadDetail || threadDetail.threadId !== selectedThreadId ? (
-                <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
+                selectedLoad === 'retry' || selectedLoad === 'retrying' ? (
+                  <div className={styles.infoBox}>
+                    <p role={selectedLoad === 'retrying' ? 'status' : 'alert'}>{selectedLoad === 'retrying' ? copy.threadLoading : copy.threadRetryMessage}</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      aria-disabled={selectedLoad === 'retrying'}
+                      onClick={() => {
+                        if (selectedThreadId && selectedLoad === 'retry') void openThread(selectedThreadId, true);
+                      }}
+                    >
+                      {copy.threadRetry}
+                    </button>
+                  </div>
+                ) : selectedLoad === 'loading' ? (
+                  <p className={styles.infoBox} role="status">{copy.threadLoading}</p>
+                ) : selectedLoad === 'unavailable' ? (
+                  <p className={styles.infoBox} role="alert">{copy.threadUnavailable}</p>
+                ) : <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
               ) : (
                 <>
                   <div className={styles.rowBetween}>
-                    <h2 className={styles.subject}>{threadDetail.subject}</h2>
+                    <h2 className={styles.subject} tabIndex={-1} ref={(heading) => {
+                      if (heading && focusAfterRetry.current === threadDetail.threadId) {
+                        focusAfterRetry.current = null;
+                        heading.focus();
+                      }
+                    }}>{threadDetail.subject}</h2>
                     {!readOnlyPreview && (
                       <button
                         type="button"

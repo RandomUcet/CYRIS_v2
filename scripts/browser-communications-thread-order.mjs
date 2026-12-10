@@ -10,6 +10,8 @@ export async function checkCommunicationsThreads(browser, base) {
   let releaseSlow, seenSlow;
   const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
   const errors=[];let released=false;
+  let currentStatus=200;
+  const detailReads=[];
   try {
    await context.addCookies([{name:'cyris_session',value:'only-isolated-browser-fixture',url:base}]);
    const page=await context.newPage();
@@ -31,7 +33,9 @@ export async function checkCommunicationsThreads(browser, base) {
      }
      if(path.includes('/communications/threads/')){
        const id=path.split('/').at(-1);
+       detailReads.push(id);
        if(id==='earlier' && !released){seenSlow();await slow;}
+       if(id==='current' && currentStatus!==200) return route.fulfill({status:currentStatus,json:{message:'Synthetic thread error'}});
        const subject=id==='earlier'?'Earlier detail':'Current detail';
        const message={id:id+'-msg',threadId:id,status:'SENT',senderUserId:user,senderName:'Fixture sender',subject,body:'Fixture content',recipients:[],links:[],sentAt:now,createdAt:now,updatedAt:now};
        return route.fulfill({json:{threadId:id,subject,archived:false,messages:[message]}}).catch(()=>{});
@@ -77,6 +81,27 @@ export async function checkCommunicationsThreads(browser, base) {
    assert(await links.evaluate(el=>document.activeElement===el),'After removal the link selector regains focus');
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'Only for earlier thread');
    await removeDoc.waitFor();
+   currentStatus=503;
+   await current.click();
+   await page.getByRole('alert').getByText('The conversation could not be loaded.',{exact:true}).waitFor();
+   assert.equal(await draft.count(),0);
+   assert.equal(await oldTitle.count(),0);
+   await earlier.waitFor();
+   await current.waitFor();
+   const retry=page.getByRole('button',{name:'Try again',exact:true});
+   const beforeRetry=detailReads.length;
+   currentStatus=200;
+   await retry.click();
+   await currentTitle.waitFor();
+   assert.deepEqual(detailReads.slice(beforeRetry),['current']);
+   assert.equal(await draft.inputValue(),'Only for current thread');
+   await page.waitForFunction(()=>document.activeElement?.textContent==='Current detail');
+   assert.equal(await removeDoc.count(),0);
+   currentStatus=403;
+   await current.click();
+   await page.getByRole('alert').getByText('This conversation is unavailable.',{exact:true}).waitFor();
+   assert.equal(await retry.count(),0);
+   assert.equal(await draft.count(),0);
    await page.getByRole('button',{name:'New message',exact:true}).click();
    await page.getByRole('heading',{name:'Compose internal message',exact:true}).waitFor();
    await links.selectOption('one-case');
