@@ -1392,9 +1392,10 @@ export class CyrisApiClient {
 
   async getTask(
     eventId: string,
-    taskId: string
-  ): Promise<{ ok: boolean; data?: OperationalTaskDetail; error?: string }> {
-    return this.fetchJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}`);
+    taskId: string,
+    signal?: AbortSignal
+  ) {
+    return this.fetchJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}`, signal);
   }
 
   async createTask(
