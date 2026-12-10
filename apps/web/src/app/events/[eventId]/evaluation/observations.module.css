@@ -105,3 +105,97 @@
     align-items: flex-start;
   }
 }
+
+.objectivesPanel {
+  min-width: 0;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+
+.objectivesTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.objectivesTable th, .objectivesTable td {
+  text-align: start;
+  padding: 10px 12px;
+  vertical-align: top;
+}
+
+.objectivesTable thead {
+  background: var(--color-bg-panel);
+  color: var(--color-text-secondary);
+}
+
+.objectivesTable tbody tr {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.objectiveIdentifier {
+  color: var(--color-accent-ops);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.objectiveDescription {
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+}
+
+.noObjectives {
+  margin: 0;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.mobileObjectiveLabel {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .objectivesTable, .objectivesTable tbody {
+    display: block;
+  }
+
+  .objectivesTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .objectivesTable tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+    padding: 12px;
+  }
+
+  .objectivesTable tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .objectivesTable td {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .objectiveCode, .objectiveName {
+    grid-column: 1 / -1;
+  }
+
+  .mobileObjectiveLabel {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--color-text-secondary);
+    font-size: 11px;
+  }
+}

@@ -1,5 +1,7 @@
 export const objectiveCopy = {
   cs: {
+    titleAndDescription: 'Název a popis', category: 'Kategorie', criteria: 'Kritéria', general: 'Obecná',
+    empty: 'Pro tuto operaci nejsou žádné cíle hodnocení.',
     open: 'Nový cíl', title: 'Přidat cíl hodnocení', close: 'Zavřít',
     code: 'Kód cíle', name: 'Název', description: 'Popis', weight: 'Váha',
     create: 'Vytvořit cíl', pending: 'Vytvářím cíl…',
@@ -9,6 +11,8 @@ export const objectiveCopy = {
     unconfirmed: 'Uložení se nepodařilo ověřit. Před dalším pokusem zkontrolujte seznam cílů. Koncept zůstane ve formuláři.',
   },
   en: {
+    titleAndDescription: 'Title and description', category: 'Category', criteria: 'Criteria', general: 'General',
+    empty: 'No evaluation objectives have been recorded for this operation.',
     open: 'New Objective', title: 'Add Evaluation Objective', close: 'Close',
     code: 'Objective Code', name: 'Title', description: 'Description', weight: 'Weight',
     create: 'Create Objective', pending: 'Creating objective…',
@@ -18,6 +22,8 @@ export const objectiveCopy = {
     unconfirmed: 'The save could not be confirmed. Check the objectives list before retrying. Your draft will remain in the form.',
   },
   de: {
+    titleAndDescription: 'Titel und Beschreibung', category: 'Kategorie', criteria: 'Kriterien', general: 'Allgemein',
+    empty: 'Für diesen Einsatz wurden keine Bewertungsziele erfasst.',
     open: 'Neues Ziel', title: 'Bewertungsziel hinzufügen', close: 'Schließen',
     code: 'Zielcode', name: 'Titel', description: 'Beschreibung', weight: 'Gewichtung',
     create: 'Ziel erstellen', pending: 'Ziel wird erstellt…',
@@ -27,6 +33,8 @@ export const objectiveCopy = {
     unconfirmed: 'Das Speichern konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch die Zielliste. Ihr Entwurf bleibt im Formular erhalten.',
   },
   pl: {
+    titleAndDescription: 'Tytuł i opis', category: 'Kategoria', criteria: 'Kryteria', general: 'Ogólna',
+    empty: 'Nie zapisano celów oceny dla tej operacji.',
     open: 'Nowy cel', title: 'Dodaj cel oceny', close: 'Zamknij',
     code: 'Kod celu', name: 'Tytuł', description: 'Opis', weight: 'Waga',
     create: 'Utwórz cel', pending: 'Tworzenie celu…',
