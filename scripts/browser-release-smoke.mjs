@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkLegalCatalogComparison} from './browser-legal-catalog-comparison.mjs';
+import {checkLegalCatalogRecovery} from './browser-legal-catalog-recovery.mjs';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkLegalCorpusStatus} from './browser-legal-corpus-status.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -26,6 +29,9 @@ async function login(email){
 }
 try{
   await checkCommunicationsThreads(browser,base);
+  await checkLegalCorpusStatus(browser,base);
+  await checkLegalCatalogRecovery(browser,base);
+  await checkLegalCatalogComparison(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
