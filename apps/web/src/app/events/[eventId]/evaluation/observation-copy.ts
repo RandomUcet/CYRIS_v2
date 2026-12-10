@@ -16,6 +16,8 @@ const en = {
   saved: 'Observation saved.',
   missingNote: 'Enter an observation note.',
   saveError: 'The observation could not be saved.',
+  workspaceUnavailable: 'Evaluation data could not be loaded. Try refreshing.',
+  workspaceForbidden: 'Evaluation is not available for this operation.',
   recordUnavailable: 'The selected record is unavailable. Select another record or clear the selection.',
   types: {
     NOTE: 'Note',
@@ -46,6 +48,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
     saved: 'Pozorování bylo uloženo.',
     missingNote: 'Zadejte poznámku k pozorování.',
     saveError: 'Pozorování se nepodařilo uložit.',
+    workspaceUnavailable: 'Hodnocení se nepodařilo načíst. Zkuste obnovit stránku.',
+    workspaceForbidden: 'Hodnocení této operace není dostupné.',
     recordUnavailable: 'Vybraný záznam není dostupný. Vyberte jiný záznam nebo zrušte výběr.',
     types: {
       NOTE: 'Poznámka',
@@ -73,6 +77,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
     saved: 'Beobachtung gespeichert.',
     missingNote: 'Geben Sie eine Beobachtungsnotiz ein.',
     saveError: 'Die Beobachtung konnte nicht gespeichert werden.',
+    workspaceUnavailable: 'Bewertungsdaten konnten nicht geladen werden. Versuchen Sie, die Ansicht zu aktualisieren.',
+    workspaceForbidden: 'Für diesen Einsatz ist keine Bewertung verfügbar.',
     recordUnavailable: 'Der gewählte Datensatz ist nicht verfügbar. Wählen Sie einen anderen oder löschen Sie die Auswahl.',
     types: {
       NOTE: 'Notiz',
@@ -100,6 +106,8 @@ export const observationCopy: Record<SupportedLocale, typeof en> = {
     saved: 'Obserwacja została zapisana.',
     missingNote: 'Wpisz notatkę z obserwacji.',
     saveError: 'Nie udało się zapisać obserwacji.',
+    workspaceUnavailable: 'Nie udało się wczytać oceny. Spróbuj odświeżyć widok.',
+    workspaceForbidden: 'Ocena tej operacji nie jest dostępna.',
     recordUnavailable: 'Wybrany rekord jest niedostępny. Wybierz inny rekord lub wyczyść wybór.',
     types: {
       NOTE: 'Notatka',
