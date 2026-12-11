@@ -57,6 +57,8 @@ export async function checkEvaluationLock(browser, base) {
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(writes, 0);
     await trigger.press('Enter');
+    await dialog.waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Zrušit');
     await confirm.press('Enter');
     await page.getByRole('alert').getByText(/Uzamčení se nepodařilo potvrdit/).waitFor();
     await dialog.waitFor({ state: 'hidden' });
