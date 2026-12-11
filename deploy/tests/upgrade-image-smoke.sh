@@ -95,6 +95,23 @@ object() {
     mc "$1" "probe/$S3_AUDIT_BUCKET/recovery-check"
   ' sh "$1"
 }
+workspace_probe() {
+  [[ "$baseline" != 2.7.0 ]] || python3 deploy/tests/upgrade-workspace-probe.py "$1" "$stage/workspace-password"
+}
+seed_workspace() {
+  [[ "$baseline" == 2.7.0 ]] || return 0
+  local hash
+  (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(27))' > "$stage/workspace-password")
+  hash=$("${compose[@]}" run --rm --no-deps -T --entrypoint node api -e '
+    const fs = require("node:fs");
+    const { hash, argon2id } = require("argon2");
+    hash(fs.readFileSync(0, "utf8").trim(), {type: argon2id})
+      .then(value => console.log(value)).catch(() => { process.exitCode = 1; });
+  ' < "$stage/workspace-password")
+  [[ "$hash" == '$argon2id$'* ]]
+  "${compose[@]}" exec -T postgres psql -U cyris -d cyris -v ON_ERROR_STOP=1 \
+    -v "fixture_hash=$hash" < deploy/tests/upgrade-workspace-fixture.sql
+}
 probe() {
   "${compose[@]}" exec -T api curl -fsS http://127.0.0.1:4000/health/ready >/dev/null
   curl -fsS http://127.0.0.1:13100/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["version"]==sys.argv[1]' "$1"
@@ -102,6 +119,7 @@ probe() {
 }
 "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-migrate.js
 [[ $(sql 'select count(*) from drizzle.__drizzle_migrations') == "$count" ]]
+seed_workspace
 sql "insert into events(id,slug,name,status) values ('00000000-0000-4000-8000-000000000001','upgrade-fixture','Upgrade fixture','ARCHIVED');
 insert into audit_events(id,event_id,actor_type,action,category) values ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001','SYSTEM','upgrade.fixture','administration')"
 before=$(sql "select to_jsonb(a)::text from audit_events a where id='00000000-0000-4000-8000-000000000002'")
@@ -110,6 +128,7 @@ echo before | object pipe
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$baseline"
 verify_running_images baseline
+workspace_probe baseline
 "${compose[@]}" stop api worker web
 sql "insert into outbox_events(id,event_type,payload,status) values
  ('00000000-0000-4000-8000-000000000011','notification.email','{\"fixture\":true}','MAIL_QUEUED'),
@@ -135,6 +154,7 @@ PY
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
 probe "$candidate"
 verify_running_images candidate
+workspace_probe candidate
 [[ $(sql "select to_jsonb(a)::text from audit_events a where id='00000000-0000-4000-8000-000000000002'") == "$before" ]]
 [[ $(object cat) == before ]]
 [[ $("${compose[@]}" exec -T redis redis-cli get recovery-check) == before ]]
@@ -155,4 +175,5 @@ verify_running_images rollback
 [[ $(sql "select count(*) from outbox_events where id in ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000013') and status='MAIL_UNKNOWN' and last_error='restored_snapshot' and payload='{}'::jsonb") == 3 ]]
 [[ $(sql "select status from outbox_events where id='00000000-0000-4000-8000-000000000014'") == MAIL_ACCEPTED ]]
 [[ $(sql "select status from outbox_events where id='00000000-0000-4000-8000-000000000015' and payload='{\"fixture\":true}'::jsonb") == PROCESSED ]]
+workspace_probe rollback
 echo "Published $baseline -> built $candidate -> encrypted restore $baseline passed."
