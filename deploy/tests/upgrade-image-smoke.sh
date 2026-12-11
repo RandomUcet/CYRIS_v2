@@ -4,6 +4,9 @@ set -Eeuo pipefail
 [[ $EUID == 0 && ${GITHUB_ACTIONS:-} == true ]] || exit 2
 cd "$(dirname "$0")/../.."
 baseline="${1:-}"
+mode="${2:-}"
+[[ $# -ge 1 && $# -le 2 ]]
+[[ -z "$mode" || "$mode" == --same-schema-rebuild ]]
 case "$baseline" in
   2.4.22) checksum=2e9832419cdfc5a33d09c79bbbf749bdd212f228135840140685ec0a059311a8; count=35 ;;
   2.5.1) checksum=f4ed8dc43c40a3d72e020b24348a68ba545246a0aaa7b44edc1cc290722abbd4; count=42 ;;
@@ -12,14 +15,22 @@ case "$baseline" in
   2.5.4) checksum=ce7a6e66a0a95f9f0c66d17ccbbf469e8829ac0d97a1088036ec84c0a087f78f; count=45 ;;
   2.5.5) checksum=a1e5628b1ce3a3be592397b7cd3939fa6ce97061dc52f36f6d5fb3604268b111; count=45 ;;
   2.6.0) checksum=35aabdb70d4fd7dbdafad5c4653266c5eca06f1d4b6c74868579c33b0d39befa; count=47 ;;
+  2.7.0) checksum=6a7988e524c6834c7de8bae969012835724568806e253529012797e8f1ec8520; count=53 ;;
   *) exit 2 ;;
 esac
 candidate="$(cat VERSION)"
 [[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 candidate_count="$(python3 -c 'import json; print(len(json.load(open("packages/db/migrations/meta/_journal.json"))["entries"]))')"
 [[ "$candidate_count" =~ ^[0-9]+$ && "$candidate_count" -ge "$count" ]]
-# Equal version labels are allowed only for a strictly newer schema candidate.
-if [[ "$candidate" == "$baseline" ]]; then [[ "$candidate_count" -gt "$count" ]]; fi
+# The explicit latest-release rebuild mode is CI-only. It allows unchanged
+# migrations, not changed migration content with the same number of entries.
+if [[ "$mode" == --same-schema-rebuild ]]; then
+  [[ "$baseline" == 2.7.0 && "$candidate" == "$baseline" ]]
+fi
+if [[ "$candidate" == "$baseline" && "$candidate_count" == "$count" ]]; then
+  [[ "$mode" == --same-schema-rebuild ]]
+  [[ "$(git rev-parse HEAD:packages/db/migrations)" == 468e6c0fb3b4d780b071023ff1b3fb3ec7a273b5 ]]
+fi
 stage=$(mktemp -d)
 export CYRIS_ETC_DIR="$stage/etc" CYRIS_OPT_DIR="$stage/opt" CYRIS_VAR_DIR="$stage/data" CYRIS_BACKUPS_DIR="$stage/backups"
 export COMPOSE_PROJECT_NAME="upgrade-${GITHUB_RUN_ID:-$$}-${baseline//./-}"

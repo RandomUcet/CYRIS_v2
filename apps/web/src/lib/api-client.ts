@@ -500,8 +500,8 @@ export class CyrisApiClient {
   async createIncident(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/incidents`, data);
   }
-  async getCases(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/cases`);
+  async getCases(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/cases`, signal);
   }
   async getCase(eventId: string, caseId: string) {
     return this.fetchJson<any>(`/events/${eventId}/cases/${caseId}`);
@@ -547,8 +547,8 @@ export class CyrisApiClient {
       `/events/${eventId}/lab/units/${unitId}/workers`
     );
   }
-  async getLabAnalysis(eventId: string, analysisId: string) {
-    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}`);
+  async getLabAnalysis(eventId: string, analysisId: string, signal?: AbortSignal) {
+    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}`, signal);
   }
   async createLabAnalysis(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/lab`, data);
@@ -1392,9 +1392,10 @@ export class CyrisApiClient {
 
   async getTask(
     eventId: string,
-    taskId: string
-  ): Promise<{ ok: boolean; data?: OperationalTaskDetail; error?: string }> {
-    return this.fetchJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}`);
+    taskId: string,
+    signal?: AbortSignal
+  ) {
+    return this.fetchJson<OperationalTaskDetail>(`/events/${eventId}/tasks/${taskId}`, signal);
   }
 
   async createTask(
@@ -1570,16 +1571,17 @@ export class CyrisApiClient {
 
   async listEvaluationObjectives(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObjective[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`);
+    return this.fetchJson<EvaluationObjective[]>(`/events/${eventId}/evaluation/objectives${qs}`, signal);
   }
 
   async createEvaluationObjective(
     eventId: string,
     payload: CreateEvaluationObjectiveRequest
-  ): Promise<{ ok: boolean; data?: EvaluationObjective; error?: string }> {
+  ): Promise<{ ok: boolean; data?: EvaluationObjective; error?: string; status?: number }> {
     return this.postJson<EvaluationObjective>(`/events/${eventId}/evaluation/objectives`, payload);
   }
 
@@ -1593,10 +1595,11 @@ export class CyrisApiClient {
 
   async listEvaluationObservations(
     eventId: string,
-    query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string }> {
+    query?: Record<string, any>,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: EvaluationObservationItem[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
-    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`);
+    return this.fetchJson<EvaluationObservationItem[]>(`/events/${eventId}/evaluation/observations${qs}`, signal);
   }
 
   async createEvaluationObservation(
@@ -1614,17 +1617,15 @@ export class CyrisApiClient {
     return this.patchJson<EvaluationObservationDetail>(`/events/${eventId}/evaluation/observations/${observationId}`, payload);
   }
 
-  async getAfterActionReview(
-    eventId: string
-  ): Promise<{ ok: boolean; data?: AfterActionReviewResponse; error?: string }> {
-    return this.fetchJson<AfterActionReviewResponse>(`/events/${eventId}/evaluation/after-action`);
+  async getAfterActionReview(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<AfterActionReviewResponse>(`/events/${eventId}/evaluation/after-action`, signal);
   }
 
   async lockEvaluation(
     eventId: string,
     payload?: LockEvaluationRequest
-  ): Promise<{ ok: boolean; data?: { locked: boolean; lockedAt: string }; error?: string }> {
-    return this.postJson<{ locked: boolean; lockedAt: string }>(`/events/${eventId}/evaluation/lock`, payload ?? {});
+  ): Promise<{ ok: boolean; data?: { status: string; message: string }; error?: string; status?: number }> {
+    return this.postJson<{ status: string; message: string }>(`/events/${eventId}/evaluation/lock`, payload ?? {});
   }
 
   async publishEvaluation(

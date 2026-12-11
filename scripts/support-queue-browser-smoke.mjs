@@ -133,6 +133,10 @@ try {
 
     const participant = await signIn(fixture.requesterEmail);
     assert.equal(await assigned(participant).count(), 0);
+    const counts = await participant.request.get(api + '?page=1&queue=ACTIVE');
+    assert.equal(counts.status(), 200);
+    assert.equal((await counts.json()).resolvedCount, 1, 'Only this participant’s resolved requests in this operation count');
+    await participant.getByRole('button', { name: 'Vyřešeno 1', exact: true }).waitFor();
     assert.equal(await requestButton(participant, otherTitle).count(), 0);
     const disallowed = await participant.request.get(api + '?page=1&queue=ASSIGNED_TO_ME');
     assert.equal(disallowed.status(), 403);
@@ -143,9 +147,24 @@ try {
     await capture(participant, 'participant-reply', [390]);
     await changeRequest(participant, 'resolve', () => participant.getByRole('button', { name: 'Označit jako vyřešené' }).click());
     await requestButton(participant, primaryTitle).waitFor({ state: 'hidden' });
-    await participant.getByRole('button', { name: 'Vyřešeno', exact: true }).click();
+    await participant.setViewportSize({ width: 390, height: 844 });
+    // The requester has two resolved navigation requests and no active ones.
+    // Reload first, as a returning participant would, then filter the active inbox.
+    await participant.reload();
+    await requestButton(participant, 'Chybějící přehled úkolů').waitFor();
+    await participant.locator('.helpdesk-inbox select').selectOption('NAVIGATION');
+    await participant.getByText('Žádné aktivní žádosti. Uzavřené najdete pod filtrem „Vyřešeno“.', {
+      exact: true,
+    }).waitFor();
+    const resolved = participant.getByRole('button', { name: 'Vyřešeno 2', exact: true });
+    await resolved.click();
     await requestButton(participant, primaryTitle).waitFor();
-    console.log('Four locales, active and assigned queues, reassignment, participant reply, closure and access boundaries passed.');
+    await requestButton(participant, closedTitle).waitFor();
+    assert.equal(await resolved.getAttribute('aria-pressed'), 'true');
+    assert.equal(await requestButton(participant, 'Uzavřený dotaz jiného žadatele').count(), 0);
+    assert.equal(await requestButton(participant, 'Uzavřený dotaz jiné operace').count(), 0);
+    await capture(participant, 'participant-resolved-queue', [390]);
+    console.log('PASS: support reassignment, participant reply, closure, resolved count and requester/operation boundaries in Chromium.');
   }
   assert.deepEqual(browserErrors, []);
 } finally {
