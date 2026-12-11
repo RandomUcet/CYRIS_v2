@@ -151,6 +151,7 @@ export class SupportService {
     const open = totals.find(item => item.status === 'OPEN');
     return {
       ...result, page, pageSize, waiting: open?.count ?? 0, queueRevision: (open?.latest ?? '') + '/' + (open?.count ?? 0),
+      ...(canManage ? {} : { resolvedCount: totals.find(item => item.status === 'RESOLVED')?.count ?? 0 }),
       total: totals.reduce((sum, item) => sum + (!query.status || item.status === query.status ? item.queueCount : 0), 0),
       selectedThread: selectedRows[0] ? serialize(selectedRows[0]) : null,
     };
