@@ -92,11 +92,19 @@
   border-radius: var(--radius-sm);
 }
 
-.tableWrap {
+.results {
   background: var(--bg-panel);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
+}
+
+.tableScroll {
   overflow-x: auto;
+  border-radius: inherit;
+}
+
+.mobileTasks {
+  display: none;
 }
 
 .table {
@@ -220,6 +228,61 @@
 }
 
 @media (max-width: 680px) {
+  .tableScroll {
+    display: none;
+  }
+
+  .mobileTasks {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .mobileTasks > li {
+    min-width: 0;
+    padding: 11px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .mobileTasks > li + li {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .mobileTitle {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 650;
+    color: var(--text-primary);
+  }
+
+  .mobileBadges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mobileMeta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 12px;
+    margin: 8px 0 0;
+    font-size: 12px;
+  }
+
+  .mobileMeta:empty {
+    display: none;
+  }
+
+  .mobileMeta dt {
+    color: var(--text-muted);
+  }
+
+  .mobileMeta dd {
+    margin: 0;
+  }
+
   .modalGrid {
     grid-template-columns: 1fr;
   }

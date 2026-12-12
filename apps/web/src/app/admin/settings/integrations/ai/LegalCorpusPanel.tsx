@@ -10,7 +10,8 @@ export function LegalCorpusPanel(){
  const {locale,formatTime:time}=usePreferences();
  const tr=(cs:string,en:string,de:string,pl:string)=>locale==='cs'?cs:locale==='de'?de:locale==='pl'?pl:en;
  const [data,setData]=useState<LegalCorpusAdminStatus|null>(null);
- const [failed,setFailed]=useState(false);
+ const [statusProblem,setStatusProblem]=useState<'stale'|'unavailable'|null>(null);
+ const failed=statusProblem!==null;
  const [busy,setBusy]=useState(false);
  const [saving,setSaving]=useState(false);
  const [actionError,setActionError]=useState(false);
@@ -27,9 +28,10 @@ export function LegalCorpusPanel(){
   try{
    const result=await apiClient.getLegalCorpusStatus();
    if(!alive.current||request!==sequence.current)return;
-   if(result.ok&&result.data){setData(result.data);setFailed(false);}
-   else{if([401,403,404].includes(result.status??0))setData(null);setFailed(true);}
-  }catch{if(alive.current&&request===sequence.current)setFailed(true);}
+   if(result.ok&&result.data){setData(result.data);setStatusProblem(null);}
+   else if([401,403,404].includes(result.status??0)){setData(null);setStatusProblem('unavailable');}
+   else setStatusProblem('stale');
+  }catch{if(alive.current&&request===sequence.current)setStatusProblem('stale');}
   finally{if(request===sequence.current){lock.current=false;if(alive.current)setBusy(false);}}
  },[]);
  useEffect(()=>{
@@ -54,7 +56,7 @@ export function LegalCorpusPanel(){
   }catch{if(alive.current&&request===sequence.current)setActionError(true);}
   finally{
    if(alive.current&&request===sequence.current){
-    lock.current=false;setSaving(false);setFailed(true);void refresh();
+    lock.current=false;setSaving(false);setStatusProblem('stale');void refresh();
    }
   }
  }
@@ -72,7 +74,7 @@ export function LegalCorpusPanel(){
   }catch{if(alive.current&&request===sequence.current)setBootstrapError(true);}
   finally{
    if(alive.current&&request===sequence.current){
-    lock.current=false;setSaving(false);setFailed(true);void refresh();
+    lock.current=false;setSaving(false);setStatusProblem('stale');void refresh();
    }
   }
  }
@@ -103,7 +105,8 @@ export function LegalCorpusPanel(){
    <button type="button" className="btn btn-secondary" disabled={busy||saving} onClick={()=>void refresh()}><RefreshCw size={15} aria-hidden="true"/>{tr('Obnovit stav','Refresh status','Status aktualisieren','Odśwież stan')}</button>
   </header>
   <p className={styles.help}>{tr('Sdílený korpus pro všechny operace. Synchronizace nevyžaduje Spark.','Shared corpus for all operations. Synchronization does not require Spark.','Gemeinsamer Korpus für alle Operationen. Die Synchronisierung benötigt kein Spark.','Wspólny korpus dla wszystkich operacji. Synchronizacja nie wymaga Spark.')}</p>
-  {failed&&<p role="alert" className={styles.error}>{tr('Stav nelze ověřit. Údaje mohou být zastaralé; změny jsou blokovány.','Status unavailable. Data may be stale; controls are disabled.','Status nicht verfügbar. Daten können veraltet sein; Änderungen sind gesperrt.','Nie można zweryfikować stanu. Dane mogą być nieaktualne; zmiany są zablokowane.')}</p>}
+  {statusProblem==='unavailable'&&<p role="alert" className={styles.error}>{tr('Stav korpusu není dostupný.','Corpus status is unavailable.','Der Korpusstatus ist nicht verfügbar.','Stan korpusu jest niedostępny.')}</p>}
+  {statusProblem==='stale'&&<p role="alert" className={styles.error}>{tr('Stav nelze ověřit. Údaje mohou být zastaralé; změny jsou blokovány.','Status unavailable. Data may be stale; controls are disabled.','Status nicht verfügbar. Daten können veraltet sein; Änderungen sind gesperrt.','Nie można zweryfikować stanu. Dane mogą być nieaktualne; zmiany są zablokowane.')}</p>}
   {!data&&!failed&&<p role="status">{tr('Načítání stavu…','Loading status…','Status wird geladen…','Wczytywanie stanu…')}</p>}
   {data&&<>
    <dl className={styles.corpusMetrics}>
@@ -122,7 +125,9 @@ export function LegalCorpusPanel(){
    </div>
    {data.catalog&&<div className={styles.corpusJob}><strong>{tr('Automatický katalog e-Sbírky','Automatic e-Sbírka catalog','Automatischer e-Sbírka-Katalog','Automatyczny katalog e-Sbírka')}</strong>
     {data.catalog.supportedActs!==null&&<p className={styles.help}>{tr('Rozpoznané předpisy s odkazem na znění','Discovered acts with text references','Erkannte Rechtsakte mit Textverweisen','Rozpoznane akty z odnośnikami do tekstu')}: {number(data.catalog.supportedActs)}</p>}
-    <p className={styles.help}>{data.catalog.state==='CAPACITY_LIMIT'?tr('Dosažen dočasný kapacitní limit importu. Korpus není úplný.','Temporary import capacity limit reached. Corpus is incomplete.','Vorläufige Importgrenze erreicht. Korpus ist unvollständig.','Osiągnięto tymczasowy limit importu. Korpus jest niepełny.'):data.catalog.state==='SOURCE_UNAVAILABLE'?tr('Katalog nedostupný; automatický import bude opakován.','Catalog unavailable; automatic import will retry.','Katalog nicht verfügbar; automatischer Import wird wiederholt.','Katalog niedostępny; import zostanie ponowiony.'):data.catalog.state==='CATALOG_COVERED'?tr('Rozpoznané položky pokryty; úplnost všech dokumentů není ověřena.','Recognized entries covered; completeness of all documents is unverified.','Erkannte Einträge abgedeckt; Vollständigkeit aller Dokumente ungeprüft.','Rozpoznane pozycje uwzględnione; kompletność dokumentów niezweryfikowana.'):tr('Korpus se postupně rozšiřuje automaticky.','Corpus expands automatically in stages.','Korpus wird automatisch schrittweise erweitert.','Korpus jest automatycznie stopniowo rozszerzany.')}</p>
+    <p className={styles.help}>{data.catalog.state==='CAPACITY_LIMIT'?tr('Dosažen dočasný kapacitní limit importu. Korpus není úplný.','Temporary import capacity limit reached. Corpus is incomplete.','Vorläufige Importgrenze erreicht. Korpus ist unvollständig.','Osiągnięto tymczasowy limit importu. Korpus jest niepełny.'):data.catalog.state==='SOURCE_UNAVAILABLE'?(data.sync.paused
+     ?tr('Katalog je nedostupný. Další automatický pokus počká na obnovení synchronizace.','Catalog unavailable. The next automatic attempt waits for synchronization to resume.','Katalog nicht verfügbar. Der nächste automatische Versuch wartet auf die Wiederaufnahme der Synchronisierung.','Katalog niedostępny. Kolejna automatyczna próba poczeka na wznowienie synchronizacji.')
+     :tr('Katalog nedostupný; automatický import bude opakován.','Catalog unavailable; automatic import will retry.','Katalog nicht verfügbar; automatischer Import wird wiederholt.','Katalog niedostępny; import zostanie ponowiony.')):data.catalog.state==='CATALOG_COVERED'?tr('Rozpoznané položky pokryty; úplnost všech dokumentů není ověřena.','Recognized entries covered; completeness of all documents is unverified.','Erkannte Einträge abgedeckt; Vollständigkeit aller Dokumente ungeprüft.','Rozpoznane pozycje uwzględnione; kompletność dokumentów niezweryfikowana.'):tr('Korpus se postupně rozšiřuje automaticky.','Corpus expands automatically in stages.','Korpus wird automatisch schrittweise erweitert.','Korpus jest automatycznie stopniowo rozszerzany.')}</p>
    </div>}
    {data.job&&<div className={styles.corpusJob}><div className={styles.header}><strong>{tr('Poslední import','Latest import','Letzter Import','Ostatni import')} · {jobStatus(data.job.status)}</strong><span>{number(data.job.completedActs)} / {number(data.job.totalActs)}</span></div>
     {data.job.totalActs>0&&<progress aria-label={tr('Průběh importu','Import progress','Importfortschritt','Postęp importu')} max={data.job.totalActs} value={Math.min(data.job.totalActs,data.job.completedActs)}/>}

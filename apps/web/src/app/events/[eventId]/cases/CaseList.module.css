@@ -1,0 +1,32 @@
+.caseEntry {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+li:last-child > .caseEntry { border-bottom: 0; }
+
+.caseLink {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.caseLink strong { text-decoration: underline; text-underline-offset: .15em; }
+.caseLink:focus-visible { outline: 2px solid var(--accent-active); outline-offset: 3px; }
+
+.summary,
+.opened {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
