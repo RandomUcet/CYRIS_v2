@@ -57,6 +57,7 @@ const RS_LABELS: Record<
     phasesHeading: string;
     clockHeading: string;
     injectsHeading: string;
+    linkedInjectUnavailable: string;
     newPhase: string;
     newInject: string;
   }
@@ -79,6 +80,7 @@ const RS_LABELS: Record<
     phasesHeading: 'Fáze operace',
     clockHeading: 'Scénářové hodiny',
     injectsHeading: 'Scénářové vstupy',
+    linkedInjectUnavailable: 'Odkazovaný vstup není v dostupném režijním plánu této operace.',
     newPhase: 'Nová fáze',
     newInject: 'Nový vstup',
   },
@@ -100,6 +102,7 @@ const RS_LABELS: Record<
     phasesHeading: 'Operation phases',
     clockHeading: 'Scenario clock',
     injectsHeading: 'Scenario injects',
+    linkedInjectUnavailable: 'The linked inject is not available in this operation’s run sheet.',
     newPhase: 'New phase',
     newInject: 'New inject',
   },
@@ -121,6 +124,7 @@ const RS_LABELS: Record<
     phasesHeading: 'Einsatzphasen',
     clockHeading: 'Szenariouhr',
     injectsHeading: 'Szenario-Einspielungen',
+    linkedInjectUnavailable: 'Die verlinkte Einspielung ist im Ablaufplan dieses Einsatzes nicht verfügbar.',
     newPhase: 'Neue Phase',
     newInject: 'Neue Einspielung',
   },
@@ -142,6 +146,7 @@ const RS_LABELS: Record<
     phasesHeading: 'Fazy operacji',
     clockHeading: 'Zegar scenariusza',
     injectsHeading: 'Zdarzenia scenariusza',
+    linkedInjectUnavailable: 'Wskazane zdarzenie nie jest dostępne w planie tej operacji.',
     newPhase: 'Nowa faza',
     newInject: 'Nowe zdarzenie',
   },
@@ -194,6 +199,22 @@ function RunSheet({ eventId }: { eventId: string }) {
   const [modal, setModal] = useState<Modal | null>(null);
   const [reason, setReason] = useState('');
   const [filter, setFilter] = useState<InjectFilter>('all');
+  const [linkedInjectId, setLinkedInjectId] = useState('');
+  const linkedEntry = useRef<HTMLElement | null>(null);
+  const focusedInjectId = useRef('');
+
+  useEffect(() => {
+    const readLink = () => {
+      const match = /^#scenario-inject-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(window.location.hash);
+      const id = match?.[1].toLowerCase() ?? '';
+      if (id) setFilter('all');
+      focusedInjectId.current = '';
+      setLinkedInjectId(id);
+    };
+    readLink();
+    window.addEventListener('hashchange', readLink);
+    return () => window.removeEventListener('hashchange', readLink);
+  }, []);
 
   const request = useRef(0);
   const sheetRef = useRef<ScenarioControlRunSheet | null>(null);
@@ -206,15 +227,18 @@ function RunSheet({ eventId }: { eventId: string }) {
       const result = await apiClient.getScenarioControlRunSheet(eventId);
       if (request.current !== version) return;
       if (result.ok && result.data) {
-        setSheet(result.data);
+        setSheet({ ...result.data, injects: result.data.injects.filter(i => i.eventId === eventId) });
         setLoadError('');
         setStaleError('');
         setLastLoadedAt(new Date().toISOString());
-      } else if (sheetRef.current) {
+      } else if (sheetRef.current && ![401, 403, 404].includes(result.status ?? 0)) {
         setStaleError(result.error || labelsRef.current.staleWarning);
       } else {
         setSheet(null);
         setModal(null);
+        setStaleError('');
+        setLastLoadedAt(null);
+        focusedInjectId.current = '';
         setLoadError(
           result.error ||
             trRef.current('Režijní plán se nepodařilo načíst.', 'Could not load the run sheet.')
@@ -323,6 +347,14 @@ function RunSheet({ eventId }: { eventId: string }) {
 
   const selected = modal && 'id' in modal ? sheet?.injects.find((inject) => inject.id === modal.id) : undefined;
   const injects = sheet?.injects ?? [];
+  const linkedInject = canRead && injects.some(i => i.id === linkedInjectId);
+  useEffect(() => {
+    if (!linkedInject || !linkedEntry.current || focusedInjectId.current === linkedInjectId) return;
+    const entry = linkedEntry.current;
+    focusedInjectId.current = linkedInjectId;
+    entry.scrollIntoView({ block: 'center' });
+    entry.focus({ preventScroll: true });
+  }, [linkedInject, linkedInjectId, filter]);
   const ready = injects.filter(canReleaseNow);
   const manual = ready.find(
     (i) => i.releasePolicy !== 'AUTO_RELEASE' || i.triggerType === 'MANUAL' || i.triggerType === 'EXTERNAL'
@@ -727,6 +759,10 @@ function RunSheet({ eventId }: { eventId: string }) {
                 </div>
               )}
 
+              {linkedInjectId && !linkedInject && !refreshing && !staleError && (
+                <p role="status" className={styles.help}>{labels.linkedInjectUnavailable}</p>
+              )}
+
               {!injects.length && (
                 <p className={styles.help}>
                   {tr(
@@ -742,9 +778,16 @@ function RunSheet({ eventId }: { eventId: string }) {
                     {group.label} ({group.rows.length})
                   </h3>
                   {group.rows.map((i) => (
-                    <article key={i.id} className={styles.entry}>
+                    <article
+                      key={i.id}
+                      id={'scenario-inject-' + i.id}
+                      ref={i.id === linkedInjectId ? linkedEntry : undefined}
+                      tabIndex={i.id === linkedInjectId ? -1 : undefined}
+                      aria-labelledby={'scenario-inject-title-' + i.id}
+                      className={styles.entry}
+                    >
                       <div className={styles.heading}>
-                        <strong>
+                        <strong id={'scenario-inject-title-' + i.id}>
                           {i.injectNumber} · {i.title}
                         </strong>
                         <div className={styles.controls}>
