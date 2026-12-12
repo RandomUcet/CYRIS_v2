@@ -12,6 +12,7 @@ import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
+import { taskQueueReturnHref } from '@/lib/task-queue-location';
 import { myWorkHref, readMyWorkLocation } from '@/lib/my-work-location';
 import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import taskDetailCopy from './task-detail-copy';
@@ -188,7 +189,7 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
     </Link>
   );
   const tasksLink = (
-    <Link className={styles.returnLink} href={root + '/tasks'} onClick={canLeave}>
+    <Link className={styles.returnLink} href={taskQueueReturnHref(eventId, search)} onClick={canLeave}>
       {!fromMyWork && <span aria-hidden="true">←</span>} {copy.tasks}
     </Link>
   );

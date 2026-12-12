@@ -27,6 +27,7 @@ export async function checkTaskQueueSearch(browser, base) {
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: [task, other, foreign] }); }
+      if (url.pathname === '/api' + path + '/' + task.id) return route.fulfill({ json: { ...task, availableActions: [] } });
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       if (url.pathname.endsWith('/units') || url.pathname.endsWith('/memberships')) return route.fulfill({ json: [] });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
@@ -40,7 +41,10 @@ export async function checkTaskQueueSearch(browser, base) {
     const empty = main.getByText('Žádný úkol neodpovídá filtrům', { exact: true });
     await match.waitFor();
     assert.equal(await nonMatch.count(), 0);
-    assert.equal(await match.getAttribute('href'), path + '/' + task.id);
+    const detail = new URL(await match.getAttribute('href'), base);
+    assert.equal(detail.pathname, path + '/' + task.id);
+    assert.equal(detail.searchParams.get('q'), 'task-018 prevzit lodz');
+    assert.equal(detail.searchParams.get('priority'), 'HIGH');
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       const results = main.getByRole('list', { name: 'Úkoly', exact: true });
@@ -74,6 +78,16 @@ export async function checkTaskQueueSearch(browser, base) {
     assert(await search.evaluate(el => el === document.activeElement));
     assert.equal(await main.getByText(foreign.title, { exact: true }).count(), 0);
     assert.equal(listReads, settledReads, 'Local filters should reuse scoped task data');
+    await page.goto(base + path + '?tab=OPEN&q=task-018&priority=HIGH', { waitUntil: 'domcontentloaded' });
+    await match.click();
+    await main.getByRole('heading', { name: task.title, exact: true }).waitFor();
+    const back = main.getByRole('link', { name: 'Úkoly', exact: true });
+    await back.click();
+    await match.waitFor();
+    assert.equal(await search.inputValue(), 'task-018');
+    assert.equal(await priority.inputValue(), 'HIGH');
+    assert.equal(new URL(page.url()).searchParams.get('tab'), 'OPEN');
+    assert.equal(await nonMatch.count(), 0);
     assert.deepEqual(errors, []);
     console.log('Task queue browser check passed: combined readable IDs, accent folding, filters, reset focus and event boundary.');
   } finally { await context.close(); }

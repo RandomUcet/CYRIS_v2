@@ -13,14 +13,13 @@ import { apiClient } from '@/lib/api-client';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
 import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
 
 const TASKS_PAGE_SIZE = 50;
 const searchFold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');
-const TASK_QUICK_FILTERS = ['ALL', 'MINE', 'MY_TEAM', 'MY_SUBTEAM', 'UNASSIGNED', 'OPEN', 'BLOCKED', 'COMPLETED'] as const;
-type TaskQuickFilter = (typeof TASK_QUICK_FILTERS)[number];
 
 const TASK_COPY: Record<
   string,
@@ -139,6 +138,11 @@ export default function TasksPage() {
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
   const [page, setPage] = useState(1);
+  const taskLink = (taskId: string) => {
+    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter });
+    if (query.size) query.set('from', 'task-queue');
+    return `/events/${eventId}/tasks/${taskId}` + (query.size ? '?' + query.toString() : '');
+  };
   const searchField = useRef<HTMLInputElement>(null);
   const hasFilters = Boolean(search.trim() || priorityFilter || quickFilter !== 'ALL');
   const clearFilters = () => {
@@ -392,6 +396,7 @@ export default function TasksPage() {
               <input
                 ref={searchField}
                 type="search"
+                maxLength={TASK_SEARCH_MAX_LENGTH}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 aria-label={t('tasks.searchPlaceholder')}
@@ -429,7 +434,7 @@ export default function TasksPage() {
               {visibleTasks.map((item) => (
                 <li key={item.id} className={item.status === 'BLOCKED' ? styles.rowBlocked : undefined}>
                   <RecordIdentifier code={item.taskNumber} />
-                  <Link href={`/events/${eventId}/tasks/${item.id}`} className={styles.mobileTitle}>
+                  <Link href={taskLink(item.id)} className={styles.mobileTitle}>
                     {item.title}
                   </Link>
                   <div className={styles.mobileBadges}>
@@ -469,7 +474,7 @@ export default function TasksPage() {
                 </thead>
                 <tbody>
                   {visibleTasks.map((item) => {
-                    const href = `/events/${eventId}/tasks/${item.id}`;
+                    const href = taskLink(item.id);
                     const isBlocked = item.status === 'BLOCKED';
                     return (
                       <tr
