@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time boot check. This does not seed users, run load, or publish artifacts.
+# One-time synthetic seed and boot check. No workload or artifact publication.
 set -euo pipefail
 
 fail() { printf 'CYRIS load-stack boot: %s\n' "$*" >&2; exit 1; }
@@ -59,6 +59,9 @@ started=true
 run_step 'start four isolated stores' timeout 240s "${compose[@]}" up -d --wait --wait-timeout 90 postgres redis typesense storage
 run_step 'create both private buckets' timeout 60s "${compose[@]}" run --rm --no-deps -T storage-init
 run_step 'migrate fresh database' timeout 120s "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-migrate.js
+printf '%s\n' 'CYRIS load-stack boot: seed and verify private four-role fixture'
+timeout 180s "${compose[@]}" run --rm --no-deps -T api node --input-type=module -   < deploy/tests/load-stack-seed.mjs >"$private_dir/current.log" 2>&1 ||
+  fail 'private synthetic fixture could not be verified'
 run_step 'start exact API and worker' timeout 120s "${compose[@]}" up -d --no-deps --pull never api worker
 
 for role in api worker; do
@@ -82,4 +85,4 @@ run_step 'confirm all four core dependency states' node -e '
 ' "$private_dir/readiness.json"
 [[ "$("${d[@]}" inspect --format '{{.State.Running}}' "$("${compose[@]}" ps -q worker)")" == true ]] ||
   fail 'worker stopped while API became ready'
-printf '%s\n' 'CYRIS load-stack boot: core ready; local worker process running. No workload or drain measurement.'
+printf '%s\n' 'CYRIS load-stack boot: seed verified; core ready and local worker process running. No workload or drain measurement.'
