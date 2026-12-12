@@ -764,13 +764,17 @@ try{
         const filteredMatrix=catalog.getByRole('region',{name:/Permissions \(1\) · Operation$/});
         await filteredMatrix.getByText('lab.request',{exact:true}).waitFor();
         assert.equal(await filteredMatrix.getByText('lab.read',{exact:true}).count(),0);
-        await search.fill('lab.read');
+        await search.fill('requester  lab.request');
+        await requester.waitFor({state:'visible'});
+        await search.fill('requester lab.read');
         await requester.waitFor({state:'hidden'});
         await search.clear();
         await page.getByRole('group',{name:'Permission scope',exact:true}).getByRole('button',{name:'All',exact:true}).click();
         const fullMatrix=catalog.getByRole('region',{name:/Permissions \(2\)$/});
         await fullMatrix.getByText('lab.read',{exact:true}).waitFor();
         await fullMatrix.getByText('lab.request',{exact:true}).waitFor();
+        await search.fill('lab.read lab.request requester');
+        await requester.waitFor({state:'visible'});
       }
       if(locale==='cs') {
         await search.fill('zpracovava laboratorni praci');

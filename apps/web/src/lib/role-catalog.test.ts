@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,permissionsWithinScope,permissionDisplay} from './role-catalog.js';
+import {rolePermissionKeys,roleScopes,roleDisplayName,roleDisplayDescription,roleSearchText,roleMatchesSearch,permissionsWithinScope,permissionDisplay} from './role-catalog.js';
 test('empty roles are explicitly unprivileged, not mislabelled Standard',()=>{
   assert.deepEqual(roleScopes([]),[]);
   assert.deepEqual(rolePermissionKeys([]),[]);
@@ -54,4 +54,17 @@ test('scope filter displays and counts only granted permissions at the selected 
   assert.deepEqual(permissionsWithinScope(view, 'UNIT'), []);
   assert.equal(permissionsWithinScope(view, 'ALL'), view);
   assert.equal(view.length, 2);
+});
+
+test('search combines role, localized labels and permissions confined to the selected scope', () => {
+  const grants = [
+    {permissionKey:'lab.request',scope:'EVENT' as const},
+    {permissionKey:'lab.read',scope:'OWN' as const},
+  ];
+  const fields = (scope: string) => ['Žadatel o laboratorní analýzu', ...rolePermissionKeys(permissionsWithinScope(grants,scope))];
+  assert.equal(roleMatchesSearch('lab.request  ZADATEL',fields('EVENT')),true);
+  assert.equal(roleMatchesSearch('zadatel lab.read',fields('EVENT')),false);
+  assert.equal(roleMatchesSearch('lab.read lab.request',fields('OWN')),false);
+  assert.equal(roleMatchesSearch('lab.read lab.request zadatel',fields('ALL')),true);
+  assert.equal(roleMatchesSearch('  ',fields('ALL')),true);
 });
