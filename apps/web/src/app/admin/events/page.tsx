@@ -100,6 +100,10 @@ const EVENT_ACTION_COPY: Record<string,{more:string; archiveQuestion:string; arc
   pl: {more:'Więcej działań',archiveQuestion:'Archiwizuj operację',archiveHelp:'Operacja przejdzie do archiwum tylko do odczytu.',archiveFailure:'Nie udało się zarchiwizować operacji.',archiving:'Archiwizowanie…',messages:'Wiadomości'},
 };
 
+function foldOperationSearch(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').trim();
+}
+
 export default function AdminEventsPage() {
   const router = useRouter();
   const { hasPermission, isPlatformAdmin } = useAuth();
@@ -113,8 +117,15 @@ export default function AdminEventsPage() {
   const [archiveSubmitting,setArchiveSubmitting] = useState(false);
   const [archiveError,setArchiveError] = useState<string|null>(null);
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [search,setSearch]=useState(''),[statusFilter,setStatusFilter]=useState('ALL');
-  const filteredEvents=events.filter(item=>(statusFilter==='ALL'||item.status===statusFilter)&&[item.name,item.slug,item.description??''].some(value=>value.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale))));
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const searchField = useRef<HTMLInputElement>(null);
+  const query = foldOperationSearch(search);
+  const hasFilters = search.length > 0 || statusFilter !== 'ALL';
+  const filteredEvents = events.filter((item) =>
+    (statusFilter === 'ALL' || item.status === statusFilter) &&
+    (!query || [item.name, item.slug, item.description ?? ''].some((value) => foldOperationSearch(value).includes(query)))
+  );
   const eventRequest=useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -427,7 +438,7 @@ export default function AdminEventsPage() {
       header: t('field.name'),
       accessor: (item) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div className={styles.operationName} style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
             {item.name}
             {currentEvent?.id === item.id && (
               <span
@@ -460,6 +471,7 @@ export default function AdminEventsPage() {
       width: '120px',
     },
     {
+      key: 'localeTimezone',
       header: t('field.localeTimezone'),
       accessor: (item) => (
         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -476,6 +488,7 @@ export default function AdminEventsPage() {
       width: '160px',
     },
     {
+      key: 'schedule',
       header: t('field.schedule'),
       accessor: (item) => (
         <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -494,6 +507,7 @@ export default function AdminEventsPage() {
       width: '180px',
     },
     {
+      key: 'actions',
       header: t('field.actions'),
       accessor: (item) => {
         const canExcon = isPlatformAdmin || hasPermission('scenario.manage', item.id);
@@ -619,12 +633,36 @@ export default function AdminEventsPage() {
           </div>
         </header>
 
-        {!loading&&!error&&events.length>0&&<section className={styles.filters} aria-label={t('events.filters')}>
-          <label><span>{t('events.search')}</span><input className="field-input" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={t('events.searchHint')}/></label>
-          <label><span>{t('field.status')}</span><select className="field-input" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="ALL">{t('events.allStatuses')}</option>{LIFECYCLE_OPTIONS.map((opt,i)=><option key={opt.value} value={opt.value}>{t('status.'+opt.value.toLowerCase())}</option>)}</select></label>
-          <button className="btn btn-secondary" type="button" onClick={()=>{setSearch('');setStatusFilter('ALL')}}>{t('events.clear')}</button>
-          <span role="status" className={styles.resultCount}>{t('events.count',{shown:filteredEvents.length,total:events.length})}</span>
-        </section>}
+        {!loading && !error && events.length > 0 && (
+          <section className={styles.filters} aria-label={t('events.filters')}>
+            <label className={styles.searchFilter}>
+              <span>{t('events.search')}</span>
+              <input ref={searchField} className="field-input" type="search" value={search}
+                onChange={(e) => setSearch(e.target.value)} placeholder={t('events.searchHint')} />
+            </label>
+            <label>
+              <span>{t('field.status')}</span>
+              <select className="field-input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="ALL">{t('events.allStatuses')}</option>
+                {LIFECYCLE_OPTIONS.map(({ value }) => (
+                  <option key={value} value={value}>{t('status.' + value.toLowerCase())}</option>
+                ))}
+              </select>
+            </label>
+            <div className={styles.filterActions}>
+              {hasFilters && (
+                <button className="btn btn-secondary" type="button" onClick={() => {
+                  setSearch('');
+                  setStatusFilter('ALL');
+                  searchField.current?.focus();
+                }}>{t('events.clear')}</button>
+              )}
+              <span role="status" className={styles.resultCount}>
+                {t('events.count', { shown: filteredEvents.length, total: events.length })}
+              </span>
+            </div>
+          </section>
+        )}
         {/* Content */}
         {loading ? (
           <LoadingState message={t('events.loading')} />
@@ -638,7 +676,7 @@ export default function AdminEventsPage() {
             onAction={canManage ? () => setShowCreateModal(true) : undefined}
           />
         ) : (
-          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+          <div className={styles.operationTable}>
             <DataTable
               columns={columns}
               data={filteredEvents}

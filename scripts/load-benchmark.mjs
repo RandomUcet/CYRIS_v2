@@ -111,6 +111,11 @@ export function parseConfig(env) {
   if (!['cold', 'warm', 'unspecified'].includes(runKind)) {
     throw Error('CYRIS_LOAD_RUN_KIND must be cold or warm when set');
   }
+  const readySetting = env.CYRIS_LOAD_REQUIRE_READY ?? 'false';
+  if (!['true', 'false'].includes(readySetting)) {
+    throw Error('CYRIS_LOAD_REQUIRE_READY must be true or false');
+  }
+  const requireReady = readySetting === 'true';
   const profile = env.CYRIS_LOAD_PROFILE ?? 'mixed';
   if (!['mixed', ...BENCHMARK_PROFILES].includes(profile)) {
     throw Error('CYRIS_LOAD_PROFILE must be mixed, read, write, worker, or polling');
@@ -197,6 +202,7 @@ export function parseConfig(env) {
     fixturePath,
     outputPath,
     runKind,
+    requireReady,
     profile,
     gitRevision,
     repeats,
@@ -678,6 +684,16 @@ export function computeOutboxDelta(before, after) {
   };
 }
 
+const CORE_READINESS_SERVICES = ['postgres', 'redis', 'typesense', 'storage'];
+
+export function summarizeCoreReadiness(status, body) {
+  const unhealthy = CORE_READINESS_SERVICES.filter((name) => body?.dependencies?.[name]?.status !== 'up');
+  return {
+    ready: status === 200 && body?.status === 'ok' && unhealthy.length === 0,
+    unhealthy,
+  };
+}
+
 async function readRuntimeDiagnostics(base) {
   try {
     const response = await fetch(base + '/health/ready', {
@@ -686,14 +702,14 @@ async function readRuntimeDiagnostics(base) {
     });
     const body = await response.json();
     const runtime = body?.runtime;
-    if (!runtime || typeof runtime !== 'object') return null;
     return {
       status: response.status,
-      runtime: {
+      readiness: summarizeCoreReadiness(response.status, body),
+      runtime: runtime && typeof runtime === 'object' ? {
         http: runtime.http ?? null,
         db: runtime.db ?? null,
         redis: runtime.redis ?? null,
-      },
+      } : null,
     };
   } catch {
     return null;
@@ -914,6 +930,13 @@ export async function runBenchmark(env = process.env) {
     if (err.code !== 'ENOENT') throw err;
   }
 
+  if (config.requireReady) {
+    const readiness = await readRuntimeDiagnostics(config.base);
+    if (readiness?.readiness.ready !== true) {
+      throw Error('Core services were not ready for preflight; benchmark traffic was not started');
+    }
+  }
+
   const event = '/events/' + fixture.eventId;
   const routeNames = [
     'my-work',
@@ -1110,6 +1133,9 @@ export async function runBenchmark(env = process.env) {
     const runPgBefore = await readPgStats(sql);
     const runOutboxBefore = await readOutboxStats(sql);
     const runRuntimeBefore = await readRuntimeDiagnostics(config.base);
+    if (config.requireReady && runRuntimeBefore?.readiness.ready !== true) {
+      throw Error('Core services were not ready before measurement; benchmark stages were not started');
+    }
 
     const results = [];
     const allApiProcessSamples = procStart ? [procStart] : [];
@@ -1301,6 +1327,7 @@ export async function runBenchmark(env = process.env) {
         requestTimeoutMs: config.requestTimeoutMs,
         drainTimeoutSeconds: config.drainTimeoutSeconds,
         pgTelemetryEnabled: Boolean(sql),
+        requireReady: config.requireReady,
       },
       hardware: {
         platform: platform(),
@@ -1346,6 +1373,10 @@ export async function runBenchmark(env = process.env) {
       flag: 'wx',
     });
 
+    if (config.requireReady && runRuntimeAfter?.readiness.ready !== true) {
+      console.error('Core readiness could not be confirmed after measurement; results are diagnostic only');
+      process.exitCode = 1;
+    }
     if (
       results.some(
         (result) =>
