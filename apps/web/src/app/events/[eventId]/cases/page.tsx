@@ -15,6 +15,7 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { caseSearchTerms, matchesCaseSearch } from '@/lib/case-list-search';
+import { CASE_LIST_SEARCH_MAX, caseHrefFromList, caseListParams } from '@/lib/case-list-location';
 import { getCasesCopy } from '@/lib/investigation-copy';
 import { Briefcase, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
 import { WritingAssistModal } from '@/components/intelligence/WritingAssistModal';
@@ -45,18 +46,20 @@ export default function CasesPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [search, setSearch] = useState(() => searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
-  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+  const initialFilters = caseListParams({ q: searchParams.get('q'), status: searchParams.get('status'), priority: searchParams.get('priority') });
+  const [search, setSearch] = useState(() => initialFilters.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => initialFilters.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => initialFilters.get('priority') || '');
+  const caseHref = (id: string) => caseHrefFromList(eventId, id, { q: search, status: statusFilter, priority: priorityFilter });
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
-    if (search.trim()) next.set('q', search.trim());
-    else next.delete('q');
-    if (statusFilter) next.set('status', statusFilter);
-    else next.delete('status');
-    if (priorityFilter) next.set('priority', priorityFilter);
-    else next.delete('priority');
+    const filters = caseListParams({ q: search, status: statusFilter, priority: priorityFilter });
+    for (const key of ['q', 'status', 'priority']) {
+      const value = filters.get(key);
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
     const nextQuery = next.toString();
     if (nextQuery !== searchParams.toString()) {
       router.replace(nextQuery ? `/events/${eventId}/cases?${nextQuery}` : `/events/${eventId}/cases`, { scroll: false });
@@ -272,7 +275,7 @@ export default function CasesPage() {
 
         <FilterBar
           searchValue={search}
-          onSearchChange={setSearch}
+          onSearchChange={value => setSearch(value.slice(0, CASE_LIST_SEARCH_MAX))}
           searchPlaceholder={copy.searchPlaceholder}
           filters={[
             {
@@ -334,12 +337,12 @@ export default function CasesPage() {
               columns={columns}
               data={filteredCases}
               keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/cases/${item.id}`)}
+              onRowClick={(item) => router.push(caseHref(item.id))}
               compact={{
                 label: copy.title,
                 renderRow: item => (
                   <article className={styles.caseEntry}>
-                    <Link href={`/events/${eventId}/cases/${item.id}`} className={styles.caseLink}>
+                    <Link href={caseHref(item.id)} className={styles.caseLink}>
                       <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
                       <strong>{item.title}</strong>
                     </Link>

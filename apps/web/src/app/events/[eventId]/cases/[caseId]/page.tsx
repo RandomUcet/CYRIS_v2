@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -14,6 +14,7 @@ import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import type { CaseWorkspaceLink } from '@cyris/contracts';
 import { getRelationshipsCopy, relationshipTypeLabel } from '@/lib/investigation-copy';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
+import { caseListHref } from '@/lib/case-list-location';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -46,9 +47,13 @@ export default function CaseDetailPage() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const caseId = params.caseId as string;
+  const searchParams = useSearchParams();
+  const returnHref = caseListHref(eventId, searchParams);
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale } = usePreferences();
   const cs = locale === 'cs';
+  const caseListLabel = { cs: 'Případy', en: 'Cases', de: 'Fälle', pl: 'Sprawy' }[locale];
+  const returnLabel = { cs: 'Zpět na případy', en: 'Back to Cases', de: 'Zurück zu den Fällen', pl: 'Wróć do spraw' }[locale];
   const relationshipCopy = getRelationshipsCopy(locale);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'evidence' | 'relations'>('overview');
@@ -325,7 +330,7 @@ export default function CaseDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
+          { label: caseListLabel, href: returnHref },
           { label: 'Loading...' },
         ]}
       >
@@ -341,7 +346,7 @@ export default function CaseDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
+          { label: caseListLabel, href: returnHref },
           { label: 'Error' },
         ]}
       >
@@ -410,7 +415,7 @@ export default function CaseDetailPage() {
     <AppShell
       breadcrumbs={[
         { label: 'Operations', href: `/events/${eventId}/overview` },
-        { label: 'Cases', href: `/events/${eventId}/cases` },
+        { label: caseListLabel, href: returnHref },
         { label: caseData.caseNumber || caseData.id },
       ]}
     >
@@ -425,8 +430,8 @@ export default function CaseDetailPage() {
           lead={leadUserLabel}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
-              <Link href={`/events/${eventId}/cases`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
-                Back to Cases
+              <Link href={returnHref} className="btn btn-ghost" style={{ fontSize: '12px' }}>
+                {returnLabel}
               </Link>
               <button
                 onClick={() => setInspectorOpen(!inspectorOpen)}
