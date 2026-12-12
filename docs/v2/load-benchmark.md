@@ -19,6 +19,8 @@ This harness drives synthetic HTTP workloads against disposable loopback service
    - Between phases, the runner waits for API health and PostgreSQL query drain. If a worker PID is configured, it also waits for pending/processing outbox rows to drain; failed outbox rows are reported separately and are not hidden.
 7. Repeat each genuinely cold comparison on the same machine, versions, settings, and dataset shape using a **brand-new** disposable DB and Redis instance. Stop API/worker processes, remove disposable containers, and delete the private fixture/results after recording the evidence.
 
+For a run intended as capacity evidence, set `CYRIS_LOAD_REQUIRE_READY=true` and provide real disposable PostgreSQL, Redis, Typesense, and S3/MinIO instead of the diagnostic dummy endpoints. The runner checks core readiness before preflight, immediately before measurement, and again after the stages. An unreadable or degraded initial check stops the stages; an unreadable or degraded final check preserves the result artifact but exits non-zero. A disabled optional mail relay does not make core unhealthy. Keep the actual isolated worker and outbox-drain evidence separate; a ready API alone does not establish worker capacity. Diagnostic runs without this flag remain possible and should not be reported as readiness evidence.
+
 ## Fixture, Workload Model & Guardrails
 
 - **Dataset**: 800 synthetic accounts (200 each for read-only readers, task writers, outbox-generating workers, and pollers), 1,600 actor-owned `operational_tasks` (2 per account), 1,500 fictional `persons` (80% `EVENT`, 20% `RESTRICTED` visibility), and 1 unrelated foreign exercise.
