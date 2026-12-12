@@ -272,10 +272,11 @@ export class CyrisApiClient {
   queueLegalCorpusBootstrap(input:import('@cyris/contracts').LegalCorpusBootstrap){return this.postJson<import('@cyris/contracts').LegalCorpusBootstrapReceipt>('/admin/legal-corpus/bootstrap',input);}
   controlLegalCorpus(input:import('@cyris/contracts').LegalCorpusControl){return this.postJson<{paused:boolean}>('/admin/legal-corpus/control',input);}
   runMaintenanceCheck(action:MaintenanceAction){return this.postJson<Record<string,unknown>>('/admin/maintenance/check',{action});}
-  async getReadiness(): Promise<{ ok: boolean; data?: ReadinessResponse; error?: string }> {
+  async getReadiness(signal?: AbortSignal): Promise<{ ok: boolean; data?: ReadinessResponse; error?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}/health/ready`, {
         cache: 'no-store',
+        signal,
       });
       const data = (await res.json()) as ReadinessResponse;
       return { ok: res.ok, data };
