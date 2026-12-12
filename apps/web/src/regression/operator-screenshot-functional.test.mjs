@@ -47,3 +47,9 @@ test('after-action status is readable on screen and in print in every supported 
  assert.match(page,/<strong>\{aar\?reviewStatusLabel\(locale, aar.status\)/);
  assert.ok(page.includes('documentStatus={reviewStatusLabel(locale, aar.status)}'));
 });
+
+test('a temporary case note read failure does not consume the pending note link',()=>{
+ const s=read('components/legal/CaseLegalNotes.tsx');
+ assert.ok(s.includes("if (!requestedNote || !result || typeof result !== 'object' || completedJump.current) return;"));
+ assert.ok(s.includes('retry(previous => previous + 1)'));
+});

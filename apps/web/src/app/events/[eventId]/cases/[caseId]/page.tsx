@@ -19,6 +19,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Briefcase,
   AlertTriangle,
@@ -483,9 +484,10 @@ export default function CaseDetailPage() {
             }}
           >
             {/* OVERVIEW TAB */}
-            {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', maxWidth: '960px' }}>
+                <CaseLegalNotes eventId={eventId} targetType="INVESTIGATION_CASE" targetId={caseId} />
+
                 {/* Summary & Operational Context */}
                 <div>
                   <div className="cyris-section-header">
