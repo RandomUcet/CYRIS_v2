@@ -17,7 +17,7 @@ test('specialist request attachments use canonical resource type and translated 
  const p=read('components/court/CourtRequestsPanel.tsx');assert.match(p,/setLinkedType\(defaultLinkTypeForRequestKind\(req.kind\)\)/);assert.match(p,/disabled=\{busy\|\|Boolean\(legalAttachmentType\(req.kind\)\)\}/);assert.match(p,/types=\{linkedType\}/);
 });
 test('review publication explicitly checks scoped rights and exposes failures',()=>{
- const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication failed.'));
+ const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication could not be confirmed.'));assert.ok(s.includes('disabled={publishing||!publishReady}'));
 });
 
 test('inbox and delivered history are syntactically valid TSX and use only authorized metadata',()=>{
@@ -31,4 +31,19 @@ test('inbox and delivered history are syntactically valid TSX and use only autho
  assert.ok(history.includes('record={request.linkedResource}'));assert.ok(history.includes('record={update.linkedResource}'));
  assert.ok(history.includes('buildCourtResourceHref(eventId, record.type, record.id)'));assert.ok(!history.includes('record={request.linkedResourceId}'));
  assert.ok(history.includes("ct(locale, 'requests.history')"));
+});
+
+test('after-action status is readable on screen and in print in every supported locale',async()=>{
+ const code=ts.transpileModule(read('app/events/[eventId]/evaluation/after-action/review-status-copy.ts'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ const {reviewStatusLabel}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+ for(const [locale,locked,published] of [
+  ['cs','Uzamčeno','Zveřejněno'],['en','Locked','Published'],['de','Gesperrt','Veröffentlicht'],['pl','Zablokowano','Opublikowano'],
+ ]){
+  assert.equal(reviewStatusLabel(locale,'LOCKED'),locked);
+  assert.equal(reviewStatusLabel(locale,'PUBLISHED'),published);
+  assert.equal(new Set(['DRAFT','ACTIVE','LOCKED','PUBLISHED','__proto__',null].map(value=>reviewStatusLabel(locale,value))).size,5);
+ }
+ const page=read('app/events/[eventId]/evaluation/after-action/page.tsx');
+ assert.match(page,/<strong>\{aar\?reviewStatusLabel\(locale, aar.status\)/);
+ assert.ok(page.includes('documentStatus={reviewStatusLabel(locale, aar.status)}'));
 });
