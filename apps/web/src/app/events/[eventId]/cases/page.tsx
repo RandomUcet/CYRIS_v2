@@ -1,5 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import styles from './CaseList.module.css';
+import Link from 'next/link';
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -336,6 +338,23 @@ export default function CasesPage() {
               data={filteredCases}
               keyExtractor={(item) => item.id}
               onRowClick={(item) => router.push(`/events/${eventId}/cases/${item.id}`)}
+              compact={{
+                label: copy.title,
+                renderRow: item => (
+                  <article className={styles.caseEntry}>
+                    <Link href={`/events/${eventId}/cases/${item.id}`} className={styles.caseLink}>
+                      <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
+                      <strong>{item.title}</strong>
+                    </Link>
+                    {item.summary && <p className={styles.summary}>{item.summary}</p>}
+                    <div className={styles.metadata}>
+                      <StatusBadge status={item.status} />
+                      <PriorityBadge priority={item.priority} />
+                      <span className={styles.opened}>{copy.colOpened}: <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
+                    </div>
+                  </article>
+                ),
+              }}
               emptyMessage={copy.emptyFiltered}
               pageSize={50}
               pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import styles from './DataTable.module.css';
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { LoadingState, EmptyState } from './StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -32,6 +33,8 @@ export interface DataTableProps<T> {
   /** Opt-in client pagination; sorting always applies to the whole dataset. */
   pageSize?:number;
   pageResetKey?:string;
+  /** Optional narrow-screen list using the same filtered, sorted and paginated rows. */
+  compact?: { label: string; renderRow: (row: T) => React.ReactNode };
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -44,7 +47,7 @@ export function DataTable<T extends Record<string, any>>({
   loading = false,
   emptyTitle,
   emptyDescription,
-  emptyMessage,pageSize,pageResetKey='',
+  emptyMessage,pageSize,pageResetKey='',compact,
 }: DataTableProps<T>) {
   const { t, locale } = usePreferences();
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -119,7 +122,12 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <React.Fragment>
-    <div className="data-table-container">
+    {compact && (
+      <ul className={styles.compact} role="list" aria-label={compact.label}>
+        {visible.map(row => <li key={getRowId(row)}>{compact.renderRow(row)}</li>)}
+      </ul>
+    )}
+    <div className={compact ? `data-table-container ${styles.full}` : 'data-table-container'}>
       <table className="data-table" role="table">
         <thead role="rowgroup">
           <tr role="row">
