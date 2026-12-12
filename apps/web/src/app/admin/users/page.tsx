@@ -443,7 +443,7 @@ export default function AdminUsersPage() {
       header: copy.colTeams,
       accessor: (member) =>
         member.units.length ? (
-          <div className="roster-tags">
+          <div className={`roster-tags ${styles.tagList}`}>
             {member.units.map((unit) => (
               <span key={unit.id}>{unit.name}</span>
             ))}
@@ -457,7 +457,7 @@ export default function AdminUsersPage() {
       accessor: (member) => (
         <div>
           {member.roles.length ? (
-            <div className="roster-tags">
+            <div className={`roster-tags ${styles.tagList}`}>
               {member.roles.map((role) => (
                 <span key={`${role.id}:${role.unitId ?? ''}`}>
                   {labelRole(role)}

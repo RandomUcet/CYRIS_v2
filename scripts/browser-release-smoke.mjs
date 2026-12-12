@@ -628,7 +628,15 @@ try{
         const control=el.getBoundingClientRect();
         return control.left>=bounds.left-1&&control.right<=Math.min(bounds.right,window.innerWidth)+1;
       });
+      await page.setViewportSize({width:320,height:844});
+      const readableColumns=await row.evaluate(el=>{
+        const identity=el.querySelector('.roster-identity');
+        const tags=el.querySelector('.roster-tags');
+        return Boolean(identity && tags && identity.getBoundingClientRect().width>=110 && tags.getBoundingClientRect().width>=100);
+      });
+      assert.ok(readableColumns,'narrow roster must reserve room for identity and role labels');
       assert.ok(await inFirstTableView(disclosure),'mobile roster must show Actions next to the identity without sideways scrolling');
+      await page.setViewportSize({width:390,height:844});
       await disclosure.press('Enter');
       await manageOnMobile.waitFor();
       assert.ok(await inFirstTableView(manageOnMobile),'expanded role action must also fit in the initial mobile roster view');
