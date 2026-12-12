@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import styles from './DataTable.module.css';
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { LoadingState, EmptyState } from './StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -32,6 +33,8 @@ export interface DataTableProps<T> {
   /** Opt-in client pagination; sorting always applies to the whole dataset. */
   pageSize?:number;
   pageResetKey?:string;
+  /** Optional narrow-screen list using the same filtered, sorted and paginated rows. */
+  compact?: { label: string; renderRow: (row: T) => React.ReactNode };
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -44,7 +47,7 @@ export function DataTable<T extends Record<string, any>>({
   loading = false,
   emptyTitle,
   emptyDescription,
-  emptyMessage,pageSize,pageResetKey='',
+  emptyMessage,pageSize,pageResetKey='',compact,
 }: DataTableProps<T>) {
   const { t, locale } = usePreferences();
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -119,10 +122,15 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <React.Fragment>
-    <div className="data-table-container">
-      <table className="data-table">
-        <thead>
-          <tr>
+    {compact && (
+      <ul className={styles.compact} role="list" aria-label={compact.label}>
+        {visible.map(row => <li key={getRowId(row)}>{compact.renderRow(row)}</li>)}
+      </ul>
+    )}
+    <div className={compact ? `data-table-container ${styles.full}` : 'data-table-container'}>
+      <table className="data-table" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((col, idx) => {
               const colKey = col.key || col.sortKey || String(idx);
               const sKey = col.sortKey || col.key;
@@ -130,7 +138,7 @@ export function DataTable<T extends Record<string, any>>({
 
               return (
                 <th
-                  key={colKey}
+                  key={colKey} role="columnheader" scope="col" data-column={colKey}
                   style={{
                     width: col.width,
                     textAlign: col.align || 'left',
@@ -159,13 +167,13 @@ export function DataTable<T extends Record<string, any>>({
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {visible.map((row) => {
             const rowId = getRowId(row);
             const isSelected = selectedRowId === rowId;
             return (
               <tr
-                key={rowId}
+                key={rowId} role="row"
                 className={`${onRowClick ? 'clickable' : ''} ${isSelected ? 'selected' : ''}`}
                 onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row); }}
                 tabIndex={onRowClick ? 0 : undefined}
@@ -180,7 +188,7 @@ export function DataTable<T extends Record<string, any>>({
                   const colKey = col.key || col.sortKey || String(idx);
                   const renderFn = col.accessor || col.render;
                   return (
-                    <td key={colKey} style={{ textAlign: col.align || 'left' }}>
+                    <td key={colKey} role="cell" data-column={colKey} style={{ textAlign: col.align || 'left' }}>
                       {renderFn ? renderFn(row) : (col.key && row[col.key] != null ? String(row[col.key]) : '—')}
                     </td>
                   );

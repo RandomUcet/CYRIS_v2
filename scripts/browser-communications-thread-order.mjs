@@ -10,6 +10,8 @@ export async function checkCommunicationsThreads(browser, base) {
   let releaseSlow, seenSlow;
   const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
   const errors=[];let released=false;
+  let currentStatus=200;
+  const detailReads=[];
   try {
    await context.addCookies([{name:'cyris_session',value:'only-isolated-browser-fixture',url:base}]);
    const page=await context.newPage();
@@ -25,13 +27,15 @@ export async function checkCommunicationsThreads(browser, base) {
      if(path==='/api/preferences/me')return route.fulfill({json:{locale:'en',timezone:'Europe/Prague'}});
      if(path==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
      if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
-     if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
+     if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[{id:'one-case',resourceType:'CASE',label:'Fixture case 41'},{id:'one-doc',resourceType:'DOCUMENT',label:'Fixture document 42'}],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
      if(path.endsWith('/communications/threads')){
        return route.fulfill({json:{unreadCount:0,items:[item('earlier','Earlier row'),item('current','Current row')],folderCounts:{inbox:2,unread:0,sent:0,drafts:0,archived:0},page:1,limit:25,total:2,hasMore:false}});
      }
      if(path.includes('/communications/threads/')){
        const id=path.split('/').at(-1);
+       detailReads.push(id);
        if(id==='earlier' && !released){seenSlow();await slow;}
+       if(id==='current' && currentStatus!==200) return route.fulfill({status:currentStatus,json:{message:'Synthetic thread error'}});
        const subject=id==='earlier'?'Earlier detail':'Current detail';
        const message={id:id+'-msg',threadId:id,status:'SENT',senderUserId:user,senderName:'Fixture sender',subject,body:'Fixture content',recipients:[],links:[],sentAt:now,createdAt:now,updatedAt:now};
        return route.fulfill({json:{threadId:id,subject,archived:false,messages:[message]}}).catch(()=>{});
@@ -45,11 +49,16 @@ export async function checkCommunicationsThreads(browser, base) {
    const currentTitle=page.getByRole('heading',{name:'Current detail',exact:true});
    const oldTitle=page.getByRole('heading',{name:'Earlier detail',exact:true});
    const draft=page.getByRole('textbox',{name:'Reply to thread',exact:true});
+   const links=page.getByRole('combobox',{name:'Scoped record links (never copies confidential text)',exact:true});
+   const removeCase=page.getByRole('button',{name:'Remove link: Fixture case 41',exact:true});
+   const removeDoc=page.getByRole('button',{name:'Remove link: Fixture document 42',exact:true});
    await earlier.waitFor();
    await earlier.click();
    await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(new Error('older thread request did not start')),5000))]);
    await current.click();await currentTitle.waitFor();
    await draft.fill('Only for current thread');
+   await links.selectOption('one-case');
+   await removeCase.waitFor();
    const oldResponse=page.waitForResponse(r=>r.url().endsWith('/communications/threads/earlier'),{timeout:3000});
    released=true;releaseSlow();await oldResponse;
    const stale=await oldTitle.waitFor({timeout:1700}).then(()=>true).catch((err)=>{
@@ -58,10 +67,49 @@ export async function checkCommunicationsThreads(browser, base) {
    });
    assert.equal(stale,false,'The late response must not replace the selected thread');
    await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
+   await page.setViewportSize({width:390,height:844});
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'');
+   assert.equal(await removeCase.count(),0);
    await draft.fill('Only for earlier thread');
+   await links.selectOption('one-doc');
+   await removeDoc.waitFor();
    await current.click();await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
+   assert.equal(await removeDoc.count(),0);
+   await removeCase.focus();
+   await page.keyboard.press('Enter');
+   await removeCase.waitFor({state:'hidden'});
+   assert(await links.evaluate(el=>document.activeElement===el),'After removal the link selector regains focus');
+   await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'Only for earlier thread');
+   await removeDoc.waitFor();
+   currentStatus=503;
+   await current.click();
+   await page.getByRole('alert').getByText('The conversation could not be loaded.',{exact:true}).waitFor();
+   assert.equal(await draft.count(),0);
+   assert.equal(await oldTitle.count(),0);
+   await earlier.waitFor();
+   await current.waitFor();
+   const retry=page.getByRole('button',{name:'Try again',exact:true});
+   const beforeRetry=detailReads.length;
+   currentStatus=200;
+   await retry.click();
+   await currentTitle.waitFor();
+   assert.deepEqual(detailReads.slice(beforeRetry),['current']);
+   assert.equal(await draft.inputValue(),'Only for current thread');
+   await page.waitForFunction(()=>document.activeElement?.textContent==='Current detail');
+   assert.equal(await removeDoc.count(),0);
+   currentStatus=403;
+   await current.click();
+   await page.getByRole('alert').getByText('This conversation is unavailable.',{exact:true}).waitFor();
+   assert.equal(await retry.count(),0);
+   assert.equal(await draft.count(),0);
+   await page.getByRole('button',{name:'New message',exact:true}).click();
+   await page.getByRole('heading',{name:'Compose internal message',exact:true}).waitFor();
+   await links.selectOption('one-case');
+   await removeCase.focus();
+   await page.keyboard.press('Enter');
+   await removeCase.waitFor({state:'hidden'});
+   assert(await links.evaluate(el=>document.activeElement===el),'Removing a new-message link restores its own selector focus');
    assert.deepEqual(errors,[]);
-   console.log('Communications browser regression passed: late details ignored and unsent replies stay in their own thread.');
+   console.log('Communications browser regression passed: late details ignored and unsent replies and links stay in their own thread; keyboard removal restores focus at 390px.');
   } finally {releaseSlow();await context.close();}
 }
