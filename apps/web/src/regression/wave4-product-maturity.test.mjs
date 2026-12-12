@@ -23,7 +23,7 @@ test('AG-UX17/18: tasks list paginates large datasets and preserves URL filters;
   const detail = read('../app/events/[eventId]/tasks/[taskId]/page.tsx');
   assert.doesNotMatch(detail, /<AppShell\s+title=/, 'task detail must not emit a duplicate AppShell H1 alongside task title H1');
   assert.match(detail, /<h1>\{task\.title\}<\/h1>/, 'task detail must keep task title as the single H1');
-  assert.match(detail, /href=\{root \+ '\/tasks'\}/, 'task detail must provide a direct link back to Tasks');
+  assert.match(detail, /href=\{taskQueueReturnHref\(eventId, search\)\}/, 'task detail must provide an event-local link back to the filtered queue');
   assert.match(detail, /medical_encounter:\s*'medical'/, 'task detail must resolve medical source links');
   assert.match(detail, /court_case:\s*'court'/, 'task detail must resolve court source links');
 });

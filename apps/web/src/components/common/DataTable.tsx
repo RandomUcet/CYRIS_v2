@@ -120,9 +120,9 @@ export function DataTable<T extends Record<string, any>>({
   return (
     <React.Fragment>
     <div className="data-table-container">
-      <table className="data-table">
-        <thead>
-          <tr>
+      <table className="data-table" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((col, idx) => {
               const colKey = col.key || col.sortKey || String(idx);
               const sKey = col.sortKey || col.key;
@@ -130,7 +130,7 @@ export function DataTable<T extends Record<string, any>>({
 
               return (
                 <th
-                  key={colKey}
+                  key={colKey} role="columnheader" scope="col" data-column={colKey}
                   style={{
                     width: col.width,
                     textAlign: col.align || 'left',
@@ -159,13 +159,13 @@ export function DataTable<T extends Record<string, any>>({
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {visible.map((row) => {
             const rowId = getRowId(row);
             const isSelected = selectedRowId === rowId;
             return (
               <tr
-                key={rowId}
+                key={rowId} role="row"
                 className={`${onRowClick ? 'clickable' : ''} ${isSelected ? 'selected' : ''}`}
                 onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row); }}
                 tabIndex={onRowClick ? 0 : undefined}
@@ -180,7 +180,7 @@ export function DataTable<T extends Record<string, any>>({
                   const colKey = col.key || col.sortKey || String(idx);
                   const renderFn = col.accessor || col.render;
                   return (
-                    <td key={colKey} style={{ textAlign: col.align || 'left' }}>
+                    <td key={colKey} role="cell" data-column={colKey} style={{ textAlign: col.align || 'left' }}>
                       {renderFn ? renderFn(row) : (col.key && row[col.key] != null ? String(row[col.key]) : '—')}
                     </td>
                   );
