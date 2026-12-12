@@ -1,0 +1,229 @@
+{
+  "services": {
+    "postgres": {
+      "image": "pgvector/pgvector:pg16",
+      "ports": [
+        "127.0.0.1:5449:5432"
+      ],
+      "environment": {
+        "POSTGRES_DB": "cyris_load_benchmark",
+        "POSTGRES_USER": "benchmark",
+        "POSTGRES_PASSWORD": "${CYRIS_LOAD_PG_PASSWORD:?fresh pg password required}"
+      },
+      "volumes": [
+        "pg:/var/lib/postgresql/data"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready",
+          "-U",
+          "benchmark",
+          "-d",
+          "cyris_load_benchmark"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 25
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "redis": {
+      "image": "redis:7-alpine",
+      "ports": [
+        "127.0.0.1:6389:6379"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "redis-cli",
+          "ping"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 25
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "typesense": {
+      "image": "typesense/typesense:27.1",
+      "environment": {
+        "TYPESENSE_DATA_DIR": "/data",
+        "TYPESENSE_API_KEY": "${CYRIS_LOAD_TYPESENSE_KEY:?fresh Typesense key required}",
+        "TYPESENSE_ENABLE_CORS": "false"
+      },
+      "volumes": [
+        "search:/data"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/8108 && printf 'GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'ok' <&3"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 25
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "storage": {
+      "image": "pgsty/silo:latest@sha256:2636fc4155d9a7e41ff58cdb65ddd13ba9304e67184e13c25bc5cb34016269d7",
+      "command": [
+        "server",
+        "/data"
+      ],
+      "environment": {
+        "MINIO_ROOT_USER": "${CYRIS_LOAD_S3_USER:?fresh object-store user required}",
+        "MINIO_ROOT_PASSWORD": "${CYRIS_LOAD_S3_PASSWORD:?fresh object-store password required}"
+      },
+      "volumes": [
+        "obj:/data"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "curl",
+          "-fsS",
+          "http://127.0.0.1:9000/minio/health/live"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 25
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "storage-init": {
+      "image": "pgsty/mc:latest@sha256:6ecdaec70bc5e8cf9d0e9a70c190f3beb1c83f11617ff4333f1fcd71ab1daf18",
+      "environment": {
+        "S3_USER": "${CYRIS_LOAD_S3_USER:?fresh object-store user required}",
+        "S3_PASSWORD": "${CYRIS_LOAD_S3_PASSWORD:?fresh object-store password required}"
+      },
+      "depends_on": {
+        "storage": {
+          "condition": "service_healthy"
+        }
+      },
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "/usr/bin/mc alias set test http://storage:9000 \"$$S3_USER\" \"$$S3_PASSWORD\" >/dev/null; /usr/bin/mc mb --ignore-existing test/cyris-storage test/cyris-audit >/dev/null"
+      ],
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "api": {
+      "image": "${CYRIS_LOAD_API_IMAGE:?exact local candidate API image required}",
+      "pull_policy": "never",
+      "ports": [
+        "127.0.0.1:4400:4000"
+      ],
+      "environment": {
+        "NODE_ENV": "production",
+        "PORT": "4000",
+        "POSTGRES_DB": "cyris_load_benchmark",
+        "POSTGRES_USER": "benchmark",
+        "POSTGRES_PASSWORD": "${CYRIS_LOAD_PG_PASSWORD:?fresh pg password required}",
+        "DATABASE_URL": "postgresql://benchmark:${CYRIS_LOAD_PG_PASSWORD:?fresh pg password required}@postgres:5432/cyris_load_benchmark",
+        "REDIS_URL": "redis://redis:6379/14",
+        "TYPESENSE_HOST": "typesense",
+        "TYPESENSE_PORT": "8108",
+        "TYPESENSE_API_KEY": "${CYRIS_LOAD_TYPESENSE_KEY:?fresh Typesense key required}",
+        "S3_ENDPOINT": "http://storage:9000",
+        "S3_BUCKET": "cyris-storage",
+        "S3_AUDIT_BUCKET": "cyris-audit",
+        "S3_ACCESS_KEY": "${CYRIS_LOAD_S3_USER:?fresh object-store user required}",
+        "S3_SECRET_KEY": "${CYRIS_LOAD_S3_PASSWORD:?fresh object-store password required}",
+        "SMTP_MODE": "disabled",
+        "SMTP_NOTIFICATIONS_ENABLED": "false",
+        "CYRIS_MASTER_KEY": "${CYRIS_LOAD_MASTER_KEY:?fresh master key required}",
+        "PUBLIC_WEB_URL": "http://127.0.0.1:4400"
+      },
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        },
+        "redis": {
+          "condition": "service_healthy"
+        },
+        "typesense": {
+          "condition": "service_healthy"
+        },
+        "storage": {
+          "condition": "service_healthy"
+        },
+        "storage-init": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    },
+    "worker": {
+      "image": "${CYRIS_LOAD_WORKER_IMAGE:?exact local candidate worker image required}",
+      "pull_policy": "never",
+      "environment": {
+        "NODE_ENV": "production",
+        "PORT": "4000",
+        "POSTGRES_DB": "cyris_load_benchmark",
+        "POSTGRES_USER": "benchmark",
+        "POSTGRES_PASSWORD": "${CYRIS_LOAD_PG_PASSWORD:?fresh pg password required}",
+        "DATABASE_URL": "postgresql://benchmark:${CYRIS_LOAD_PG_PASSWORD:?fresh pg password required}@postgres:5432/cyris_load_benchmark",
+        "REDIS_URL": "redis://redis:6379/14",
+        "TYPESENSE_HOST": "typesense",
+        "TYPESENSE_PORT": "8108",
+        "TYPESENSE_API_KEY": "${CYRIS_LOAD_TYPESENSE_KEY:?fresh Typesense key required}",
+        "S3_ENDPOINT": "http://storage:9000",
+        "S3_BUCKET": "cyris-storage",
+        "S3_AUDIT_BUCKET": "cyris-audit",
+        "S3_ACCESS_KEY": "${CYRIS_LOAD_S3_USER:?fresh object-store user required}",
+        "S3_SECRET_KEY": "${CYRIS_LOAD_S3_PASSWORD:?fresh object-store password required}",
+        "SMTP_MODE": "disabled",
+        "SMTP_NOTIFICATIONS_ENABLED": "false",
+        "CYRIS_MASTER_KEY": "${CYRIS_LOAD_MASTER_KEY:?fresh master key required}",
+        "PUBLIC_WEB_URL": "http://127.0.0.1:4400"
+      },
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        },
+        "redis": {
+          "condition": "service_healthy"
+        },
+        "typesense": {
+          "condition": "service_healthy"
+        },
+        "storage": {
+          "condition": "service_healthy"
+        },
+        "storage-init": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "networks": [
+        "load-smoke"
+      ]
+    }
+  },
+  "networks": {
+    "load-smoke": {
+      "internal": true
+    }
+  },
+  "volumes": {
+    "pg": {},
+    "search": {},
+    "obj": {}
+  }
+}

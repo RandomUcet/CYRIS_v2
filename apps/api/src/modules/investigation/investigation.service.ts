@@ -35,6 +35,7 @@ import type {
   ResourceAssignmentItem,
 } from '@cyris/contracts';
 import { CASE_STATUS_TRANSITIONS, type CaseWorkspaceResponse } from '@cyris/contracts';
+import { caseWorkspaceLinks } from './case-workspace-links.js';
 
 @Injectable()
 export class InvestigationService {
@@ -507,6 +508,17 @@ export class InvestigationService {
         ...deviceRows.map((row) => ({ id: row.id, resourceType: 'device', title: row.label })),
       ];
 
+      const relationshipGraph = impacts.get('relationships') === 'UNAVAILABLE' ? undefined : caseWorkspaceLinks(eventId, {
+        id: caseId,
+        title: caseData.title,
+        identifier: caseData.caseNumber,
+        type: 'case',
+      }, relationships, [
+        ...incidentRows.map(row => ({ id: row.id, type: 'incident', title: row.title, identifier: row.incidentNumber })),
+        ...evidenceRows.map(row => ({ id: row.id, type: 'evidence', title: row.title, identifier: row.evidenceNumber })),
+        ...entities.map(row => ({ id: row.id, type: row.resourceType, title: row.title, identifier: '' })),
+      ]);
+
       const recentActivity = impacts.get('timeline') === 'UNAVAILABLE' ? [] : await this.activityService.getActivityFeed({
         eventId,
         resourceId: caseId,
@@ -552,6 +564,7 @@ export class InvestigationService {
             dueAt: row.dueAt?.toISOString() ?? null,
           })),
         },
+        relationshipGraph,
         counts: {
           incidents: incidentRows.length,
           evidence: evidenceRows.length,
