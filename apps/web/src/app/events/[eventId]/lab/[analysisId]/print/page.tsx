@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import type { LabAnalysisDetail } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -36,43 +37,53 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
-  const [data, setData] = useState<LabAnalysisDetail | null>(null);
-  const [error, setError] = useState('');
+  type ReportState = { kind: 'loading' | 'unavailable' | 'pending' | 'failed' } | { kind: 'ready'; data: LabAnalysisDetail };
+  const [result, setResult] = useState<ReportState>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    void apiClient.getLabAnalysis(eventId, id).then((res) => {
-      if (!active) return;
-      if (!res.ok || !res.data) {
-        throw new Error(res.error || tr('Přístup odepřen', 'Access denied', 'Zugriff verweigert', 'Brak dostępu'));
+    const controller = new AbortController();
+    void apiClient.getLabAnalysis(eventId, id, controller.signal).then((res) => {
+      if (controller.signal.aborted) return;
+      if (!res.ok) {
+        setResult({ kind: [401, 403, 404].includes(res.status ?? 0) ? 'unavailable' : 'failed' });
+        return;
       }
-      if (!res.data.reportAvailable) {
-        throw new Error(
-          tr(
-            'Protokol zatím nebyl schválen',
-            'Report not approved yet',
-            'Protokoll wurde noch nicht freigegeben',
-            'Raport nie został jeszcze zatwierdzony'
-          )
-        );
+      if (!res.data || res.data.id !== id || res.data.eventId !== eventId) {
+        setResult({ kind: 'unavailable' });
+        return;
       }
-      setData(res.data);
-    }).catch((e) => {
-      if (active) setError(e instanceof Error ? e.message : tr('Chyba načítání', 'Error', 'Fehler', 'Błąd'));
+      setResult(res.data.reportAvailable ? { kind: 'ready', data: res.data } : { kind: 'pending' });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ kind: 'failed' });
     });
-    return () => {
-      active = false;
-    };
-  }, [eventId, id]);
+    return () => controller.abort();
+  }, [eventId, id, attempt]);
 
-  if (error) return <p role="alert">{error}</p>;
-  if (!data) {
+  if (result.kind === 'loading') {
+    return <p role="status">{tr('Načítám laboratorní zprávu…', 'Loading laboratory report…', 'Laborbericht wird geladen…', 'Wczytywanie raportu laboratoryjnego…')}</p>;
+  }
+  if (result.kind !== 'ready') {
+    const message = result.kind === 'pending'
+      ? tr('Protokol zatím nebyl schválen.', 'Report not approved yet.', 'Der Bericht wurde noch nicht freigegeben.', 'Raport nie został jeszcze zatwierdzony.')
+      : result.kind === 'unavailable'
+        ? tr('Laboratorní protokol není dostupný.', 'The laboratory report is unavailable.', 'Der Laborbericht ist nicht verfügbar.', 'Raport laboratoryjny jest niedostępny.')
+        : tr('Laboratorní protokol se nepodařilo načíst. Zkuste to znovu.', 'Unable to load the laboratory report. Try again.', 'Der Laborbericht konnte nicht geladen werden. Versuchen Sie es erneut.', 'Nie udało się wczytać raportu laboratoryjnego. Spróbuj ponownie.');
     return (
-      <p>
-        {tr('Načítám laboratorní zprávu…', 'Loading laboratory report…', 'Laborbericht wird geladen…', 'Wczytywanie raportu laboratoryjnego…')}
-      </p>
+      <main style={{ padding: 24 }}>
+        <p role={result.kind === 'pending' ? 'status' : 'alert'}>{message}</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+          {result.kind === 'failed' && <button type="button" className="btn btn-primary" onClick={() => { setResult({ kind: 'loading' }); setAttempt(n => n + 1); }}>
+            {tr('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}
+          </button>}
+          <Link className="btn btn-secondary" href={`/events/${eventId}/lab/${id}`}>
+            {tr('Zpět na žádanku', 'Back to request', 'Zurück zum Auftrag', 'Wróć do wniosku')}
+          </Link>
+        </div>
+      </main>
     );
   }
+  const { data } = result;
 
   const at = (value: string | null | undefined) => (value ? formatTime(value) : '—');
   const statusLabel = (status: string) => {

@@ -40,6 +40,12 @@
   margin: 0;
 }
 
+.resolvedCount {
+  margin-inline-start: .4em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .inboxHeading {
   font-size: .93rem;
 }
@@ -226,3 +232,13 @@
 .workspace time{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:950px){.workspace .layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.workspace :global(.helpdesk-filters button),.workspace .actions button,.workspace .pages button{min-height:44px}.workspace :global(.helpdesk-message){max-width:100%}.workspace .toolbar a{min-height:44px}.assignmentControl{grid-template-columns:minmax(0,1fr)}}
+
+.messageDay {
+  align-self: stretch;
+  margin: 8px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}

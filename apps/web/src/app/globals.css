@@ -2375,4 +2375,15 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
 
 /* 2.5.5 operator screenshot follow-up: scoped workspace widths and action alignment. */
 .workspace-content .broadcast-optimized{max-width:none;align-self:stretch}
-.legal-inbox-workspace{max-width:none;margin:0;align-self:stretch}.legal-inbox-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.legal-inbox-composer{margin:12px 0;padding:12px;border:1px solid var(--border-default);background:var(--bg-panel);border-radius:3px}.legal-inbox-composer>label{display:grid;gap:5px;max-width:40rem;margin-bottom:12px}.legal-inbox-workspace>div:has(>label){align-items:end}.legal-inbox-workspace>div:has(>label)>button{min-height:36px}
+.legal-inbox-workspace{max-width:none;margin:0;align-self:stretch}.legal-inbox-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.legal-inbox-composer{margin:12px 0;padding:12px;border:1px solid var(--border-default);background:var(--bg-panel);border-radius:3px}.legal-inbox-composer>label{display:grid;gap:5px;max-width:40rem;margin-bottom:12px}
+.legal-inbox-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.legal-inbox-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));align-items:end;gap:12px;margin:16px 0}
+.legal-inbox-filters label{display:grid;gap:5px;min-width:0}
+.legal-inbox-filters .field-input{width:100%;min-width:0}
+.legal-inbox-filters>button{min-height:36px}
+.legal-inbox-request{min-width:0;overflow-wrap:anywhere}
+@media(max-width:600px){
+  .legal-inbox-shortcuts,.legal-inbox-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .legal-inbox-shortcuts .btn{min-width:0;height:auto;white-space:normal}
+  .legal-inbox-search{grid-column:1/-1}
+}
