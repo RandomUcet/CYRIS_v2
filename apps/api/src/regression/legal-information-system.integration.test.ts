@@ -99,7 +99,7 @@ skipWithoutVerifiedDatabase(
         { roleId: prosecutorRoleId, permissionKey: Permissions.COURT_READ, scope: 'EVENT' },
         { roleId: prosecutorRoleId, permissionKey: Permissions.COURT_FILING_CREATE, scope: 'EVENT' },
         { roleId: investigatorRoleId, permissionKey: Permissions.CASE_READ, scope: 'EVENT' },
-        { roleId: investigatorRoleId, permissionKey: Permissions.CASE_UPDATE, scope: 'EVENT' },
+        { roleId: investigatorRoleId, permissionKey: Permissions.CASE_UPDATE, scope: 'OWN' },
         { roleId: readerRoleId, permissionKey: Permissions.COURT_READ, scope: 'EVENT' },
       ]);
       await db.insert(roleAssignments).values([
@@ -376,7 +376,9 @@ skipWithoutVerifiedDatabase(
           assert.equal(attached.targetId, courtCaseId);
           assert.equal(attached.targetLabel, 'CRT-0010 · Court File A');
 
-          // Investigator attaches own note to investigation case -> succeeds!
+          // The investigator can attach at case scope without operation-wide update.
+          const attachable = await service.listAttachableCases(eventId, investigator);
+          assert.deepEqual(attachable.investigationCases.map(({ id }) => id), [invCaseId]);
           const invNote = await service.createNote(eventId, investigator, {
             title: 'Vyšetřovací právní poznámka',
             asOf: '2026-01-15',
