@@ -1,9 +1,8 @@
 // Executed from stdin in the isolated API image before the worker/API start.
 // Reuse the ordinary seeder's strict loopback guards without host publications.
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EnvSchema } from '@cyris/config';
 
@@ -64,14 +63,15 @@ pg.hostname = '127.0.0.1';
 pg.port = '5449';
 seedEnv.DATABASE_URL = pg.href;
 if (!EnvSchema.safeParse(seedEnv).success) throw Error('Isolated seeder configuration rejected');
-console.log('seed: config accepted');
+console.error('seed: config accepted');
 
-const folder = await mkdtemp(join(tmpdir(), 'cyris-load-seed-'));
+const folder = '/tmp/cyris-load-seed-result';
+await mkdir(folder, { mode: 0o700 });
 const fixturePath = join(folder, 'fixture.json');
 try {
   await relay(5449, 'postgres', 5432);
   await relay(6389, 'redis', 6379);
-  console.log('seed: loopback listeners ready');
+  console.error('seed: loopback listeners ready');
   const child = spawn(process.execPath, ['dist/scripts/seed-load-benchmark.js'], {
     env: { ...seedEnv, CYRIS_LOAD_FIXTURE_PATH: fixturePath },
     stdio: 'ignore',
@@ -81,7 +81,7 @@ try {
     child.once('close', resolve);
   });
   if (result !== 0) throw Error('The ordinary isolated fixture seeder failed');
-  console.log('seed: ordinary seeder finished');
+  console.error('seed: ordinary seeder finished');
   const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
   const info = await stat(fixturePath);
   const roles = ['read', 'write', 'worker', 'polling'];
@@ -93,9 +93,10 @@ try {
   ) {
     throw Error('The private fixture did not meet the four-role dataset contract');
   }
-  console.log('seed: private fixture verified');
+  console.error('seed: private fixture verified');
+  // The runner copies the closed file directly from the stopped seed container.
+
 } finally {
   for (const socket of sockets) socket.destroy();
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
-  await rm(folder, { recursive: true, force: true });
 }

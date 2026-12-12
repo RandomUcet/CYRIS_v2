@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time synthetic seed and boot check. No workload or artifact publication.
+# One-time synthetic diagnostic. No raw-data or artifact publication.
 set -euo pipefail
 
 fail() { printf 'CYRIS load-stack boot: %s\n' "$*" >&2; exit 1; }
@@ -24,6 +24,7 @@ export CYRIS_LOAD_S3_PASSWORD=$(openssl rand -hex 24)
 export CYRIS_LOAD_MASTER_KEY=$(openssl rand -hex 32)
 unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME
 project="cyris-load-$(openssl rand -hex 12)"
+seed_container="$project-seed"
 compose=("${d[@]}" compose --env-file /dev/null -p "$project" -f deploy/tests/load-smoke.compose.json)
 
 # Use a private file for transient command output; never print config, health
@@ -33,6 +34,12 @@ private_dir=$(mktemp -d "${RUNNER_TEMP:?runner temp is required}/cyris-load-boot
 cleanup() {
   result=$?
   trap - EXIT
+  if [[ "${seed_created:-false}" == true ]]; then
+    if ! timeout 30s "${d[@]}" rm -f "$seed_container" >"$private_dir/seed-cleanup.log" 2>&1; then
+      printf '%s\n' 'CYRIS load-stack boot: seed container cleanup failed' >&2
+      result=1
+    fi
+  fi
   if [[ "${started:-false}" == true ]]; then
     if ! timeout 60s "${compose[@]}" down --volumes >"$private_dir/cleanup.log" 2>&1; then
       printf '%s\n' 'CYRIS load-stack boot: project cleanup failed' >&2
@@ -61,13 +68,20 @@ run_step 'create both private buckets' timeout 60s "${compose[@]}" run --rm --no
 run_step 'migrate fresh database' timeout 120s "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-migrate.js
 printf '%s\n' 'CYRIS load-stack boot: seed and verify private four-role fixture'
 seed_status=0
-timeout 180s "${compose[@]}" run --rm --no-deps -T api node --input-type=module - \
+seed_created=true
+timeout 180s "${compose[@]}" run --name "$seed_container" --no-deps -T api node --input-type=module - \
   < deploy/tests/load-stack-seed.mjs >"$private_dir/current.log" 2>&1 || seed_status=$?
 # Report only fixed progress markers; never print the raw log.
 grep -Ex 'seed: (config accepted|loopback listeners ready|ordinary seeder finished|private fixture verified)' \
   "$private_dir/current.log" || true
 [[ "$seed_status" -eq 0 ]] && grep -Fxq 'seed: private fixture verified' "$private_dir/current.log" ||
   fail 'private synthetic fixture could not be verified'
+run_step 'transfer private fixture file without streaming tokens to logs' "${d[@]}" cp \
+  "$seed_container:/tmp/cyris-load-seed-result/fixture.json" "$private_dir/fixture.json"
+[[ -s "$private_dir/fixture.json" && "$(stat -c %a "$private_dir/fixture.json")" == 600 ]] ||
+  fail 'private runner fixture missing or too accessible'
+run_step 'remove the completed seeder container' "${d[@]}" rm "$seed_container"
+seed_created=false
 run_step 'start exact API and worker' timeout 120s "${compose[@]}" up -d --no-deps --pull never api worker
 
 for role in api worker; do
@@ -91,4 +105,44 @@ run_step 'confirm all four core dependency states' node -e '
 ' "$private_dir/readiness.json"
 [[ "$("${d[@]}" inspect --format '{{.State.Running}}' "$("${compose[@]}" ps -q worker)")" == true ]] ||
   fail 'worker stopped while API became ready'
-printf '%s\n' 'CYRIS load-stack boot: seed verified; core ready and local worker process running. No workload or drain measurement.'
+printf '%s\n' 'CYRIS load-stack boot: seed verified; core ready and local worker process running.'
+[[ -s "$private_dir/fixture.json" ]] || fail 'private fixture stream was empty'
+install -m 0600 deploy/tests/load-stack-run.mjs "$private_dir/load-stack-run.mjs"
+install -m 0600 scripts/load-benchmark.mjs "$private_dir/load-benchmark.mjs"
+revision=$(git rev-parse HEAD)
+tar -C "$private_dir" -cf "$private_dir/inputs.tar" fixture.json load-stack-run.mjs load-benchmark.mjs
+processed_before=$(timeout 8s "${compose[@]}" exec -T postgres psql --no-psqlrc --username=benchmark --dbname=cyris_load_benchmark --tuples-only --no-align --set=ON_ERROR_STOP=1 --command   "SELECT count(*) FROM outbox_events WHERE status = 'PROCESSED';" 2>"$private_dir/current.log") ||
+  fail 'could not check worker queue before the diagnostic'
+[[ "$processed_before" =~ ^[0-9]+$ ]] || fail 'unreadable baseline for worker queue'
+diagnostic_status=0
+timeout 130s "${compose[@]}" exec -T api sh -ec '
+  umask 077
+  root=$(mktemp -d)
+  cleanup_inputs() { rm -rf -- "$root"; }
+  trap cleanup_inputs 0
+  mkdir "$root/scripts"
+  ln -s /app/packages "$root/packages"
+  cd "$root/scripts"
+  tar -xf - --no-same-owner --no-same-permissions
+  node load-stack-run.mjs "$1"
+' -- "$revision" <"$private_dir/inputs.tar" >"$private_dir/current.log" 2>&1 || diagnostic_status=$?
+grep -Ex 'diagnostic: 8 simulated actors; requests=[0-9]+; errors=[0-9]+; p95_ms=[0-9]+(\.[0-9]+)?|diagnostic failure: (core readiness|synthetic journey preflight|benchmark harness)' "$private_dir/current.log" || true
+[[ "$diagnostic_status" -eq 0 ]] && grep -Eq '^diagnostic: 8 simulated actors; requests=[1-9][0-9]*; errors=0;' "$private_dir/current.log" ||
+  fail 'bounded diagnostic failed or missing aggregate result'
+for ((attempt=1; attempt<=24; attempt++)); do
+  outbox=$(timeout 8s "${compose[@]}" exec -T postgres psql --no-psqlrc --username=benchmark --dbname=cyris_load_benchmark --tuples-only --no-align --set=ON_ERROR_STOP=1 --command "
+    SELECT count(*) FILTER (WHERE status IN ('PENDING','PROCESSING')),
+           count(*) FILTER (WHERE status = 'FAILED'),
+           count(*) FILTER (WHERE status = 'PROCESSED')
+    FROM outbox_events;" 2>"$private_dir/current.log") || fail 'could not check isolated worker queue'
+  [[ "$outbox" =~ ^([0-9]+)\|([0-9]+)\|([0-9]+)$ ]] || fail 'unreadable worker queue counts'
+  [[ "${BASH_REMATCH[2]}" == 0 ]] || fail 'synthetic worker queue has failures'
+  if [[ "${BASH_REMATCH[1]}" == 0 && "${BASH_REMATCH[3]}" -gt "$processed_before" ]]; then
+    printf 'diagnostic: worker processed=%s; pending=0; failed=0\n' $(( BASH_REMATCH[3] - processed_before ))
+    break
+  fi
+  [[ "$attempt" -lt 24 ]] || fail 'worker queue processing or drain not confirmed'
+  sleep 2
+done
+[[ "$("${d[@]}" inspect --format '{{.State.Running}}' "$("${compose[@]}" ps -q worker)")" == true ]] ||
+  fail 'worker stopped during diagnostic'
