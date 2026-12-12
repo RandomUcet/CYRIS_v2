@@ -894,13 +894,14 @@ kbd {
 /* Timeline Vertical Spine */
 .timeline-container {
   position: relative;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
 }
 
 .timeline-spine {
   position: absolute;
-  left: 89px;
+  left: 109px;
   top: 14px;
   bottom: 14px;
   width: 2px;
@@ -955,6 +956,8 @@ kbd {
 
 .timeline-content {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--border-subtle);
@@ -972,7 +975,43 @@ kbd {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 2px 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.timeline-header:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-xs);
+}
+
+.timeline-label,
+.timeline-tags {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 6px;
+}
+
+.timeline-label { align-items: center; }
+.timeline-label svg { color: var(--text-muted); flex-shrink: 0; }
+.timeline-tags { flex-wrap: wrap; }
+.timeline-visibility {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--status-restricted-bg);
+  color: var(--status-restricted);
 }
 
 .timeline-title {
@@ -1004,6 +1043,14 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+@media (max-width: 600px) {
+  .timeline-container { padding: 10px 8px; }
+  .timeline-entry { gap: 7px; }
+  .timeline-timestamp { width: 38px; font-size: 10px; }
+  .timeline-spine { left: 56px; }
+  .timeline-header { min-height: 44px; }
 }
 
 /* CYRIS Restrained Signature & Workspace Sheet */
