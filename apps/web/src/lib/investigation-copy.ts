@@ -215,6 +215,7 @@ export interface RelationshipsCopy {
   wholeNetwork: string;
   largeNetworkNotice: string;
   loading: string;
+  caseLinksUnavailable: string;
   emptyTitle: string;
   emptyFiltered: string;
   emptyNone: string;
@@ -296,6 +297,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Celá síť',
     largeNetworkNotice: 'Síť přesahuje čitelný limit grafu. Zobrazuji kompletní stránkovanou tabulku — vyberte skupinu, zúžte filtry nebo zaměřte konkrétní záznam.',
     loading: 'Načítám síť souvislostí…',
+    caseLinksUnavailable: 'Vazby případu teď nejsou dostupné.',
     emptyTitle: 'Žádné odpovídající vazby',
     emptyFiltered: 'Upravte vyhledávání, výběr skupiny nebo vymažte aktivní filtry.',
     emptyNone: 'Zatím nebyly zaznamenány žádné propojené záznamy.',
@@ -375,6 +377,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Whole network',
     largeNetworkNotice: 'Network exceeds readable graph limits. Showing the complete paginated table — select a cluster, narrow filters, or focus a specific record.',
     loading: 'Loading relationship network…',
+    caseLinksUnavailable: 'Case relationships are not available right now.',
     emptyTitle: 'No matching relationships',
     emptyFiltered: 'Adjust your search, cluster selection, or clear active filters.',
     emptyNone: 'No linked records have been created yet.',
@@ -454,6 +457,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Gesamtes Netzwerk',
     largeNetworkNotice: 'Das Netzwerk überschreitet die übersichtliche Graph-Größe. Es wird die vollständige paginierte Tabelle angezeigt — wählen Sie eine Gruppe oder fokussieren Sie einen Datensatz.',
     loading: 'Beziehungsnetzwerk wird geladen…',
+    caseLinksUnavailable: 'Die Fallbeziehungen sind derzeit nicht verfügbar.',
     emptyTitle: 'Keine passenden Verbindungen',
     emptyFiltered: 'Passen Sie Suche oder Gruppenauswahl an oder setzen Sie Filter zurück.',
     emptyNone: 'Bisher wurden keine verknüpften Datensätze angelegt.',
@@ -533,6 +537,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Cała sieć',
     largeNetworkNotice: 'Sieć przekracza czytelny limit grafu. Wyświetlono pełną stronicowaną tabelę — wybierz grupę, zawęź filtry lub skup się na konkretnym rekordzie.',
     loading: 'Ładowanie sieci powiązań…',
+    caseLinksUnavailable: 'Powiązania sprawy są teraz niedostępne.',
     emptyTitle: 'Brak pasujących powiązań',
     emptyFiltered: 'Zmień wyszukiwanie, wybór grupy lub wyczyść aktywne filtry.',
     emptyNone: 'Nie utworzono jeszcze żadnych powiązanych rekordów.',

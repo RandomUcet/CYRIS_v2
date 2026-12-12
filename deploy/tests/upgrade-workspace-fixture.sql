@@ -12,7 +12,7 @@ INSERT INTO roles(id,event_id,name,slug)
 VALUES ('00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000101','Restore workspace operator','restore-workspace-operator');
 INSERT INTO role_permissions(id,role_id,permission_key,scope)
 SELECT gen_random_uuid(),'00000000-0000-4000-8000-000000000104',permission,'EVENT'
-FROM unnest(ARRAY['event.read','evidence.read','document.read','task.read','task.update']) AS permission;
+FROM unnest(ARRAY['event.read','case.read','evidence.read','document.read','task.read','task.update']) AS permission;
 INSERT INTO role_assignments(id,role_id,membership_id)
 VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000103');
 INSERT INTO resources(id,event_id,resource_type,visibility,owner_user_id) VALUES
@@ -34,4 +34,12 @@ INSERT INTO document_versions(id,document_id,version_number,object_key,filename,
 VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000107',1,
  'documents/restore-workspace/checkpoint.txt','checkpoint.txt','text/plain',:'document_bytes',
  :'document_hash','00000000-0000-4000-8000-000000000102');
+INSERT INTO resources(id,event_id,resource_type,visibility,owner_user_id)
+VALUES ('00000000-0000-4000-8000-000000000108','00000000-0000-4000-8000-000000000101',
+ 'case','EVENT','00000000-0000-4000-8000-000000000102');
+INSERT INTO cases(id,case_number,title)
+VALUES ('00000000-0000-4000-8000-000000000108','SP-RESTORE-01','Restore case fixture');
+INSERT INTO resource_relationships(id,event_id,source_resource_id,target_resource_id,relationship_type)
+VALUES ('00000000-0000-4000-8000-000000000109','00000000-0000-4000-8000-000000000101',
+ '00000000-0000-4000-8000-000000000108','00000000-0000-4000-8000-000000000105','ATTACHED_TO');
 COMMIT;

@@ -36,6 +36,14 @@ class RecoveryWorkspaceProbeTests(unittest.TestCase):
                         payload = {"user": {"id": probe.USER}}
                     elif self.path == f"/api/events/{probe.EVENT}/evidence/{probe.EVIDENCE}":
                         payload = {"id": probe.EVIDENCE, "evidenceNumber": "EV-RESTORE-01"}
+                    elif self.path == f"/api/events/{probe.EVENT}/cases/{probe.CASE}/workspace":
+                        payload = {"relationshipGraph": [{
+                            "id": probe.EDGE,
+                            "sourceResourceId": probe.CASE,
+                            "targetResourceId": probe.EVIDENCE,
+                            "relationshipType": "ATTACHED_TO",
+                            "target": {"identifier": "EV-RESTORE-01"},
+                        }]}
                     elif self.path == f"/api/events/{probe.EVENT}/documents/{probe.DOCUMENT}/download?version=1":
                         test.assertEqual(self.headers["Accept"], "text/plain")
                         self.send_response(200)

@@ -9,6 +9,8 @@ from pathlib import Path
 EVENT = "00000000-0000-4000-8000-000000000101"
 USER = "00000000-0000-4000-8000-000000000102"
 EVIDENCE = "00000000-0000-4000-8000-000000000105"
+CASE = "00000000-0000-4000-8000-000000000108"
+EDGE = "00000000-0000-4000-8000-000000000109"
 DOCUMENT = "00000000-0000-4000-8000-000000000107"
 DOCUMENT_BYTES = Path(__file__).with_name("upgrade-workspace-document.txt").read_bytes()
 TASK = "00000000-0000-4000-8000-000000000106"
@@ -65,6 +67,15 @@ def journey(phase, password, connect=None):
     evidence = request("GET", f"/events/{EVENT}/evidence/{EVIDENCE}", label="open evidence")
     require(evidence["id"] == EVIDENCE and evidence["evidenceNumber"] == "EV-RESTORE-01",
             "Wrong recovered evidence record")
+    if phase == "candidate":
+        workspace = request("GET", f"/events/{EVENT}/cases/{CASE}/workspace", label="open case relationships")
+        edges = workspace.get("relationshipGraph") or []
+        require(len(edges) == 1, "Candidate case workspace did not return exactly one relationship")
+        edge = edges[0]
+        require(edge["id"] == EDGE and edge["sourceResourceId"] == CASE and edge["targetResourceId"] == EVIDENCE
+                and edge["relationshipType"] == "ATTACHED_TO" and edge["target"]["identifier"] == "EV-RESTORE-01",
+                "Candidate case workspace returned the wrong evidence relationship")
+        print("Candidate case workspace: actual stored evidence relationship verified.")
     document = request("GET", f"/events/{EVENT}/documents/{DOCUMENT}/download?version=1",
                        label="download restored document", download=True)
     require(document == DOCUMENT_BYTES, f"{phase}: restored document bytes differ from the checkpoint")
