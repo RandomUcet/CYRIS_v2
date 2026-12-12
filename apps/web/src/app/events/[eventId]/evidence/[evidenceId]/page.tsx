@@ -22,6 +22,7 @@ import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import {
   FolderOpen,
   ShieldCheck,
@@ -920,12 +921,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="ATTACHED_TO">ATTACHED_TO</option>
-                    <option value="EXTRACTED_FROM">EXTRACTED_FROM</option>
-                    <option value="USED_IN">USED_IN</option>
-                    <option value="FOUND_AT">FOUND_AT</option>
-                    <option value="BELONGS_TO">BELONGS_TO</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
+                    <option value="ATTACHED_TO">{relationshipTypeLabel(locale, 'ATTACHED_TO')}</option>
+                    <option value="EXTRACTED_FROM">{relationshipTypeLabel(locale, 'EXTRACTED_FROM')}</option>
+                    <option value="USED_IN">{relationshipTypeLabel(locale, 'USED_IN')}</option>
+                    <option value="FOUND_AT">{relationshipTypeLabel(locale, 'FOUND_AT')}</option>
+                    <option value="BELONGS_TO">{relationshipTypeLabel(locale, 'BELONGS_TO')}</option>
                   </select>
                 </div>
 

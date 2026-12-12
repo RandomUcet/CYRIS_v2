@@ -1259,13 +1259,13 @@ export default function CaseDetailPage() {
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="INVESTIGATES">INVESTIGATES</option>
-                    <option value="AFFECTS">AFFECTS</option>
-                    <option value="SUSPECT_IN">SUSPECT_IN</option>
-                    <option value="VICTIM_OF">VICTIM_OF</option>
-                    <option value="USED_IN">USED_IN</option>
-                    <option value="COMMUNICATED_WITH">COMMUNICATED_WITH</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
+                    <option value="INVESTIGATES">{relationshipTypeLabel(locale, 'INVESTIGATES')}</option>
+                    <option value="AFFECTS">{relationshipTypeLabel(locale, 'AFFECTS')}</option>
+                    <option value="SUSPECT_IN">{relationshipTypeLabel(locale, 'SUSPECT_IN')}</option>
+                    <option value="VICTIM_OF">{relationshipTypeLabel(locale, 'VICTIM_OF')}</option>
+                    <option value="USED_IN">{relationshipTypeLabel(locale, 'USED_IN')}</option>
+                    <option value="COMMUNICATED_WITH">{relationshipTypeLabel(locale, 'COMMUNICATED_WITH')}</option>
                   </select>
                 </div>
 

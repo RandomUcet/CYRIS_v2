@@ -52,7 +52,8 @@ export async function checkCaseWorkspaceLinks(browser, base) {
     const list = page.getByRole('list', {name: 'Tabulka vazeb'});
     const link = list.getByRole('link', {name: /EV-001.*Předávací záznam/});
     await link.waitFor();
-    assert.equal(await page.getByRole('combobox', {name: 'Typ vazby'}).locator('option[value="ATTACHED_TO"]').count(), 1);
+    await list.getByText('Připojeno k', {exact: false}).waitFor();
+    assert.equal(await page.getByRole('combobox', {name: 'Typ vazby'}).locator('option[value="ATTACHED_TO"]').textContent(), 'Připojeno k');
     await link.focus();
     await link.press('Enter');
     await page.waitForURL(base + evidencePath);
