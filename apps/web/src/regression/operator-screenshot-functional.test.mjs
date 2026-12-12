@@ -17,7 +17,7 @@ test('specialist request attachments use canonical resource type and translated 
  const p=read('components/court/CourtRequestsPanel.tsx');assert.match(p,/setLinkedType\(defaultLinkTypeForRequestKind\(req.kind\)\)/);assert.match(p,/disabled=\{busy\|\|Boolean\(legalAttachmentType\(req.kind\)\)\}/);assert.match(p,/types=\{linkedType\}/);
 });
 test('review publication explicitly checks scoped rights and exposes failures',()=>{
- const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication failed.'));
+ const s=read('app/events/[eventId]/evaluation/after-action/page.tsx');assert.ok(s.includes("!viewAs&&hasPermission('evaluation.publish',eventId)"));assert.ok(s.includes('Publication could not be confirmed.'));assert.ok(s.includes('disabled={publishing||!publishReady}'));
 });
 
 test('inbox and delivered history are syntactically valid TSX and use only authorized metadata',()=>{
