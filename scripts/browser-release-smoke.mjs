@@ -17,6 +17,7 @@ import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
 import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
 import {checkCaseListSearch} from './browser-case-list-search.mjs';
 import {checkBriefingsStaleEmpty} from './browser-briefings-stale-empty.mjs';
+import {checkRelationshipInspector} from './browser-relationship-inspector.mjs';
 import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
 import {checkTaskActionReconciliation} from './browser-task-action-reconciliation.mjs';
 import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
@@ -61,6 +62,7 @@ try{
   await checkMobileCaseList(browser,base);
   await checkCaseListSearch(browser,base);
   await checkBriefingsStaleEmpty(browser,base);
+  await checkRelationshipInspector(browser,base);
   await checkCombinedEvidencePrint(browser,base);
   await checkTaskActionReconciliation(browser,base);
   await checkTaskQueueSearch(browser,base);
