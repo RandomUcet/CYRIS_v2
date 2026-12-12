@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import type { OperationalTaskDetail, TaskAction, TaskAssignmentOptions } from '@cyris/contracts';
@@ -36,7 +36,7 @@ export default function TaskPage() {
   if (loading) return <AppShell><LoadingState /></AppShell>;
   const membership = currentUser?.memberships.find(info => info.eventId === eventId);
   return <TaskDetail
-    key={JSON.stringify([eventId, taskId, currentUser?.user.id, viewAs?.id, membership?.permissions, currentUser?.platformPermissions])}
+    key={JSON.stringify([eventId, taskId, currentUser?.user.id, viewAs?.id, membership?.status, membership?.permissions, currentUser?.platformPermissions])}
     eventId={eventId}
     taskId={taskId}
   />;
@@ -51,6 +51,8 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   const [task, setTask] = useState<OperationalTaskDetail | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [revision, reload] = useState(0);
+  const [checkedRevision, setCheckedRevision] = useState(-1);
+  const inFlight = useRef(false);
   const [action, setAction] = useState<TaskAction | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,30 +67,45 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   const fromMyWork = search.get('from') === 'my-work';
   const workHref = fromMyWork ? myWorkHref(eventId, readMyWorkLocation(search)) : root + '/my-work';
   const returnLabel = fromMyWork ? copy.myWork : copy.tasks;
-  const allowed = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
+  const checking = revision !== checkedRevision;
+  const taskActions = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
+  const allowed = checking || loadFailed ? [] : taskActions;
   const choosingAssignee = action === 'assign' && allowed.includes('assign');
   const dirty = Boolean(action && note.trim());
+  const unavailableDraft = dirty && !checking && action !== null && !allowed.includes(action);
   const canLeave = (event: MouseEvent<HTMLAnchorElement>) => {
     if (busy || (dirty && !window.confirm(copy.confirmLeave))) event.preventDefault();
   };
   useUnsavedChangesGuard(dirty || busy);
 
   useEffect(() => {
-    let current = true;
-    setLoadFailed(false);
-    void apiClient.getTask(eventId, taskId).then(response => {
-      if (!current) return;
-      if (response.ok && response.data) setTask(response.data);
-      else {
-        setTask(null);
-        setLoadFailed(true);
-      }
-    }).catch(() => {
-      if (!current) return;
+    const controller = new AbortController();
+    const fail = (denied: boolean) => {
       setTask(null);
       setLoadFailed(true);
+      if (denied) {
+        setAction(null);
+        setNote('');
+        setUnit('');
+        setPerson('');
+        setChoices(null);
+      }
+    };
+    void apiClient.getTask(eventId, taskId, controller.signal).then(response => {
+      if (controller.signal.aborted) return;
+      if (response.ok && response.data) {
+        setTask(response.data);
+        setLoadFailed(false);
+      } else {
+        fail([401, 403, 404].includes(response.status ?? 0));
+      }
+      setCheckedRevision(revision);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      fail(false);
+      setCheckedRevision(revision);
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [eventId, taskId, revision]);
 
   useEffect(() => {
@@ -112,7 +129,8 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
     && (unit !== (task?.assignedUnitId ?? '') || person !== (task?.assignedUserId ?? ''));
 
   async function apply(selected: TaskAction) {
-    if (!allowed.includes(selected) || busy || (selected === 'assign' && !assignmentValid)) return;
+    if (!allowed.includes(selected) || inFlight.current || (selected === 'assign' && !assignmentValid)) return;
+    inFlight.current = true;
     setBusy(true);
     setActionFailed(false);
     setSaved(false);
@@ -137,6 +155,7 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
       setActionFailed(true);
       reload(value => value + 1);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -180,7 +199,7 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
         <div className={styles.returnLinks}>
           {fromMyWork ? <>{workLink}{tasksLink}</> : <>{tasksLink}{workLink}</>}
         </div>
-        {loadFailed ? <ErrorState message={copy.loadError} onRetry={() => reload(value => value + 1)} /> : !task ? <LoadingState /> : (
+        {!task ? checking ? <LoadingState /> : <ErrorState message={copy.loadError} onRetry={() => reload(value => value + 1)} /> : (
           <>
             <header>
               <div className="task-badges">
@@ -192,8 +211,18 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
             </header>
             <div className={styles.actions} aria-busy={busy}>
               {saved && <p role="status">{copy.saved}</p>}
-              {actionFailed && <p role="alert" className="error-text">{copy.actionError}</p>}
-              {action && allowed.includes(action) ? (
+              {checking && <p role="status">{copy.checkingCurrent}</p>}
+              {actionFailed && !checking && <p role="alert" className="error-text">{copy.actionError}</p>}
+              {unavailableDraft ? (
+                <div>
+                  <label>{copy.unavailableDraft}<textarea readOnly value={note} /></label>
+                  <button type="button" className="btn btn-secondary" onClick={() => {
+                    if (!window.confirm(copy.discardDraftConfirm)) return;
+                    setAction(null);
+                    setNote('');
+                  }}>{copy.discardDraft}</button>
+                </div>
+              ) : action && taskActions.includes(action) ? (
                 <form onSubmit={event => { event.preventDefault(); void apply(action); }}>
                   <strong>{actionLabel(action)}</strong>
                   {action === 'assign' ? (
@@ -206,13 +235,13 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
                         </p>
                       )}
                       <label>{copy.team}
-                        <select disabled={!choices || busy} value={unit} onChange={event => { setUnit(event.target.value); setPerson(''); }}>
+                        <select disabled={!choosingAssignee || !choices || busy} value={unit} onChange={event => { setUnit(event.target.value); setPerson(''); }}>
                           <option value="">—</option>
                           {choices?.units.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
                         </select>
                       </label>
                       <label>{copy.assignee}
-                        <select disabled={!choices || busy || (!unit && !choices.canAssignWithoutUnit)} value={person} onChange={event => setPerson(event.target.value)}>
+                        <select disabled={!choosingAssignee || !choices || busy || (!unit && !choices.canAssignWithoutUnit)} value={person} onChange={event => setPerson(event.target.value)}>
                           <option value="">—</option>
                           {assignees.map(entry => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}
                         </select>
@@ -224,13 +253,13 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
                         required={action !== 'complete'}
                         maxLength={action === 'complete' ? 5000 : 2000}
                         value={note}
-                        readOnly={busy}
+                        readOnly={busy || checking}
                         onChange={event => setNote(event.target.value)}
                       />
                     </label>
                   )}
                   <div className="task-controls">
-                    <button className="btn btn-primary" disabled={busy || (action === 'assign' ? !assignmentValid : action !== 'complete' && !note.trim())}>{copy.confirm}</button>
+                    <button className="btn btn-primary" disabled={busy || checking || (action === 'assign' ? !assignmentValid : action !== 'complete' && !note.trim())}>{copy.confirm}</button>
                     <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
                       if (dirty && !window.confirm(copy.confirmLeave)) return;
                       setAction(null);

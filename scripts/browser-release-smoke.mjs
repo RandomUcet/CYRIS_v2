@@ -2,7 +2,23 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkLegalCatalogComparison} from './browser-legal-catalog-comparison.mjs';
+import {checkLegalCatalogRecovery} from './browser-legal-catalog-recovery.mjs';
 import {checkCommunicationsThreads} from './browser-communications-thread-order.mjs';
+import {checkLegalCorpusStatus} from './browser-legal-corpus-status.mjs';
+import {checkEvaluationLock} from './browser-evaluation-lock.mjs';
+import {checkEvaluationObjective} from './browser-evaluation-objective.mjs';
+import {checkAfterActionPublication} from './browser-after-action-publication.mjs';
+import {checkAfterActionMetrics} from './browser-after-action-metrics.mjs';
+import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
+import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
+import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
+import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
+import {checkTaskActionReconciliation} from './browser-task-action-reconciliation.mjs';
+import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
+import {checkTaskQueueSearch} from './browser-task-queue-search.mjs';
+import {checkSupportFilterState} from './browser-support-filter-state.mjs';
+import {checkLegalRequestFilters} from './browser-legal-request-filters.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -26,6 +42,22 @@ async function login(email){
 }
 try{
   await checkCommunicationsThreads(browser,base);
+  await checkLegalCorpusStatus(browser,base);
+  await checkLegalCatalogRecovery(browser,base);
+  await checkLegalCatalogComparison(browser,base);
+  await checkEvaluationObjective(browser,base);
+  await checkEvaluationLock(browser,base);
+  await checkAfterActionPublication(browser,base);
+  await checkAfterActionMetrics(browser,base);
+  await checkLabPrintRetry(browser,base);
+  await checkEvidenceReportTabs(browser,base);
+  await checkEvidenceCasePicker(browser,base);
+  await checkCombinedEvidencePrint(browser,base);
+  await checkTaskActionReconciliation(browser,base);
+  await checkTaskQueueSearch(browser,base);
+  await checkTaskQueueCompletion(browser,base);
+  await checkLegalRequestFilters(browser,base);
+  await checkSupportFilterState(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
@@ -119,7 +151,12 @@ try{
     } finally {
       await page.unroute(eventListUrl,projectEventList);
     }
-    await controlLink.click();
+    // Start the next journey with an unmocked document after the admin outage test.
+    // The verified link still selects the operation, without reusing prefetched fixture data.
+    const controlHref=await controlLink.getAttribute('href');
+    assert.equal(controlHref,'/events/'+fixture.event+'/excon');
+    await page.goto(base+controlHref,{waitUntil:'domcontentloaded'});
+    await page.waitForURL(url=>url.pathname===controlHref);
     const defconToggle=page.getByRole('button',{name:'Manage DEFCON',exact:true});
     await defconToggle.click();
     await page.getByRole('heading',{name:'Operational readiness / DEFCON',exact:true}).waitFor();
@@ -245,14 +282,32 @@ try{
       await staleHistory.waitFor();
       assert.equal(await currentBatch.isVisible(),true,'history outage preserves the last loaded batch');
       assert.ok(Number.isFinite(Date.parse(await staleHistory.locator('time').getAttribute('datetime'))));
+      await page.evaluate(() => {
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
       historyOutage=false;
-      await refreshHistory.click();
-      await staleHistory.waitFor({state:'hidden'});
+      try {
+        const refreshOnReturn=page.waitForResponse(r=>r.url()===batchUrl&&r.ok(),{timeout:3000});
+        await page.evaluate(() => {
+          Object.defineProperty(document,'hidden',{configurable:true,value:false});
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await refreshOnReturn;
+        await staleHistory.waitFor({state:'hidden'});
+      } finally {
+        await page.evaluate(() => { delete document.hidden; });
+      }
       await currentBatch.waitFor();
       await batchStatus.selectOption('GENERATING');
       assert.equal(await currentBatch.isVisible(),true,'running stored draft is discoverable under Generating');
       await batchSearch.fill('  ricni    lodz 314 ');
       await currentBatch.waitFor();
+      const clearHistoryFilters=history.getByRole('button',{name:'Clear filters',exact:true});
+      await clearHistoryFilters.click();
+      assert.equal(await batchSearch.inputValue(),'');
+      assert.equal(await batchStatus.inputValue(),'ALL');
+      assert.equal(await batchSearch.evaluate(el=>document.activeElement===el),true);
       await batchSearch.fill('ricni 315');
       await history.getByText('No batches match the current filter.',{exact:true}).waitFor();
       await batchSearch.fill('');
@@ -329,8 +384,30 @@ try{
     assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
     await page.screenshot({path:join(output,'admin-events-compact-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});
+    const filters=page.getByRole('region',{name:'Operation filters',exact:true});
+    const search=filters.getByRole('searchbox',{name:'Search operations',exact:true});
+    const clear=filters.getByRole('button',{name:'Clear filters',exact:true});
+    assert.equal(await clear.count(),0);
+    await search.fill('Brówser');
+    await trigger.waitFor();
+    await search.fill('no matching operation fixture');
+    await trigger.waitFor({state:'hidden'});
+    await clear.click();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    await trigger.waitFor();
+    assert.ok(await filters.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await trigger.click();
     await panel.waitFor();
+    const mobileTable=page.getByRole('table').filter({has:trigger});
+    const tableWidth=await mobileTable.evaluate(el=>({width:el.scrollWidth,container:el.parentElement.clientWidth}));
+    assert.ok(tableWidth.width<=tableWidth.container+1);
+    const actionRect=await trigger.boundingBox();
+    assert.ok(actionRect&&actionRect.x>=0&&actionRect.x+actionRect.width<=390&&actionRect.height>=44);
+    const nameHeader=mobileTable.getByRole('columnheader').filter({has:page.getByText('Name',{exact:true})});
+    await nameHeader.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await nameHeader.getAttribute('aria-sort'),'ascending');
     await page.screenshot({path:join(output,'admin-events-actions-mobile.png'),fullPage:true});
     await trigger.click();
     await page.setViewportSize({width:1440,height:1000});
