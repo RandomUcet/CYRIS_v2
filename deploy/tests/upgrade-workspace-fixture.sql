@@ -10,9 +10,10 @@ INSERT INTO event_memberships(id,event_id,user_id)
 VALUES ('00000000-0000-4000-8000-000000000103','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000102');
 INSERT INTO roles(id,event_id,name,slug)
 VALUES ('00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000101','Restore workspace operator','restore-workspace-operator');
+-- Case workspace includes the timeline; typical participant roles already grant timeline.read.
 INSERT INTO role_permissions(id,role_id,permission_key,scope)
 SELECT gen_random_uuid(),'00000000-0000-4000-8000-000000000104',permission,'EVENT'
-FROM unnest(ARRAY['event.read','case.read','evidence.read','document.read','task.read','task.update']) AS permission;
+FROM unnest(ARRAY['event.read','timeline.read','case.read','evidence.read','document.read','task.read','task.update']) AS permission;
 INSERT INTO role_assignments(id,role_id,membership_id)
 VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000103');
 INSERT INTO resources(id,event_id,resource_type,visibility,owner_user_id) VALUES
