@@ -202,16 +202,31 @@ export interface EvidenceDomainCopy {
   closeLabel: string;
   fieldTitle: string;
   fieldTitlePlaceholder: string;
+  registration: { typeLabel: string; descriptionLabel: string; descriptionPlaceholder: string; cancel: string; submit: string; submitting: string };
   titleRequired: string;
   loadError: string;
   createError: string;
   networkError: string;
   types: Record<string, string>;
+  casePicker: {
+    label: string; none: string; loading: string; failed: string;
+    empty: string; unverified: string; retry: string; unlink: string;
+  };
   statuses: Record<EvidenceStatus, string>;
 }
 
 const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
   cs: {
+    casePicker: {
+      label: 'Propojený případ (nepovinné)',
+      none: 'Bez propojeného případu',
+      loading: 'Načítám dostupné případy…',
+      failed: 'Případy se nepodařilo načíst.',
+      empty: 'Nejsou k dispozici žádné případy k propojení.',
+      unverified: 'Vybraný případ nelze ověřit.',
+      retry: 'Načíst případy znovu',
+      unlink: 'Pokračovat bez propojení',
+    },
     breadcrumbSection: 'Vyšetřování a podpora',
     breadcrumbPage: 'Důkazy',
     title: 'Registr důkazů',
@@ -248,6 +263,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zavřít',
     fieldTitle: 'Název důkazu *',
     fieldTitlePlaceholder: 'Např. USB disk 64 GB zajištěný v serverovně',
+    registration: {
+      typeLabel: 'Typ důkazu',
+      descriptionLabel: 'Popis / okolnosti zajištění',
+      descriptionPlaceholder: 'Fyzický stav, sériová čísla, okolnosti zajištění…',
+      cancel: 'Zrušit',
+      submit: 'Zaregistrovat důkaz',
+      submitting: 'Registruji…',
+    },
     titleRequired: 'Název důkazu je povinný.',
     loadError: 'Nepodařilo se načíst registr důkazů.',
     createError: 'Nepodařilo se zaregistrovat důkaz.',
@@ -271,6 +294,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   en: {
+    casePicker: {
+      label: 'Linked case (optional)',
+      none: 'No linked case',
+      loading: 'Loading available cases…',
+      failed: 'Unable to load cases.',
+      empty: 'No cases are available to link.',
+      unverified: 'The selected case could not be verified.',
+      retry: 'Retry loading cases',
+      unlink: 'Continue without linking',
+    },
     breadcrumbSection: 'Operations support',
     breadcrumbPage: 'Evidence',
     title: 'Evidence register',
@@ -307,6 +340,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Close',
     fieldTitle: 'Evidence title *',
     fieldTitlePlaceholder: 'E.g. 64GB USB drive recovered from server room',
+    registration: {
+      typeLabel: 'Evidence type',
+      descriptionLabel: 'Description / Seizure notes',
+      descriptionPlaceholder: 'Physical condition, serial numbers, seizure circumstances…',
+      cancel: 'Cancel',
+      submit: 'Secure & Register',
+      submitting: 'Registering…',
+    },
     titleRequired: 'Evidence title is required.',
     loadError: 'Failed to load evidence register.',
     createError: 'Failed to register evidence.',
@@ -330,6 +371,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   de: {
+    casePicker: {
+      label: 'Verknüpfter Fall (optional)',
+      none: 'Kein verknüpfter Fall',
+      loading: 'Verfügbare Fälle werden geladen…',
+      failed: 'Fälle konnten nicht geladen werden.',
+      empty: 'Keine Fälle zum Verknüpfen verfügbar.',
+      unverified: 'Der ausgewählte Fall konnte nicht bestätigt werden.',
+      retry: 'Fälle erneut laden',
+      unlink: 'Ohne Verknüpfung fortfahren',
+    },
     breadcrumbSection: 'Einsatzunterstützung',
     breadcrumbPage: 'Beweismittel',
     title: 'Beweismittelregister',
@@ -366,6 +417,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Schließen',
     fieldTitle: 'Bezeichnung *',
     fieldTitlePlaceholder: 'Z. B. USB-Stick 64 GB aus dem Serverraum',
+    registration: {
+      typeLabel: 'Art des Beweismittels',
+      descriptionLabel: 'Beschreibung / Umstände der Sicherstellung',
+      descriptionPlaceholder: 'Physischer Zustand, Seriennummern, Umstände der Sicherstellung…',
+      cancel: 'Abbrechen',
+      submit: 'Beweismittel erfassen',
+      submitting: 'Wird erfasst…',
+    },
     titleRequired: 'Bezeichnung ist erforderlich.',
     loadError: 'Beweismittelregister konnte nicht geladen werden.',
     createError: 'Beweismittel konnte nicht erfasst werden.',
@@ -389,6 +448,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   pl: {
+    casePicker: {
+      label: 'Powiązana sprawa (opcjonalnie)',
+      none: 'Brak powiązanej sprawy',
+      loading: 'Wczytywanie dostępnych spraw…',
+      failed: 'Nie udało się wczytać spraw.',
+      empty: 'Brak spraw dostępnych do powiązania.',
+      unverified: 'Nie można potwierdzić wybranej sprawy.',
+      retry: 'Wczytaj sprawy ponownie',
+      unlink: 'Kontynuuj bez powiązania',
+    },
     breadcrumbSection: 'Wsparcie operacyjne',
     breadcrumbPage: 'Dowody',
     title: 'Rejestr dowodów',
@@ -425,6 +494,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zamknij',
     fieldTitle: 'Nazwa dowodu *',
     fieldTitlePlaceholder: 'Np. Pendrive 64 GB zabezpieczony w serwerowni',
+    registration: {
+      typeLabel: 'Rodzaj dowodu',
+      descriptionLabel: 'Opis / okoliczności zabezpieczenia',
+      descriptionPlaceholder: 'Stan fizyczny, numery seryjne, okoliczności zabezpieczenia…',
+      cancel: 'Anuluj',
+      submit: 'Zarejestruj dowód',
+      submitting: 'Rejestrowanie…',
+    },
     titleRequired: 'Nazwa dowodu jest wymagana.',
     loadError: 'Nie udało się załadować rejestru dowodów.',
     createError: 'Nie udało się zarejestrować dowodu.',
