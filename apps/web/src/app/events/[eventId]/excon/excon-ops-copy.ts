@@ -23,6 +23,7 @@ export interface ExconOpsCopy {
   infraDegraded: string;
   infraUnavailable: string;
   infraChecking: string;
+  infraStale: string;
   infraHint: string;
   exerciseScopeTag: string;
   holdsActive: string;
@@ -111,8 +112,9 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     infraLabel: 'Infrastruktura platformy',
     infraOperational: 'Provozní',
     infraDegraded: 'Omezený provoz',
-    infraUnavailable: 'Nedostupná',
+    infraUnavailable: 'Stav nelze ověřit',
     infraChecking: 'Ověřování…',
+    infraStale: 'Stav už není aktuální',
     infraHint: 'Skutečný stav služeb CYRIS (odděleno od cvičných blokací a DEFCON)',
     exerciseScopeTag: 'Řízení cvičení',
     holdsActive: 'Aktivní provozní blokace',
@@ -205,8 +207,9 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     infraLabel: 'Platform infrastructure',
     infraOperational: 'Operational',
     infraDegraded: 'Degraded',
-    infraUnavailable: 'Unavailable',
+    infraUnavailable: 'Status could not be verified',
     infraChecking: 'Checking…',
+    infraStale: 'Status is out of date',
     infraHint: 'Live CYRIS service health (separate from exercise holds and DEFCON)',
     exerciseScopeTag: 'Exercise control',
     holdsActive: 'Active operational holds',
@@ -299,8 +302,9 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     infraLabel: 'Plattform-Infrastruktur',
     infraOperational: 'Betriebsbereit',
     infraDegraded: 'Eingeschränkt',
-    infraUnavailable: 'Nicht verfügbar',
+    infraUnavailable: 'Status nicht überprüfbar',
     infraChecking: 'Prüfung…',
+    infraStale: 'Status ist nicht mehr aktuell',
     infraHint: 'Realer CYRIS-Dienststatus (getrennt von Übungssperren und DEFCON)',
     exerciseScopeTag: 'Übungsleitung',
     holdsActive: 'Aktive Betriebssperren',
@@ -393,8 +397,9 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     infraLabel: 'Infrastruktura platformy',
     infraOperational: 'Sprawna',
     infraDegraded: 'Ograniczona',
-    infraUnavailable: 'Niedostępna',
+    infraUnavailable: 'Nie można potwierdzić stanu',
     infraChecking: 'Sprawdzanie…',
+    infraStale: 'Stan jest nieaktualny',
     infraHint: 'Rzeczywisty stan usług CYRIS (oddzielony od blokad ćwiczenia i DEFCON)',
     exerciseScopeTag: 'Kierowanie ćwiczeniem',
     holdsActive: 'Aktywne blokady operacyjne',
