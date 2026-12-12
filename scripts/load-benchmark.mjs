@@ -194,6 +194,14 @@ export function parseConfig(env) {
   if (workerPid && !databaseUrl) {
     throw Error('CYRIS_LOAD_WORKER_PID requires isolated DATABASE_URL telemetry');
   }
+  const drainSetting = env.CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN ?? 'false';
+  if (!['true', 'false'].includes(drainSetting)) {
+    throw Error('CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN must be true or false');
+  }
+  const requireOutboxDrain = drainSetting === 'true' || Boolean(workerPid);
+  if (requireOutboxDrain && !databaseUrl) {
+    throw Error('Required outbox drain needs isolated DATABASE_URL telemetry');
+  }
   const containers = parseContainersEnv(env.CYRIS_LOAD_CONTAINERS);
   const gitRevision = env.CYRIS_LOAD_REVISION ?? 'unspecified';
 
@@ -203,6 +211,7 @@ export function parseConfig(env) {
     outputPath,
     runKind,
     requireReady,
+    requireOutboxDrain,
     profile,
     gitRevision,
     repeats,
@@ -1156,6 +1165,9 @@ export async function runBenchmark(env = process.env) {
         }
 
         const repeatRuntimeBefore = await readRuntimeDiagnostics(config.base);
+        if (config.requireReady && repeatRuntimeBefore?.readiness.ready !== true) {
+          throw Error('Core services were not ready for the next measurement');
+        }
         const measuredOutboxBefore = await readOutboxStats(sql);
         const measuredWriteBudget = { writes: 0, capReached: false };
         const liveProcSamples = [];
@@ -1217,7 +1229,7 @@ export async function runBenchmark(env = process.env) {
           base: config.base,
           sql,
           timeoutSeconds: config.drainTimeoutSeconds,
-          waitForOutbox: Boolean(config.workerPid),
+          waitForOutbox: config.requireOutboxDrain,
         });
         const repeatPgAfter = await readPgStats(sql);
         const repeatOutboxAfter = await readOutboxStats(sql);
@@ -1328,6 +1340,7 @@ export async function runBenchmark(env = process.env) {
         drainTimeoutSeconds: config.drainTimeoutSeconds,
         pgTelemetryEnabled: Boolean(sql),
         requireReady: config.requireReady,
+        requireOutboxDrain: config.requireOutboxDrain,
       },
       hardware: {
         platform: platform(),

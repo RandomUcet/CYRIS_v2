@@ -42,23 +42,41 @@ try {
   const report = await runBenchmark({
     CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
     CYRIS_LOAD_REQUIRE_READY: 'true',
+    CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'true',
+    CYRIS_LOAD_DRAIN_TIMEOUT_SECONDS: '60',
+    CYRIS_LOAD_RUN_KIND: 'warm',
     CYRIS_LOAD_PROFILE: 'mixed',
-    CYRIS_LOAD_STAGES: '8',
-    CYRIS_LOAD_REPEATS: '1',
-    CYRIS_LOAD_STAGE_SECONDS: '20',
-    CYRIS_LOAD_WARMUP_SECONDS: '0',
-    CYRIS_LOAD_MAX_WRITES_PER_PHASE: '40',
+    CYRIS_LOAD_STAGES: '100',
+    CYRIS_LOAD_REPEATS: '2',
+    CYRIS_LOAD_STAGE_SECONDS: '90',
+    CYRIS_LOAD_WARMUP_SECONDS: '5',
+    CYRIS_LOAD_MAX_WRITES_PER_PHASE: '5000',
     CYRIS_LOAD_FIXTURE_PATH: resolve('fixture.json'),
     CYRIS_LOAD_RESULT_PATH: resolve('result.json'),
     CYRIS_LOAD_REVISION: process.argv[2],
     DATABASE_URL: pg.href,
   });
-  const result = report.results[0];
-  const { requests, errors, p95Ms } = result.overall;
-  if (![requests, errors, p95Ms].every(n => Number.isFinite(n) && n >= 0)) {
-    throw Error('Invalid diagnostic metrics');
+  const stage = report.results[0];
+  const roles = ['read', 'write', 'worker', 'polling'];
+  if (stage?.users !== 100 || stage.repeats?.length !== 2) throw Error('Incomplete stage results');
+  for (const result of stage.repeats) {
+    const { requests, errors, p95Ms } = result.overall;
+    const queue = result.outboxDelta;
+    const capUsed = Number(Boolean(result.writeBudget.measurement.capReached));
+    if (![requests, errors, p95Ms].every(n => Number.isFinite(n) && n >= 0)) throw Error('Invalid stage metrics');
+    console.log(`measurement: 100 actors; repeat=${result.repeat}; requests=${requests}; errors=${errors}; p95_ms=${p95Ms}; capped=${capUsed}`);
+    if (
+      result.elapsedSeconds < 90 || requests < 1 || errors || capUsed ||
+      !roles.every(role => result.actorCounts[role] === 25 && result.profiles[role].requests > 0) ||
+      !result.drain.drained || !result.drain.outboxDrained ||
+      !queue || queue.pendingAfter !== 0 || queue.failedAfter !== 0 ||
+      queue.processedAfter <= queue.processedBefore ||
+      result.runtimeDiagnostics.after?.readiness.ready !== true
+    ) {
+      process.exitCode = 1;
+    }
   }
-  console.log(`diagnostic: 8 simulated actors; requests=${requests}; errors=${errors}; p95_ms=${p95Ms}`);
+  if (!process.exitCode) console.log('measurement: both repeats verified');
 } catch (error) {
   // Only fixed stage markers are exposed. Never publish exception payloads.
   const reason = error instanceof Error ? error.message : '';

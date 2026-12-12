@@ -60,6 +60,22 @@ test('acceptance benchmark mode is explicit and rejects ambiguous configuration'
   assert.throws(() => parseConfig({ ...env, CYRIS_LOAD_REQUIRE_READY: '1' }), /must be true or false/);
 });
 
+test('outbox drain may require isolated SQL without attributing CPU to a worker PID', () => {
+  const ENV = {
+    CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
+    CYRIS_LOAD_FIXTURE_PATH: '/tmp/fixture.json',
+    CYRIS_LOAD_RESULT_PATH: '/tmp/result.json',
+  };
+  const db = 'postgresql://benchmark@127.0.0.1:5449/cyris_load_benchmark';
+  assert.equal(parseConfig({ ...ENV, DATABASE_URL: db }).requireOutboxDrain, false);
+  assert.throws(() => parseConfig({ ...ENV, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'true' }), /needs isolated DATABASE_URL/);
+  assert.throws(() => parseConfig({ ...ENV, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'yes' }), /must be true or false/);
+  const twoProcesses = parseConfig({ ...ENV, DATABASE_URL: db, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'true' });
+  assert.equal(twoProcesses.requireOutboxDrain, true);
+  assert.equal(twoProcesses.workerPid, null);
+  assert.equal(parseConfig({ ...ENV, DATABASE_URL: db, CYRIS_LOAD_WORKER_PID: '4321' }).requireOutboxDrain, true);
+});
+
 test('benchmark readiness distinguishes core outage, optional mail, and an unverifiable report', () => {
   const up = { status: 'up' };
   const body = { status: 'ok', dependencies: { postgres: up, redis: up, typesense: up, storage: up, mail: { status: 'down' } } };

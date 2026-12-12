@@ -115,7 +115,7 @@ processed_before=$(timeout 8s "${compose[@]}" exec -T postgres psql --no-psqlrc 
   fail 'could not check worker queue before the diagnostic'
 [[ "$processed_before" =~ ^[0-9]+$ ]] || fail 'unreadable baseline for worker queue'
 diagnostic_status=0
-timeout 130s "${compose[@]}" exec -T api sh -ec '
+timeout 470s "${compose[@]}" exec -T api sh -ec '
   umask 077
   root=$(mktemp -d)
   cleanup_inputs() { rm -rf -- "$root"; }
@@ -126,9 +126,9 @@ timeout 130s "${compose[@]}" exec -T api sh -ec '
   tar -xf - --no-same-owner --no-same-permissions
   node load-stack-run.mjs "$1"
 ' -- "$revision" <"$private_dir/inputs.tar" >"$private_dir/current.log" 2>&1 || diagnostic_status=$?
-grep -Ex 'diagnostic: 8 simulated actors; requests=[0-9]+; errors=[0-9]+; p95_ms=[0-9]+(\.[0-9]+)?|diagnostic failure: (core readiness|synthetic journey preflight|benchmark harness)' "$private_dir/current.log" || true
-[[ "$diagnostic_status" -eq 0 ]] && grep -Eq '^diagnostic: 8 simulated actors; requests=[1-9][0-9]*; errors=0;' "$private_dir/current.log" ||
-  fail 'bounded diagnostic failed or missing aggregate result'
+grep -Ex 'measurement: (100 actors; repeat=[12]; requests=[0-9]+; errors=[0-9]+; p95_ms=[0-9]+(\.[0-9]+)?; capped=[01]|both repeats verified)|diagnostic failure: (core readiness|synthetic journey preflight|benchmark harness)' "$private_dir/current.log" || true
+[[ "$diagnostic_status" -eq 0 ]] && grep -Fxq 'measurement: both repeats verified' "$private_dir/current.log" ||
+  fail '100-actor measured run failed or missing repeated evidence'
 for ((attempt=1; attempt<=24; attempt++)); do
   outbox=$(timeout 8s "${compose[@]}" exec -T postgres psql --no-psqlrc --username=benchmark --dbname=cyris_load_benchmark --tuples-only --no-align --set=ON_ERROR_STOP=1 --command "
     SELECT count(*) FILTER (WHERE status IN ('PENDING','PROCESSING')),

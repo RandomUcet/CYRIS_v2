@@ -357,10 +357,10 @@ jobs:
           for role in api worker web; do
             docker image inspect "cyris-upgrade-candidate-$role:local" >/dev/null
           done
-      # One disposable diagnostic on this same-repository draft only.
-      - name: Run the bounded isolated CYRIS diagnostic
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-disposable-load-diagnostic'
-        timeout-minutes: 12
+      # One 100-actor rehearsal on this same-repository draft only.
+      - name: Measure a ready isolated CYRIS stack with 100 synthetic actors
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-isolated-100-actor-rehearsal'
+        timeout-minutes: 16
         run: bash deploy/tests/load-stack-boot.sh
       - name: Rehearse published image upgrades and rollback on isolated Compose
         run: |
