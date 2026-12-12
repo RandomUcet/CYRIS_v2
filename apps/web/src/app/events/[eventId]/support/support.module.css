@@ -40,6 +40,12 @@
   margin: 0;
 }
 
+.resolvedCount {
+  margin-inline-start: .4em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .inboxHeading {
   font-size: .93rem;
 }

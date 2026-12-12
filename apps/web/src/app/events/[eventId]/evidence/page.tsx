@@ -49,10 +49,18 @@ interface EvidenceItem {
 }
 
 export default function EvidenceListPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, hasPermission, loading, viewAs } = useAuth();
+  const membership = currentUser?.memberships.find(info => info.eventId === eventId);
+  const scope = JSON.stringify([eventId, currentUser?.user.id, membership?.status, viewAs?.id,
+    hasPermission('case.read', eventId), hasPermission('evidence.read', eventId), hasPermission('evidence.create', eventId)]);
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  return <EvidenceList key={scope} eventId={eventId} />;
+}
+
+function EvidenceList({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
   const { hasPermission, currentUser, viewAs } = useAuth();
   const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
@@ -97,8 +105,16 @@ export default function EvidenceListPage() {
     evidenceType: 'DIGITAL',
     caseId: '',
   });
-  const [availableCases, setAvailableCases] = useState<Array<{ id: string; caseNumber?: string; title: string }>>([]);
-  const [casesLoading, setCasesLoading] = useState(false);
+  const [caseLookup, setCaseLookup] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    cases: Array<{ id: string; caseNumber?: string; title: string }>;
+  }>({ status: 'idle', cases: [] });
+  const [caseRevision, setCaseRevision] = useState(0);
+  const picker = evCopy.casePicker;
+  const requestedCaseId = searchParams.get('caseId');
+  const caseUnverified = Boolean(formData.caseId && (
+    caseLookup.status !== 'ready' || !caseLookup.cases.some(item => item.id === formData.caseId)
+  ));
 
   const canCreate = !viewAs && hasPermission('evidence.create', eventId);
 
@@ -126,25 +142,37 @@ export default function EvidenceListPage() {
   }, [eventId,currentUser?.user.id]);
 
   useEffect(() => {
-    if (!showCreateModal || !eventId) return;
-    setCasesLoading(true);
-    apiClient
-      .getCases(eventId)
-      .then((res) => {
-        if (res.ok && res.data) {
-          setAvailableCases(res.data);
-        }
-      })
-      .finally(() => setCasesLoading(false));
-  }, [showCreateModal, eventId]);
+    if (!showCreateModal || !canCreate) {
+      setCaseLookup({ status: 'idle', cases: [] });
+      return;
+    }
+    const controller = new AbortController();
+    setCaseLookup({ status: 'loading', cases: [] });
+    const fail = () => {
+      if (!controller.signal.aborted) setCaseLookup({ status: 'error', cases: [] });
+    };
+    void apiClient.getCases(eventId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.ok && Array.isArray(result.data)) {
+        setCaseLookup({ status: 'ready', cases: result.data.filter(item => item.eventId === eventId) });
+      } else {
+        fail();
+      }
+    }).catch(fail);
+    return () => controller.abort();
+  }, [showCreateModal, canCreate, eventId, caseRevision]);
 
   useEffect(() => {
-    const caseId = searchParams.get('caseId');
-    if (caseId && canCreate) {
-      setFormData((current) => ({ ...current, caseId }));
+    if (requestedCaseId && canCreate) {
+      setFormData(current => ({ ...current, caseId: requestedCaseId }));
       setShowCreateModal(true);
     }
-  }, [searchParams, canCreate]);
+  }, [requestedCaseId, canCreate]);
+
+  function retryCases() {
+    setCaseLookup({ status: 'loading', cases: [] });
+    setCaseRevision(value => value + 1);
+  }
 
   const filteredEvidence = useMemo(() => {
     return evidenceList.filter((e) => {
@@ -167,9 +195,9 @@ export default function EvidenceListPage() {
 
   const handleCreateEvidence = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canCreate || submittingRef.current) return;
+    if (!canCreate || submittingRef.current || caseUnverified) return;
     if (!formData.title.trim()) {
-      setFormError('Evidence title is required');
+      setFormError(evCopy.titleRequired);
       return;
     }
 
@@ -195,10 +223,10 @@ export default function EvidenceListPage() {
         setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: '' });
         router.push(`/events/${eventId}/evidence/${res.data.id}`);
       } else {
-        setFormError(res.error || 'Failed to register evidence');
+        setFormError(res.error || evCopy.createError);
       }
-    } catch (err: any) {
-      setFormError(err.message || 'Error registering evidence');
+    } catch {
+      setFormError(evCopy.createError);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -474,7 +502,7 @@ export default function EvidenceListPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label htmlFor="evidence-type" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {cs ? 'Typ důkazu' : 'Evidence Type'}
+                      {evCopy.registration.typeLabel}
                     </label>
                     <select
                       id="evidence-type" disabled={submitting} value={formData.evidenceType}
@@ -482,7 +510,7 @@ export default function EvidenceListPage() {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      {Object.entries(evidenceTypes).map(([value, labels]) => <option key={value} value={value}>{cs ? labels.cs : labels.en}</option>)}
+                      {Object.entries(evidenceTypes).map(([value, labels]) => <option key={value} value={value}>{evCopy.types[value] ?? (cs ? labels.cs : labels.en)}</option>)}
                     </select>
                   </div>
 
@@ -490,31 +518,52 @@ export default function EvidenceListPage() {
 
                 <div style={{ marginBottom: '14px' }}>
                   <label htmlFor="evidence-case" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Propojený případ (nepovinné)' : 'Linked Case (Optional)'}
+                    {picker.label}
                   </label>
                   <select
                     id="evidence-case" value={formData.caseId}
                     onChange={(e) => setFormData({ ...formData, caseId: e.target.value })}
                     className="select-field"
                     style={{ width: '100%' }}
-                    disabled={casesLoading || submitting}
+                    disabled={caseLookup.status !== 'ready' || submitting}
+                    aria-describedby={caseLookup.status !== 'ready' || caseUnverified || !caseLookup.cases.length ? 'evidence-case-status' : undefined}
                   >
-                    <option value="">{casesLoading ? 'Loading cases...' : 'No linked case'}</option>
-                    {availableCases.map((item) => (
+                    <option value="">{picker.none}</option>
+                    {caseUnverified && <option value={formData.caseId} disabled>{picker.unverified}</option>}
+                    {caseLookup.cases.map(item => (
                       <option key={item.id} value={item.id}>
-                        {item.caseNumber ? `${item.caseNumber} — ` : ''}{item.title}
+                        {item.caseNumber ? item.caseNumber + ' · ' : ''}{item.title}
                       </option>
                     ))}
                   </select>
+                  {caseLookup.status !== 'ready' || caseUnverified || !caseLookup.cases.length ? (
+                    <p id="evidence-case-status" role="status" style={{ fontSize: 12, margin: '6px 0' }}>
+                      {caseLookup.status === 'error' ? picker.failed
+                        : caseLookup.status !== 'ready' ? picker.loading
+                        : caseUnverified ? picker.unverified : picker.empty}
+                    </p>
+                  ) : null}
+                  {caseLookup.status === 'error' && (
+                    <button type="button" className="btn btn-secondary" disabled={submitting} onClick={retryCases}>
+                      {picker.retry}
+                    </button>
+                  )}
+                  {caseUnverified && caseLookup.status !== 'loading' && caseLookup.status !== 'idle' && (
+                    <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => {
+                      setFormData(current => ({ ...current, caseId: '' }));
+                    }}>
+                      {picker.unlink}
+                    </button>
+                  )}
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
                   <label htmlFor="evidence-description" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    {cs ? 'Popis / okolnosti zajištění' : 'Description / Seizure Notes'}
+                    {evCopy.registration.descriptionLabel}
                   </label>
                   <textarea
                     id="evidence-description" disabled={submitting} rows={3}
-                    placeholder="Physical condition, serial numbers, seizure circumstances..."
+                    placeholder={evCopy.registration.descriptionPlaceholder}
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="input-field"
@@ -534,17 +583,17 @@ export default function EvidenceListPage() {
                   </div>)}
                 </fieldset>
                 </div>
-                <div className="dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <div className="dialog-footer" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' }}>
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {evCopy.registration.cancel}
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Registering...' : 'Secure & Register'}
+                  <button type="submit" className="btn btn-primary" disabled={submitting || caseUnverified}>
+                    {submitting ? evCopy.registration.submitting : evCopy.registration.submit}
                   </button>
                 </div>
               </form>
