@@ -35,7 +35,7 @@ import styles from './ExconConsole.module.css';
 
 type Dashboard = ExconDashboardResponse;
 type FeedTab = 'injects' | 'scheduled' | 'recent';
-type InfraState = 'checking' | ExconInfrastructureStatus;
+type InfraState = 'checking' | 'stale' | ExconInfrastructureStatus;
 
 const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent'];
 
@@ -92,7 +92,8 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [showDefcon, setShowDefcon] = useState(false);
   const [activeTab, setActiveTab] = useState<FeedTab>('injects');
-  const [infraState, setInfraState] = useState<InfraState>('checking');
+  const [infra, setInfra] = useState<{ status: ExconInfrastructureStatus; checkedAt: number } | null>(null);
+  const infraRequest = useRef<AbortController | null>(null);
 
   const clockReadOnly = useServiceReadOnly('scenario');
   const clockMutation = useRef(false);
@@ -133,11 +134,16 @@ function DashboardPage({ eventId }: { eventId: string }) {
   };
 
   const checkInfra = useCallback(async () => {
-    if (authLoading || !allowed || !isPlatformAdmin || viewAs) return;
+    if (authLoading || !allowed || !isPlatformAdmin || viewAs || infraRequest.current) return;
+    const controller = new AbortController();
+    infraRequest.current = controller;
     try {
-      setInfraState(exconInfrastructureStatus(await apiClient.getReadiness()));
-    } catch {
-      setInfraState('unavailable');
+      const result = await apiClient.getReadiness(controller.signal);
+      if (!controller.signal.aborted) {
+        setInfra({ status: exconInfrastructureStatus(result), checkedAt: Date.now() });
+      }
+    } finally {
+      if (infraRequest.current === controller) infraRequest.current = null;
     }
   }, [authLoading, allowed, isPlatformAdmin, viewAs]);
 
@@ -182,7 +188,6 @@ function DashboardPage({ eventId }: { eventId: string }) {
     setRefreshing(false);
     if (!authLoading && allowed) {
       void refresh();
-      void checkInfra();
     }
     return () => {
       generation.current++;
@@ -190,12 +195,24 @@ function DashboardPage({ eventId }: { eventId: string }) {
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, [refresh, checkInfra, authLoading, allowed]);
+  }, [refresh, authLoading, allowed]);
+
+  useEffect(() => {
+    setInfra(null);
+    void checkInfra();
+    return () => {
+      infraRequest.current?.abort();
+      infraRequest.current = null;
+    };
+  }, [checkInfra]);
 
   useEffect(() => {
     if (authLoading || !allowed || !autoRefresh) return;
     const poll = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) {
+        void refresh();
+        void checkInfra();
+      }
     };
     const timer = window.setInterval(poll, 20000);
     document.addEventListener('visibilitychange', poll);
@@ -203,7 +220,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [refresh, authLoading, allowed, autoRefresh]);
+  }, [refresh, checkInfra, authLoading, allowed, autoRefresh]);
 
   useEffect(() => {
     const changed = () => {
@@ -289,6 +306,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
     }
   }
 
+  const infraState: InfraState = !infra ? 'checking' : now - infra.checkedAt > 60000 ? 'stale' : infra.status;
   const infraStatusText =
     infraState === 'operational'
       ? copy.infraOperational
@@ -296,7 +314,9 @@ function DashboardPage({ eventId }: { eventId: string }) {
         ? copy.infraDegraded
         : infraState === 'unavailable'
           ? copy.infraUnavailable
-          : copy.infraChecking;
+          : infraState === 'stale'
+            ? copy.infraStale
+            : copy.infraChecking;
 
   return (
     <AppShell

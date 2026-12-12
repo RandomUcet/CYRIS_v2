@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -56,48 +56,77 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
   const [publishing, setPublishing] = useState(false);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+  const publishInFlight = useRef(false);
 
   const canPublish = !viewAs&&hasPermission('evaluation.publish',eventId);
+  const publishReady = canPublish && !loading && !error && aar?.eventId === eventId && aar.status !== 'PUBLISHED';
   useDialogAccessibility(confirmPublishOpen, () => {
     if (!publishing) setConfirmPublishOpen(false);
   });
 
   const fetchAar = async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoading(true);
     setError(null);
+    setConfirmPublishOpen(false);
+    setAar(null);
+    const failed = tr('Vyhodnocení se nepodařilo načíst.','Unable to load the review.','Die Auswertung konnte nicht geladen werden.','Nie udało się wczytać oceny.');
     try {
-      const res = await apiClient.getAfterActionReview(eventId);
-      if (res.ok && res.data) {
+      const res = await apiClient.getAfterActionReview(eventId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.ok && res.data?.eventId === eventId) {
         setAar(res.data);
       } else {
-        setError(res.error || 'Failed to compile After Action Review');
+        const unavailable = [401,403,404].includes(res.status ?? 0) || res.ok;
+        setError(unavailable ? tr('Vyhodnocení není dostupné.','The review is unavailable.','Die Auswertung ist nicht verfügbar.','Ocena jest niedostępna.') : failed);
       }
-    } catch (err: any) {
-      setError(err.message || 'Network error');
+    } catch {
+      if (!controller.signal.aborted) setError(failed);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (eventId) {
-      fetchAar();
-    }
+    if (eventId) void fetchAar();
+    return () => loadRequest.current?.abort();
   }, [eventId]);
 
   const handlePublish = async () => {
-    if (!canPublish||publishing||!aar) return;
+    if (!publishReady || !confirmPublishOpen || publishInFlight.current) return;
+    publishInFlight.current = true;
     setPublishing(true);
+    setPublishMessage(null);
+    const scope = loadRequest.current?.signal;
+    const uncertain = tr(
+      'Zveřejnění se nepodařilo potvrdit. Před dalším pokusem obnovte vyhodnocení.',
+      'Publication could not be confirmed. Refresh the review before trying again.',
+      'Die Veröffentlichung konnte nicht bestätigt werden. Aktualisieren Sie die Auswertung vor einem erneuten Versuch.',
+      'Nie udało się potwierdzić publikacji. Odśwież ocenę przed kolejną próbą.'
+    );
+    const failPublish = () => {
+      if (scope?.aborted) return;
+      setConfirmPublishOpen(false);
+      setAar(null);
+      setError(uncertain);
+    };
     try {
       const res = await apiClient.publishEvaluation(eventId, {
         notes: 'Official After Action Review concluded.',
       });
+      if (scope?.aborted) return;
       if (res.ok) {
         setConfirmPublishOpen(false);
         setPublishMessage(tr('Vyhodnocení zveřejněno.','Review published.','Bericht veröffentlicht.','Ocena opublikowana.'));
-        fetchAar();
-      }else setError(res.error||tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));
-    }catch{setError(tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));} finally {
+        void fetchAar();
+      } else failPublish();
+    } catch {
+      failPublish();
+    } finally {
+      publishInFlight.current = false;
       setPublishing(false);
     }
   };
@@ -281,6 +310,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           </button>
           <button
             onClick={fetchAar}
+            disabled={loading || publishing}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -301,7 +331,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
             <button
               type="button"
               onClick={() => setConfirmPublishOpen(true)}
-              disabled={publishing||loading||!aar}
+              disabled={publishing||!publishReady}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -375,7 +405,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
         ) : reportSections}
       </div>
 
-      {confirmPublishOpen && canPublish && (
+      {confirmPublishOpen && publishReady && (
         <div className="dialog-overlay" role="presentation">
           <div
             className="dialog-surface"

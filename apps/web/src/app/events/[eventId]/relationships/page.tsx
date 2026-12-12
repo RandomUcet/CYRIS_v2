@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   RefreshCw,
@@ -87,6 +87,38 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   const [page, setPage] = useState(1);
   const [selectedEntity, setSelectedEntity] = useState<RelationshipEndpointSummary | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const inspector = useRef<HTMLElement>(null);
+  const inspectorHeading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const detailOpener = useRef<HTMLElement | null>(null);
+  const focusInspector = useRef(false);
+
+  useEffect(() => {
+    if (!selectedEntity || !focusInspector.current) return;
+    focusInspector.current = false;
+    inspectorHeading.current?.focus();
+  }, [selectedEntity]);
+
+  function inspectRecord(record: RelationshipEndpointSummary) {
+    // At this breakpoint the inspector is below the graph or table, not alongside it.
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      const active = document.activeElement;
+      if (!inspector.current?.contains(active)) {
+        detailOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      }
+      focusInspector.current = true;
+    }
+    setSelectedEntity({ ...record });
+  }
+
+  function closeInspector() {
+    setSelectedEntity(null);
+    const opener = detailOpener.current;
+    detailOpener.current = null;
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      (opener?.isConnected && opener.getClientRects().length ? opener : searchInput.current)?.focus();
+    }
+  }
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
 
@@ -200,7 +232,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     setClusterMode('ALL');
     setPage(1);
     const known = endpointIndex.get(endpoint.id);
-    if (known) setSelectedEntity(known);
+    if (known) inspectRecord(known);
   }
 
   function handleGraphSelectNode(node: GraphNode | null) {
@@ -209,7 +241,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
       return;
     }
     const known = endpointIndex.get(node.id);
-    setSelectedEntity(
+    inspectRecord(
       known ?? {
         id: node.id,
         title: node.label,
@@ -234,7 +266,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     const summary: RelationshipEndpointSummary = { ...endpoint, type: normType };
     return (
       <div className={styles.endpointCell}>
-        <button type="button" className={styles.endpointBtn} onClick={() => setSelectedEntity(summary)}>
+        <button type="button" className={styles.endpointBtn} onClick={() => inspectRecord(summary)}>
           <span className={styles.dot} style={{ background: color }} aria-hidden="true" />
           <span>{endpoint.title}</span>
         </button>
@@ -317,6 +349,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
           <div className={styles.searchField}>
             <Search size={14} className={styles.searchIcon} aria-hidden="true" />
             <input
+              ref={searchInput}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -511,7 +544,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                     type="button"
                                     className={styles.rowActionBtn}
                                     onClick={() =>
-                                      setSelectedEntity({ ...tgt, type: normalizeEntityType(tgt.type) })
+                                      inspectRecord({ ...tgt, type: normalizeEntityType(tgt.type) })
                                     }
                                   >
                                     {copy.inspect}
@@ -551,14 +584,14 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
           </div>
 
           {/* Docked Entity Detail & Cluster Navigator Inspector */}
-          <aside className={styles.inspector} aria-label={copy.inspectorTitle}>
+          <aside ref={inspector} className={styles.inspector} aria-label={copy.inspectorTitle}>
             <div className={styles.inspectorHead}>
-              <h2>{copy.inspectorTitle}</h2>
+              <h2 ref={inspectorHeading} tabIndex={-1}>{copy.inspectorTitle}</h2>
               {selectedEntity && (
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => setSelectedEntity(null)}
+                  onClick={closeInspector}
                   aria-label={copy.closeInspector}
                   style={{ padding: '2px 5px', minHeight: '24px' }}
                 >
@@ -628,7 +661,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectRecord({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
@@ -663,7 +696,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectRecord({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
@@ -705,7 +738,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                           className={styles.hubCard}
                           onClick={() => {
                             const ep = endpointIndex.get(cluster.hubId);
-                            if (ep) setSelectedEntity(ep);
+                            if (ep) inspectRecord(ep);
                             if (allClusters.length > 1) setClusterMode(cluster.id);
                           }}
                         >

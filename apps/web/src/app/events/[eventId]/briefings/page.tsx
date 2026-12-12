@@ -201,6 +201,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
 
   const newBriefings = rawNew.filter((b) => matches(b, true));
   const earlierBriefings = rawEarlier.filter((b) => matches(b, false));
+  const noVisibleBriefings = newBriefings.length === 0 && earlierBriefings.length === 0;
 
   return (
     <AppShell
@@ -258,9 +259,22 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                 'Aktualisierung fehlgeschlagen:',
                 'Aktualizacja nie powiodła się:'
               )}{' '}
-              {loadError}
+              {loadError}{' '}
+              {noVisibleBriefings
+                ? tr(
+                    'Teď nelze ověřit, zda jsou v tomto zobrazení nové briefingy.',
+                    'New briefings for this view cannot be checked right now.',
+                    'Neue Briefings für diese Ansicht können gerade nicht geprüft werden.',
+                    'Nie można teraz sprawdzić, czy w tym widoku są nowe odprawy.'
+                  )
+                : tr(
+                    'Zobrazeny jsou briefingy z posledního úspěšného načtení.',
+                    'Showing briefings from the last successful refresh.',
+                    'Angezeigt werden Briefings der letzten erfolgreichen Aktualisierung.',
+                    'Wyświetlono odprawy z ostatniego udanego odświeżenia.'
+                  )}
             </span>
-            <button type="button" onClick={() => void loadBriefings()} className="btn btn-secondary">
+            <button type="button" onClick={() => void loadBriefings()} disabled={loading} className="btn btn-secondary">
               {tr('Zkusit znovu', 'Retry', 'Erneut versuchen', 'Spróbuj ponownie')}
             </button>
           </div>
@@ -318,7 +332,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
               {lastUpdatedAt && (
                 <span className={styles.freshMeta}>
                   {tr('Aktualizováno', 'Updated', 'Aktualisiert', 'Zaktualizowano')}:{' '}
-                  {formatTime(lastUpdatedAt)}
+                  <time dateTime={lastUpdatedAt}>{formatTime(lastUpdatedAt)}</time>
                 </span>
               )}
             </div>
@@ -336,7 +350,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           />
         ) : loadError && !briefingsData ? (
           <ErrorState message={loadError} onRetry={() => void loadBriefings()} />
-        ) : allCount === 0 ? (
+        ) : loadError && noVisibleBriefings ? null : allCount === 0 ? (
           <EmptyState
             title={tr('Žádné briefingy', 'No briefings', 'Keine Briefings', 'Brak odpraw')}
             description={tr(
@@ -346,7 +360,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
               'Twój zespół nie otrzymał jeszcze odpraw.'
             )}
           />
-        ) : newBriefings.length === 0 && earlierBriefings.length === 0 ? (
+        ) : noVisibleBriefings ? (
           <EmptyState
             title={tr('Žádné odpovídající briefingy', 'No matching briefings', 'Keine passenden Briefings', 'Brak pasujących odpraw')}
             description={tr('Zkuste upravit filtr nebo hledaný výraz.', 'Try adjusting the filter or search query.', 'Passen Sie Filter oder Suchbegriff an.', 'Zmień filtr lub wyszukiwaną frazę.')}
