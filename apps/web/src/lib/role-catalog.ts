@@ -19,6 +19,14 @@ export function roleSearchText(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
+/** Match every term against this role's labels and currently visible grants. */
+export function roleMatchesSearch(query: string, fields: readonly string[]): boolean {
+  const tokens = roleSearchText(query).split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const normalized = fields.map(roleSearchText);
+  return tokens.every(token => normalized.some(field => field.includes(token)));
+}
+
 type Labels=readonly [string,string,string,string];
 const choose=(locale:string,v:Labels)=>v[locale==='cs'?0:locale==='de'?2:locale==='pl'?3:1];
 const stock:Record<string,{original:string;label:Labels}>={
