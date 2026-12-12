@@ -55,8 +55,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const [caseSearchInput,setCaseSearchInput]=useState(''),[caseSearch,setCaseSearch]=useState('');
   const composeRegion = useRef<HTMLElement>(null);
   const composeToggle = useRef<HTMLButtonElement>(null);
+  const emptyComposeToggle = useRef<HTMLButtonElement>(null);
+  const composerOrigin = useRef<'header' | 'empty' | null>(null);
   const searchField = useRef<HTMLInputElement>(null);
-  const openComposer = () => {
+  const openComposer = (origin: 'header' | 'empty') => {
+    composerOrigin.current = origin;
     setCaseId(''); setCaseSearchInput(''); setCaseSearch('');
     setCases(null); setCasePage(1); setHasMoreCases(false);
     setCaseError(false); setCaseLoading(true); setComposer(true);
@@ -69,9 +72,16 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     setCases(null); setCasePage(1); setHasMoreCases(false);
     setCaseError(false); setCaseLoading(true); setCaseSearch(q);
   };
-  const closeComposer = () => { setComposer(false); setCaseId(''); composeToggle.current?.focus(); };
+  const closeComposer = () => { setComposer(false); setCaseId(''); };
   useEffect(() => {
-    if (composer && mayCreate) composeRegion.current?.focus();
+    if (!mayCreate) { composerOrigin.current = null; return; }
+    if (composer) {
+      composeRegion.current?.focus();
+    } else if (composerOrigin.current) {
+      const opener = composerOrigin.current === 'empty' ? emptyComposeToggle.current : composeToggle.current;
+      composerOrigin.current = null;
+      (opener ?? composeToggle.current)?.focus();
+    }
   }, [composer, mayCreate]);
   useEffect(() => {
     if (!composer || !mayCreate) return;
@@ -166,7 +176,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
         <div className="legal-inbox-actions">{!viewAs&&mayRead&&error!=='denied'&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
-        {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : openComposer}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
+        {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : () => openComposer('header')}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
       </header>
@@ -179,12 +189,12 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <button type="submit" className="btn btn-secondary" disabled={Boolean(caseId) || caseLoading || caseSearchInput.trim()===caseSearch}>{picker.search}</button>
           {caseSearch && !caseId && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={()=>searchCases('')}>{picker.clearSearch}</button>}
         </form>
-        <label><span id="legal-request-case-label">{tr('Soudní spis','Judicial case')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases?.length}><option value="">{tr('Vyberte spis','Select a case')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
+        <label><span id="legal-request-case-label">{tr4('Soudní spis','Judicial case','Gerichtsakte','Sprawa sądowa')}</span><select aria-labelledby="legal-request-case-label" className="field-input" value={caseId} onChange={e=>setCaseId(e.target.value)} disabled={!cases?.length}><option value="">{tr4('Vyberte spis','Select a case','Akte auswählen','Wybierz sprawę')}</option>{cases?.map(row=><option key={row.id} value={row.id}>{row.courtCaseNumber} · {row.title}</option>)}</select></label>
         {caseError && <p role="alert">{picker.error} <button type="button" className="btn btn-secondary" onClick={() => { setCaseLoading(true); setCaseRetry(v => v + 1); }}>{picker.retry}</button></p>}
-        {caseLoading && <p role="status">{tr('Načítám spisy…','Loading cases…')}</p>}
+        {caseLoading && <p role="status">{tr4('Načítám spisy…','Loading cases…','Akten werden geladen…','Ładowanie spraw…')}</p>}
         {cases?.length===0 && !caseLoading && !caseError && (
           hasMoreCases ? <p>{picker.nextHint}</p>
-            : <p>{caseSearch ? picker.noMatches : tr('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.')} <Link href={'/events/'+eventId+'/court'}>{tr('Otevřít soudní agendu','Open court workspace')}</Link></p>
+            : <p>{caseSearch ? picker.noMatches : tr4('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.','Keine zugängliche offene Gerichtsakte.','Brak dostępnej otwartej sprawy sądowej.')} <Link href={'/events/'+eventId+'/court'}>{tr4('Otevřít soudní agendu','Open court workspace','Gerichtsbereich öffnen','Otwórz moduł sądowy')}</Link></p>
         )}
         {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
         {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={()=>setRefresh(v=>v+1)}/>}
@@ -220,7 +230,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <strong>{counts.total > 0 ? copy.filtered : copy.empty}</strong>
           <p>{counts.total > 0 ? copy.adjust : mayCreate ? copy.createHint : copy.readHint}</p>
           {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
-          {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" onClick={openComposer}>{copy.newRequest}</button>}
+          {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" ref={emptyComposeToggle} onClick={() => openComposer('empty')}>{copy.newRequest}</button>}
         </div>
         :<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id} className="legal-inbox-request"
           style={{padding:15,background:'var(--bg-panel)',border:'1px solid var(--border-default)',

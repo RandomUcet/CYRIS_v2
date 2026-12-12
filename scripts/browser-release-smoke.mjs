@@ -1473,6 +1473,9 @@ try{
     }
     // Start fresh, then exercise the real ACL-filtered server search instead of paging the mock list.
     await legalInbox.getByRole('button',{name:'Close form',exact:true}).click();
+    const emptyOpener=empty.getByRole('button',{name:'New request',exact:true});
+    await legalInbox.waitForFunction(()=>Boolean(document.activeElement?.closest('.legal-inbox-empty')));
+    assert.equal(await emptyOpener.evaluate(el=>document.activeElement===el),true);
     await legalInbox.locator('.legal-inbox-actions').getByRole('button',{name:'New request',exact:true}).click();
     const caseSearch=composer.getByRole('searchbox',{name:'Find a judicial case',exact:true});
     const searchCases=composer.getByRole('button',{name:'Search cases',exact:true});
