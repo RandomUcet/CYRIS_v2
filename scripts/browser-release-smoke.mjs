@@ -1235,6 +1235,9 @@ try{
   assert.equal(requesterReceipt?.checklist?.version,'lab-intake-v1');
   assert.equal(requesterReceipt?.checklist?.recordedBy,fixture.labAnalyst);
   assert.equal(requesterReceipt?.checklist?.recordedAt,requesterReceipt?.receivedAt);
+  const receiptStatus=cp.getByRole('status').filter({hasText:'Physical receipt confirmed'});
+  assert.equal(await receiptStatus.locator('time').getAttribute('datetime'),requesterReceipt?.receivedAt);
+  await receiptStatus.getByText('Synthetic intact package',{exact:false}).waitFor();
   assert.deepEqual(requesterReceipt?.checklist?.answers.map(a=>a.id),['identity','condition','discrepancies','scope']);
   assert.equal(requesterReceipt?.checklist?.answers[2]?.note,'Exercise fixture: no discrepancy to record');
   assert.equal(requesterReceipt?.checklist?.answers[2]?.state,'NOT_APPLICABLE');
