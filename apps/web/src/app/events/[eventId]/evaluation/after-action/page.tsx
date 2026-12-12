@@ -24,6 +24,7 @@ import {
 import type { AfterActionReviewResponse } from '@cyris/contracts';
 import { evaluationObservationTypeLabel, observationCopy } from '../observation-copy';
 import { ReviewMetrics } from './review-metrics';
+import { reviewStatusLabel } from './review-status-copy';
 import styles from './review.module.css';
 
 export default function AfterActionPage() {
@@ -46,7 +47,6 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
   const { currentEvent } = useEvent();
   const { formatTime,locale,t } = usePreferences();
   const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
-  const statusLabel=(value:string)=>t('status.'+value.toLowerCase());
   const title = tr('Závěrečné vyhodnocení','After Action Review','Abschlussauswertung','Ocena końcowa');
 
   const [aar, setAar] = useState<AfterActionReviewResponse | null>(null);
@@ -384,7 +384,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
             <div style={{ backgroundColor: 'var(--color-bg-panel)', padding: '6px 12px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--color-border-subtle)', color: 'var(--color-text-main)' }}>
-              {tr('Stav','Status','Status','Stan')}: <strong>{aar?statusLabel(aar.status):'—'}</strong>
+              {tr('Stav','Status','Status','Stan')}: <strong>{aar?reviewStatusLabel(locale, aar.status):'—'}</strong>
             </div>
           </div>
         </div>
@@ -443,7 +443,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           title={title}
           identifier={currentEvent?.id === eventId ? currentEvent.name : tr('Operace', 'Operation', 'Einsatz', 'Operacja')}
           institution="CYLAB"
-          documentStatus={statusLabel(aar.status)}
+          documentStatus={reviewStatusLabel(locale, aar.status)}
         >
           {reportSections}
         </PrintSheet>
