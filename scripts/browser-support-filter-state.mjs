@@ -5,6 +5,10 @@ export async function checkSupportFilterState(browser, base) {
   const event='cd57f421-0b69-4c64-bc80-cd924a5cdb01';
   const user='cd57f421-0b69-4c64-bc80-cd924a5cdb02';
   const id='cd57f421-0b69-4c64-bc80-cd924a5cdb03';
+  const secondId='cd57f421-0b69-4c64-bc80-cd924a5cdb04';
+  const secondTitle='Druhá fiktivní žádost';
+  let selectedRead='pending', releaseSelected;
+  const slowSelected=new Promise(resolve=>releaseSelected=resolve);
   const now='2026-12-10T12:00:00.000Z';
   const path='/events/'+event+'/support';
   const activeTitle='Fiktivní žádost o navigaci';
@@ -25,13 +29,20 @@ export async function checkSupportFilterState(browser, base) {
         categoryReads.push(category);
         if(category==='TECHNICAL'&&fail){await slow;return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});}
         const rows=category?[]:[{id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,revision:1}];
-        const selectedThread=u.searchParams.get('threadId')===id?{
+        if (!category) rows.push({...rows[0],id:secondId,subject:secondTitle});
+        const selectedId=u.searchParams.get('threadId');
+        if(selectedId===secondId&&selectedRead==='pending')await slowSelected;
+        if(selectedId===secondId&&selectedRead==='failed')return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});
+        const selectedThread=selectedId===id?{
           id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,
           requesterName:'Testovací účastník',revision:1,messages:[
             {id:'m1',authorKind:'PARTICIPANT',body:'První text',createdAt:'2026-12-10T22:50:00.000Z'},
             {id:'m2',authorKind:'EXCON',body:'Druhý text',createdAt:'2026-12-10T23:10:00.000Z'},
             {id:'m3',authorKind:'PARTICIPANT',body:'Třetí text',createdAt:'2026-12-11T00:31:00.000Z'},
           ],
+        }:selectedId===secondId&&selectedRead==='ready'?{
+          ...rows.find(row=>row.id===secondId),requesterName:'Testovací účastník',
+          messages:[{id:'m4',authorKind:'PARTICIPANT',body:'Text druhé žádosti',createdAt:now}],
         }:null;
         return route.fulfill({json:{canManage:false,threads:rows,waiting:rows.length,resolvedCount:0,total:rows.length,pageSize:25,selectedThread}});
       }
@@ -71,7 +82,28 @@ export async function checkSupportFilterState(browser, base) {
     assert.deepEqual(dayHeadings.map(label=>label.replace(/\s/g,'')),['10.12.2026','11.12.2026']);
     assert.equal(await timestamps.nth(1).getAttribute('datetime'),'2026-12-10T23:10:00.000Z');
     assert.match(await timestamps.nth(1).getAttribute('aria-label'), /11\.\s*12\.\s*2026/);
+    const pane=page.getByRole('region',{name:'Podpora',exact:true});
+    const reply=pane.locator('textarea').first();
+    await reply.fill('Rozepsaná odpověď v původní žádosti');
+    const secondRow=page.getByRole('button',{name:new RegExp(secondTitle)});
+    await secondRow.click();
+    await pane.getByRole('status').getByText('Načítá se konverzace…',{exact:true}).waitFor();
+    selectedRead='failed';
+    releaseSelected();
+    await pane.getByText('Vybranou konverzaci se nepodařilo načíst.',{exact:true}).waitFor();
+    selectedRead='ready';
+    await pane.getByRole('button',{name:'Zkusit znovu',exact:true}).click();
+    await pane.getByText('Text druhé žádosti',{exact:true}).waitFor();
+    assert.equal(await reply.inputValue(),'');
+    await oldRow.click();
+    await messages.getByText('Třetí text',{exact:true}).waitFor();
+    assert.equal(await reply.inputValue(),'Rozepsaná odpověď v původní žádosti');
+    selectedRead='missing';
+    await secondRow.click();
+    await pane.getByText('Vybraná konverzace není dostupná.',{exact:true}).waitFor();
+    assert.equal(await pane.locator('textarea').count(),0);
     assert.deepEqual(errors,[]);
+    console.log('Support conversation: selected request distinguishes pending, failed and unavailable reads; retry and drafts keep their identities.');
     console.log('Support queue: a new category never reuses prior rows, failed reads are not empty and retry keeps the category.');
-  } finally {release();await ctx.close();}
+  } finally {release();releaseSelected();await ctx.close();}
 }

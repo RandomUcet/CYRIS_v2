@@ -52,6 +52,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
 
   const [inbox, setInbox] = useState<SupportInbox | null>(null);
   const [loadedQueueKey, setLoadedQueueKey] = useState<string | null>(null);
+  const [settledThreadKey, setSettledThreadKey] = useState<string | null>(null);
   const [failedQueueKey, setFailedQueueKey] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
@@ -72,6 +73,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const replyField = useRef<HTMLTextAreaElement>(null);
 
   const queueKey = JSON.stringify([page, filter, category, searchTerm]);
+  const threadKey = JSON.stringify([queueKey, selectedId]);
   const queueCurrent = loadedQueueKey === queueKey;
   const loadError = failedQueueKey === queueKey;
   const refresh = () => setRefreshVersion((previous) => previous + 1);
@@ -101,6 +103,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           q: searchTerm || undefined,
         });
         if (!active) return;
+        setSettledThreadKey(threadKey);
         if (response.ok && response.data) {
           const data = response.data;
           if (data.total !== undefined && data.pageSize && page > 1 && (page - 1) * data.pageSize >= data.total) {
@@ -131,7 +134,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           }
         }
       } catch {
-        if (active) setFailedQueueKey(queueKey);
+        if (active) {
+          setSettledThreadKey(threadKey);
+          setFailedQueueKey(queueKey);
+        }
       } finally {
         pending = false;
       }
@@ -147,7 +153,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', visibleLoad);
     };
-  }, [eventId, page, filter, category, searchTerm, queueKey, selectedId, refreshVersion]);
+  }, [eventId, page, filter, category, searchTerm, queueKey, threadKey, selectedId, refreshVersion]);
 
   useEffect(() => {
     setAssignees([]);
@@ -183,6 +189,8 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       .join(',');
   const visible = queueCurrent ? threads.filter((thread) => matchesFilter(thread, filter, userId)) : [];
   const thread = selectedId && inbox?.selectedThread?.id === selectedId ? inbox.selectedThread : undefined;
+  const waitingForSelected = Boolean(selectedId && !thread);
+  const selectedReadFailed = waitingForSelected && settledThreadKey === threadKey && loadError;
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
   const filters: Filter[] = canManage
@@ -344,7 +352,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           </div>
         </div>
         {readOnly && <p className={styles.note}>{copy.readOnlyPreview}</p>}
-        {loadError && (
+        {loadError && !selectedReadFailed && (
           <ErrorState
             message={accessDenied ? copy.accessDenied : copy.refreshFailed}
             onRetry={refresh}
@@ -673,6 +681,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </form>
                 )}
               </>
+            ) : waitingForSelected ? (
+              settledThreadKey !== threadKey ? (
+                <LoadingState message={copy.loadingConversation} />
+              ) : selectedReadFailed ? (
+                <ErrorState message={accessDenied ? copy.accessDenied : copy.conversationReadFailed} onRetry={refresh} />
+              ) : (
+                <p className="helpdesk-empty" role="status">{copy.conversationUnavailable}</p>
+              )
             ) : (
               <div className="helpdesk-empty">
                 <Inbox size={30} aria-hidden="true" />

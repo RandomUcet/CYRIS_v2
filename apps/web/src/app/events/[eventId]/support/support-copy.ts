@@ -62,6 +62,9 @@ export interface SupportCopy {
   sendReply: string;
   sendFollowUp: string;
   markResolved: string;
+  loadingConversation: string;
+  conversationReadFailed: string;
+  conversationUnavailable: string;
   selectRequest: string;
   openConversation: string;
   faqTitle: string;
@@ -127,6 +130,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Odeslat odpověď',
     sendFollowUp: 'Odeslat doplnění',
     markResolved: 'Označit jako vyřešené',
+    loadingConversation: 'Načítá se konverzace…',
+    conversationReadFailed: 'Vybranou konverzaci se nepodařilo načíst.',
+    conversationUnavailable: 'Vybraná konverzace není dostupná.',
     selectRequest: 'Vyberte žádost',
     openConversation: 'Otevřete konverzaci ze seznamu žádostí.',
     faqTitle: 'Časté dotazy',
@@ -199,6 +205,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Send reply',
     sendFollowUp: 'Send follow-up',
     markResolved: 'Mark as resolved',
+    loadingConversation: 'Loading the conversation…',
+    conversationReadFailed: 'The selected conversation could not be loaded.',
+    conversationUnavailable: 'The selected conversation is unavailable.',
     selectRequest: 'Select a request',
     openConversation: 'Open a conversation from the request list.',
     faqTitle: 'Frequently asked questions',
@@ -271,6 +280,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Antwort senden',
     sendFollowUp: 'Ergänzung senden',
     markResolved: 'Als gelöst markieren',
+    loadingConversation: 'Unterhaltung wird geladen…',
+    conversationReadFailed: 'Die ausgewählte Unterhaltung konnte nicht geladen werden.',
+    conversationUnavailable: 'Die ausgewählte Unterhaltung ist nicht verfügbar.',
     selectRequest: 'Anfrage auswählen',
     openConversation: 'Öffnen Sie eine Unterhaltung aus der Liste.',
     faqTitle: 'Häufige Fragen',
@@ -343,6 +355,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Wyślij odpowiedź',
     sendFollowUp: 'Wyślij uzupełnienie',
     markResolved: 'Oznacz jako rozwiązane',
+    loadingConversation: 'Wczytywanie rozmowy…',
+    conversationReadFailed: 'Nie udało się wczytać wybranej rozmowy.',
+    conversationUnavailable: 'Wybrana rozmowa jest niedostępna.',
     selectRequest: 'Wybierz zgłoszenie',
     openConversation: 'Otwórz rozmowę z listy zgłoszeń.',
     faqTitle: 'Częste pytania',
