@@ -15,6 +15,7 @@ import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
 import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
 import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
 import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
+import {checkCaseListSearch} from './browser-case-list-search.mjs';
 import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
 import {checkTaskActionReconciliation} from './browser-task-action-reconciliation.mjs';
 import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
@@ -57,6 +58,7 @@ try{
   await checkEvidenceReportTabs(browser,base);
   await checkEvidenceCasePicker(browser,base);
   await checkMobileCaseList(browser,base);
+  await checkCaseListSearch(browser,base);
   await checkCombinedEvidencePrint(browser,base);
   await checkTaskActionReconciliation(browser,base);
   await checkTaskQueueSearch(browser,base);
