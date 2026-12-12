@@ -48,7 +48,9 @@ export async function checkTaskQueueCompletion(browser, base) {
    assert.equal(await results.getByRole('listitem').count(),1);
    await selected.focus();
    await page.keyboard.press('Enter');
-   await page.waitForURL(base+path+'/'+id);
+   await page.waitForURL(url=>url.origin===base&&url.pathname===path+'/'+id&&
+     url.searchParams.get('from')==='task-queue'&&url.searchParams.get('q')==='cas-042 overit lodz'&&
+     url.searchParams.get('priority')==='HIGH');
    const finish=main.getByRole('button',{name:'Dokončit',exact:true});
    await finish.click();
    await main.getByRole('textbox',{name:'Výsledek práce (nepovinné)',exact:true}).fill('Testovací poznámka.');
