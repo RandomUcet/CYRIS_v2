@@ -125,8 +125,15 @@ sudo cyrisctl diagnostics             # Collect host information and container s
 sudo cyrisctl versions                # Display installed version and available GitHub releases
 sudo cyrisctl update                  # Upgrade to latest release with mandatory pre-update backup
 sudo cyrisctl update --version v2.0.1  # Upgrade or pin to a specific release version
-sudo cyrisctl self-update             # Update cyrisctl operations CLI utility
+sudo cyrisctl self-update             # Update only the CLI to the latest stable release
 ```
+
+For a staged rollout, first check whether `cyrisctl self-update --help` lists
+`--version`. If it does, `sudo cyrisctl self-update --version vX.Y.Z` installs
+the verifiable CLI asset from that exact published stable release. It does
+not update the CYRIS application, containers, or database. Without
+`--version`, the command still selects the latest stable release.
+
 
 ---
 
