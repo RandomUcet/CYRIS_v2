@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Activity, BookOpen, CheckCircle2, Inbox, Plus, RefreshCw, Send } from 'lucide-react';
@@ -10,6 +10,7 @@ import { ErrorState, LoadingState } from '@/components/common/StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/lib/api-client';
+import { formatOperationalTime } from '@/lib/i18n';
 import { SupportAssist } from './SupportAssist';
 import { SupportFaq } from './SupportFaq';
 import { getSupportCopy, resolveSupportLocale } from './support-copy';
@@ -44,7 +45,7 @@ export default function SupportPage() {
 }
 
 function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: string; readOnly: boolean }) {
-  const { locale, formatTime } = usePreferences();
+  const { locale, timezone, formatTime, formatDate } = usePreferences();
   const loc = resolveSupportLocale(locale);
   const copy = getSupportCopy(loc);
   const assistLang: 'cs' | 'en' = loc === 'cs' ? 'cs' : 'en';
@@ -579,30 +580,33 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </label>
                 )}
                 <div className="helpdesk-messages">
-                  {thread.messages.map((message) => (
-                    <article
-                      key={message.id}
-                      className={
-                        'helpdesk-message ' + (message.authorKind === 'EXCON' ? 'excon' : 'participant')
-                      }
-                    >
-                      <div>
-                        <strong>
-                          {message.authorKind === 'EXCON'
-                            ? canManage
-                              ? 'EXCON'
-                              : copy.supportTeam
-                            : thread.requesterName}
-                        </strong>
-                        <small>
-                          <time dateTime={message.createdAt}>
-                            {formatTime(message.createdAt)}
-                          </time>
-                        </small>
-                      </div>
-                      <p>{message.body}</p>
-                    </article>
-                  ))}
+                  {thread.messages.map((message, index) => {
+                    const day = formatDate(message.createdAt);
+                    const previous = thread.messages[index - 1];
+                    const newDay = !previous || formatDate(previous.createdAt) !== day;
+                    return (
+                      <Fragment key={message.id}>
+                        {newDay && <h3 className={styles.messageDay}>{day}</h3>}
+                        <article className={'helpdesk-message ' + (message.authorKind === 'EXCON' ? 'excon' : 'participant')}>
+                          <div>
+                            <strong>
+                              {message.authorKind === 'EXCON'
+                                ? canManage ? 'EXCON' : copy.supportTeam
+                                : thread.requesterName}
+                            </strong>
+                            <small>
+                              <time dateTime={message.createdAt} title={formatTime(message.createdAt)} aria-label={formatTime(message.createdAt)}>
+                                {formatOperationalTime(message.createdAt, timezone, locale, {
+                                  year: undefined, month: undefined, day: undefined,
+                                })}
+                              </time>
+                            </small>
+                          </div>
+                          <p>{message.body}</p>
+                        </article>
+                      </Fragment>
+                    );
+                  })}
                 </div>
                 {actionError?.target === thread.id && (
                   <p role="alert" className={styles.feedback}>

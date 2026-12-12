@@ -25,7 +25,15 @@ export async function checkSupportFilterState(browser, base) {
         categoryReads.push(category);
         if(category==='TECHNICAL'&&fail){await slow;return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});}
         const rows=category?[]:[{id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,revision:1}];
-        return route.fulfill({json:{canManage:false,threads:rows,waiting:rows.length,resolvedCount:0,total:rows.length,pageSize:25}});
+        const selectedThread=u.searchParams.get('threadId')===id?{
+          id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,
+          requesterName:'Testovací účastník',revision:1,messages:[
+            {id:'m1',authorKind:'PARTICIPANT',body:'První text',createdAt:'2026-12-10T22:50:00.000Z'},
+            {id:'m2',authorKind:'EXCON',body:'Druhý text',createdAt:'2026-12-10T23:10:00.000Z'},
+            {id:'m3',authorKind:'PARTICIPANT',body:'Třetí text',createdAt:'2026-12-11T00:31:00.000Z'},
+          ],
+        }:null;
+        return route.fulfill({json:{canManage:false,threads:rows,waiting:rows.length,resolvedCount:0,total:rows.length,pageSize:25,selectedThread}});
       }
       if(u.pathname.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
       return route.fulfill({status:404,json:{message:'Not mocked'}});
@@ -54,6 +62,15 @@ export async function checkSupportFilterState(browser, base) {
     assert.deepEqual(categoryReads.filter(Boolean),['TECHNICAL','TECHNICAL']);
     await filter.selectOption('ALL');
     await oldRow.waitFor();
+    await oldRow.click();
+    const messages=page.locator('.helpdesk-messages');
+    await messages.getByText('Třetí text',{exact:true}).waitFor();
+    const timestamps=messages.locator('time');
+    assert.deepEqual(await timestamps.allTextContents(),['23:50:00','00:10:00','01:31:00']);
+    const dayHeadings=await messages.getByRole('heading',{level:3}).allTextContents();
+    assert.deepEqual(dayHeadings.map(label=>label.replace(/\s/g,'')),['10.12.2026','11.12.2026']);
+    assert.equal(await timestamps.nth(1).getAttribute('datetime'),'2026-12-10T23:10:00.000Z');
+    assert.match(await timestamps.nth(1).getAttribute('aria-label'), /11\.\s*12\.\s*2026/);
     assert.deepEqual(errors,[]);
     console.log('Support queue: a new category never reuses prior rows, failed reads are not empty and retry keeps the category.');
   } finally {release();await ctx.close();}
