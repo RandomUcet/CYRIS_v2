@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EnvSchema } from '@cyris/config';
 
 const pg = new URL(process.env.DATABASE_URL);
 const redis = new URL(process.env.REDIS_URL);
@@ -39,22 +40,40 @@ function relay(port, host, targetPort) {
   });
 }
 
+// getDbClient validates the complete application config even with an explicit
+// database URL. Pass the ephemeral stack values, not the runner environment.
+const seedEnv = {
+  PATH: process.env.PATH,
+  NODE_ENV: 'development',
+  CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
+  POSTGRES_DB: 'cyris_load_benchmark',
+  POSTGRES_USER: 'benchmark',
+  POSTGRES_PASSWORD: pg.password,
+  TYPESENSE_HOST: 'typesense',
+  TYPESENSE_PORT: '8108',
+  TYPESENSE_API_KEY: process.env.TYPESENSE_API_KEY,
+  S3_ENDPOINT: 'http://storage:9000',
+  S3_ACCESS_KEY: process.env.S3_ACCESS_KEY,
+  S3_SECRET_KEY: process.env.S3_SECRET_KEY,
+  CYRIS_MASTER_KEY: process.env.CYRIS_MASTER_KEY,
+  SMTP_MODE: 'disabled',
+  SMTP_NOTIFICATIONS_ENABLED: 'false',
+  REDIS_URL: 'redis://127.0.0.1:6389/14',
+};
+pg.hostname = '127.0.0.1';
+pg.port = '5449';
+seedEnv.DATABASE_URL = pg.href;
+if (!EnvSchema.safeParse(seedEnv).success) throw Error('Isolated seeder configuration rejected');
+console.log('seed: config accepted');
+
 const folder = await mkdtemp(join(tmpdir(), 'cyris-load-seed-'));
 const fixturePath = join(folder, 'fixture.json');
 try {
   await relay(5449, 'postgres', 5432);
   await relay(6389, 'redis', 6379);
-  pg.hostname = '127.0.0.1';
-  pg.port = '5449';
+  console.log('seed: loopback listeners ready');
   const child = spawn(process.execPath, ['dist/scripts/seed-load-benchmark.js'], {
-    env: {
-      PATH: process.env.PATH,
-      NODE_ENV: 'development',
-      CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
-      CYRIS_LOAD_FIXTURE_PATH: fixturePath,
-      DATABASE_URL: pg.href,
-      REDIS_URL: 'redis://127.0.0.1:6389/14',
-    },
+    env: { ...seedEnv, CYRIS_LOAD_FIXTURE_PATH: fixturePath },
     stdio: 'ignore',
   });
   const result = await new Promise((resolve, reject) => {
@@ -62,6 +81,7 @@ try {
     child.once('close', resolve);
   });
   if (result !== 0) throw Error('The ordinary isolated fixture seeder failed');
+  console.log('seed: ordinary seeder finished');
   const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
   const info = await stat(fixturePath);
   const roles = ['read', 'write', 'worker', 'polling'];
@@ -73,7 +93,7 @@ try {
   ) {
     throw Error('The private fixture did not meet the four-role dataset contract');
   }
-  console.log('Private four-role synthetic fixture verified; no tokens exported.');
+  console.log('seed: private fixture verified');
 } finally {
   for (const socket of sockets) socket.destroy();
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));

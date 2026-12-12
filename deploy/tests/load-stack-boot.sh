@@ -60,7 +60,13 @@ run_step 'start four isolated stores' timeout 240s "${compose[@]}" up -d --wait 
 run_step 'create both private buckets' timeout 60s "${compose[@]}" run --rm --no-deps -T storage-init
 run_step 'migrate fresh database' timeout 120s "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-migrate.js
 printf '%s\n' 'CYRIS load-stack boot: seed and verify private four-role fixture'
-timeout 180s "${compose[@]}" run --rm --no-deps -T api node --input-type=module -   < deploy/tests/load-stack-seed.mjs >"$private_dir/current.log" 2>&1 ||
+seed_status=0
+timeout 180s "${compose[@]}" run --rm --no-deps -T api node --input-type=module - \
+  < deploy/tests/load-stack-seed.mjs >"$private_dir/current.log" 2>&1 || seed_status=$?
+# Report only fixed progress markers; never print the raw log.
+grep -Ex 'seed: (config accepted|loopback listeners ready|ordinary seeder finished|private fixture verified)' \
+  "$private_dir/current.log" || true
+[[ "$seed_status" -eq 0 ]] && grep -Fxq 'seed: private fixture verified' "$private_dir/current.log" ||
   fail 'private synthetic fixture could not be verified'
 run_step 'start exact API and worker' timeout 120s "${compose[@]}" up -d --no-deps --pull never api worker
 
