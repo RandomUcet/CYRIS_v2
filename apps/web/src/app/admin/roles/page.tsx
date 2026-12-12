@@ -11,7 +11,7 @@ import { TeamRoleReview } from '@/components/admin/TeamRoleReview';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
-import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleSearchText, permissionsWithinScope, permissionDisplay } from '@/lib/role-catalog';
+import { rolePermissionKeys, roleScopes, roleDisplayName, roleDisplayDescription, roleMatchesSearch, permissionsWithinScope, permissionDisplay } from '@/lib/role-catalog';
 import styles from './roles.module.css';
 
 const ALL_SCOPES = ['ALL', 'PLATFORM', 'EVENT', 'UNIT', 'OWN', 'ASSIGNED'] as const;
@@ -94,14 +94,13 @@ export default function AdminRolesPage() {
   }, [records]);
 
   const matching = useMemo(() => {
-    const text = roleSearchText(query);
     return records.filter((r) => {
       const grants = permissionsWithinScope(r.permissions, scopeFilter);
       if (scopeFilter !== 'ALL' && grants.length === 0) return false;
-      if (!text) return true;
+      if (!query.trim()) return true;
       const permissionKeys = rolePermissionKeys(grants);
       const scopes = roleScopes(grants);
-      return [
+      return roleMatchesSearch(query, [
         r.name,
         r.slug,
         r.description ?? '',
@@ -111,7 +110,7 @@ export default function AdminRolesPage() {
         ...permissionKeys.map((key) => permissionDisplay(locale, key)),
         ...scopes,
         ...scopes.map((scope) => t('roles.scope.' + scope)),
-      ].some((part) => roleSearchText(part).includes(text));
+      ]);
     });
   }, [records, query, scopeFilter, t, locale]);
 

@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+
+export async function checkCaseWorkspaceLinks(browser, base) {
+  const event = '0edc0b10-2a56-45a1-8678-7d93c1e3be31';
+  const user = '0edc0b10-2a56-45a1-8678-7d93c1e3be32';
+  const source = {id: 'case-001', type: 'case', title: 'Prověření skladu', identifier: 'SP-001'};
+  const target = {id: 'evidence-001', type: 'evidence', title: 'Předávací záznam', identifier: 'EV-001'};
+  const root = '/events/' + event;
+  const casePath = root + '/cases/' + source.id;
+  const evidencePath = root + '/evidence/' + target.id;
+  const date = '2026-12-10T12:15:00Z';
+  const edge = {
+    id: 'stored-relationship', sourceResourceId: source.id, targetResourceId: target.id,
+    source, target, relationshipType: 'ATTACHED_TO',
+  };
+  const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width: 390, height: 844}});
+  const writes = [];
+  let graph = [edge];
+  try {
+    await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-case-relationships', url: base}]);
+    await ctx.route(base + '/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== 'GET') {
+        writes.push(path);
+        return route.abort();
+      }
+      if (path === '/api/auth/me') return route.fulfill({json: {
+        user: {id: user, email: 'investigator@example.invalid', displayName: 'Vyšetřovatel'},
+        memberships: [{eventId: event, status: 'ACTIVE', permissions: ['case.read','evidence.read'], roleNames: [], unitIds: []}],
+        platformPermissions: [],
+      }});
+      if (path === '/api/events') return route.fulfill({json: [{id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: date}]});
+      if (path === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
+      if (path === '/api' + casePath + '/workspace') return route.fulfill({json: {
+        case: {id: source.id, caseNumber: source.identifier, title: source.title,
+          status: 'OPEN', priority: 'MEDIUM', createdAt: date, openedAt: date},
+        relationshipGraph: graph,
+        related: {evidence: [{id: target.id, evidenceNumber: target.identifier, title: target.title, status: "SECURED", evidenceType: "DIGITAL"}]},
+        allowedTransitions: [],
+      }});
+      if (path === '/api' + evidencePath) return route.fulfill({json: {
+        id: target.id, title: target.title, evidenceNumber: target.identifier,
+        status: 'SECURED', evidenceType: 'DIGITAL', createdAt: date,
+      }});
+      return route.fulfill({status: 404, json: {message: 'Not mocked'}});
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(12000);
+    await page.goto(base + casePath, {timeout: 55000, waitUntil: 'domcontentloaded'});
+    const tab = page.getByRole('button', {name: /Vztahy a souvislosti/});
+    await tab.click();
+    const list = page.getByRole('list', {name: 'Tabulka vazeb'});
+    const link = list.getByRole('link', {name: /EV-001.*Předávací záznam/});
+    await link.waitFor();
+    await list.getByText('Připojeno k', {exact: false}).waitFor();
+    assert.equal(await page.getByRole('combobox', {name: 'Typ vazby'}).locator('option[value="ATTACHED_TO"]').textContent(), 'Připojeno k');
+    await link.focus();
+    await link.press('Enter');
+    await page.waitForURL(base + evidencePath);
+    await page.getByRole('heading', {name: target.title, exact: true}).first().waitFor();
+
+    graph = undefined;
+    await page.goto(base + casePath, {waitUntil: 'domcontentloaded'});
+    await tab.click();
+    await page.getByText('Vazby případu teď nejsou dostupné.', {exact: true}).waitFor();
+    assert.equal(await list.isVisible(), false, 'a related summary must not invent a graph edge');
+    graph = [];
+    await page.goto(base + casePath, {waitUntil: 'domcontentloaded'});
+    await tab.click();
+    await page.getByText('Žádné odpovídající vazby', {exact: true}).waitFor();
+    assert.deepEqual(writes, []);
+    console.log('Case relationship tab renders the stored edge type and opens the exact evidence without guessing links.');
+  } finally {
+    await ctx.close();
+  }
+}

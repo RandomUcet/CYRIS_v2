@@ -11,6 +11,10 @@ export interface CommunicationsCopy {
   searchPlaceholder: string;
   emptyFolder: string;
   selectThreadPrompt: string;
+  threadLoading: string;
+  threadRetryMessage: string;
+  threadUnavailable: string;
+  threadRetry: string;
   composeTitle: string;
   recipientsLabel: string;
   usersGroup: string;
@@ -22,6 +26,7 @@ export interface CommunicationsCopy {
   bodyPlaceholder: string;
   linkedRecordsLabel: string;
   addLinkPlaceholder: string;
+  removeLinkLabel: string;
   sendButton: string;
   saveDraftButton: string;
   sendDraftButton: string;
@@ -99,6 +104,10 @@ const CS: CommunicationsCopy = {
   searchPlaceholder: 'Hledat ve zprávách…',
   emptyFolder: 'V této složce nejsou žádné zprávy.',
   selectThreadPrompt: 'Vyberte vlákno vlevo nebo vytvořte novou interní zprávu.',
+  threadLoading: 'Načítám konverzaci…',
+  threadRetryMessage: 'Konverzaci se nepodařilo načíst.',
+  threadUnavailable: 'Konverzace není dostupná.',
+  threadRetry: 'Zkusit znovu',
   composeTitle: 'Nová interní zpráva',
   recipientsLabel: 'Příjemci (účastníci nebo týmy)',
   usersGroup: 'Účastníci operace',
@@ -110,6 +119,7 @@ const CS: CommunicationsCopy = {
   bodyPlaceholder: 'Napište interní zprávu…',
   linkedRecordsLabel: 'Oprávněné odkazy na záznamy (bez kopírování obsahu)',
   addLinkPlaceholder: 'Připojit odkaz na spis, incident nebo dokument…',
+  removeLinkLabel: 'Odebrat odkaz: {record}',
   sendButton: 'Odeslat zprávu',
   saveDraftButton: 'Uložit koncept',
   sendDraftButton: 'Odeslat koncept',
@@ -187,6 +197,10 @@ const EN: CommunicationsCopy = {
   searchPlaceholder: 'Search messages…',
   emptyFolder: 'No messages in this folder.',
   selectThreadPrompt: 'Select a conversation on the left or compose a new internal message.',
+  threadLoading: 'Loading conversation…',
+  threadRetryMessage: 'The conversation could not be loaded.',
+  threadUnavailable: 'This conversation is unavailable.',
+  threadRetry: 'Try again',
   composeTitle: 'Compose internal message',
   recipientsLabel: 'Recipients (participants or teams)',
   usersGroup: 'Operation participants',
@@ -198,6 +212,7 @@ const EN: CommunicationsCopy = {
   bodyPlaceholder: 'Write your internal message…',
   linkedRecordsLabel: 'Scoped record links (never copies confidential text)',
   addLinkPlaceholder: 'Attach link to case, incident or document…',
+  removeLinkLabel: 'Remove link: {record}',
   sendButton: 'Send message',
   saveDraftButton: 'Save draft',
   sendDraftButton: 'Send draft',
@@ -276,6 +291,10 @@ const DE: CommunicationsCopy = {
   searchPlaceholder: 'Nachrichten durchsuchen…',
   emptyFolder: 'Keine Nachrichten in diesem Ordner.',
   selectThreadPrompt: 'Wählen Sie links eine Unterhaltung oder verfassen Sie eine neue Nachricht.',
+  threadLoading: 'Unterhaltung wird geladen…',
+  threadRetryMessage: 'Die Unterhaltung konnte nicht geladen werden.',
+  threadUnavailable: 'Diese Unterhaltung ist nicht verfügbar.',
+  threadRetry: 'Erneut versuchen',
   composeTitle: 'Interne Nachricht verfassen',
   recipientsLabel: 'Empfänger (Teilnehmer oder Teams)',
   usersGroup: 'Einsatzteilnehmer',
@@ -287,6 +306,7 @@ const DE: CommunicationsCopy = {
   bodyPlaceholder: 'Interne Nachricht eingeben…',
   linkedRecordsLabel: 'Berechtigte Datensatz-Links (ohne Kopie vertraulicher Inhalte)',
   addLinkPlaceholder: 'Link zu Akte, Vorfall oder Dokument anhängen…',
+  removeLinkLabel: 'Link entfernen: {record}',
   sendButton: 'Nachricht senden',
   saveDraftButton: 'Entwurf speichern',
   sendDraftButton: 'Entwurf senden',
@@ -365,6 +385,10 @@ const PL: CommunicationsCopy = {
   searchPlaceholder: 'Szukaj w wiadomościach…',
   emptyFolder: 'Brak wiadomości w tym folderze.',
   selectThreadPrompt: 'Wybierz wątek po lewej lub utwórz nową wiadomość wewnętrzną.',
+  threadLoading: 'Wczytywanie rozmowy…',
+  threadRetryMessage: 'Nie udało się wczytać rozmowy.',
+  threadUnavailable: 'Ta rozmowa jest niedostępna.',
+  threadRetry: 'Spróbuj ponownie',
   composeTitle: 'Nowa wiadomość wewnętrzna',
   recipientsLabel: 'Odbiorcy (uczestnicy lub zespoły)',
   usersGroup: 'Uczestnicy operacji',
@@ -376,6 +400,7 @@ const PL: CommunicationsCopy = {
   bodyPlaceholder: 'Wpisz wiadomość wewnętrzną…',
   linkedRecordsLabel: 'Uprawnione linki do rekordów (bez kopiowania treści)',
   addLinkPlaceholder: 'Dołącz link do sprawy, incydentu lub dokumentu…',
+  removeLinkLabel: 'Usuń link: {record}',
   sendButton: 'Wyślij wiadomość',
   saveDraftButton: 'Zapisz szkic',
   sendDraftButton: 'Wyślij szkic',
