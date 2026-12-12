@@ -108,6 +108,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const [loading,setLoading]=useState(true),[error,setError]=useState<'unavailable' | 'denied' | null>(null);
   const [status,setStatus]=useState('ALL'),[query,setQuery]=useState('');
   const [refresh,setRefresh]=useState(0);
+  const reload = () => { setLoading(true); setRefresh(value => value + 1); };
   const [kind,setKind]=useState('ALL'),[deadline,setDeadline]=useState('ALL');
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return()=>window.clearInterval(timer);},[]);
@@ -118,9 +119,8 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     const fail = (status?: number) => {
       if (!active || controller.signal.aborted) return;
       const denied = status === 401 || status === 403 || status === 404;
-      setRequests([]);
       setError(denied ? 'denied' : 'unavailable');
-      if (denied) { setComposer(false); setCaseId(''); setCases(null); }
+      if (denied) { setRequests([]); setComposer(false); setCaseId(''); setCases(null); }
     };
     setLoading(true);
     void apiClient.listLegalRequests(eventId,controller.signal).then(res=>{
@@ -140,6 +140,15 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const copy = emptyCopy[copyLocale];
   const picker = casePickerCopy[copyLocale];
   const loadCopy = inboxLoadCopy[copyLocale];
+  const canEdit = !loading && !error;
+  const hasSavedRows = requests.length > 0 && error !== 'denied';
+  const displayRows = hasSavedRows && visible.length > 0;
+  const cachedNotice = tr4(
+    'Zobrazuji naposledy načtené žádosti. Odpovědi půjdou odeslat po obnovení.',
+    'Showing the last loaded requests. You can submit replies after refreshing.',
+    'Zuletzt geladene Anfragen werden angezeigt. Antworten sind nach der Aktualisierung möglich.',
+    'Widoczne są ostatnio wczytane wnioski. Odpowiedź można wysłać po odświeżeniu.',
+  );
   const scopeSupportsOverdue = (value: string) => ['ALL', 'PENDING', 'OPEN', 'IN_PROGRESS'].includes(value);
   const selectStatus = (value: string) => {
     setStatus(value);
@@ -176,11 +185,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
         <div className="legal-inbox-actions">{!viewAs&&mayRead&&error!=='denied'&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
-        {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} onClick={composer ? closeComposer : () => openComposer('header')}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
+        {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} disabled={!composer && !canEdit} onClick={composer ? closeComposer : () => openComposer('header')}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
-          onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
+          onClick={reload}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
       </header>
-      {mayCreate&&error!=='denied'&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest}>
+      {mayCreate&&error!=='denied'&&composer&&<section ref={composeRegion} id="legal-request-composer" tabIndex={-1} className="legal-inbox-composer" aria-label={copy.newRequest} inert={!canEdit}>
         <form className="legal-inbox-actions" role="search" aria-label={picker.searchLabel} style={{ marginBottom: 12 }}
           onSubmit={e=>{ e.preventDefault(); searchCases(caseSearchInput); }}>
           <input type="search" className="field-input" aria-label={picker.searchLabel} placeholder={picker.searchPlaceholder}
@@ -197,7 +206,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
             : <p>{caseSearch ? picker.noMatches : tr4('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.','Keine zugängliche offene Gerichtsakte.','Brak dostępnej otwartej sprawy sądowej.')} <Link href={'/events/'+eventId+'/court'}>{tr4('Otevřít soudní agendu','Open court workspace','Gerichtsbereich öffnen','Otwórz moduł sądowy')}</Link></p>
         )}
         {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
-        {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={()=>setRefresh(v=>v+1)}/>}
+        {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={reload}/>}
       </section>}
       <div className="legal-inbox-shortcuts" role="group" aria-label={tr4('Rychlé filtry','Quick filters','Schnellfilter','Szybkie filtry')}>
         {shortcuts.map(({label,count,key})=><button type="button" key={key} className="btn btn-secondary"
@@ -224,15 +233,17 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
       </div>
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr('žádostí','requests')}</p>}
-      {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<button type="button" className="btn btn-secondary" onClick={()=>setRefresh(x=>x+1)}>{loadCopy.retry}</button>}</div>}
-      {loading?<p role="status">{loadCopy.loading}</p>:error?null:visible.length===0
+      {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<>{hasSavedRows&&<p>{cachedNotice}</p>}<button type="button" className="btn btn-secondary" onClick={reload}>{loadCopy.retry}</button></>}</div>}
+      {loading&&<p role="status">{loadCopy.loading}</p>}
+      {canEdit&&visible.length===0
         ?<div className="legal-inbox-empty"><FileText size={28} aria-hidden="true"/>
           <strong>{counts.total > 0 ? copy.filtered : copy.empty}</strong>
           <p>{counts.total > 0 ? copy.adjust : mayCreate ? copy.createHint : copy.readHint}</p>
           {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
           {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" ref={emptyComposeToggle} onClick={() => openComposer('empty')}>{copy.newRequest}</button>}
         </div>
-        :<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id} className="legal-inbox-request"
+        :null}
+      {displayRows&&<div style={{display:'grid',gap:12}}>{visible.map(req=><article key={req.id} className="legal-inbox-request"
           style={{padding:15,background:'var(--bg-panel)',border:'1px solid var(--border-default)',
             borderRadius:8,display:'grid',gap:9}}>
           <div style={{display:'flex',gap:12,justifyContent:'space-between',flexWrap:'wrap'}}>
@@ -243,8 +254,8 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           {req.dueAt&&<p style={{color:requestOverdue(req,now)?'var(--status-danger)':'var(--text-secondary)'}}>{tr('Termín','Due')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+tr('Po termínu','Overdue'):''}</p>}
           <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{req.details}</p>
           <RequestDeliveryHistory eventId={eventId} request={req}/>
-          {!viewAs&&req.canRespond&&<AssignedReply key={req.id+':'+req.revision} eventId={eventId} request={req} onSaved={()=>setRefresh(v=>v+1)}/>}
-          {req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
+          {!viewAs&&req.canRespond&&<AssignedReply key={req.id+':'+req.revision} eventId={eventId} request={req} onSaved={reload} stale={!canEdit}/>}
+          {canEdit&&req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
             href={'/events/'+eventId+'/court/'+req.courtCaseId+'?tab=requests'}>
             {tr('Otevřít žádost v soudním spisu','Open in judicial case')}
           </Link>}
@@ -253,7 +264,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   </AppShell>;
 }
 
-function AssignedReply({eventId,request,onSaved}:{eventId:string;request:CourtRequestItem;onSaved:()=>void}){
+function AssignedReply({eventId,request,onSaved,stale}:{eventId:string;request:CourtRequestItem;onSaved:()=>void;stale:boolean}){
  const {locale}=usePreferences(),{hasPermission,viewAs}=useAuth();
  const cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[response,setResponse]=useState(''),[linkedId,setLinkedId]=useState(''),[status,setStatus]=useState<'IN_PROGRESS'|'FULFILLED'|'DECLINED'>('FULFILLED');
@@ -262,7 +273,7 @@ function AssignedReply({eventId,request,onSaved}:{eventId:string;request:CourtRe
  const allowed=!viewAs&&request.canRespond&&request.eventId===eventId&&hasPermission('court.request.respond',eventId)&&hasPermission('court.request.read',eventId);
  if(!allowed)return null;
  async function save(){
-  if(!allowed||lock.current||response.trim().length<5)return;
+  if(!allowed||stale||lock.current||response.trim().length<5)return;
   lock.current=true;setBusy(true);setError('');
   try{
    const result=await apiClient.replyAssignedLegalRequest(eventId,request.id,{expectedRevision:request.revision,status,response:response.trim(),linkedResourceId:linkedId||undefined});
@@ -272,12 +283,12 @@ function AssignedReply({eventId,request,onSaved}:{eventId:string;request:CourtRe
   }catch(cause){if(alive.current)setError(cause instanceof Error?cause.message:tr('Odpověď se nepodařilo uložit.','Unable to save response.'));}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
- if(!open)return <button type="button" className="btn btn-primary" style={{justifySelf:'start'}} onClick={()=>setOpen(true)}>{tr('Vyřídit žádost','Respond to request')}</button>;
+ if(!open)return <button type="button" className="btn btn-primary" style={{justifySelf:'start'}} disabled={stale} onClick={()=>setOpen(true)}>{tr('Vyřídit žádost','Respond to request')}</button>;
  return <form className="legal-inbox-composer" onSubmit={e=>{e.preventDefault();void save();}}>
-  <label>{tr('Stav odpovědi','Response status')}<select className="field-input" value={status} disabled={busy} onChange={e=>setStatus(e.target.value as typeof status)}>{(['IN_PROGRESS','FULFILLED','DECLINED'] as const).map(s=><option key={s} value={s}>{legalRequestLabel(locale,s)}</option>)}</select></label>
-  <label style={{maxWidth:'none'}}>{tr('Odpověď / závěr','Response / conclusion')}<textarea className="field-input" value={response} required minLength={5} maxLength={8000} rows={4} disabled={busy} onChange={e=>setResponse(e.target.value)}/></label>
-  <ResourcePicker eventId={eventId} value={linkedId} onChange={setLinkedId} types={legalAttachmentType(request.kind)??'document,evidence,lab_analysis,forensic_analysis,medical_encounter'} label={tr('Přiložit dostupný podklad','Attach accessible record')} disabled={busy}/>
+  <label>{tr('Stav odpovědi','Response status')}<select className="field-input" value={status} disabled={busy||stale} onChange={e=>setStatus(e.target.value as typeof status)}>{(['IN_PROGRESS','FULFILLED','DECLINED'] as const).map(s=><option key={s} value={s}>{legalRequestLabel(locale,s)}</option>)}</select></label>
+  <label style={{maxWidth:'none'}}>{tr('Odpověď / závěr','Response / conclusion')}<textarea aria-label={tr('Odpověď / závěr','Response / conclusion')} className="field-input" value={response} required minLength={5} maxLength={8000} rows={4} disabled={busy||stale} onChange={e=>setResponse(e.target.value)}/></label>
+  <ResourcePicker eventId={eventId} value={linkedId} onChange={setLinkedId} types={legalAttachmentType(request.kind)??'document,evidence,lab_analysis,forensic_analysis,medical_encounter'} label={tr('Přiložit dostupný podklad','Attach accessible record')} disabled={busy||stale}/>
   {error&&<p role="alert">{error}</p>}
-  <div className="legal-inbox-actions"><button className="btn btn-primary" disabled={busy||response.trim().length<5}>{tr('Odeslat odpověď','Submit response')}</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setOpen(false)}>{tr('Zrušit','Cancel')}</button></div>
+  <div className="legal-inbox-actions"><button className="btn btn-primary" disabled={busy||stale||response.trim().length<5}>{tr('Odeslat odpověď','Submit response')}</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setOpen(false)}>{tr('Zrušit','Cancel')}</button></div>
  </form>;
 }

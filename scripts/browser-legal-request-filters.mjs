@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkLegalRequestFilters(browser, base) {
+export async function checkLegalRequestFilters(browser, base, width = 320) {
   const event = 'ad577a03-3fe0-47ac-9276-3af97f662f11';
   const user = 'ad577a03-3fe0-47ac-9276-3af97f662f12';
   const now = new Date().toISOString();
@@ -11,10 +11,10 @@ export async function checkLegalRequestFilters(browser, base) {
   });
   const overdue = makeRequest('overdue', 'OPEN', 'Neuzavřená žádost', '2020-01-01T00:00:00.000Z');
   const completed = makeRequest('complete', 'FULFILLED', 'Vyřízený posudek', null, 'EXPERT_OPINION');
-  const pending = makeRequest('pending', 'IN_PROGRESS', 'Rozpracovaná žádost', null);
+  const pending = { ...makeRequest('pending', 'IN_PROGRESS', 'Rozpracovaná žádost', null), canRespond: true };
   const foreign = makeRequest('foreign', 'OPEN', 'Jiná operace', overdue.dueAt, 'DOCUMENT', user);
   const long = makeRequest('long', 'OPEN', 'Nezalomený'.repeat(20), null);
-  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 320, height: 844 } });
+  const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width, height: 844 } });
   try {
     await context.addCookies([{ name: 'cyris_session', value: 'fixture-only', url: base }]);
     const page = await context.newPage();
@@ -22,20 +22,23 @@ export async function checkLegalRequestFilters(browser, base) {
     const errors = [];
     let listReads = 0;
     let mode = "normal";
+    let releaseRead;
+    let noticeRead;
     page.on('pageerror', err => errors.push(err.message));
-    await page.route(base + '/api/**', route => {
+    await page.route(base + '/api/**', async route => {
       const url = new URL(route.request().url());
       if (route.request().method() !== 'GET') {
         errors.push('Unexpected request in the synthetic legal fixture');
         return route.abort();
       }
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['court.request.read', 'court.request.create', 'court.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['court.request.read', 'court.request.create', 'court.request.respond', 'court.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api/events/' + event + '/legal-requests') {
         ++listReads;
-        if (mode === 'outage' || mode === 'denied') return route.fulfill({
-          status: mode === 'outage' ? 503 : 403, json: { message: 'Fixture implementation detail (not for display)' },
+        if (mode === 'held-outage') await new Promise(resolve => { releaseRead = resolve; noticeRead?.(); });
+        if (mode === 'held-outage' || mode === 'outage' || mode === 'denied') return route.fulfill({
+          status: mode === 'denied' ? 403 : 503, json: { message: 'Fixture implementation detail (not for display)' },
         });
         if (mode === 'malformed') return route.fulfill({ json: { unexpected: true } });
         return route.fulfill({ json: mode === 'empty' ? [] : [pending, overdue, completed, foreign, long] });
@@ -53,7 +56,7 @@ export async function checkLegalRequestFilters(browser, base) {
     const lateShortcut = main.getByRole('button', { name: 'Po termínu · 1', exact: true });
     await lateRow.waitFor();
     assert.equal(await main.getByRole('article').count(), 4);
-    assert(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Inbox fits a 320 px viewport despite an unbroken subject');
+    assert(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Inbox fits the viewport despite an unbroken subject');
     const settledReads = listReads;
     await lateShortcut.click();
     assert.equal(await lateShortcut.getAttribute('aria-pressed'), 'true');
@@ -79,26 +82,50 @@ export async function checkLegalRequestFilters(browser, base) {
     const retry = main.getByRole('button', { name: 'Zkusit znovu', exact: true });
     const create = main.getByRole('button', { name: 'Nová žádost', exact: true });
     await create.waitFor();
-    await search.fill('Vyřízený');
-    await doneRow.waitFor();
-    mode = 'outage';
+    const activeRow = main.getByRole('article').filter({ hasText: pending.subject });
+    await search.fill('Rozpracovaná');
+    await activeRow.waitFor();
+    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
+    const draft = activeRow.getByLabel('Odpověď / závěr', { exact: true });
+    const send = activeRow.getByRole('button', { name: 'Odeslat odpověď', exact: true });
+    await draft.fill('Rozepsaná syntetická odpověď');
+    assert(await send.isEnabled());
+    mode = 'held-outage';
+    const requestHeld = new Promise(resolve => { noticeRead = resolve; });
     await refresh.click();
+    try {
+      await main.getByText('Načítám žádosti…', { exact: true }).waitFor();
+      await Promise.race([requestHeld, new Promise(resolve => setTimeout(resolve, 2000))]);
+      assert(releaseRead, 'refresh reached the held synthetic request');
+      assert(await activeRow.isVisible());
+      assert(await send.isDisabled());
+      assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
+    } finally {
+      if (releaseRead) releaseRead();
+    }
     await main.getByText('Žádosti se nepodařilo načíst.', { exact: true }).waitFor();
-    assert.equal(await doneRow.count(), 0);
+    await main.getByText('Zobrazuji naposledy načtené žádosti.', { exact: false }).waitFor();
+    assert(await activeRow.isVisible());
+    assert(await send.isDisabled());
+    assert(await create.isDisabled());
+    assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
     assert.equal(await main.getByText('Fixture implementation detail (not for display)', { exact: true }).count(), 0);
     assert.equal(await main.getByText('Zatím žádné žádosti', { exact: true }).count(), 0);
 
     mode = 'normal';
     await retry.click();
-    await doneRow.waitFor();
-    assert.equal(await search.inputValue(), 'Vyřízený');
+    await main.getByText('1 / 4 žádostí', { exact: true }).waitFor();
+    assert(await send.isEnabled());
+    assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
+    assert.equal(await search.inputValue(), 'Rozpracovaná');
     assert.equal(await main.getByRole('article').count(), 1);
     mode = 'denied';
     await refresh.click();
     await main.getByText('Přístup k žádostem není povolen.', { exact: true }).waitFor();
     assert.equal(await retry.count(), 0);
     assert.equal(await create.count(), 0);
-    assert.equal(await doneRow.count(), 0);
+    assert.equal(await activeRow.count(), 0);
+    assert.equal(await draft.count(), 0);
     mode = 'malformed';
     await refresh.click();
     await main.getByText('Žádosti se nepodařilo načíst.', { exact: true }).waitFor();
@@ -106,8 +133,8 @@ export async function checkLegalRequestFilters(browser, base) {
     mode = 'empty';
     await retry.click();
     await main.getByText('Zatím žádné žádosti', { exact: true }).waitFor();
-    assert.equal(await search.inputValue(), 'Vyřízený');
+    assert.equal(await search.inputValue(), 'Rozpracovaná');
     assert.deepEqual(errors, []);
-    console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery, denial, and confirmed empty.');
+    console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery with retained disabled draft, denial, and confirmed empty.');
   } finally { await context.close(); }
 }
