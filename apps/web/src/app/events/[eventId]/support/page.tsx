@@ -50,7 +50,8 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const assistLang: 'cs' | 'en' = loc === 'cs' ? 'cs' : 'en';
 
   const [inbox, setInbox] = useState<SupportInbox | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadedQueueKey, setLoadedQueueKey] = useState<string | null>(null);
+  const [failedQueueKey, setFailedQueueKey] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -69,6 +70,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
 
+  const queueKey = JSON.stringify([page, filter, category, searchTerm]);
+  const queueCurrent = loadedQueueKey === queueKey;
+  const loadError = failedQueueKey === queueKey;
   const refresh = () => setRefreshVersion((previous) => previous + 1);
 
   useEffect(() => {
@@ -102,7 +106,8 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setPage(Math.max(1, Math.ceil(data.total / data.pageSize)));
           }
           setInbox(data);
-          setLoadError(false);
+          setLoadedQueueKey(queueKey);
+          setFailedQueueKey(null);
           setAccessDenied(false);
           setLastLoadedAt(new Date().toISOString());
           const firstWaiting =
@@ -118,14 +123,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setFilter('ACTIVE');
             return;
           }
-          setLoadError(true);
+          setFailedQueueKey(queueKey);
           if ([401, 403, 404].includes(response.status ?? 0)) {
             setAccessDenied(true);
             setInbox(null);
           }
         }
       } catch {
-        if (active) setLoadError(true);
+        if (active) setFailedQueueKey(queueKey);
       } finally {
         pending = false;
       }
@@ -141,7 +146,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', visibleLoad);
     };
-  }, [eventId, page, filter, category, searchTerm, selectedId, refreshVersion]);
+  }, [eventId, page, filter, category, searchTerm, queueKey, selectedId, refreshVersion]);
 
   useEffect(() => {
     setAssignees([]);
@@ -175,7 +180,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       .map((thread) => thread.id + ':' + thread.revision)
       .sort()
       .join(',');
-  const visible = threads.filter((thread) => matchesFilter(thread, filter, userId));
+  const visible = queueCurrent ? threads.filter((thread) => matchesFilter(thread, filter, userId)) : [];
   const thread = selectedId && inbox?.selectedThread?.id === selectedId ? inbox.selectedThread : undefined;
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
@@ -183,7 +188,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
   const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
-  const canWrite = Boolean(inbox) && !readOnly && !accessDenied && !loadError;
+  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
 
@@ -426,13 +431,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       </span>
                     </button>
                   ))}
-                  {!visible.length && (
+                  {!queueCurrent && !loadError && <LoadingState />}
+                  {queueCurrent && !loadError && !visible.length && (
                     <p className="service-empty">
                       {filter === 'ACTIVE' && resolvedCount > 0 ? copy.noActiveWithResolved : copy.noRequests}
                     </p>
                   )}
                 </div>
-                {Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
+                {queueCurrent && Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
                   <nav className={styles.pages} aria-label={copy.pagesAria}>
                     <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                       {copy.prev}
