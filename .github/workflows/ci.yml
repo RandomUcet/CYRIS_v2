@@ -357,6 +357,11 @@ jobs:
           for role in api worker web; do
             docker image inspect "cyris-upgrade-candidate-$role:local" >/dev/null
           done
+      # One disposable boot rehearsal on this same-repository draft only.
+      - name: Boot the isolated capacity rehearsal stack (no load)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-disposable-load-boot'
+        timeout-minutes: 12
+        run: bash deploy/tests/load-stack-boot.sh
       - name: Rehearse published image upgrades and rollback on isolated Compose
         run: |
           set -euo pipefail

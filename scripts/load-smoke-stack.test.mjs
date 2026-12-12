@@ -4,16 +4,11 @@ import { test } from 'node:test';
 
 const file = new URL('../deploy/tests/load-smoke.compose.json', import.meta.url);
 
-test('the disposable load stack uses only its internal network and the three required loopback ports', async () => {
+test('the disposable load stack uses only its internal network and does not publish ports', async () => {
   const { services, networks, volumes } = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(networks, { 'load-smoke': { internal: true } });
   assert.deepEqual(Object.keys(services).sort(), ['api','postgres','redis','storage','storage-init','typesense','worker']);
-  assert.deepEqual(Object.fromEntries(Object.entries(services).filter(([, service]) => service.ports)
-    .map(([name, service]) => [name, service.ports])), {
-    api: ['127.0.0.1:4400:4000'],
-    postgres: ['127.0.0.1:5449:5432'],
-    redis: ['127.0.0.1:6389:6379'],
-  });
+  assert.ok(Object.values(services).every(service => service.ports === undefined));
   for (const service of Object.values(services)) {
     assert.deepEqual(service.networks, ['load-smoke']);
     for (const key of ['network_mode','privileged','container_name','env_file','external_links','extra_hosts','devices','pid']) {

@@ -2,9 +2,6 @@
   "services": {
     "postgres": {
       "image": "pgvector/pgvector:pg16",
-      "ports": [
-        "127.0.0.1:5449:5432"
-      ],
       "environment": {
         "POSTGRES_DB": "cyris_load_benchmark",
         "POSTGRES_USER": "benchmark",
@@ -32,9 +29,6 @@
     },
     "redis": {
       "image": "redis:7-alpine",
-      "ports": [
-        "127.0.0.1:6389:6379"
-      ],
       "healthcheck": {
         "test": [
           "CMD",
@@ -125,9 +119,6 @@
     "api": {
       "image": "${CYRIS_LOAD_API_IMAGE:?exact local candidate API image required}",
       "pull_policy": "never",
-      "ports": [
-        "127.0.0.1:4400:4000"
-      ],
       "environment": {
         "NODE_ENV": "production",
         "PORT": "4000",
