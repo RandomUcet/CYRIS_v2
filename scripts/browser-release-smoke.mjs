@@ -632,9 +632,20 @@ try{
       const readableColumns=await row.evaluate(el=>{
         const identity=el.querySelector('.roster-identity');
         const tags=el.querySelector('.roster-tags');
-        return Boolean(identity && tags && identity.getBoundingClientRect().width>=110 && tags.getBoundingClientRect().width>=100);
+        const rootEm=parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return {
+          identity:identity?.getBoundingClientRect().width??0,
+          tags:tags?.getBoundingClientRect().width??0,
+          identityFloor:Math.min(9.5*rootEm,0.4*window.innerWidth),
+          tagFloor:7*rootEm,
+        };
       });
-      assert.ok(readableColumns,'narrow roster must reserve room for identity and role labels');
+      // Measure the CSS minimum in the active responsive type scale (7rem is
+      // 98px on a 320px viewport), not in hard-coded desktop pixels.
+      assert.ok(
+        readableColumns.identity>=readableColumns.identityFloor-1 && readableColumns.tags>=readableColumns.tagFloor-1,
+        'narrow roster must reserve room for identity and role labels: '+JSON.stringify(readableColumns),
+      );
       assert.ok(await inFirstTableView(disclosure),'mobile roster must show Actions next to the identity without sideways scrolling');
       await page.setViewportSize({width:390,height:844});
       await disclosure.press('Enter');
