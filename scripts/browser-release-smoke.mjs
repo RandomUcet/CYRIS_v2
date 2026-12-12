@@ -8,6 +8,7 @@ import {checkCommunicationsThreads} from './browser-communications-thread-order.
 import {checkLegalCorpusStatus} from './browser-legal-corpus-status.mjs';
 import {checkEvaluationLock} from './browser-evaluation-lock.mjs';
 import {checkEvaluationObjective} from './browser-evaluation-objective.mjs';
+import {checkEvaluationObservationFilter} from './browser-evaluation-observation-filter.mjs';
 import {checkAfterActionPublication} from './browser-after-action-publication.mjs';
 import {checkAfterActionMetrics} from './browser-after-action-metrics.mjs';
 import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
@@ -47,6 +48,7 @@ try{
   await checkLegalCatalogRecovery(browser,base);
   await checkLegalCatalogComparison(browser,base);
   await checkEvaluationObjective(browser,base);
+  await checkEvaluationObservationFilter(browser,base);
   await checkEvaluationLock(browser,base);
   await checkAfterActionPublication(browser,base);
   await checkAfterActionMetrics(browser,base);

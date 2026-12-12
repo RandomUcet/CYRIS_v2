@@ -48,6 +48,7 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 };
 
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
+const OBSERVATION_WINDOW = 50;
 
 export default function EvaluationPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -76,6 +77,11 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
+  const [observationResult, setObservationResult] = useState<ObservationResult | ''>('');
+  const visibleObservations = observationResult
+    ? observations.filter(item => item.result === observationResult)
+    : observations;
+  const limitedObservations = observations.length >= OBSERVATION_WINDOW;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
   const loadRequest = useRef<AbortController | null>(null);
@@ -141,7 +147,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     try {
       const [objsRes, obsRes] = await Promise.all([
         apiClient.listEvaluationObjectives(eventId, undefined, controller.signal),
-        apiClient.listEvaluationObservations(eventId, undefined, controller.signal),
+        apiClient.listEvaluationObservations(eventId, { limit: OBSERVATION_WINDOW }, controller.signal),
       ]);
       if (controller.signal.aborted) return;
       if (!objsRes.ok || !Array.isArray(objsRes.data) || !obsRes.ok || !Array.isArray(obsRes.data)) {
@@ -194,7 +200,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, 50));
+        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, OBSERVATION_WINDOW));
       } else {
         setSaveError(res.status === 404 && relatedRecordId ? copy.recordUnavailable : copy.saveError);
       }
@@ -348,7 +354,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             <Link href={`/events/${eventId}/evaluation/observations`}
               aria-current={activeTab === 'OBSERVATIONS' ? 'page' : undefined}>
               <Eye size={14} aria-hidden="true" />
-              <span>{copy.observations}{ready ? ` (${observations.length})` : ''}</span>
+              <span>{copy.observations}{ready && !limitedObservations ? ` (${observations.length})` : ''}</span>
             </Link>
             <Link href={`/events/${eventId}/evaluation`}
               aria-current={activeTab === 'OBJECTIVES' ? 'page' : undefined}>
@@ -391,18 +397,33 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 }}
               >
                 <span>{tr("Recorded Live Observations")}</span>
-                <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
-                  {copy.total}: {observations.length}
+                <span role="status" style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
+                  {copy.shown}: {visibleObservations.length} / {observations.length}
                 </span>
               </div>
 
+              {observations.length > 0 && (
+                <div className={styles.logFilters}>
+                  <label>
+                    <span>{copy.filterAssessment}</span>
+                    <select className="field-input" value={observationResult}
+                      onChange={event => setObservationResult(event.target.value as ObservationResult | '')}>
+                      <option value="">{copy.allAssessments}</option>
+                      {Object.entries(copy.results).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  {limitedObservations && <p>{copy.recentOnly}</p>}
+                </div>
+              )}
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
                   {canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
                 </div>
+              ) : visibleObservations.length === 0 ? (
+                <p className={styles.logNoMatch}>{copy.noAssessmentMatch}</p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {observations.map((obs) => {
+                  {visibleObservations.map((obs) => {
                     const recordType = EvaluationObservationRecordTypes.find((type) => type === obs.relatedResourceType);
                     const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
                     return <div
