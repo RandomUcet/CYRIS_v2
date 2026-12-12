@@ -27,6 +27,7 @@ import {checkSupportFilterState} from './browser-support-filter-state.mjs';
 import {checkExconInfrastructure} from './browser-excon-infrastructure.mjs';
 import {checkLegalRequestFilters} from './browser-legal-request-filters.mjs';
 import {checkExconInjectLink} from './browser-excon-inject-link.mjs';
+import {checkDocumentDetailRetry} from './browser-document-detail-retry.mjs';
 const base='http://127.0.0.1:3000';
 const fixture=JSON.parse(await readFile(process.env.CYRIS_BROWSER_FIXTURE_PATH,'utf8'));
 const password=process.env.CYRIS_BROWSER_FIXTURE_PASSWORD;
@@ -74,6 +75,7 @@ try{
   await checkSupportFilterState(browser,base);
   await checkExconInfrastructure(browser,base);
   await checkExconInjectLink(browser,base);
+  await checkDocumentDetailRetry(browser,base);
   const {context:admin,page}=await login(fixture.adminEmail);
   await page.waitForURL(/\/admin(?:\/|$)/);
   // Real administrator landing page and data preparation at laptop and phone widths.
