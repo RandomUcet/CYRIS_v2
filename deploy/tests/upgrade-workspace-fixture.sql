@@ -12,7 +12,7 @@ INSERT INTO roles(id,event_id,name,slug)
 VALUES ('00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000101','Restore workspace operator','restore-workspace-operator');
 INSERT INTO role_permissions(id,role_id,permission_key,scope)
 SELECT gen_random_uuid(),'00000000-0000-4000-8000-000000000104',permission,'EVENT'
-FROM unnest(ARRAY['event.read','evidence.read','task.read','task.update']) AS permission;
+FROM unnest(ARRAY['event.read','evidence.read','document.read','task.read','task.update']) AS permission;
 INSERT INTO role_assignments(id,role_id,membership_id)
 VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000104','00000000-0000-4000-8000-000000000103');
 INSERT INTO resources(id,event_id,resource_type,visibility,owner_user_id) VALUES
@@ -23,4 +23,15 @@ VALUES ('00000000-0000-4000-8000-000000000105','EV-RESTORE-01','Restore evidence
 INSERT INTO operational_tasks(id,event_id,task_number,title,status,source_type,assigned_user_id,created_by_user_id)
 VALUES ('00000000-0000-4000-8000-000000000106','00000000-0000-4000-8000-000000000101',
  'RESTORE-01','Task at backup checkpoint','OPEN','MANUAL','00000000-0000-4000-8000-000000000102','00000000-0000-4000-8000-000000000102');
+INSERT INTO resources(id,event_id,resource_type,visibility,owner_user_id)
+VALUES ('00000000-0000-4000-8000-000000000107','00000000-0000-4000-8000-000000000101',
+ 'document','EVENT','00000000-0000-4000-8000-000000000102');
+INSERT INTO documents(id,event_id,document_number,title,status,original_filename,mime_type,byte_size,object_key,sha256,uploaded_by_user_id,text_extraction_status)
+VALUES ('00000000-0000-4000-8000-000000000107','00000000-0000-4000-8000-000000000101',
+ 'DOC-RESTORE-01','Restore document fixture','DRAFT','checkpoint.txt','text/plain',:'document_bytes',
+ 'documents/restore-workspace/checkpoint.txt',:'document_hash','00000000-0000-4000-8000-000000000102','EXTRACTED');
+INSERT INTO document_versions(id,document_id,version_number,object_key,filename,mime_type,byte_size,sha256,uploaded_by_user_id)
+VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000107',1,
+ 'documents/restore-workspace/checkpoint.txt','checkpoint.txt','text/plain',:'document_bytes',
+ :'document_hash','00000000-0000-4000-8000-000000000102');
 COMMIT;

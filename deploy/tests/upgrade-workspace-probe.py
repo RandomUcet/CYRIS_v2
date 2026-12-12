@@ -9,6 +9,8 @@ from pathlib import Path
 EVENT = "00000000-0000-4000-8000-000000000101"
 USER = "00000000-0000-4000-8000-000000000102"
 EVIDENCE = "00000000-0000-4000-8000-000000000105"
+DOCUMENT = "00000000-0000-4000-8000-000000000107"
+DOCUMENT_BYTES = Path(__file__).with_name("upgrade-workspace-document.txt").read_bytes()
 TASK = "00000000-0000-4000-8000-000000000106"
 IDENTIFIER = "restore-workspace@example.invalid"
 ORIGIN = "http://127.0.0.1:13100"
@@ -26,10 +28,10 @@ def journey(phase, password, connect=None):
         connect = lambda: http.client.HTTPConnection("127.0.0.1", 13100, timeout=15)
     cookie = None
 
-    def request(method, path, body=None, label=None):
+    def request(method, path, body=None, label=None, *, download=False):
         nonlocal cookie
         connection = connect()
-        headers = {"Accept": "application/json", "Origin": ORIGIN}
+        headers = {"Accept": "text/plain" if download else "application/json", "Origin": ORIGIN}
         if cookie is not None:
             headers["Cookie"] = "cyris_session=" + cookie
         if body is not None:
@@ -46,6 +48,11 @@ def journey(phase, password, connect=None):
                         cookies.load(value)
                 require("cyris_session" in cookies and cookies["cyris_session"].value, "Login did not create a session")
                 cookie = cookies["cyris_session"].coded_value
+            if download:
+                disposition = response.getheader("Content-Disposition", "")
+                require(disposition.startswith('attachment; filename="checkpoint.txt"'),
+                        f"{phase}: document was not returned as the expected downloadable file")
+                return raw
             payload = json.loads(raw)
             return payload.get("data", payload)
         finally:
@@ -58,6 +65,9 @@ def journey(phase, password, connect=None):
     evidence = request("GET", f"/events/{EVENT}/evidence/{EVIDENCE}", label="open evidence")
     require(evidence["id"] == EVIDENCE and evidence["evidenceNumber"] == "EV-RESTORE-01",
             "Wrong recovered evidence record")
+    document = request("GET", f"/events/{EVENT}/documents/{DOCUMENT}/download?version=1",
+                       label="download restored document", download=True)
+    require(document == DOCUMENT_BYTES, f"{phase}: restored document bytes differ from the checkpoint")
     path = f"/events/{EVENT}/tasks/{TASK}"
     task = request("GET", path, label="open task")
     require(task["id"] == TASK and task["assignedUserId"] == USER and task["title"] == BEFORE,
@@ -77,4 +87,4 @@ if __name__ == "__main__":
     parser.add_argument("password_file", type=Path)
     args = parser.parse_args()
     journey(args.phase, args.password_file.read_text().strip())
-    print(f"Restored workspace journey ({args.phase}): real login, evidence record and task state verified.")
+    print(f"Restored workspace journey ({args.phase}): real login, evidence record, document bytes and task state verified.")

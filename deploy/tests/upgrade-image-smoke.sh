@@ -95,12 +95,19 @@ object() {
     mc "$1" "probe/$S3_AUDIT_BUCKET/recovery-check"
   ' sh "$1"
 }
+put_workspace_document() {
+  "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/sh minio-init -ec '
+    mc alias set probe http://minio:9000 "$S3_ACCESS_KEY" "$S3_SECRET_KEY" >/dev/null
+    mc pipe "probe/$S3_BUCKET/documents/restore-workspace/checkpoint.txt"
+  '
+}
 workspace_probe() {
   [[ "$baseline" != 2.7.0 ]] || python3 deploy/tests/upgrade-workspace-probe.py "$1" "$stage/workspace-password"
 }
 seed_workspace() {
   [[ "$baseline" == 2.7.0 ]] || return 0
-  local hash
+  local hash document_hash document_bytes
+  local document=deploy/tests/upgrade-workspace-document.txt
   (umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(27))' > "$stage/workspace-password")
   hash=$("${compose[@]}" run --rm --no-deps -T --entrypoint node api -e '
     const fs = require("node:fs");
@@ -109,8 +116,12 @@ seed_workspace() {
       .then(value => console.log(value)).catch(() => { process.exitCode = 1; });
   ' < "$stage/workspace-password")
   [[ "$hash" == '$argon2id$'* ]]
+  document_hash=$(sha256sum "$document" | cut -d ' ' -f1)
+  document_bytes=$(wc -c < "$document")
   "${compose[@]}" exec -T postgres psql -U cyris -d cyris -v ON_ERROR_STOP=1 \
-    -v "fixture_hash=$hash" < deploy/tests/upgrade-workspace-fixture.sql
+    -v "fixture_hash=$hash" -v "document_hash=$document_hash" -v "document_bytes=$document_bytes" \
+    < deploy/tests/upgrade-workspace-fixture.sql
+  put_workspace_document < "$document"
 }
 probe() {
   "${compose[@]}" exec -T api curl -fsS http://127.0.0.1:4000/health/ready >/dev/null
@@ -160,6 +171,10 @@ workspace_probe candidate
 [[ $("${compose[@]}" exec -T redis redis-cli get recovery-check) == before ]]
 sql "update events set name='After candidate' where slug='upgrade-fixture'"
 echo after | object pipe
+if [[ "$baseline" == 2.7.0 ]]; then
+  # Change the contents without changing byte length; rollback must restore bytes, not just metadata.
+  LC_ALL=C tr '[:alnum:]' 'X' < deploy/tests/upgrade-workspace-document.txt | put_workspace_document
+fi
 "${compose[@]}" exec -T redis redis-cli set recovery-check after >/dev/null
 "${compose[@]}" stop api worker web
 deploy/cyrisctl restore "${archive[0]}" --force
