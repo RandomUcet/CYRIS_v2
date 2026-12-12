@@ -89,7 +89,12 @@ try {
   } else {
     assert.equal(await active(manager).getAttribute('aria-pressed'), 'true');
     assert.equal(await requestButton(manager, closedTitle).count(), 0);
-    assert.ok(timestamps.every(timestamp => [...timestamp.matchAll(/2026/g)].length === 1));
+    const days = await timeline(manager).getByRole('heading', { level: 3 }).allTextContents();
+    assert.deepEqual(days.map(label => label.replace(/\s/g, '')), ['06.12.2026']);
+    assert.deepEqual(timestamps, ['08:04:00', '08:15:00', '08:25:00']);
+    const fullLabels = await timeline(manager).locator('time').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+    assert.ok(fullLabels.every(label => /06\.\s*12\.\s*2026/.test(label ?? '')),
+      'Each message retains its full date in the timestamp label');
     assert.deepEqual(await timeline(manager).locator('time').evaluateAll(nodes => nodes.map(node => node.dateTime)),
       ['2026-12-06T07:04:00.000Z', '2026-12-06T07:15:00.000Z', '2026-12-06T07:25:00.000Z']);
     await capture(manager, 'after');
