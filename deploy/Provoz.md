@@ -135,3 +135,14 @@ Po aktualizaci lze použít `sudo cyrisctl watchdog status` (jen čtení). Autom
 
 ### Aktualizace provozní konfigurace 2.4.22
 Samotný update obrazů zachovává stávající Compose. Pro nové limity front a worker healthcheck použijte po vydání nejprve `sudo cyrisctl self-update`, potom v údržbě `sudo cyrisctl update --version v2.4.22 --refresh-compose`. Volba stahuje digestově ověřený Compose z téhož releasu, kontroluje renderovanou infrastrukturu a odmítne změny neaplikačních služeb, sítí, volumes nebo topologie. Lokální úpravy samotných aplikačních služeb mohou být nahrazeny; zkontrolujte je před použitím. Env a samostatná konfigurace Caddy/LDAPS se zachovají. Záloha obsahuje předchozí Compose; bez migrace se při neúspěchu vrátí předchozí konfigurace, po pokusu o migraci je nutný řízený restore. Watchdog zůstává vypnutý, dokud jej výslovně neaktivujete.
+
+### Kontrola změn Compose bez aktualizace
+Je-li v `cyrisctl update --help` volba `--dry-run`, použijte před obnovou
+Compose `sudo cyrisctl update --version vX.Y.Z --refresh-compose --dry-run`.
+Příkaz ověří zveřejněný Compose, odmítne změny infrastruktury a vypíše
+dotčené okruhy nastavení u služeb API, worker a web. Nevypisuje hodnoty
+ani tajné údaje. Porovnává výslednou konfiguraci, takže neřekne, která
+změna byla lokální a která pochází z vydání. Rozdíl v komentářích také
+může znamenat přepsání souboru. Před skutečnou aktualizací zkontrolujte
+a uchovejte vlastní úpravy. Kontrola nestahuje obrazy, nemění instalaci
+a nezastavuje služby.
