@@ -112,21 +112,45 @@ export default function CommunicationsPage() {
       : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   const folderRequest = useRef(0);
-  const currentFolder = useRef('');
-  currentFolder.current = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const currentFolder = useRef(folderKey);
+  currentFolder.current = folderKey;
+  const [folderLoad, setFolderLoad] = useState<{ key: string; state: 'pending' | 'ready' | 'failed' | 'unavailable' } | null>(null);
+  const folderState = folderLoad?.key === folderKey ? folderLoad.state : 'pending';
   const loadFolder = useCallback(
     async (folder: CommunicationFolder, q: string, targetPage: number) => {
       const key = JSON.stringify([eventId, folder, q, targetPage]);
       if (key !== currentFolder.current) return;
       const request = ++folderRequest.current;
-      const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
-      if (!aliveRef.current || request !== folderRequest.current || key !== currentFolder.current) return;
-      if (res.ok && res.data) {
-        setThreads(res.data.items);
-        setUnreadCount(res.data.unreadCount);
-        setFolderCounts(res.data.folderCounts);
-        setTotalThreads(res.data.total);
-        setHasMoreThreads(res.data.hasMore);
+      setFolderLoad(current => current?.key === key && current.state === 'ready' ? current : { key, state: 'pending' });
+      const isCurrent = () => aliveRef.current && request === folderRequest.current && key === currentFolder.current;
+      const fail = (status?: number) => {
+        if (!isCurrent()) return;
+        const unavailable = status === 401 || status === 403 || status === 404;
+        setFolderLoad({ key, state: unavailable ? 'unavailable' : 'failed' });
+        setThreads([]);
+        setTotalThreads(0);
+        setHasMoreThreads(false);
+        if (unavailable) {
+          setUnreadCount(0);
+          setFolderCounts({ inbox: 0, unread: 0, sent: 0, drafts: 0, archived: 0 });
+        }
+      };
+      try {
+        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
+        if (!isCurrent()) return;
+        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)) {
+          setThreads(res.data.items);
+          setUnreadCount(res.data.unreadCount);
+          setFolderCounts(res.data.folderCounts);
+          setTotalThreads(res.data.total);
+          setHasMoreThreads(res.data.hasMore);
+          setFolderLoad({ key, state: 'ready' });
+        } else {
+          fail(res.status);
+        }
+      } catch {
+        fail();
       }
     },
     [eventId],
@@ -795,7 +819,18 @@ export default function CommunicationsPage() {
                 />
               </label>
               <div className={styles.threadList}>
-                {threads.length === 0 ? (
+                {folderState === 'pending' ? (
+                  <p className={styles.infoBox} role="status">{copy.folderLoading}</p>
+                ) : folderState === 'failed' || folderState === 'unavailable' ? (
+                  <div className={styles.infoBox}>
+                    <p role="alert">{folderState === 'failed' ? copy.folderLoadFailed : copy.folderUnavailable}</p>
+                    {folderState === 'failed' && activeView !== 'OUTBOUND_EMAIL' && (
+                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page)}>
+                        {copy.folderRetry}
+                      </button>
+                    )}
+                  </div>
+                ) : threads.length === 0 ? (
                   <p className={styles.infoBox}>{copy.emptyFolder}</p>
                 ) : (
                   threads.map((t) => (
@@ -822,7 +857,7 @@ export default function CommunicationsPage() {
                   ))
                 )}
               </div>
-              {totalThreads > PAGE_SIZE && (
+              {folderState === 'ready' && totalThreads > PAGE_SIZE && (
                 <div className={styles.rowBetween} style={{ marginTop: '0.5rem' }}>
                   <button
                     type="button"

@@ -10,6 +10,10 @@ export interface CommunicationsCopy {
   composeButton: string;
   searchPlaceholder: string;
   emptyFolder: string;
+  folderLoading: string;
+  folderLoadFailed: string;
+  folderUnavailable: string;
+  folderRetry: string;
   selectThreadPrompt: string;
   threadLoading: string;
   threadRetryMessage: string;
@@ -103,6 +107,10 @@ const CS: CommunicationsCopy = {
   composeButton: 'Nová zpráva',
   searchPlaceholder: 'Hledat ve zprávách…',
   emptyFolder: 'V této složce nejsou žádné zprávy.',
+  folderLoading: 'Načítám složku…',
+  folderLoadFailed: 'Složku se nepodařilo načíst.',
+  folderUnavailable: 'Tato složka není dostupná.',
+  folderRetry: 'Zkusit načíst složku znovu',
   selectThreadPrompt: 'Vyberte vlákno vlevo nebo vytvořte novou interní zprávu.',
   threadLoading: 'Načítám konverzaci…',
   threadRetryMessage: 'Konverzaci se nepodařilo načíst.',
@@ -196,6 +204,10 @@ const EN: CommunicationsCopy = {
   composeButton: 'New message',
   searchPlaceholder: 'Search messages…',
   emptyFolder: 'No messages in this folder.',
+  folderLoading: 'Loading folder…',
+  folderLoadFailed: 'The folder could not be loaded.',
+  folderUnavailable: 'This folder is unavailable.',
+  folderRetry: 'Retry folder',
   selectThreadPrompt: 'Select a conversation on the left or compose a new internal message.',
   threadLoading: 'Loading conversation…',
   threadRetryMessage: 'The conversation could not be loaded.',
@@ -290,6 +302,10 @@ const DE: CommunicationsCopy = {
   composeButton: 'Neue Nachricht',
   searchPlaceholder: 'Nachrichten durchsuchen…',
   emptyFolder: 'Keine Nachrichten in diesem Ordner.',
+  folderLoading: 'Ordner wird geladen…',
+  folderLoadFailed: 'Der Ordner konnte nicht geladen werden.',
+  folderUnavailable: 'Dieser Ordner ist nicht verfügbar.',
+  folderRetry: 'Ordner erneut laden',
   selectThreadPrompt: 'Wählen Sie links eine Unterhaltung oder verfassen Sie eine neue Nachricht.',
   threadLoading: 'Unterhaltung wird geladen…',
   threadRetryMessage: 'Die Unterhaltung konnte nicht geladen werden.',
@@ -384,6 +400,10 @@ const PL: CommunicationsCopy = {
   composeButton: 'Nowa wiadomość',
   searchPlaceholder: 'Szukaj w wiadomościach…',
   emptyFolder: 'Brak wiadomości w tym folderze.',
+  folderLoading: 'Wczytywanie folderu…',
+  folderLoadFailed: 'Nie udało się wczytać folderu.',
+  folderUnavailable: 'Ten folder jest niedostępny.',
+  folderRetry: 'Wczytaj folder ponownie',
   selectThreadPrompt: 'Wybierz wątek po lewej lub utwórz nową wiadomość wewnętrzną.',
   threadLoading: 'Wczytywanie rozmowy…',
   threadRetryMessage: 'Nie udało się wczytać rozmowy.',

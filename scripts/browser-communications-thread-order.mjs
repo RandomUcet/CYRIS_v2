@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 // Standalone synthetic operation. Never forward a request to the real API.
-export async function checkCommunicationsThreads(browser, base) {
+export async function checkCommunicationsThreads(browser, base, width = 390) {
   const context=await browser.newContext({serviceWorkers:'block',locale:'en-US',viewport:{width:1440,height:1000}});
   const event='0edc0b10-2a56-45a1-8678-7d93c1e3be31',user='0edc0b10-2a56-45a1-8678-7d93c1e3be32';
   const now=new Date().toISOString();
@@ -11,6 +11,11 @@ export async function checkCommunicationsThreads(browser, base) {
   const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
   const errors=[];let released=false;
   let currentStatus=200;
+  let folderStatus=200;
+  let releaseFolder, seenFolder;
+  const heldFolder=new Promise(r=>releaseFolder=r), startedFolder=new Promise(r=>seenFolder=r);
+  const folderReads=[];
+
   const detailReads=[];
   try {
    await context.addCookies([{name:'cyris_session',value:'only-isolated-browser-fixture',url:base}]);
@@ -29,7 +34,15 @@ export async function checkCommunicationsThreads(browser, base) {
      if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
      if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[{id:'one-case',resourceType:'CASE',label:'Fixture case 41'},{id:'one-doc',resourceType:'DOCUMENT',label:'Fixture document 42'}],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
      if(path.endsWith('/communications/threads')){
-       return route.fulfill({json:{unreadCount:0,items:[item('earlier','Earlier row'),item('current','Current row')],folderCounts:{inbox:2,unread:0,sent:0,drafts:0,archived:0},page:1,limit:25,total:2,hasMore:false}});
+       const folder=url.searchParams.get('folder'), q=url.searchParams.get('q');
+       folderReads.push([folder,q,url.searchParams.get('page')]);
+       if(folder==='INBOX' && q==='hold'){seenFolder();await heldFolder;}
+       if(folder==='DRAFTS' && folderStatus!==200) return route.fulfill({status:folderStatus,json:{message:'Synthetic folder response'}});
+       const items=folder==='DRAFTS'
+         ? (q==='none'?[]:[item('draft','Draft row for '+q)])
+         : q==='hold'?[item('slow','Obsolete inbox row')]:[item('earlier','Earlier row'),item('current','Current row')];
+       return route.fulfill({json:{unreadCount:0,items,folderCounts:{inbox:2,unread:0,sent:0,drafts:0,archived:0},
+         page:Number(url.searchParams.get('page')),limit:Number(url.searchParams.get('limit')),total:items.length,hasMore:false}});
      }
      if(path.includes('/communications/threads/')){
        const id=path.split('/').at(-1);
@@ -67,7 +80,7 @@ export async function checkCommunicationsThreads(browser, base) {
    });
    assert.equal(stale,false,'The late response must not replace the selected thread');
    await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
-   await page.setViewportSize({width:390,height:844});
+   await page.setViewportSize({width,height:844});
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'');
    assert.equal(await removeCase.count(),0);
    await draft.fill('Only for earlier thread');
@@ -109,7 +122,38 @@ export async function checkCommunicationsThreads(browser, base) {
    await page.keyboard.press('Enter');
    await removeCase.waitFor({state:'hidden'});
    assert(await links.evaluate(el=>document.activeElement===el),'Removing a new-message link restores its own selector focus');
+   const filter=page.getByRole('searchbox',{name:'Search messages…',exact:true});
+   const drafts=page.getByRole('tab',{name:'Drafts',exact:true});
+   const inbox=page.getByRole('tab',{name:/^Inbox/});
+   const empty=page.getByText('No messages in this folder.',{exact:true});
+   await filter.fill('hold');
+   await Promise.race([startedFolder,new Promise((_,reject)=>setTimeout(()=>reject(new Error('older folder request did not start')),5000))]);
+   assert.equal(await earlier.count(),0,'The new search must not present rows from the old query');
+   folderStatus=503;
+   await drafts.click();
+   await page.getByRole('alert').getByText('The folder could not be loaded.',{exact:true}).waitFor();
+   assert.equal(await empty.count(),0);
+   assert.equal(await current.count(),0);
+   const releasedFolder=page.waitForResponse(r=>new URL(r.url()).searchParams.get('folder')==='INBOX' && new URL(r.url()).searchParams.get('q')==='hold');
+   releaseFolder();
+   await releasedFolder;
+   assert.equal(await page.getByRole('button',{name:/Obsolete inbox row/}).count(),0);
+   folderStatus=200;
+   await page.getByRole('button',{name:'Retry folder',exact:true}).click();
+   await page.getByRole('button',{name:/Draft row for hold/}).waitFor();
+   assert.equal(await filter.inputValue(),'hold');
+   assert.deepEqual(folderReads.at(-1),['DRAFTS','hold','1']);
+   await filter.fill('none');
+   await empty.waitFor();
+   folderStatus=403;
+   await filter.fill('denied');
+   await page.getByRole('alert').getByText('This folder is unavailable.',{exact:true}).waitFor();
+   assert.equal(await empty.count(),0);
+   assert.equal(await page.getByRole('button',{name:'Retry folder',exact:true}).count(),0);
+   await inbox.click();
+   await earlier.waitFor();
    assert.deepEqual(errors,[]);
-   console.log('Communications browser regression passed: late details ignored and unsent replies and links stay in their own thread; keyboard removal restores focus at 390px.');
-  } finally {releaseSlow();await context.close();}
+   console.log('Communications folders: late results cannot replace another folder; retry preserves the folder and search.');
+   console.log('Communications browser regression passed: late details ignored and unsent replies and links stay in their own thread; keyboard removal restores focus.');
+  } finally {releaseSlow();releaseFolder();await context.close();}
 }
