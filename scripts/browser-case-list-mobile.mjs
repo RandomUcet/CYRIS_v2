@@ -68,7 +68,11 @@ export async function checkMobileCaseList(browser, base) {
     assert.equal(await page.getByRole('navigation', {name: 'Stránkování tabulky'}).count(), 0);
     await link.focus();
     await link.press('Enter');
-    await page.waitForURL(base + detailPath);
+    await page.waitForURL(url =>
+      url.origin === new URL(base).origin && url.pathname === detailPath &&
+      url.searchParams.get('from') === 'case-list' && url.searchParams.get('priority') === 'HIGH');
+    const returnLink = page.getByRole('link', {name: 'Zpět na případy', exact: true});
+    assert.equal(await returnLink.getAttribute('href'), listPath + '?priority=HIGH');
     await page.getByRole('heading', {name: records[50].title, exact: true}).waitFor();
     assert.ok(workspaceReads.length > 0);
     assert.deepEqual(writes, []);
