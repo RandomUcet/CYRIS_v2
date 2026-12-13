@@ -30,11 +30,14 @@ function DocumentDialog({children,title,onClose,busy=false,drawer=false}:{childr
 export default function DocumentsPage(){
   const {eventId}=useParams<{eventId:string}>();
   const {currentUser,viewAs}=useAuth();
-  return <DocumentsWorkspace key={[eventId,currentUser?.user.id??'',viewAs?.id??''].join(':')} eventId={eventId}/>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
+  return <DocumentsWorkspace key={scope} eventId={eventId}/>;
 }
 function DocumentsWorkspace({eventId}:{eventId:string}){
   const {hasPermission,viewAs}=useAuth();
-  const { formatTime, t } = usePreferences();
+  const { formatTime, t, locale } = usePreferences();
   const labelValue=(prefix:string,value:string)=>{const key=prefix+value;const label=t(key);return label===key?value:label;};
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -49,10 +52,20 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const pageSize=20;
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const listScope = JSON.stringify([submitted, typeFilter, statusFilter, page]);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const scopeReady = loadedScope === listScope;
+  const showStaleList = Boolean(error && scopeReady && documents.length);
+  const staleNotice = locale === 'cs' ? 'Zobrazeny jsou dokumenty z posledního úspěšného načtení.'
+    : locale === 'de' ? 'Dokumente aus der letzten erfolgreichen Aktualisierung werden angezeigt.'
+    : locale === 'pl' ? 'Wyświetlono dokumenty z ostatniego udanego wczytania.'
+    : 'Showing documents from the last successful refresh.';
+
 
   // Selected document detail drawer
   const [selectedDoc, setSelectedDoc] = useState<DocumentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailFailure, setDetailFailure] = useState<{ retryId: string | null } | null>(null);
 
   // Upload Document Modal
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -84,7 +97,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     const request=++listRequest.current;
     setLoading(true);
     setError(null);
-    setDocuments([]);setTotal(0);
+    setDetailFailure(null);
     try {
       const res = await apiClient.listDocuments(eventId, {
         documentType: typeFilter || undefined,
@@ -92,11 +105,19 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         q:submitted || undefined,page,limit:pageSize,
       });
       if(!alive.current||request!==listRequest.current)return;
-      if (res.ok && res.data) {
+      if (res.ok && res.data && Array.isArray(res.data.items)
+        && res.data.items.every(item => item?.eventId === eventId)
+        && Number.isSafeInteger(res.data.total) && res.data.total >= 0
+        && res.data.page === page && res.data.limit === pageSize) {
         const last=Math.max(1,Math.ceil(res.data.total/pageSize));
         if(page>last){setPage(last);return;}
-        setDocuments(res.data.items);setTotal(res.data.total);
+        setDocuments(res.data.items);setTotal(res.data.total);setLoadedScope(listScope);
       } else {
+        if ([401, 403, 404].includes(res.status ?? 0)) {
+          setDocuments([]);setTotal(0);setLoadedScope(null);
+          detailRequest.current++;setSelectedDoc(null);setDetailLoading(false);
+          setShowVersionModal(false);setVersionFile(null);setVersionNote('');
+        }
         setError(res.error || t('docs.loadFailed'));
       }
     } catch (err: any) {
@@ -114,13 +135,16 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
 
   const openDocumentDetail = async (docId: string) => {
     if(uploadLock.current)return;
-    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setError(null);
+    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setDetailFailure(null);
     try {
       const res=await apiClient.getDocument(eventId,docId);
       if(!alive.current||request!==detailRequest.current)return;
-      if(res.ok&&res.data&&res.data.id===docId)setSelectedDoc(res.data);
-      else setError(res.error||(t('docs.detailError')));
-    }catch{if(alive.current&&request===detailRequest.current)setError(t('docs.detailError'));}
+      if(res.ok&&res.data&&res.data.id===docId&&res.data.eventId===eventId)setSelectedDoc(res.data);
+      else {
+        const canRetry = !res.ok && (res.status == null || res.status >= 500 || res.status === 408 || res.status === 429);
+        setDetailFailure({ retryId: canRetry ? docId : null });
+      }
+    }catch{if(alive.current&&request===detailRequest.current)setDetailFailure({ retryId: docId });}
     finally{if(alive.current&&request===detailRequest.current)setDetailLoading(false);}
   };
 
@@ -177,11 +201,13 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const handleVersionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canVersion||uploading||uploadLock.current||!selectedDoc || !versionFile) return;
+    const request = detailRequest.current;
 
     uploadLock.current=true;setUploading(true);
     setUploadError(null);
     try {
       const base64Data = await handleFileRead(versionFile);
+      if (!alive.current || request !== detailRequest.current) return;
       const res = await apiClient.uploadDocumentVersion(eventId, selectedDoc.id, {
         filename: versionFile.name,
         mimeType: versionFile.type || 'application/octet-stream',
@@ -189,6 +215,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         changeNote: versionNote.trim() || undefined,
       });
 
+      if (!alive.current || request !== detailRequest.current) return;
       if (res.ok && res.data) {
         setSelectedDoc(res.data);
         setShowVersionModal(false);
@@ -329,6 +356,8 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     },
   ];
 
+  const retryDetailId = detailFailure?.retryId;
+
   return (
     <AppShell
       breadcrumbs={[
@@ -351,9 +380,19 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         <button type="submit" className="btn btn-secondary">{t('docs.apply')}</button>
         <button type="button" className="btn btn-ghost" onClick={()=>{setSearch('');setSubmitted('');setTypeFilter('');setStatusFilter('');setPage(1);}}>{t('docs.clear')}</button>
       </form>
-      {loading ? (
+      {detailFailure && !loading && !error && (
+        <div className={styles.detailNotice}>
+          <span role="alert">{t('docs.detailError')}</span>
+          {retryDetailId && <button type="button" className="btn btn-secondary" onClick={() => openDocumentDetail(retryDetailId)}>{t('state.retry')}</button>}
+        </div>
+      )}
+      {showStaleList && !loading && <div className={styles.detailNotice}>
+        <span role="alert">{staleNotice} {error}</span>
+        <button type="button" className="btn btn-secondary" onClick={fetchDocuments}>{t('state.retry')}</button>
+      </div>}
+      {loading || (!scopeReady && !error) ? (
         <LoadingState message={t("docs.loading")} />
-      ) : error ? (
+      ) : error && !showStaleList ? (
         <ErrorState message={error} onRetry={fetchDocuments} />
       ) : documents.length === 0 ? (
         <EmptyState
@@ -366,11 +405,11 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
           data={documents}
           pageSize={pageSize}
           keyExtractor={(d) => d.id}
-          onRowClick={(d) => openDocumentDetail(d.id)}
+          onRowClick={error ? undefined : (d) => openDocumentDetail(d.id)}
         />
       )}
 
-      {!loading&&!error&&<nav className={styles.pagination} aria-label={t('docs.count',{count:total})}><span role="status">{t('docs.count',{count:total})}</span><button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPage(n=>Math.max(1,n-1))}>{t('docs.previous')}</button><span>{t('docs.page',{page,total:Math.max(1,Math.ceil(total/pageSize))})}</span><button type="button" className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(n=>n+1)}>{t('docs.next')}</button></nav>}
+      {!loading&&!error&&scopeReady&&<nav className={styles.pagination} aria-label={t('docs.count',{count:total})}><span role="status">{t('docs.count',{count:total})}</span><button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPage(n=>Math.max(1,n-1))}>{t('docs.previous')}</button><span>{t('docs.page',{page,total:Math.max(1,Math.ceil(total/pageSize))})}</span><button type="button" className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(n=>n+1)}>{t('docs.next')}</button></nav>}
       {detailLoading&&<p role="status">{t('docs.detailLoading')}</p>}
       </div>
       {/* DOCUMENT DETAIL DRAWER */}
