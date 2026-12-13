@@ -727,8 +727,8 @@ export class CyrisApiClient {
     const q = params.toString() ? `?${params.toString()}` : '';
     return this.fetchJson<{ items: any[]; total: number }>(`/audit${q}`);
   }
-  async getUnits(eventId: string) {
-    return this.fetchJson<any[]>(`/events/${eventId}/units`);
+  async getUnits(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<any[]>(`/events/${eventId}/units`, signal);
   }
   async createUnit(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/units`, data);
