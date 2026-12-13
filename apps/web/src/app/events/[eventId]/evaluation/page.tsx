@@ -106,6 +106,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [note, setNote] = useState('');
   const [result, setResult] = useState<ObservationResult>('MET');
   const [score, setScore] = useState<number | ''>('');
+  const [scoreInvalid, setScoreInvalid] = useState(false);
+  const scoreField = useRef<HTMLInputElement>(null);
   const [savingObservation, setSavingObservation] = useState(false);
   const [savedObservationId, setSavedObservationId] = useState<string | null>(null);
   const savedObservation = observations.find(item => item.id === savedObservationId);
@@ -203,6 +205,12 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       return;
     }
 
+    if (score !== '' && (!Number.isInteger(score) || score < 0 || score > 100)) {
+      setScoreInvalid(true);
+      scoreField.current?.focus();
+      return;
+    }
+
     setSavingObservation(true);
     setSavedObservationId(null);
     setSaveError(null);
@@ -213,7 +221,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         observationType: 'NOTE',
         note: note.trim(),
         result: result || undefined,
-        score: score !== '' ? Number(score) : undefined,
+        score: score === '' ? undefined : score,
       });
 
       if (res.ok && res.data) {
@@ -688,12 +696,24 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                     </label>
                     <input
                       id={`${formId}-score`}
+                      ref={scoreField}
                       disabled={savingObservation}
                       type="number"
                       min="0"
                       max="100"
+                      step="1"
                       value={score}
-                      onChange={(e) => setScore(e.target.value ? Number(e.target.value) : '')}
+                      aria-invalid={scoreInvalid || undefined}
+                      aria-describedby={`${formId}-score-hint${scoreInvalid ? ' ' + formId + '-score-error' : ''}`}
+                      onInvalid={(event) => {
+                        event.preventDefault();
+                        setScoreInvalid(true);
+                        scoreField.current?.focus();
+                      }}
+                      onChange={(event) => {
+                        setScore(event.target.value === '' ? '' : event.target.valueAsNumber);
+                        setScoreInvalid(false);
+                      }}
                       style={{
                         width: '100%',
                         padding: '6px 8px',
@@ -705,6 +725,12 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                         fontSize: '11px',
                       }}
                     />
+                    <p id={`${formId}-score-hint`}>{copy.scoreHint}</p>
+                    {scoreInvalid && (
+                      <p id={`${formId}-score-error`} role="alert" style={{ color: 'var(--color-danger)' }}>
+                        {copy.scoreError}
+                      </p>
+                    )}
                   </div>
                 </div>
 

@@ -20,7 +20,7 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
         if (route.request().method() === 'POST' && path.endsWith('/evaluation/observations')) {
           return route.fulfill({status: 201, json: {
             id: 'observation-saved', eventId: event, observedAt: operation.startsAt,
-            note: savedNote, result: 'NOT_MET',
+            note: savedNote, result: 'NOT_MET', score: route.request().postDataJSON().score,
           }});
         }
         return route.abort();
@@ -74,8 +74,23 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     await filter.selectOption('MET');
     await search.fill('zkusebni EV-105');
     await page.getByLabel('Hodnocení', {exact: true}).selectOption('NOT_MET');
-    await page.getByLabel('Poznámka k pozorování').fill(savedNote);
-    await page.getByRole('button', {name: 'Uložit pozorování'}).click();
+    const note = page.getByLabel('Poznámka k pozorování');
+    const score = page.getByRole('spinbutton',{name:'Body (nepovinné)'});
+    const save = page.getByRole('button', {name: 'Uložit pozorování'});
+    await note.fill(savedNote);
+    await page.getByText('Celá čísla od 0 do 100.',{exact:true}).waitFor();
+    for (const invalid of ['2.5','101']) {
+      await score.fill(invalid);
+      await save.click();
+      await page.getByRole('alert').getByText('Zadejte celé číslo od 0 do 100, nebo nechte body prázdné.',{exact:true}).waitFor();
+      assert.equal(await score.getAttribute('aria-invalid'),'true');
+      assert.equal(await score.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await note.inputValue(),savedNote);
+      assert.deepEqual(writes,[]);
+    }
+    await score.fill('0');
+    assert.equal(await score.getAttribute('aria-invalid'),null);
+    await save.click();
     await page.getByRole('status').getByText('Pozorování bylo uloženo. Aktuální filtr ho skrývá.').waitFor();
     assert.equal(await filter.inputValue(), 'MET');
     const savedRow = page.getByText(savedNote, {exact: true});
@@ -88,7 +103,8 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     assert.equal(await search.inputValue(), '');
     assert.equal(await page.evaluate(text => document.activeElement?.textContent.includes(text), savedNote), true);
     assert.deepEqual(writes, [{path: '/api/events/' + event + '/evaluation/observations', method: 'POST',
-      body: {observationType: 'NOTE', note: savedNote, result: 'NOT_MET'}}]);
+      body: {observationType: 'NOTE', note: savedNote, result: 'NOT_MET', score: 0}}]);
+    console.log('Evaluation score: decimals and out-of-range values are explained without a POST; zero saves the unchanged note.');
     console.log('Evaluation observations: search combines note and linked evidence without accents, resets on keyboard and reveals a saved row without another write.');
   } finally {
     await ctx.close();
