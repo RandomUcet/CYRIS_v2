@@ -21,6 +21,7 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0, detailReads = 0;
+    let listStatus = 200;
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', async route => {
       const url = new URL(route.request().url());
@@ -35,7 +36,9 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
       if (url.pathname === '/api/events/' + event + '/operational-holds/current') return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       if (url.pathname === path) {
         listReads++;
-        return route.fulfill({ json: { items: [a, b], total: 2, page: 1, limit: 20 } });
+        if (listStatus !== 200) return route.fulfill({status: listStatus, json: {message: 'Zkušební seznam není dostupný.'}});
+        const items = url.searchParams.get('q') ? [b] : [a, b];
+        return route.fulfill({ json: { items, total: items.length, page: 1, limit: 20 } });
       }
       if (url.pathname === path + '/' + a.id) {
         detailReads++;
@@ -70,8 +73,41 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     assert(await first.isVisible());
     assert(await second.isVisible());
     assert.equal(await page.getByRole('dialog').count(), 0);
+    listStatus = 503;
+    const refresh = page.getByRole('button', {name: 'Obnovit', exact: true});
+    await refresh.click();
+    const stale = page.getByRole('alert').getByText(/Zobrazeny jsou dokumenty z posledního úspěšného načtení/);
+    await stale.waitFor();
+    assert.equal(await first.isVisible(), true);
+    assert.equal(await second.isVisible(), true);
+    await first.click();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(detailReads, 2);
+    const search = page.getByRole('searchbox');
+    await search.fill('druhy');
+    await search.press('Enter');
+    await page.getByRole('alert').getByText('Zkušební seznam není dostupný.').waitFor();
+    assert.equal(await stale.count(), 0);
+    assert.equal(await first.count(), 0);
+    assert.equal(await second.count(), 0);
+    listStatus = 200;
+    await refresh.click();
+    await second.waitFor();
+    assert.equal(await first.count(), 0);
+    listStatus = 403;
+    await refresh.click();
+    await page.getByRole('alert').getByText('Zkušební seznam není dostupný.').waitFor();
+    assert.equal(await second.count(), 0);
+    listStatus = 503;
+    await refresh.click();
+    await page.getByRole('alert').getByText('Zkušební seznam není dostupný.').waitFor();
+    assert.equal(await second.count(), 0);
+    listStatus = 200;
+    await refresh.click();
+    await second.waitFor();
+    assert.equal(await search.inputValue(), 'druhy');
     assert.deepEqual(errors, []);
-    console.log(`Document browser check passed at ${width}px: transient detail retry keeps list and pagination; denial cannot open a drawer or offer retry.`);
+    console.log(`Document browser check passed at ${width}px: detail retry is independent; catalog outages retain only the current read-only filter, and denied reads clear it.`);
   } finally {
     await context.close();
   }

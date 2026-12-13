@@ -1033,7 +1033,7 @@ export class CyrisApiClient {
   async listDocuments(
     eventId: string,
     query?: { documentType?: string; status?: string; q?: string; page?: number; limit?: number }
-  ): Promise<{ ok: boolean; data?: { items: DocumentItem[]; total: number; page: number; limit: number }; error?: string }> {
+  ): Promise<{ ok: boolean; data?: { items: DocumentItem[]; total: number; page: number; limit: number }; error?: string; status?: number }> {
     const params = new URLSearchParams();
     if (query?.documentType) params.set('documentType', query.documentType);
     if (query?.status) params.set('status', query.status);
