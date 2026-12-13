@@ -17,7 +17,8 @@ TASK = "00000000-0000-4000-8000-000000000106"
 IDENTIFIER = "restore-workspace@example.invalid"
 ORIGIN = "http://127.0.0.1:13100"
 BEFORE = "Task at backup checkpoint"
-UPDATE = {"candidate": "Task saved on candidate", "rollback": "Task saved after restore"}
+UPDATE = {"candidate": "Task saved on candidate", "rollback": "Task saved after restore",
+          "fresh-runner": "Task saved on replacement runner"}
 
 
 def require(condition, message):

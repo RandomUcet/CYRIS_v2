@@ -82,8 +82,8 @@ class RecoveryWorkspaceProbeTests(unittest.TestCase):
     def test_baseline_reads_without_task_write(self):
         self.assertEqual(self.exercise("baseline")["writes"], 0)
 
-    def test_candidate_and_rollback_each_verify_one_persisted_write(self):
-        for phase in ("candidate", "rollback"):
+    def test_in_place_and_fresh_runner_each_verify_one_persisted_write(self):
+        for phase in ("candidate", "rollback", "fresh-runner"):
             with self.subTest(phase=phase):
                 self.assertEqual(self.exercise(phase), {"title": probe.UPDATE[phase], "writes": 1})
                 self.assertEqual(self.requests[-2:], ["PATCH", "GET"])
