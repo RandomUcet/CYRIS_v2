@@ -18,6 +18,7 @@ import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
 import {checkCaseListSearch} from './browser-case-list-search.mjs';
 import {checkServiceStatusRecovery} from './browser-service-status-recovery.mjs';
 import {checkBriefingsStaleEmpty} from './browser-briefings-stale-empty.mjs';
+import {checkMedicalRunSheetFilter} from './browser-medical-run-sheet-filter.mjs';
 import {checkRelationshipInspector} from './browser-relationship-inspector.mjs';
 import {checkCaseWorkspaceLinks} from './browser-case-workspace-links.mjs';
 import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
@@ -68,6 +69,7 @@ try{
   await checkCaseListSearch(browser,base);
   await checkServiceStatusRecovery(browser,base);
   await checkBriefingsStaleEmpty(browser,base);
+  await checkMedicalRunSheetFilter(browser,base);
   await checkRelationshipInspector(browser,base);
   await checkCaseWorkspaceLinks(browser,base);
   await checkCombinedEvidencePrint(browser,base);
