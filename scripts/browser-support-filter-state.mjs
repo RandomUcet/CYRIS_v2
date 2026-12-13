@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-export async function checkSupportFilterState(browser, base) {
-  const ctx=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
+export async function checkSupportFilterState(browser, base, width = 390) {
+  const ctx=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width,height:844}});
   const event='cd57f421-0b69-4c64-bc80-cd924a5cdb01';
   const user='cd57f421-0b69-4c64-bc80-cd924a5cdb02';
   const id='cd57f421-0b69-4c64-bc80-cd924a5cdb03';
@@ -26,6 +26,7 @@ export async function checkSupportFilterState(browser, base) {
       if(u.pathname==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
       if(u.pathname==='/api'+path){
         const category=u.searchParams.get('category');
+        const q=u.searchParams.get('q');
         categoryReads.push(category);
         if(category==='TECHNICAL'&&fail){await slow;return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});}
         const rows=category?[]:[{id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,revision:1}];
@@ -44,7 +45,8 @@ export async function checkSupportFilterState(browser, base) {
           ...rows.find(row=>row.id===secondId),requesterName:'Testovací účastník',
           messages:[{id:'m4',authorKind:'PARTICIPANT',body:'Text druhé žádosti',createdAt:now}],
         }:null;
-        return route.fulfill({json:{canManage:false,threads:rows,waiting:rows.length,resolvedCount:0,total:rows.length,pageSize:25,selectedThread}});
+        const results=q?[]:rows;
+        return route.fulfill({json:{canManage:false,threads:results,waiting:results.length,resolvedCount:0,total:results.length,pageSize:25,selectedThread}});
       }
       if(u.pathname.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
       return route.fulfill({status:404,json:{message:'Not mocked'}});
@@ -53,7 +55,7 @@ export async function checkSupportFilterState(browser, base) {
     await page.goto(base+path,{timeout:55000,waitUntil:'domcontentloaded'});
     const filter=page.getByRole('combobox',{name:'Filtrovat podle kategorie'});
     const oldRow=page.getByRole('button',{name:new RegExp(activeTitle)});
-    const empty=page.getByText('Žádné žádosti v tomto pohledu.',{exact:true});
+    const empty=page.getByText('Žádná žádost neodpovídá hledání nebo kategorii.',{exact:true});
     await oldRow.waitFor();
     await Promise.all([
       page.waitForRequest(req=>req.url().includes('/api'+path+'?')&&new URL(req.url()).searchParams.get('category')==='TECHNICAL'),
@@ -71,7 +73,13 @@ export async function checkSupportFilterState(browser, base) {
     await empty.waitFor();
     assert.equal(await filter.inputValue(),'TECHNICAL');
     assert.deepEqual(categoryReads.filter(Boolean),['TECHNICAL','TECHNICAL']);
-    await filter.selectOption('ALL');
+    const reset=page.getByRole('button',{name:'Zrušit hledání a kategorii',exact:true});
+    const search=page.getByRole('searchbox',{name:'Hledat v žádostech',exact:true});
+    const activeStatus=page.getByRole('button',{name:'Aktivní',exact:true});
+    await reset.click();
+    assert.equal(await filter.inputValue(),'ALL');
+    assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await activeStatus.getAttribute('aria-pressed'),'true');
     await oldRow.waitFor();
     await oldRow.click();
     const messages=page.locator('.helpdesk-messages');
@@ -85,6 +93,18 @@ export async function checkSupportFilterState(browser, base) {
     const pane=page.getByRole('region',{name:'Podpora',exact:true});
     const reply=pane.locator('textarea').first();
     await reply.fill('Rozepsaná odpověď v původní žádosti');
+    const waitingStatus=page.getByRole('group',{name:'Stav žádosti',exact:true})
+      .getByRole('button',{name:'Čeká na odpověď',exact:true});
+    await waitingStatus.click();
+    await oldRow.waitFor();
+    await search.fill('bez shody');
+    await empty.waitFor();
+    assert.equal(await reply.inputValue(),'Rozepsaná odpověď v původní žádosti');
+    await reset.click();
+    await oldRow.waitFor();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await waitingStatus.getAttribute('aria-pressed'),'true');
+    assert.equal(await reply.inputValue(),'Rozepsaná odpověď v původní žádosti');
     const secondRow=page.getByRole('button',{name:new RegExp(secondTitle)});
     await secondRow.click();
     await pane.getByRole('status').getByText('Načítá se konverzace…',{exact:true}).waitFor();
@@ -104,6 +124,6 @@ export async function checkSupportFilterState(browser, base) {
     assert.equal(await pane.locator('textarea').count(),0);
     assert.deepEqual(errors,[]);
     console.log('Support conversation: selected request distinguishes pending, failed and unavailable reads; retry and drafts keep their identities.');
-    console.log('Support queue: a new category never reuses prior rows, failed reads are not empty and retry keeps the category.');
+    console.log('Support queue: a new category never reuses prior rows, failed reads are not empty, and clearing a confirmed empty search preserves status and the open draft.');
   } finally {release();releaseSelected();await ctx.close();}
 }

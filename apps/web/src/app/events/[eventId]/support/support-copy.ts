@@ -32,6 +32,8 @@ export interface SupportCopy {
   searchLabel: string;
   searchPlaceholder: string;
   noRequests: string;
+  noFilteredRequests: string;
+  clearQueueRefinements: string;
   noActiveWithResolved: string;
   pagesAria: string;
   prev: string;
@@ -100,6 +102,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     searchLabel: 'Hledat v žádostech',
     searchPlaceholder: 'Předmět žádosti (alespoň 2 znaky)',
     noRequests: 'Žádné žádosti v tomto pohledu.',
+    noFilteredRequests: 'Žádná žádost neodpovídá hledání nebo kategorii.',
+    clearQueueRefinements: 'Zrušit hledání a kategorii',
     noActiveWithResolved: 'Žádné aktivní žádosti. Uzavřené najdete pod filtrem „Vyřešeno“.',
     pagesAria: 'Strany žádostí',
     prev: 'Předchozí',
@@ -175,6 +179,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     searchLabel: 'Search requests',
     searchPlaceholder: 'Subject (at least 2 characters)',
     noRequests: 'No requests in this view.',
+    noFilteredRequests: 'No requests match the search or category.',
+    clearQueueRefinements: 'Clear search and category',
     noActiveWithResolved: 'No active requests. Switch to “Resolved” to see closed requests.',
     pagesAria: 'Request pages',
     prev: 'Previous',
@@ -250,6 +256,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     searchLabel: 'Anfragen durchsuchen',
     searchPlaceholder: 'Betreff (mindestens 2 Zeichen)',
     noRequests: 'Keine Anfragen in dieser Ansicht.',
+    noFilteredRequests: 'Keine Anfragen passen zur Suche oder Kategorie.',
+    clearQueueRefinements: 'Suche und Kategorie zurücksetzen',
     noActiveWithResolved: 'Keine aktiven Anfragen. Abgeschlossene Anfragen finden Sie unter „Gelöst“.',
     pagesAria: 'Seiten der Anfragen',
     prev: 'Zurück',
@@ -325,6 +333,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     searchLabel: 'Szukaj w zgłoszeniach',
     searchPlaceholder: 'Temat zgłoszenia (min. 2 znaki)',
     noRequests: 'Brak zgłoszeń w tym widoku.',
+    noFilteredRequests: 'Żadne zgłoszenie nie pasuje do wyszukiwania lub kategorii.',
+    clearQueueRefinements: 'Wyczyść wyszukiwanie i kategorię',
     noActiveWithResolved: 'Brak aktywnych zgłoszeń. Zamknięte znajdziesz pod filtrem „Rozwiązane“.',
     pagesAria: 'Strony zgłoszeń',
     prev: 'Poprzednia',

@@ -70,21 +70,27 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [assignees, setAssignees] = useState<SupportAssignee[]>([]);
   const [assigneeState, setAssigneeState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
+  const queueSearchField = useRef<HTMLInputElement>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
 
   const queueKey = JSON.stringify([page, filter, category, searchTerm]);
   const threadKey = JSON.stringify([queueKey, selectedId]);
-  const queueCurrent = loadedQueueKey === queueKey;
+  const trimmedQueueSearch = searchInput.trim();
+  const nextSearchTerm = trimmedQueueSearch.length >= 2 ? trimmedQueueSearch : '';
+  const searchPending = searchTerm !== nextSearchTerm;
+  const queueCurrent = loadedQueueKey === queueKey && !searchPending;
+  const hasQueueRefinements = category !== 'ALL' || searchTerm !== '';
   const loadError = failedQueueKey === queueKey;
   const refresh = () => setRefreshVersion((previous) => previous + 1);
 
   useEffect(() => {
+    if (!searchPending) return;
     const timer = window.setTimeout(() => {
       setPage(1);
-      setSearchTerm(searchInput.trim().length >= 2 ? searchInput.trim() : '');
+      setSearchTerm(nextSearchTerm);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [nextSearchTerm, searchPending]);
 
   useEffect(() => {
     let active = true;
@@ -210,6 +216,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     setFilter(next);
     if (view.kind !== 'thread' || !thread || matchesFilter(thread, next, userId)) return;
     navigate({ kind: 'home' });
+  }
+  function clearQueueRefinements() {
+    setPage(1);
+    setCategory('ALL');
+    setSearchInput('');
+    setSearchTerm('');
+    queueSearchField.current?.focus();
   }
   function changeReply(id: string, body: string) {
     setDrafts((previous) => ({ ...previous, [id]: { body, edit: (previous[id]?.edit ?? 0) + 1 } }));
@@ -352,7 +365,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           </div>
         </div>
         {readOnly && <p className={styles.note}>{copy.readOnlyPreview}</p>}
-        {loadError && !selectedReadFailed && (
+        {loadError && !searchPending && !selectedReadFailed && (
           <ErrorState
             message={accessDenied ? copy.accessDenied : copy.refreshFailed}
             onRetry={refresh}
@@ -407,6 +420,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   <label>
                     {copy.searchLabel}
                     <input
+                      ref={queueSearchField}
                       type="search"
                       value={searchInput}
                       maxLength={80}
@@ -440,11 +454,20 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       </span>
                     </button>
                   ))}
-                  {!queueCurrent && !loadError && <LoadingState />}
+                  {!queueCurrent && (searchPending || !loadError) && <LoadingState />}
                   {queueCurrent && !loadError && !visible.length && (
-                    <p className="service-empty">
-                      {filter === 'ACTIVE' && resolvedCount > 0 ? copy.noActiveWithResolved : copy.noRequests}
-                    </p>
+                    hasQueueRefinements ? (
+                      <div className="service-empty">
+                        <p>{copy.noFilteredRequests}</p>
+                        <button type="button" className="btn btn-secondary" onClick={clearQueueRefinements}>
+                          {copy.clearQueueRefinements}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="service-empty">
+                        {filter === 'ACTIVE' && resolvedCount > 0 ? copy.noActiveWithResolved : copy.noRequests}
+                      </p>
+                    )
                   )}
                 </div>
                 {queueCurrent && Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
