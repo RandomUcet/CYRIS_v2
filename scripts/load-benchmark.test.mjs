@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
+import { access, mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,8 +17,10 @@ import {
   inspectRegistryPersonsPayload,
   planBenchmarkRequest,
   parseConfig,
+  runBenchmark,
   selectBenchmarkActors,
   summarize,
+  summarizeCoreReadiness,
   validateIsolatedDatabaseUrl,
   validateBenchmarkFixture,
 } from './load-benchmark.mjs';
@@ -45,6 +47,43 @@ test('refuses to run without CYRIS_LOAD_BENCHMARK_ISOLATED=true', async () => {
   });
   assert.notEqual(res.code, 0);
   assert.match(res.stderr, /Explicit isolated benchmark fixture and output required/);
+});
+
+test('acceptance benchmark mode is explicit and rejects ambiguous configuration', () => {
+  const env = {
+    CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
+    CYRIS_LOAD_FIXTURE_PATH: '/tmp/fixture.json',
+    CYRIS_LOAD_RESULT_PATH: '/tmp/result.json',
+  };
+  assert.equal(parseConfig(env).requireReady, false);
+  assert.equal(parseConfig({ ...env, CYRIS_LOAD_REQUIRE_READY: 'true' }).requireReady, true);
+  assert.throws(() => parseConfig({ ...env, CYRIS_LOAD_REQUIRE_READY: '1' }), /must be true or false/);
+});
+
+test('outbox drain may require isolated SQL without attributing CPU to a worker PID', () => {
+  const ENV = {
+    CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
+    CYRIS_LOAD_FIXTURE_PATH: '/tmp/fixture.json',
+    CYRIS_LOAD_RESULT_PATH: '/tmp/result.json',
+  };
+  const db = 'postgresql://benchmark@127.0.0.1:5449/cyris_load_benchmark';
+  assert.equal(parseConfig({ ...ENV, DATABASE_URL: db }).requireOutboxDrain, false);
+  assert.throws(() => parseConfig({ ...ENV, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'true' }), /needs isolated DATABASE_URL/);
+  assert.throws(() => parseConfig({ ...ENV, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'yes' }), /must be true or false/);
+  const twoProcesses = parseConfig({ ...ENV, DATABASE_URL: db, CYRIS_LOAD_REQUIRE_OUTBOX_DRAIN: 'true' });
+  assert.equal(twoProcesses.requireOutboxDrain, true);
+  assert.equal(twoProcesses.workerPid, null);
+  assert.equal(parseConfig({ ...ENV, DATABASE_URL: db, CYRIS_LOAD_WORKER_PID: '4321' }).requireOutboxDrain, true);
+});
+
+test('benchmark readiness distinguishes core outage, optional mail, and an unverifiable report', () => {
+  const up = { status: 'up' };
+  const body = { status: 'ok', dependencies: { postgres: up, redis: up, typesense: up, storage: up, mail: { status: 'down' } } };
+  assert.deepEqual(summarizeCoreReadiness(200, body), { ready: true, unhealthy: [] });
+  assert.equal(summarizeCoreReadiness(503, body).ready, false);
+  assert.equal(summarizeCoreReadiness(200, { ...body, status: 'down' }).ready, false);
+  assert.deepEqual(summarizeCoreReadiness(200, { ...body, dependencies: { ...body.dependencies, storage: undefined } }), { ready: false, unhealthy: ['storage'] });
+  assert.equal(summarizeCoreReadiness(200, null).ready, false);
 });
 
 test('refuses invalid CYRIS_LOAD_RUN_KIND value', async () => {
@@ -256,6 +295,26 @@ function fixtureForProfileTests() {
     actors,
   };
 }
+
+test('a degraded core blocks benchmark traffic and leaves no result artifact', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cyris-load-readiness-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = join(dir, 'fixture.json');
+  const result = join(dir, 'result.json');
+  await writeFile(fixture, JSON.stringify(fixtureForProfileTests()), { mode: 0o600 });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    status: 'down',
+    dependencies: { storage: { status: 'down' } },
+  }, { status: 503 }));
+  await assert.rejects(runBenchmark({
+    CYRIS_LOAD_BENCHMARK_ISOLATED: 'true',
+    CYRIS_LOAD_REQUIRE_READY: 'true',
+    CYRIS_LOAD_FIXTURE_PATH: fixture,
+    CYRIS_LOAD_RESULT_PATH: result,
+  }), /benchmark traffic was not started/);
+  assert.deepEqual(fetch.mock.calls.map((call) => call.arguments[0]), ['http://127.0.0.1:4400/health/ready']);
+  await assert.rejects(access(result), { code: 'ENOENT' });
+});
 
 test('validates deterministic mixed-role fixture and refuses invalid or shared write targets', () => {
   const fixture = fixtureForProfileTests();
