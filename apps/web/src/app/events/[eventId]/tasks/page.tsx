@@ -278,6 +278,9 @@ export default function TasksPage() {
 
   const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / TASKS_PAGE_SIZE));
   const safeTaskPage = Math.min(page, totalTaskPages);
+  useEffect(() => {
+    if (!loading && !error) setPage(current => Math.min(current, totalTaskPages));
+  }, [loading, error, totalTaskPages]);
   const visibleTasks = useMemo(
     () => filteredTasks.slice((safeTaskPage - 1) * TASKS_PAGE_SIZE, safeTaskPage * TASKS_PAGE_SIZE),
     [filteredTasks, safeTaskPage]
@@ -528,7 +531,7 @@ export default function TasksPage() {
                   type="button"
                   className="btn btn-secondary"
                   disabled={safeTaskPage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setPage(Math.max(1, safeTaskPage - 1))}
                 >
                   {tc.previous}
                 </button>
@@ -539,7 +542,7 @@ export default function TasksPage() {
                   type="button"
                   className="btn btn-secondary"
                   disabled={safeTaskPage >= totalTaskPages}
-                  onClick={() => setPage((p) => Math.min(totalTaskPages, p + 1))}
+                  onClick={() => setPage(Math.min(totalTaskPages, safeTaskPage + 1))}
                 >
                   {tc.next}
                 </button>

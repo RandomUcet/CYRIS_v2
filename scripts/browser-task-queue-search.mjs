@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkTaskQueueSearch(browser, base) {
+export async function checkTaskQueueSearch(browser, base, paginationWidth = 390) {
   const event = 'ad577a03-3fe0-47ac-9276-3af97f662f71';
   const user = 'ad577a03-3fe0-47ac-9276-3af97f662f72';
   const now = new Date().toISOString();
@@ -16,6 +16,11 @@ export async function checkTaskQueueSearch(browser, base) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0;
+    let listItems = [task, other, foreign];
+    const pageFixtures = Array.from({length: 102}, (_, index) => ({
+      ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f661'+String(index).padStart(4,'0'),
+      taskNumber: 'TASK-P'+String(index+1).padStart(3,'0'), title: 'Stránkování '+(index+1),
+    }));
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', route => {
       const url = new URL(route.request().url());
@@ -26,7 +31,7 @@ export async function checkTaskQueueSearch(browser, base) {
       if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['task.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
-      if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: [task, other, foreign] }); }
+      if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: listItems }); }
       if (url.pathname === '/api' + path + '/' + task.id) return route.fulfill({ json: { ...task, availableActions: [] } });
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       if (url.pathname.endsWith('/units') || url.pathname.endsWith('/memberships')) return route.fulfill({ json: [] });
@@ -88,7 +93,41 @@ export async function checkTaskQueueSearch(browser, base) {
     assert.equal(await priority.inputValue(), 'HIGH');
     assert.equal(new URL(page.url()).searchParams.get('tab'), 'OPEN');
     assert.equal(await nonMatch.count(), 0);
+    await main.getByRole('button', {name:'Vymazat filtry', exact:true}).click();
+    await search.fill('strankovani');
+    await page.setViewportSize({width:paginationWidth,height:900});
+    const refresh = page.getByRole('button', {name:'Obnovit', exact:true});
+    const paging = main.getByRole('navigation', {name:'Stránkování úkolů'});
+    listItems = pageFixtures;
+    await refresh.click();
+    await paging.getByText('1 / 3',{exact:true}).waitFor();
+    const next = paging.getByRole('button',{name:'Další',exact:true});
+    const previous = paging.getByRole('button',{name:'Předchozí',exact:true});
+    await next.click();
+    await paging.getByText('2 / 3',{exact:true}).waitFor();
+    await next.click();
+    await paging.getByText('3 / 3',{exact:true}).waitFor();
+    listItems = pageFixtures.slice(0,52);
+    await refresh.click();
+    await paging.getByText('2 / 2',{exact:true}).waitFor();
+    await previous.click();
+    await paging.getByText('1 / 2',{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'strankovani');
+    await next.click();
+    await paging.getByText('2 / 2',{exact:true}).waitFor();
+    listItems = pageFixtures;
+    await refresh.click();
+    await paging.getByText('2 / 3',{exact:true}).waitFor();
+    await next.click();
+    await paging.getByText('3 / 3',{exact:true}).waitFor();
+    listItems = pageFixtures.slice(0,52);
+    await refresh.click();
+    await paging.getByText('2 / 2',{exact:true}).waitFor();
+    listItems = pageFixtures;
+    await refresh.click();
+    await paging.getByText('2 / 3',{exact:true}).waitFor();
     assert.deepEqual(errors, []);
+    console.log('Task queue pagination: previous moves once from the displayed page after shrink; regrowth does not resurrect the vanished page.');
     console.log('Task queue browser check passed: combined readable IDs, accent folding, filters, reset focus and event boundary.');
   } finally { await context.close(); }
 }
