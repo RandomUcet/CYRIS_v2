@@ -49,6 +49,7 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 const OBSERVATION_WINDOW = 50;
+const foldObservation = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export default function EvaluationPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -78,9 +79,20 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
   const [observationResult, setObservationResult] = useState<ObservationResult | ''>('');
-  const visibleObservations = observationResult
-    ? observations.filter(item => item.result === observationResult)
-    : observations;
+  const [observationSearch, setObservationSearch] = useState('');
+  const observationSearchInput = useRef<HTMLInputElement>(null);
+  const searchTerms = foldObservation(observationSearch.trim()).split(/\s+/).filter(Boolean);
+  const matchesSearch = (item: EvaluationObservationItem) => {
+    const searchable = foldObservation([item.note, item.relatedResourceIdentifier, item.relatedResourceTitle].filter(Boolean).join(' '));
+    return searchTerms.every(term => searchable.includes(term));
+  };
+  const visibleObservations = observations.filter(item =>
+    (!observationResult || item.result === observationResult) && matchesSearch(item));
+  const resetObservationFilters = () => {
+    setObservationSearch('');
+    setObservationResult('');
+    observationSearchInput.current?.focus();
+  };
   const limitedObservations = observations.length >= OBSERVATION_WINDOW;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
@@ -97,7 +109,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [savingObservation, setSavingObservation] = useState(false);
   const [savedObservationId, setSavedObservationId] = useState<string | null>(null);
   const savedObservation = observations.find(item => item.id === savedObservationId);
-  const savedOutsideFilter = !!(observationResult && savedObservation && savedObservation.result !== observationResult);
+  const savedOutsideFilter = !!(savedObservation && !visibleObservations.includes(savedObservation));
   const savedObservationRow = useRef<HTMLDivElement>(null);
   const focusSavedObservation = useRef(false);
 
@@ -105,7 +117,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     if (!focusSavedObservation.current) return;
     focusSavedObservation.current = false;
     savedObservationRow.current?.focus();
-  }, [observationResult]);
+  }, [observationResult, observationSearch]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modal: Add Objective
@@ -415,6 +427,11 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               {observations.length > 0 && (
                 <div className={styles.logFilters}>
                   <label>
+                    <span>{copy.searchObservations}</span>
+                    <input type="search" className="field-input" ref={observationSearchInput}
+                      value={observationSearch} onChange={event => setObservationSearch(event.target.value)} />
+                  </label>
+                  <label>
                     <span>{copy.filterAssessment}</span>
                     <select className="field-input" value={observationResult}
                       onChange={event => setObservationResult(event.target.value as ObservationResult | '')}>
@@ -430,7 +447,10 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                   {canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
                 </div>
               ) : visibleObservations.length === 0 ? (
-                <p className={styles.logNoMatch}>{copy.noAssessmentMatch}</p>
+                <div className={styles.logNoMatch}>
+                  <p>{searchTerms.length ? copy.noSearchMatch : copy.noAssessmentMatch}</p>
+                  <button type="button" className="btn btn-ghost" onClick={resetObservationFilters}>{copy.resetObservationFilters}</button>
+                </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {visibleObservations.map((obs) => {
@@ -542,6 +562,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                   {savedOutsideFilter && <button type="button" className="btn btn-secondary" style={{ marginTop: '8px' }}
                     onClick={() => {
                       focusSavedObservation.current = true;
+                      if (savedObservation && !matchesSearch(savedObservation)) setObservationSearch('');
                       setObservationResult(savedObservation.result ?? '');
                     }}>
                     {copy.showSaved}
