@@ -3,6 +3,9 @@
 set -Eeuo pipefail
 [[ $EUID == 0 && ${GITHUB_ACTIONS:-} == true && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ ]] || exit 2
 mode=${1:-local}
+workspace=${CYRIS_RECOVERY_WORKSPACE:-false}
+[[ "$workspace" == true || "$workspace" == false ]] || exit 2
+[[ "$workspace" != true || "$mode" != local ]] || exit 2
 [[ $mode == local || $mode == snapshot || $mode == recover ]] || exit 2
 cd "$(dirname "$0")/../.."
 if [[ $mode == local ]]; then
@@ -41,6 +44,40 @@ install -m 0600 deploy/cyris.env.template "$CYRIS_ETC_DIR/cyris.env"
 cp docker/postgres/01-init-pgvector.sql "$CYRIS_OPT_DIR/docker/postgres/"
 cp deploy/release-manifest.json "$CYRIS_OPT_DIR/"
 sed -e "s|/var/lib/cyris/|$CYRIS_VAR_DIR/|g" -e "s|/opt/cyris/|$CYRIS_OPT_DIR/|g" -e "s|/etc/cyris/|$CYRIS_ETC_DIR/|g" -e 's|^    name: cyris-internal$|    name: ${COMPOSE_PROJECT_NAME}|' -e '/^    container_name:/d' deploy/compose.prod.yml > "$CYRIS_OPT_DIR/docker-compose.yml"
+
+configure_workspace() {
+  mkdir -p "$CYRIS_ETC_DIR/api-ca"
+  local manifest="$CYRIS_OPT_DIR/release-manifest.json"
+  # Fetch the same pinned v2.7.0 manifest as the existing upgrade rehearsal.
+  curl -fsSL --max-time 120 'https://github.com/RandomUcet/CYRIS_v2/releases/download/v2.7.0/release-manifest.json' -o "$manifest"
+  printf '%s  %s\n' 6a7988e524c6834c7de8bae969012835724568806e253529012797e8f1ec8520 "$manifest" | sha256sum --check
+  python3 - "$CYRIS_ETC_DIR/cyris.env" "$manifest" <<'PY_CONFIG'
+import json, pathlib, re, secrets, sys
+env, manifest = map(pathlib.Path, sys.argv[1:])
+release = json.loads(manifest.read_text())
+assert release["version"] == "2.7.0"
+settings = {
+    "CYRIS_VERSION": "2.7.0", "CYRIS_WEB_BIND": "127.0.0.1",
+    "CYRIS_HTTP_PORT": "13100", "CYRIS_API_PORT": "14100",
+    "PUBLIC_WEB_URL": "http://127.0.0.1:13100",
+    "CYRIS_MASTER_KEY": secrets.token_hex(32),
+    "POSTGRES_PASSWORD": secrets.token_hex(24),
+    "TYPESENSE_API_KEY": secrets.token_hex(24), "S3_SECRET_KEY": secrets.token_hex(24),
+    "SMTP_MODE": "disabled", "SMTP_NOTIFICATIONS_ENABLED": "false",
+}
+settings["DATABASE_URL"] = "postgresql://cyris:" + settings["POSTGRES_PASSWORD"] + "@postgres:5432/cyris"
+for role in ("api", "worker", "web"):
+    image = release["images"][role]
+    assert re.fullmatch(r"ghcr\.io/randomucet/cyris-" + role + r"@sha256:[0-9a-f]{64}", image)
+    settings["CYRIS_" + role.upper() + "_IMAGE"] = image
+lines = [line for line in env.read_text().splitlines() if line.partition("=")[0] not in settings]
+env.write_text("\n".join(lines + [f"{k}={v}" for k, v in settings.items()]) + "\n")
+PY_CONFIG
+}
+workspace_password() {
+  # Only the public run-specific fixture account can be restored by this check.
+  (umask 077; printf 'CYRIS disposable workspace v1 %s\n' "$fixture" | sha256sum | cut -d ' ' -f1 > "$stage/workspace-password")
+}
 
 sql() { "${compose[@]}" exec -T postgres psql -U cyris -d cyris -Atq -v ON_ERROR_STOP=1 -c "$1"; }
 object() {
@@ -86,12 +123,29 @@ if [[ $mode == recover ]]; then
   "${compose[@]}" up -d --wait --wait-timeout 180 postgres redis typesense minio
   assert_services before
   typesense_fixture assert-before
+  if [[ "$workspace" == true ]]; then
+    workspace_password
+    "${compose[@]}" pull api worker web
+    "${compose[@]}" up -d --no-deps --wait --wait-timeout 240 api worker web
+    "${compose[@]}" exec -T api curl -fsS http://127.0.0.1:4000/health/ready >/dev/null
+    python3 deploy/tests/upgrade-workspace-probe.py fresh-runner "$stage/workspace-password"
+  fi
   echo 'Fresh runner recovered the run-specific database, object, Redis key and searchable index.'
   exit 0
 fi
 
+if [[ "$workspace" == true ]]; then configure_workspace; fi
+
 "${compose[@]}" up -d --wait --wait-timeout 180 postgres redis typesense minio
 "${compose[@]}" run --rm --no-deps -T minio-init
+if [[ "$workspace" == true ]]; then
+  "${compose[@]}" pull api
+  "${compose[@]}" run --rm --no-deps -T api node dist/scripts/db-migrate.js
+  [[ $(sql 'select count(*) from drizzle.__drizzle_migrations') == 53 ]]
+  workspace_password
+  source deploy/tests/recovery-workspace-fixture.sh
+  seed_workspace
+fi
 sql "create table recovery_check(value text, fixture text); insert into recovery_check values ('before','$fixture')"
 printf '%s' "before:$fixture" | object pipe
 redis set recovery-check "before:$fixture"
@@ -123,3 +177,7 @@ deploy/cyrisctl backup
 transfer=("$CYRIS_BACKUPS_DIR"/backup_*.tar.gz.gpg)
 [[ ${#transfer[@]} == 1 && -f ${transfer[0]} && ! -e $handoff && ! -L $handoff ]]
 install -m 0644 -- "${transfer[0]}" "$handoff"
+if [[ "$workspace" == true ]]; then
+  # The replacement must recover the checkpoint, not a later edit on the source runner.
+  [[ $(sql "update operational_tasks set title='Task edited after transfer' where id='00000000-0000-4000-8000-000000000106' returning title") == 'Task edited after transfer' ]]
+fi
