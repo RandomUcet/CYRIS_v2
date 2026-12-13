@@ -21,12 +21,19 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0;
-    let mode = "normal";
+    let mode = 'normal';
+    let pendingRevision = 1;
+    const replies = [];
     let releaseRead;
     let noticeRead;
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', async route => {
       const url = new URL(route.request().url());
+      if (route.request().method() === 'POST' && url.pathname === '/api/events/' + event + '/legal-requests/pending/reply') {
+        replies.push(route.request().postDataJSON());
+        pendingRevision++;
+        return route.fulfill({ status: 201, json: { ...pending, revision: pendingRevision } });
+      }
       if (route.request().method() !== 'GET') {
         errors.push('Unexpected request in the synthetic legal fixture');
         return route.abort();
@@ -41,7 +48,7 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
           status: mode === 'denied' ? 403 : 503, json: { message: 'Fixture implementation detail (not for display)' },
         });
         if (mode === 'malformed') return route.fulfill({ json: { unexpected: true } });
-        return route.fulfill({ json: mode === 'empty' ? [] : [pending, overdue, completed, foreign, long] });
+        return route.fulfill({ json: mode === 'empty' ? [] : [{ ...pending, revision: pendingRevision }, overdue, completed, foreign, long] });
       }
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
@@ -119,6 +126,23 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
     assert.equal(await search.inputValue(), 'Rozpracovaná');
     assert.equal(await main.getByRole('article').count(), 1);
+    pendingRevision = 2;
+    await refresh.click();
+    await activeRow.getByRole('alert').filter({hasText:'Žádost se mezitím změnila'}).waitFor();
+    assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
+    assert(await send.isDisabled());
+    assert.deepEqual(replies, []);
+    const review = activeRow.getByRole('button', { name: 'Pokračovat s aktuální verzí', exact: true });
+    await review.press('Enter');
+    assert(await draft.evaluate(el => el === document.activeElement));
+    assert(await send.isEnabled());
+    assert.deepEqual(replies, []);
+    await send.click();
+    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).waitFor();
+    assert.deepEqual(replies, [{ expectedRevision: 2, status: 'FULFILLED', response: 'Rozepsaná syntetická odpověď' }]);
+    // Start another draft to keep the separate revoked-access check meaningful.
+    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
+    await draft.fill('Jiná rozepsaná odpověď');
     mode = 'denied';
     await refresh.click();
     await main.getByText('Přístup k žádostem není povolen.', { exact: true }).waitFor();
@@ -135,6 +159,7 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     await main.getByText('Zatím žádné žádosti', { exact: true }).waitFor();
     assert.equal(await search.inputValue(), 'Rozpracovaná');
     assert.deepEqual(errors, []);
+    console.log('Legal reply revision: a refresh keeps the draft, blocks the old revision, and only explicit review followed by submit sends the new revision.');
     console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery with retained disabled draft, denial, and confirmed empty.');
   } finally { await context.close(); }
 }
