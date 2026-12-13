@@ -3,7 +3,7 @@ import workStyles from '@/components/common/OperationalWorkspace.module.css';
 import styles from './CaseList.module.css';
 import Link from 'next/link';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -33,17 +33,26 @@ interface CaseItem {
 }
 
 export default function CasesPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
+  return <CasesWorkspace key={scope} eventId={eventId} />;
+}
+
+function CasesWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getCasesCopy(locale);
 
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<'failed' | 'forbidden' | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const listCurrent = !loading && !error;
 
   // Filters
   const initialFilters = caseListParams({ q: searchParams.get('q'), status: searchParams.get('status'), priority: searchParams.get('priority') });
@@ -82,28 +91,32 @@ export default function CasesPage() {
 
   const canCreate = !viewAs && hasPermission('case.create', eventId);
 
-  const fetchCases = async () => {
+  const fetchCases = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError(null);
+    const fail = (status?: number) => {
+      setCases([]);
+      setError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'failed');
+    };
     try {
-      const res = await apiClient.getCases(eventId);
-      if (res.ok && res.data) {
-        setCases(res.data);
-      } else {
-        setError(res.error || copy.loadError);
-      }
-    } catch (err: any) {
-      setError(err.message || copy.networkError);
+      const res = await apiClient.getCases(eventId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.ok && Array.isArray(res.data)) setCases(res.data);
+      else fail(res.status);
+    } catch {
+      if (!controller.signal.aborted) fail();
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (eventId) {
-      fetchCases();
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [eventId]);
+
+  useEffect(() => {
+    void fetchCases();
+    return () => request.current?.abort();
+  }, [fetchCases]);
 
   const statusCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -247,7 +260,7 @@ export default function CasesPage() {
         </header>
 
         {/* Compact Status Quick-Pills */}
-        {cases.length > 0 && (
+        {listCurrent && cases.length > 0 && (
           <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
             <button
               type="button"
@@ -310,13 +323,13 @@ export default function CasesPage() {
             setStatusFilter('');
             setPriorityFilter('');
           }}
-          totalResults={filteredCases.length}
+          totalResults={listCurrent ? filteredCases.length : undefined}
         />
 
         {loading ? (
           <LoadingState message={copy.loading} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchCases} />
+          <ErrorState message={error === 'forbidden' ? copy.listUnavailable : copy.loadError} onRetry={fetchCases} />
         ) : cases.length === 0 ? (
           <EmptyState
             title={copy.emptyTitle}

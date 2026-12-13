@@ -19,6 +19,7 @@ export async function checkCaseListSearch(browser, base, width = 390) {
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
     const errors = [];
+    let listStatus = 200;
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
@@ -31,7 +32,9 @@ export async function checkCaseListSearch(browser, base, width = 390) {
       if (path === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (path === '/api/notifications') return route.fulfill({ json: { unreadCount: 0, newItems: [], earlierItems: [] } });
       if (path === '/api/events/' + event + '/operational-holds/current') return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
-      if (path === '/api/events/' + event + '/cases') return route.fulfill({ json: fixtures });
+      if (path === '/api/events/' + event + '/cases') return route.fulfill({
+        status: listStatus, json: listStatus === 200 ? fixtures : { message: 'Synthetic list response' },
+      });
       if (path === '/api/events/' + event + '/cases/' + fixtures[0].id + '/workspace') {
         return route.fulfill({ json: { case: { ...fixtures[0], openedAt: now }, related: {}, allowedTransitions: [] } });
       }
@@ -66,6 +69,28 @@ export async function checkCaseListSearch(browser, base, width = 390) {
     await priority.selectOption('');
     await sedlacek.waitFor();
     await status.selectOption('CLOSED');
+    await sedlacek.waitFor();
+    const refresh = page.getByRole('button', { name: 'Obnovit', exact: true });
+    const quickCounts = page.getByRole('group', {name:'Stav', exact:true});
+    await quickCounts.waitFor();
+    await page.getByText('1 záznam', {exact:true}).waitFor();
+    for (const [code, message] of [
+      [503, 'Nepodařilo se načíst případy.'],
+      [403, 'Seznam případů není pro tento přístup dostupný.'],
+    ]) {
+      listStatus = code;
+      await refresh.click();
+      await page.getByText(message, {exact:true}).waitFor();
+      assert.equal(await quickCounts.count(), 0);
+      assert.equal(await page.getByText(/^[012] záznam(y|ů)?$/).count(), 0);
+      assert.equal(await sedlacek.count(), 0);
+      assert.equal(await status.inputValue(), 'CLOSED');
+      assert.equal(await search.inputValue(), 'pripad lodz');
+      listStatus = 200;
+      await refresh.click();
+      await sedlacek.waitFor();
+      await page.getByText('1 záznam', {exact:true}).waitFor();
+    }
     await rehor.waitFor({ state: 'hidden' });
     assert(await sedlacek.isVisible());
     await search.fill('pripad lodz chybi');
@@ -77,6 +102,7 @@ export async function checkCaseListSearch(browser, base, width = 390) {
     await page.goto(base + path + '/' + fixtures[0].id + '?q=ignore&returnTo=https://example.invalid');
     assert.equal(await back.getAttribute('href'), path, 'direct detail ignores filters unless opened from the list');
     assert.deepEqual(errors, []);
+    console.log('Case list refresh: outage and list unavailability hide old totals; a successful retry preserves query and status.');
     console.log('Case list browser check passed: Czech and Polish search, keyboard detail entry, explicit return with all filters, direct-link fallback and reset.');
   } finally {
     await context.close();

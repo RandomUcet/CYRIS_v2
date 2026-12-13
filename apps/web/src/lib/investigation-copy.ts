@@ -663,6 +663,7 @@ export interface CasesCopy {
   createSubmit: string;
   titleRequired: string;
   loadError: string;
+  listUnavailable: string;
   createError: string;
   networkError: string;
 }
@@ -706,6 +707,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Založit případ',
     titleRequired: 'Název případu je povinný.',
     loadError: 'Nepodařilo se načíst případy.',
+    listUnavailable: 'Seznam případů není pro tento přístup dostupný.',
     createError: 'Nepodařilo se založit případ.',
     networkError: 'Chyba sítě.',
   },
@@ -747,6 +749,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Create case',
     titleRequired: 'Title is required.',
     loadError: 'Failed to load cases.',
+    listUnavailable: 'The case list is not available with the current access.',
     createError: 'Failed to create case.',
     networkError: 'Network error.',
   },
@@ -788,6 +791,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Fall anlegen',
     titleRequired: 'Titel ist erforderlich.',
     loadError: 'Fälle konnten nicht geladen werden.',
+    listUnavailable: 'Die Fallliste ist mit dem aktuellen Zugriff nicht verfügbar.',
     createError: 'Fall konnte nicht erstellt werden.',
     networkError: 'Netzwerkfehler.',
   },
@@ -829,6 +833,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Utwórz sprawę',
     titleRequired: 'Tytuł jest wymagany.',
     loadError: 'Nie udało się załadować spraw.',
+    listUnavailable: 'Lista spraw nie jest dostępna przy obecnych uprawnieniach.',
     createError: 'Nie udało się utworzyć sprawy.',
     networkError: 'Błąd sieci.',
   },
