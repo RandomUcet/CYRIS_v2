@@ -130,7 +130,7 @@ test('provider editor keeps LDAP Save/Cancel accessible with long group mappings
 test('access management handles network failures and confirms command or membership changes',()=>{
   const users=readFileSync(new URL('../app/admin/users/page.tsx',import.meta.url),'utf8');
   const admins=readFileSync(new URL('../components/admin/PlatformAdministrators.tsx',import.meta.url),'utf8');
-  assert.ok(users.includes('}).catch(err => {'),'participant fetch needs a network catch');
+  assert.match(users, /\.catch\(\(\) => finishFailure\(copyRef\.current\.membersUnavailable, false\)\)/, 'a transport error must settle the request and discard an unverified roster');
   assert.ok(users.includes("setChangingRole(true);"),'role operations still available');
   assert.ok(users.includes("if (!window.confirm(operation + target"),'exercise-command grant requires confirmation');
   assert.ok(users.includes("if (!window.confirm(tr("),'membership activation requires confirmation');
@@ -151,7 +151,9 @@ test('account audit drilldown uses server resource ID filtering and paginated hi
   assert.ok(audit.includes("if (resourceFilter===null||eventFilter===null) return"),'avoid unfiltered load until both direct-link filters are initialized');
   assert.ok(audit.includes('const request = ++auditRequest.current'), 'audit queries need an in-flight request guard');
   assert.ok(audit.includes('if (request !== auditRequest.current) return'));
-  assert.ok(audit.includes('if (request === auditRequest.current) setLoading(false)'));
+  assert.ok(audit.includes('if (request === auditRequest.current && !correctingPage) setLoading(false)'),
+    'only the active request may stop loading, and a corrective request is still loading');
+  assert.ok(audit.includes('setPage(lastPage)'), 'a confirmed smaller result set must recover the last available page');
   assert.ok(audit.includes('page,'),'audit history must use backend pages');
   assert.ok(audit.includes("setPage(value=>value+1)"));
   assert.ok(api.includes("params.set('resourceId', filters.resourceId)"));
@@ -194,7 +196,8 @@ test('audit search is server-wide with debouncing, proper counts and stable requ
   assert.ok(page.includes('q: debouncedSearch || undefined'),'send query to the backend');
   assert.ok(page.includes('}, [categoryFilter,outcomeFilter,page,resourceFilter,eventFilter,debouncedSearch])'));
   assert.ok(page.includes('const filteredEntries = entries;'),'avoid second local-only search');
-  assert.ok(page.includes('totalResults={total}'),'show the total server-matched count');
+  assert.ok(page.includes('totalResults={!loading && !error && !searchPending ? total : undefined}'),
+    'show the total server-matched count only when the current request has settled successfully');
   assert.ok(page.includes('const searchPending=search.trim()!==debouncedSearch'));
   assert.ok(page.includes('{loading||searchPending ? ('),'avoid stale audit data while query is pending');
   assert.ok(page.includes('setCategoryFilter(value);setPage(1);setSelectedEntry(null);'),
