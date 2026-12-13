@@ -67,7 +67,9 @@ async function main() {
       [randomUUID(), event, requester, responder, 'TECHNICAL', 'Obnovení pracovního přístupu', 'ANSWERED', '2026-12-06T07:45:00Z'],
       [randomUUID(), event, requester, null, 'TASK', 'Chybějící přehled úkolů', 'OPEN', '2026-12-06T08:03:00Z'],
       [randomUUID(), event, requester, responder, 'NAVIGATION', 'Uzavřený dotaz k tabuli', 'RESOLVED', '2026-12-06T08:10:00Z'],
+      [randomUUID(), event, alternate, alternate, 'NAVIGATION', 'Uzavřený dotaz jiného žadatele', 'RESOLVED', '2026-12-06T08:13:00Z'],
       [foreignRequest, foreign, requester, responder, 'OTHER', 'Cizí operační žádost', 'OPEN', '2026-12-06T07:35:00Z'],
+      [randomUUID(), foreign, requester, responder, 'NAVIGATION', 'Uzavřený dotaz jiné operace', 'RESOLVED', '2026-12-06T08:18:00Z'],
     ] as const) {
       await tx.execute(sql`INSERT INTO support_requests
         (id, event_id, requester_id, assigned_to_user_id, category, subject, status, updated_at)

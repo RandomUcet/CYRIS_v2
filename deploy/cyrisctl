@@ -1369,7 +1369,7 @@ def cmd_github_login(args):
 
 def github_release(version=None, token=None):
     endpoint = "/releases/latest"
-    if version:
+    if version is not None:
         version = version.removeprefix("v")
         if not re.fullmatch(VERSION_PATTERN, version):
             raise ValueError("Expected a stable vMAJOR.MINOR.PATCH release")
@@ -1377,7 +1377,7 @@ def github_release(version=None, token=None):
     release = json.loads(github_get(endpoint, token=token))
     tag = release["tag_name"]
     if (release["draft"] or release["prerelease"] or not re.fullmatch("v" + VERSION_PATTERN, tag)
-            or (version and tag != "v" + version)):
+            or (version is not None and tag != "v" + version)):
         raise ValueError("Expected a published stable release")
     return release
 
@@ -1453,26 +1453,60 @@ def validate_compose_refresh(previous, candidate):
             raise ValueError(f"Compose infrastructure service {name} changed; manual review required")
 
 
+# Never print raw rendered Compose, environment variables, paths or values.
+COMPOSE_REVIEW_FIELDS = (
+    "build", "command", "depends_on", "entrypoint", "environment", "env_file",
+    "healthcheck", "image", "labels", "networks", "ports", "restart",
+    "secrets", "volumes",
+)
+
+
+def describe_compose_refresh(previous, candidate, files_differ):
+    if not files_differ:
+        print("Compose file already matches the published asset.", flush=True)
+        return
+    print("Refreshing would replace the Compose file; review any local edits first.", flush=True)
+    total = 0
+    for service in APP_SERVICES:
+        before, after = previous["services"][service], candidate["services"][service]
+        changed = {key for key in before.keys() | after.keys()
+                   if key not in before or key not in after or before[key] != after[key]}
+        if changed:
+            fields = [key for key in COMPOSE_REVIEW_FIELDS if key in changed]
+            if changed - set(COMPOSE_REVIEW_FIELDS):
+                fields.append("other settings")
+            print(f"  {service}: {', '.join(fields)}", flush=True)
+            total += 1
+    if not total:
+        print("  No effective app-service changes; local comments or formatting will still be replaced.",
+              flush=True)
+
+
 def cmd_update(args):
+    refresh = getattr(args, "refresh_compose", False)
+    dry_run = getattr(args, "dry_run", False)
+    if dry_run and not refresh:
+        raise ValueError("--dry-run requires --refresh-compose")
     release = github_release(args.version)
     version = release["tag_name"][1:]
     manifest = release_asset(release, "release-manifest.json")
     settings = release_settings(json.loads(manifest), version)
-    refresh = getattr(args, 'refresh_compose', False)
     compose_path = Path(CYRIS_COMPOSE_FILE)
     old_compose = compose_path.read_bytes() if refresh else None
     new_compose = release_asset(release, 'compose.prod.yml') if refresh else None
     current = get_installed_version()
     if re.fullmatch(VERSION_PATTERN, current) and tuple(map(int, current.split("."))) > tuple(map(int, version.split("."))):
         raise ValueError("Use a matching backup to recover an older release")
-    if current == version and not args.force and (not refresh or old_compose == new_compose) and all(load_env().get(k) == v for k, v in settings.items()):
+    if (not dry_run and current == version and not args.force
+            and (not refresh or old_compose == new_compose)
+            and all(load_env().get(k) == v for k, v in settings.items())):
         print(f"Installed release {version} is current.")
         return
     env_path = Path(CYRIS_ENV_FILE)
     original = env_path.read_bytes()
     lines = [line for line in original.decode().splitlines() if line.partition("=")[0] not in settings]
     candidate = ("\n".join(lines + [f"{k}={v}" for k, v in settings.items()]) + "\n").encode()
-    with tempfile.TemporaryDirectory(dir=env_path.parent) as directory:
+    with tempfile.TemporaryDirectory(dir=None if dry_run else env_path.parent) as directory:
         staged = Path(directory, "release.env")
         atomic_file(staged, candidate, 0o600)
         compose = ["docker", "compose", "--project-directory", str(compose_path.parent), "--env-file", str(staged), "-f", CYRIS_COMPOSE_FILE]
@@ -1483,7 +1517,12 @@ def cmd_update(args):
             compose[-1] = str(staged_compose)
             new_config = json.loads(run_command(compose + ["config", "--format", "json"]).stdout)
             validate_compose_refresh(old_config, new_config)
+            print(f"Compose review for {release['tag_name']} (no values shown):", flush=True)
+            describe_compose_refresh(old_config, new_config, old_compose != new_compose)
         run_command(compose + ["config", "--quiet"])
+        if dry_run:
+            print("Dry run complete. No images pulled or installed configuration changed.")
+            return
         print(f"Downloading {release['tag_name']} before stopping services.", flush=True)
         run_command(compose + ["pull", *APP_SERVICES], capture=False)
         if not set(APP_SERVICES).issubset(running_services()):
@@ -1527,7 +1566,7 @@ def cmd_update(args):
 
 
 def cmd_self_update(args):
-    release = github_release()
+    release = github_release(args.version)
     release_settings(json.loads(release_asset(release, "release-manifest.json")), release["tag_name"][1:])
     data = release_asset(release, "cyrisctl")
     compile(data, "cyrisctl", "exec")
@@ -1998,12 +2037,14 @@ def main():
     p_update.add_argument("--version", help="Specific version tag to install")
     p_update.add_argument("--force", action="store_true", help="Force update even if version matches")
     p_update.add_argument("--refresh-compose", action="store_true", help="Install verified release Compose app configuration; reject infrastructure changes")
+    p_update.add_argument("--dry-run", action="store_true", help="Review --refresh-compose without changing the installation")
     p_update.set_defaults(func=cmd_update)
 
     p_versions = subparsers.add_parser("versions", help="Display installed and available CYRIS releases")
     p_versions.set_defaults(func=cmd_versions)
 
     p_self_update = subparsers.add_parser("self-update", help="Update cyrisctl CLI tool")
+    p_self_update.add_argument("--version", help="Install cyrisctl from this published stable release instead of latest")
     p_self_update.set_defaults(func=cmd_self_update)
 
     login = subparsers.add_parser("github", help="Configure private GitHub Releases and GHCR access")
