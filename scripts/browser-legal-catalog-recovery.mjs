@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkLegalCatalogRecovery(browser, base) {
+export async function checkLegalCatalogRecovery(browser, base, width = 390) {
 const event='0edc0b10-2a56-45a1-8678-7d93c1e3be31',user='0edc0b10-2a56-45a1-8678-7d93c1e3be32';
 const now=new Date().toISOString();
 const operation={id:event,name:'Isolated legal catalog fixture',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
@@ -9,8 +9,12 @@ const item=(act,title)=>({act,actTitle:title,provisionCount:1,versionCount:1,eff
 let status = 200;
 let releaseSlow, seenSlow;
 const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
+let browseStatus = 200;
+let releaseBrowse, seenBrowse;
+const heldBrowse = new Promise(resolve => { releaseBrowse = resolve; });
+const startedBrowse = new Promise(resolve => { seenBrowse = resolve; });
 const errors=[];
- const context=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
+ const context=await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width,height:844}});
  try {
  await context.addCookies([{name:'cyris_session',value:'only-isolated-browser-fixture',url:base}]);
  const page=await context.newPage();
@@ -29,6 +33,15 @@ const errors=[];
      if (q==='unavailable' && status !== 200) return route.fulfill({status, json:{message:'Simulated catalog response'}});
      const i=q==='older'?item('123/2020','Older query fixture'):q==='newer'?item('124/2020','Current query fixture'):item('125/2020','Starting catalog fixture');
      return route.fulfill({json:{coverage,acts:q==='empty'?[]:[i]}}).catch(()=>{});
+   }
+   if(path.endsWith('/legal-library/browse')){
+     const q=url.searchParams.get('q'), date=url.searchParams.get('asOf'), origin=url.searchParams.get('origin');
+     if (q==='slow') { seenBrowse(); await heldBrowse; }
+     if (browseStatus!==200) return route.fulfill({status:browseStatus,json:{message:'Simulated browse response'}});
+     const record={id:q, origin:origin==='CURATED'?'EXERCISE_CURATED_OVERRIDE':'OFFICIAL_GLOBAL_CORPUS', act:'125/2020', provision:'§ 1',
+       citationLabel:'Výsledek '+q+' '+date+' '+origin, heading:'Syntetický předpis', effectiveFrom:date, effectiveTo:null};
+     return route.fulfill({json:{asOf:date,items:[record],hasMore:false,engine:'POSTGRES_FALLBACK',degraded:false,
+       insufficientDataReason:'NONE',coverage}}).catch(()=>{});
    }
    if(path.endsWith('/catalog/act-versions'))return route.fulfill({json:{versions:[],officialScopeDate:coverage.scopeDate}});
    if(path.endsWith('/catalog/act-provisions'))return route.fulfill({json:{provisions:[],hasMore:false,officialScopeDate:coverage.scopeDate}});
@@ -80,6 +93,40 @@ const errors=[];
  assert.equal(await empty.count(),0);
  assert.equal(await retry.count(),0);
  assert.deepEqual(errors,[]);
+ const tab=page.getByRole('tab',{name:'Vyhledávání',exact:true});
+ await tab.click();
+ const query=page.getByRole('searchbox',{name:/Číslo předpisu/});
+ const browse=page.getByRole('button',{name:'Hledat',exact:true});
+ const date=page.getByLabel('Rozhodné datum znění');
+ const label=(q,d,o)=>page.getByText('Výsledek '+q+' '+d+' '+o,{exact:true});
+ await query.fill('initial');
+ await browse.click();
+ await label('initial','2026-01-01','ALL').waitFor();
+ await query.fill('slow');
+ await label('initial','2026-01-01','ALL').waitFor({state:'hidden'});
+ await browse.click();
+ await Promise.race([startedBrowse,new Promise((_,reject)=>setTimeout(()=>reject(new Error('browse request did not start')),5000))]);
+ await date.fill('2026-02-01');
+ await page.getByRole('button',{name:'Operace',exact:true}).click();
+ await query.fill('current');
+ await browse.click();
+ const current=label('current','2026-02-01','CURATED');
+ await current.waitFor();
+ releaseBrowse();
+ await page.waitForTimeout(120);
+ assert.equal(await label('slow','2026-01-01','ALL').count(),0);
+ await current.waitFor();
+ browseStatus=503;
+ await browse.click();
+ await page.getByRole('alert').getByText('Operace se nezdařila.',{exact:true}).waitFor();
+ await current.waitFor({state:'hidden'});
+ assert.equal(await query.inputValue(),'current');
+ assert.equal(await date.inputValue(),'2026-02-01');
+ browseStatus=200;
+ await browse.click();
+ await current.waitFor();
+ assert.deepEqual(errors,[]);
+ console.log('Unified legal search: late results do not replace the current date, source and query; retry keeps those selections.');
  console.log('Legal catalog check passed: obsolete response, transient failure, exact recovery, confirmed empty and access unavailable.');
- } finally {releaseSlow();await context.close();}
+ } finally {releaseSlow();releaseBrowse();await context.close();}
 }

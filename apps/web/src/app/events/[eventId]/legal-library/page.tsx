@@ -184,9 +184,15 @@ function LegalWorkspace({
   // Unified search state
   const [searchQuery, setSearchQuery] = useState('');
   const [originFilter, setOriginFilter] = useState<'ALL' | 'OFFICIAL' | 'CURATED'>('ALL');
-  const [browseResult, setBrowseResult] = useState<LegalUnifiedBrowseResult | null>(null);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState('');
+  const searchKey = JSON.stringify([eventId, searchQuery.trim(), date, originFilter]);
+  const [search, setSearch] = useState<
+    | { key: string; status: 'pending' | 'failed'; result?: never }
+    | { key: string; status: 'ready'; result: LegalUnifiedBrowseResult }
+    | null
+  >(null);
+  const currentSearch = search?.key === searchKey ? search : null;
+  const searchLoading = currentSearch?.status === 'pending';
+  const browseResult = currentSearch?.result;
 
   // Center reader & version comparison state
   const [selectedAct, setSelectedAct] = useState<string | null>(null);
@@ -268,6 +274,11 @@ function LegalWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    setSearch(previous => previous?.key === searchKey ? previous : null);
+    return () => searchAbortRef.current?.abort();
+  }, [searchKey]);
+
   const catalogRequest = useRef(0);
   const loadCatalogAndNotes = useCallback(async () => {
     const request = ++catalogRequest.current;
@@ -325,27 +336,24 @@ function LegalWorkspace({
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
-    setSearchLoading(true);
-    setSearchError('');
+    setSearch({ key: searchKey, status: 'pending' });
     try {
       const res = await apiClient.browseLegalLibrary(
         eventId,
-        searchQuery,
+        searchQuery.trim(),
         date,
         originFilter,
         controller.signal,
       );
       if (controller.signal.aborted || !aliveRef.current) return;
-      if (res.ok && res.data) {
-        setBrowseResult(res.data);
+      if (res.ok && res.data?.asOf === date && Array.isArray(res.data.items) && res.data.coverage) {
+        setSearch({ key: searchKey, status: 'ready', result: res.data });
         setCoverage(res.data.coverage);
       } else {
-        setSearchError(res.error || copy.genericError);
+        setSearch({ key: searchKey, status: 'failed' });
       }
     } catch {
-      if (!controller.signal.aborted && aliveRef.current) setSearchError(copy.genericError);
-    } finally {
-      if (!controller.signal.aborted && aliveRef.current) setSearchLoading(false);
+      if (!controller.signal.aborted && aliveRef.current) setSearch({ key: searchKey, status: 'failed' });
     }
   };
 
@@ -709,7 +717,6 @@ function LegalWorkspace({
                   value={date}
                   onChange={(e) => {
                     setDate(e.target.value);
-                    setBrowseResult(null);
                     setAnswer(null);
                   }}
                 />
@@ -838,7 +845,7 @@ function LegalWorkspace({
                   </button>
                 </form>
 
-                {searchError && <p role="alert" className={styles.alertBox}>{searchError}</p>}
+                {currentSearch?.status === 'failed' && <p role="alert" className={styles.alertBox}>{copy.genericError}</p>}
 
                 {browseResult && (
                   <div className={styles.scrollList}>
