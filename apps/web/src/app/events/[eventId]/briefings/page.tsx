@@ -11,9 +11,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { arePayloadsStructurallyEqual, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 import { RefreshCw, ExternalLink, Printer } from 'lucide-react';
-import type {
-  ParticipantBriefingsListResponse,
-  ParticipantBriefing,
+import {
+  ParticipantBriefingsListResponseSchema,
+  type ParticipantBriefingsListResponse,
+  type ParticipantBriefing,
 } from '@cyris/contracts';
 import styles from './Briefings.module.css';
 
@@ -35,7 +36,11 @@ export default function BriefingsPage() {
   const params = useParams();
   const eventId = params.eventId as string;
   const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  const scope = JSON.stringify([
+    eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
   return <ScopedBriefings key={scope} eventId={eventId} />;
 }
 
@@ -54,6 +59,8 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   const [briefingsData, setBriefingsData] = useState<ParticipantBriefingsListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const accessDeniedRef = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const actionLock = useRef(false);
   const [action, setAction] = useState<{ deliveryId: string; kind: ReceiptKind } | null>(null);
@@ -68,48 +75,55 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   const fetchBriefings = useCallback(
     async (signal: AbortSignal, quiet: boolean): Promise<boolean> => {
       if (!quiet) setLoading(true);
+      const unavailable = () => trRef.current(
+        'Briefingy se nepodařilo načíst',
+        'Failed to load operational briefings',
+        'Briefings konnten nicht geladen werden',
+        'Nie udało się wczytać odpraw'
+      );
       try {
-        const res = await apiClient.getParticipantBriefings(eventId);
+        const res = await apiClient.getParticipantBriefings(eventId, signal);
         if (signal.aborted) return false;
-        if (res.ok && res.data) {
-          const nextData = res.data;
-          setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
-          setConfirmedReceipts(previous => {
-            if (!previous.size) return previous;
-            const next = new Map(previous);
-            for (const briefing of [...nextData.newBriefings, ...nextData.earlierBriefings]) {
-              const pending = next.get(briefing.deliveryId);
-              if ((pending === 'read' && briefing.readAt) || (pending === 'acknowledge' && briefing.acknowledgedAt)) {
-                next.delete(briefing.deliveryId);
-              }
-            }
-            return next.size === previous.size ? previous : next;
-          });
-          setLastUpdatedAt(new Date().toISOString());
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          setBriefingsData(null);
+          setConfirmedReceipts(new Map());
+          setLastUpdatedAt(null);
+          setActionError(null);
+          accessDeniedRef.current = true;
+          setAccessDenied(true);
           setLoadError(null);
-          return true;
+          return false;
         }
-        setLoadError(
-          res.error ||
-            trRef.current(
-              'Briefingy se nepodařilo načíst',
-              'Failed to load operational briefings',
-              'Briefings konnten nicht geladen werden',
-              'Nie udało się wczytać odpraw'
-            )
-        );
+        const parsed = res.ok ? ParticipantBriefingsListResponseSchema.safeParse(res.data) : null;
+        if (parsed?.success) {
+          const nextData = parsed.data;
+          const rows = [...nextData.newBriefings, ...nextData.earlierBriefings];
+          const validScope = rows.every(briefing => briefing.eventId === eventId)
+            && new Set(rows.map(briefing => briefing.deliveryId)).size === rows.length;
+          if (validScope) {
+            setBriefingsData((prev) => (arePayloadsStructurallyEqual(prev, nextData) ? prev : nextData));
+            setConfirmedReceipts(previous => {
+              if (!previous.size) return previous;
+              const next = new Map(previous);
+              for (const briefing of rows) {
+                const pending = next.get(briefing.deliveryId);
+                if ((pending === 'read' && briefing.readAt) || (pending === 'acknowledge' && briefing.acknowledgedAt)) {
+                  next.delete(briefing.deliveryId);
+                }
+              }
+              return next.size === previous.size ? previous : next;
+            });
+            setLastUpdatedAt(new Date().toISOString());
+            accessDeniedRef.current = false;
+            setAccessDenied(false);
+            setLoadError(null);
+            return true;
+          }
+        }
+        setLoadError(unavailable());
         return false;
       } catch {
-        if (!signal.aborted) {
-          setLoadError(
-            trRef.current(
-              'Briefingy se nepodařilo načíst',
-              'Failed to load operational briefings',
-              'Briefings konnten nicht geladen werden',
-              'Nie udało się wczytać odpraw'
-            )
-          );
-        }
+        if (!signal.aborted) setLoadError(unavailable());
         return false;
       } finally {
         if (!signal.aborted) setLoading(false);
@@ -151,7 +165,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
 
   const runBriefingAction = async (deliveryId: string, kind: ReceiptKind) => {
     const confirmed = confirmedReceipts.get(deliveryId);
-    if (readOnly || actionLock.current || confirmed === kind || confirmed === 'acknowledge') return;
+    if (readOnly || loading || loadError || accessDenied || actionLock.current || confirmed === kind || confirmed === 'acknowledge') return;
     actionLock.current = true;
     setAction({ deliveryId, kind });
     setActionError(null);
@@ -162,14 +176,14 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
       const result = kind === 'read'
         ? await apiClient.markBriefingRead(eventId, deliveryId)
         : await apiClient.acknowledgeBriefing(eventId, deliveryId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accessDeniedRef.current) return;
       if (result.ok) {
         // The API has saved the receipt. Don't make the user repeat it if the list refresh fails.
         setConfirmedReceipts(previous => new Map(previous).set(deliveryId, kind));
         await loadBriefings(true);
       } else setActionError(result.error ? fallback + ': ' + result.error : fallback);
     } catch {
-      if (mountedRef.current) setActionError(fallback);
+      if (mountedRef.current && !accessDeniedRef.current) setActionError(fallback);
     } finally {
       actionLock.current = false;
       if (mountedRef.current) setAction(null);
@@ -348,6 +362,13 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
               'Wczytywanie odpraw…'
             )}
           />
+        ) : accessDenied ? (
+          <ErrorState message={tr(
+            'Briefingy této operace pro vás nejsou dostupné.',
+            'Briefings for this operation are not available to you.',
+            'Die Briefings für diesen Einsatz stehen Ihnen nicht zur Verfügung.',
+            'Odprawy tej operacji nie są dla Ciebie dostępne.'
+          )} />
         ) : loadError && !briefingsData ? (
           <ErrorState message={loadError} onRetry={() => void loadBriefings()} />
         ) : loadError && noVisibleBriefings ? null : allCount === 0 ? (
@@ -389,7 +410,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                     isNew
                     readOnly={readOnly}
                     acknowledged={isAcknowledged(b)}
-                    actionsDisabled={action !== null}
+                    actionsDisabled={loading || loadError !== null || action !== null}
                     activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
                     onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
                     onAcknowledge={() => void runBriefingAction(b.deliveryId, 'acknowledge')}
@@ -415,7 +436,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                     isNew={false}
                     readOnly={readOnly}
                     acknowledged={isAcknowledged(b)}
-                    actionsDisabled={action !== null}
+                    actionsDisabled={loading || loadError !== null || action !== null}
                     activeAction={action?.deliveryId === b.deliveryId ? action.kind : null}
                     onMarkRead={() => void runBriefingAction(b.deliveryId, 'read')}
                     onAcknowledge={() => void runBriefingAction(b.deliveryId, 'acknowledge')}

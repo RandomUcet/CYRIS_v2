@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 
-export async function checkBriefingsStaleEmpty(browser, base) {
+export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
   const event = '0edc0b10-2a56-45a1-8678-7d93c1e3be31';
   const user = '0edc0b10-2a56-45a1-8678-7d93c1e3be32';
   const stamp = '2026-12-10T12:15:00Z';
   const path = '/events/' + event + '/briefings';
-  const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width: 390, height: 844}});
+  const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width, height: 844}});
   const fixture = {
-    deliveryId: 'simulated-delivery', eventId: event, injectNumber: 'BRF-51',
+    deliveryId: '0edc0b10-2a56-45a1-8678-7d93c1e3be33', eventId: event, injectNumber: 'BRF-51',
     title: 'Poznámky k předání směny', content: 'Pouze syntetický briefing.',
-    deliveredAt: stamp, requiresAcknowledgement: true, disclosedResources: [],
+    deliveredAt: stamp, readAt: null, acknowledgedAt: null, requiresAcknowledgement: true, disclosedResources: [],
   };
   let mode = 'empty';
   const writes = [];
@@ -28,9 +28,14 @@ export async function checkBriefingsStaleEmpty(browser, base) {
       }});
       if (currentPath === '/api/events') return route.fulfill({json: [{id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: stamp}]});
       if (currentPath === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
-      if (currentPath === '/api' + path) return mode === 'outage'
-        ? route.fulfill({status: 503, json: {message: 'Zkušební výpadek'}})
-        : route.fulfill({json: {newBriefings: mode === 'delivered' ? [fixture] : [], earlierBriefings: []}});
+      if (currentPath === '/api' + path) {
+        if (mode === 'outage') return route.fulfill({status: 503, json: {message: 'Zkušební výpadek'}});
+        if (mode === 'denied') return route.fulfill({status: 403, json: {message: 'Zkušební omezení přístupu'}});
+        if (mode === 'invalid') return route.fulfill({json: {newBriefings: [fixture]}});
+        const rows = mode === 'delivered' ? [fixture] : mode === 'wrong' ? [{...fixture, eventId: user}] : [];
+        return route.fulfill({json: {unreadCount: rows.length, pendingAcknowledgementCount: rows.length,
+          newBriefings: rows, earlierBriefings: []}});
+      }
       return route.fulfill({status: 404, json: {message: 'Not mocked'}});
     });
     const page = await ctx.newPage();
@@ -57,6 +62,8 @@ export async function checkBriefingsStaleEmpty(browser, base) {
     await refresh.click();
     await cached.waitFor();
     assert.equal(await briefing.isVisible(), true);
+    const ack = page.getByRole('button', {name: 'Potvrdit přijetí', exact: true});
+    assert.equal(await ack.isDisabled(), true);
     await query.fill('jiny kod');
     await uncertain.waitFor();
     assert.equal(await noMatches.isVisible(), false);
@@ -65,8 +72,27 @@ export async function checkBriefingsStaleEmpty(browser, base) {
     await noMatches.waitFor();
     assert.equal(await query.inputValue(), 'jiny kod');
     await uncertain.waitFor({state: 'hidden'});
+    await query.fill('');
+    await briefing.waitFor();
+    assert.equal(await ack.isEnabled(), true);
+    mode = 'denied';
+    await refresh.click();
+    const denied = page.getByRole('alert').getByText('Briefingy této operace pro vás nejsou dostupné.');
+    await denied.waitFor();
+    assert.equal(await briefing.count(), 0);
+    for (const bad of ['invalid', 'wrong', 'outage']) {
+      mode = bad;
+      await refresh.click();
+      await denied.waitFor();
+      assert.equal(await briefing.count(), 0);
+      assert.equal(await empty.count(), 0);
+    }
+    mode = 'delivered';
+    await refresh.click();
+    await briefing.waitFor();
+    assert.equal(await ack.isEnabled(), true);
     assert.deepEqual(writes, []);
-    console.log('Briefings distinguish verified empty from temporarily unavailable, retain content and keep the query on retry.');
+    console.log('Briefings distinguish verified empty, stale and revoked access; only a valid recovery restores receipt actions.');
   } finally {
     await ctx.close();
   }
