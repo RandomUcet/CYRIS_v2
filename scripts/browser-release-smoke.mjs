@@ -12,6 +12,7 @@ import {checkEvaluationObservationFilter} from './browser-evaluation-observation
 import {checkAfterActionPublication} from './browser-after-action-publication.mjs';
 import {checkAfterActionMetrics} from './browser-after-action-metrics.mjs';
 import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
+import { checkLabQueueUnits } from './browser-lab-queue-units.mjs';
 import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
 import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
 import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
@@ -64,6 +65,7 @@ try{
   await checkAfterActionPublication(browser,base);
   await checkAfterActionMetrics(browser,base);
   await checkLabPrintRetry(browser,base);
+  await checkLabQueueUnits(browser,base);
   await checkEvidenceReportTabs(browser,base);
   await checkEvidenceCasePicker(browser,base);
   await checkMobileCaseList(browser,base);
