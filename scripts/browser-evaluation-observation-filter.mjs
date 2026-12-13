@@ -9,7 +9,9 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     note: 'Zkušební pozorování ' + index, ...(index === 0 ? {relatedResourceType: 'evidence', relatedResourceIdentifier: 'EV-105', relatedResourceTitle: 'Příloha měření'} : {}), result: index === 0 ? 'MET' : 'NOT_MET',
   }));
   const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width, height: 844}});
-  const reads = [], writes = [];
+  const reads = [], writes = [], pickerReads = [];
+  const evidence = '0edc0b10-2a56-45a1-8678-7d93c1e3be80';
+  let pickerStatus = 503;
   const savedNote = 'Syntetické pozorování mimo filtr';
   try {
     await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-evaluation-filter', url: base}]);
@@ -30,6 +32,11 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
         memberships: [{eventId: event, status: 'ACTIVE', permissions: ['evaluation.read', 'evaluation.observe'], roleNames: [], unitIds: []}],
         platformPermissions: [],
       }});
+      if (path === '/api/search') {
+        pickerReads.push([url.searchParams.get('q'),url.searchParams.get('eventId'),url.searchParams.get('types')]);
+        if(pickerStatus!==200) return route.fulfill({status:pickerStatus,json:{message:'Synthetic read failure'}});
+        return route.fulfill({json:{total:1,results:[{id:evidence,canonicalId:evidence,eventId:event,type:'evidence',title:'Doklad měření',highlights:[],tags:[]}]}});
+      }
       if (path === '/api/events') return route.fulfill({json: [operation]});
       if (path === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
       if (path.endsWith('/evaluation/objectives')) return route.fulfill({json: []});
@@ -78,6 +85,27 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     const score = page.getByRole('spinbutton',{name:'Body (nepovinné)'});
     const save = page.getByRole('button', {name: 'Uložit pozorování'});
     await note.fill(savedNote);
+    const picker=page.getByRole('combobox',{name:'Související záznam (nepovinné)',exact:true});
+    const retry=page.getByRole('button',{name:'Zkusit znovu',exact:true});
+    await picker.fill('EV-105');
+    await retry.waitFor();
+    await picker.press('Tab');
+    assert.equal(await retry.evaluate(el=>el===document.activeElement),true);
+    pickerStatus=200;
+    await retry.press('Enter');
+    const evidenceOption=page.getByRole('option',{name:/Doklad měření/});
+    await evidenceOption.waitFor();
+    assert.equal(await picker.evaluate(el=>el===document.activeElement),true);
+    assert.deepEqual(pickerReads,[['EV-105',event,'evidence'],['EV-105',event,'evidence']]);
+    assert.equal(await note.inputValue(),savedNote);
+    pickerStatus=403;
+    await picker.fill('EV-106');
+    await page.getByRole('alert').filter({hasText:'Synthetic read failure'}).waitFor();
+    assert.equal(await retry.count(),0);
+    assert.equal(await evidenceOption.count(),0);
+    assert.deepEqual(writes,[]);
+    await picker.clear();
+    console.log('Record picker: a temporary search failure can be retried by keyboard without losing the query or note; access denial has no retry action.');
     await page.getByText('Celá čísla od 0 do 100.',{exact:true}).waitFor();
     for (const invalid of ['2.5','101']) {
       await score.fill(invalid);

@@ -363,7 +363,7 @@ export class CyrisApiClient {
   async search(
     query: string,
     options?: { eventId?: string; types?: string; page?: number; limit?: number; signal?: AbortSignal }
-  ): Promise<{ ok: boolean; data?: SearchResponse; error?: string }> {
+  ): Promise<{ ok: boolean; data?: SearchResponse; status?: number; error?: string }> {
     try {
       const params = new URLSearchParams();
       if (query) params.set('q', query);
@@ -380,7 +380,7 @@ export class CyrisApiClient {
 
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { message?: string };
-        return { ok: false, error: errJson.message || 'Search failed' };
+        return { ok: false, status: res.status, error: errJson.message || 'Search failed' };
       }
 
       const data = (await res.json()) as SearchResponse;
