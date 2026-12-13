@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkEvaluationObservationFilter(browser, base) {
+export async function checkEvaluationObservationFilter(browser, base, width = 390) {
   const event = '0edc0b10-2a56-45a1-8678-7d93c1e3be31';
   const user = '0edc0b10-2a56-45a1-8678-7d93c1e3be32';
   const operation = { id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: '2026-12-10T12:00:00Z' };
@@ -8,19 +8,26 @@ export async function checkEvaluationObservationFilter(browser, base) {
     id: 'observation-' + index, eventId: event, observedAt: operation.startsAt,
     note: 'Zkušební pozorování ' + index, result: index === 0 ? 'MET' : 'NOT_MET',
   }));
-  const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width: 390, height: 844}});
+  const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width, height: 844}});
   const reads = [], writes = [];
+  const savedNote = 'Syntetické pozorování mimo filtr';
   try {
     await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-evaluation-filter', url: base}]);
     await ctx.route(base + '/api/**', route => {
       const url = new URL(route.request().url()), path = url.pathname;
       if (route.request().method() !== 'GET') {
-        writes.push(path);
+        writes.push({ path, method: route.request().method(), body: route.request().postDataJSON() });
+        if (route.request().method() === 'POST' && path.endsWith('/evaluation/observations')) {
+          return route.fulfill({status: 201, json: {
+            id: 'observation-saved', eventId: event, observedAt: operation.startsAt,
+            note: savedNote, result: 'NOT_MET',
+          }});
+        }
         return route.abort();
       }
       if (path === '/api/auth/me') return route.fulfill({json: {
         user: {id: user, email: 'evaluation@example.invalid', displayName: 'Hodnotitel'},
-        memberships: [{eventId: event, status: 'ACTIVE', permissions: ['evaluation.read'], roleNames: [], unitIds: []}],
+        memberships: [{eventId: event, status: 'ACTIVE', permissions: ['evaluation.read', 'evaluation.observe'], roleNames: [], unitIds: []}],
         platformPermissions: [],
       }});
       if (path === '/api/events') return route.fulfill({json: [operation]});
@@ -51,7 +58,23 @@ export async function checkEvaluationObservationFilter(browser, base) {
     await second.waitFor();
     assert.ok(reads.length > 0 && reads.every(x => x === '50'));
     assert.deepEqual(writes, []);
-    console.log('Evaluation observations: filter preserves recent window and distinguishes zero matches from no observations.');
+    await filter.selectOption('MET');
+    await page.getByLabel('Hodnocení', {exact: true}).selectOption('NOT_MET');
+    await page.getByLabel('Poznámka k pozorování').fill(savedNote);
+    await page.getByRole('button', {name: 'Uložit pozorování'}).click();
+    await page.getByRole('status').getByText('Pozorování bylo uloženo. Aktuální filtr ho skrývá.').waitFor();
+    assert.equal(await filter.inputValue(), 'MET');
+    const savedRow = page.getByText(savedNote, {exact: true});
+    assert.equal(await savedRow.count(), 0);
+    const show = page.getByRole('button', {name: 'Zobrazit uložené pozorování'});
+    await show.focus();
+    await show.press('Enter');
+    await savedRow.waitFor();
+    assert.equal(await filter.inputValue(), 'NOT_MET');
+    assert.equal(await page.evaluate(text => document.activeElement?.textContent.includes(text), savedNote), true);
+    assert.deepEqual(writes, [{path: '/api/events/' + event + '/evaluation/observations', method: 'POST',
+      body: {observationType: 'NOTE', note: savedNote, result: 'NOT_MET'}}]);
+    console.log('Evaluation observations: a saved row hidden by a filter can be revealed and focused without another write.');
   } finally {
     await ctx.close();
   }

@@ -95,7 +95,17 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [result, setResult] = useState<ObservationResult>('MET');
   const [score, setScore] = useState<number | ''>('');
   const [savingObservation, setSavingObservation] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [savedObservationId, setSavedObservationId] = useState<string | null>(null);
+  const savedObservation = observations.find(item => item.id === savedObservationId);
+  const savedOutsideFilter = !!(observationResult && savedObservation && savedObservation.result !== observationResult);
+  const savedObservationRow = useRef<HTMLDivElement>(null);
+  const focusSavedObservation = useRef(false);
+
+  useEffect(() => {
+    if (!focusSavedObservation.current) return;
+    focusSavedObservation.current = false;
+    savedObservationRow.current?.focus();
+  }, [observationResult]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modal: Add Objective
@@ -182,7 +192,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     }
 
     setSavingObservation(true);
-    setSaveSuccess(false);
+    setSavedObservationId(null);
     setSaveError(null);
     try {
       const res = await apiClient.createEvaluationObservation(eventId, {
@@ -196,7 +206,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
       if (res.ok && res.data) {
         const saved = res.data;
-        setSaveSuccess(true);
+        setSavedObservationId(saved.id);
         setNote('');
         setRelatedRecordId('');
         setScore('');
@@ -428,6 +438,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                     const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
                     return <div
                       key={obs.id}
+                      ref={obs.id === savedObservationId ? savedObservationRow : undefined}
+                      tabIndex={obs.id === savedObservationId ? -1 : undefined}
                       style={{
                         padding: '14px 16px',
                         borderBottom: '1px solid var(--color-border-subtle)',
@@ -522,9 +534,18 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 </h3>
               </div>
 
-              {saveSuccess && (
-                <div role="status" style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <CheckCircle size={13} aria-hidden="true" /> {copy.saved}
+              {savedObservation && (
+                <div style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px' }}>
+                  <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <CheckCircle size={13} aria-hidden="true" /> {savedOutsideFilter ? copy.savedOutsideFilter : copy.saved}
+                  </div>
+                  {savedOutsideFilter && <button type="button" className="btn btn-secondary" style={{ marginTop: '8px' }}
+                    onClick={() => {
+                      focusSavedObservation.current = true;
+                      setObservationResult(savedObservation.result ?? '');
+                    }}>
+                    {copy.showSaved}
+                  </button>}
                 </div>
               )}
 
