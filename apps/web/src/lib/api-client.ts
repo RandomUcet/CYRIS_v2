@@ -1692,8 +1692,8 @@ export class CyrisApiClient {
     return this.fetchJson<ParticipantDisruptionStatus>(`/events/${eventId}/disruptions/status`);
   }
 
-  async getServiceStatus(eventId: string): Promise<{ ok: boolean; data?: ServiceStatusResponse; error?: string }> {
-    return this.fetchJson<ServiceStatusResponse>(`/events/${eventId}/service-status`);
+  async getServiceStatus(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<ServiceStatusResponse>(`/events/${eventId}/service-status`, signal);
   }
 
   async startDisruption(

@@ -16,6 +16,7 @@ import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
 import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
 import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
 import {checkCaseListSearch} from './browser-case-list-search.mjs';
+import {checkServiceStatusRecovery} from './browser-service-status-recovery.mjs';
 import {checkBriefingsStaleEmpty} from './browser-briefings-stale-empty.mjs';
 import {checkRelationshipInspector} from './browser-relationship-inspector.mjs';
 import {checkCaseWorkspaceLinks} from './browser-case-workspace-links.mjs';
@@ -65,6 +66,7 @@ try{
   await checkEvidenceCasePicker(browser,base);
   await checkMobileCaseList(browser,base);
   await checkCaseListSearch(browser,base);
+  await checkServiceStatusRecovery(browser,base);
   await checkBriefingsStaleEmpty(browser,base);
   await checkRelationshipInspector(browser,base);
   await checkCaseWorkspaceLinks(browser,base);
