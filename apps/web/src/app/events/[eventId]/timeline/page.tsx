@@ -38,6 +38,8 @@ const TIMELINE_COPY = {
     loadOlder: 'Načíst starší události',
     olderError: 'Starší události se nepodařilo načíst.',
     emptyFiltered: 'Mezi načtenými událostmi není žádná shoda.',
+    loadedMatches: 'Shody v načtených událostech',
+    moreMatches: 'Ve starších událostech mohou být další shody.',
   },
   en: {
     ops: 'Operations',
@@ -63,6 +65,8 @@ const TIMELINE_COPY = {
     loadOlder: 'Load older activities',
     olderError: 'Older activities could not be loaded.',
     emptyFiltered: 'No matches among loaded activities.',
+    loadedMatches: 'Matches in loaded activities',
+    moreMatches: 'Older activities may contain more matches.',
   },
   de: {
     ops: 'Einsatz',
@@ -88,6 +92,8 @@ const TIMELINE_COPY = {
     loadOlder: 'Ältere Aktivitäten laden',
     olderError: 'Ältere Aktivitäten konnten nicht geladen werden.',
     emptyFiltered: 'Keine Treffer unter den geladenen Aktivitäten.',
+    loadedMatches: 'Treffer in geladenen Aktivitäten',
+    moreMatches: 'Ältere Aktivitäten können weitere Treffer enthalten.',
   },
   pl: {
     ops: 'Operacja',
@@ -113,8 +119,13 @@ const TIMELINE_COPY = {
     loadOlder: 'Wczytaj starsze aktywności',
     olderError: 'Nie udało się wczytać starszych aktywności.',
     emptyFiltered: 'Brak wyników wśród wczytanych aktywności.',
+    loadedMatches: 'Wyniki we wczytanych zdarzeniach',
+    moreMatches: 'Starsze zdarzenia mogą zawierać kolejne wyniki.',
   },
 } as const;
+
+const foldTimelineSearch = (value: string) =>
+  value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').replace(/ß/g, 'ss');
 
 export default function EventTimelinePage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -182,10 +193,13 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
   const scopedPage = page?.type === typeFilter ? page : null;
   const filteredActivities = useMemo(() => {
     const items = scopedPage?.items ?? [];
-    const term = search.trim().toLowerCase();
-    if (!term) return items;
-    return items.filter(item => [item.title, item.summary, item.activityType, item.reason, item.actorUserId, item.resourceId]
-      .some(value => value?.toLowerCase().includes(term)));
+    const terms = foldTimelineSearch(search).trim().split(/\s+/).filter(Boolean);
+    if (!terms.length) return items;
+    return items.filter(item => {
+      const fields = [item.title, item.summary, item.activityType, item.reason, item.actorUserId, item.resourceId]
+        .filter((value): value is string => typeof value === 'string').map(foldTimelineSearch);
+      return terms.every(term => fields.some(value => value.includes(term)));
+    });
   }, [scopedPage, search]);
   const nextCursor = scopedPage?.cursor;
 
@@ -267,9 +281,14 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
             setSearch('');
             setTypeFilter('');
           }}
-          totalResults={scopedPage ? filteredActivities.length : undefined}
         />
 
+        {scopedPage && !loading && (
+          <p role="status" style={{ color: 'var(--text-secondary)', margin: '0 0 12px' }}>
+            {copy.loadedMatches}: {filteredActivities.length} / {scopedPage.items.length}.
+            {nextCursor && search.trim() && ' ' + copy.moreMatches}
+          </p>
+        )}
         {loading ? (
           <LoadingState message={copy.loading} />
         ) : requestState === 'error' ? (

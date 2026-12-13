@@ -69,11 +69,26 @@ export async function checkTimelinePagination(browser, base, width = 320) {
     await page.keyboard.press('Space');
     assert.equal(await rowToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await details.isVisible(), false);
+    const search=page.getByRole('textbox',{name:/Filtrovat události podle/});
+    const count=page.getByRole('status').filter({hasText:'Shody v načtených událostech'});
+    await search.fill('testovaci duvod');
+    await first.waitFor();
+    await count.filter({hasText:'Shody v načtených událostech: 1 / 1.'}).waitFor();
+    await search.fill('drivejsi zalozeni');
+    await page.getByText('Mezi načtenými událostmi není žádná shoda.', {exact:true}).waitFor();
+    await count.filter({hasText:'Ve starších událostech mohou být další shody.'}).waitFor();
     await load.click();
     await retryNotice.waitFor();
+    await search.clear();
     assert(await first.isVisible());
+    await search.fill('drivejsi zalozeni');
     await load.click();
     await older.waitFor();
+    assert.equal(await search.inputValue(),'drivejsi zalozeni');
+    await count.filter({hasText:'Shody v načtených událostech: 1 / 2.'}).waitFor();
+    assert.equal(await count.filter({hasText:'Ve starších událostech mohou být další shody.'}).count(),0);
+    await search.clear();
+    await first.waitFor();
     assert.equal(olderCalls, 2);
     assert.equal(await first.count(), 1);
     assert.equal(await page.getByText(unrelated.title, { exact: true }).count(), 0);
@@ -87,6 +102,7 @@ export async function checkTimelinePagination(browser, base, width = 320) {
     assert.equal(await changed.count(), 0);
     assert.equal(await load.count(), 0);
     assert.deepEqual(errors, []);
+    console.log('Timeline search: unaccented keywords match across fields, and loading older records finds a match without changing the query.');
     console.log(`Timeline browser regression passed: response envelope, older cursor recovery, deduplication, type scope, explicit denial and keyboard/overflow at ${width}px.`);
   } finally { await context.close(); }
 }
