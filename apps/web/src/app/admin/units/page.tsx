@@ -28,7 +28,22 @@ interface UnitItem {
 const CAP_NAME_MAP = new Map<string, string>(CAPABILITY_CATALOG.map((c) => [c.key, c.name]));
 
 export default function AdminUnitsPage() {
-  const { hasPermission } = useAuth();
+  const { currentUser, viewAs } = useAuth();
+  const { currentEvent, events, selectEvent } = useEvent();
+  const restorePickerFocus = useRef(false);
+  useEffect(() => {
+    if (!currentEvent?.id && events.length > 0) selectEvent(events[0].id);
+  }, [currentEvent?.id, events, selectEvent]);
+  const scope = JSON.stringify([
+    currentEvent?.id, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === currentEvent?.id),
+    currentUser?.platformPermissions,
+  ]);
+  return <ScopedUnits key={scope} restorePickerFocus={restorePickerFocus} />;
+}
+
+function ScopedUnits({ restorePickerFocus }: { restorePickerFocus: React.MutableRefObject<boolean> }) {
+  const { hasPermission, viewAs } = useAuth();
   const { locale, formatTime } = usePreferences();
   const copy = getAdminUnitsCopy(locale);
   const copyRef = useRef(copy);
@@ -65,40 +80,65 @@ export default function AdminUnitsPage() {
   });
   const [capsError, setCapsError] = useState<string | null>(null);
 
-  const canManage = hasPermission('unit.manage');
+  const canManage = !viewAs && !!currentEvent?.id && hasPermission('unit.manage', currentEvent.id);
+  const eventId = currentEvent?.id;
+  const live = useRef(false);
+  const listRequest = useRef<AbortController | null>(null);
+  const operationPicker = useRef<HTMLSelectElement>(null);
 
   const fetchUnits = useCallback(async () => {
-    if (!currentEvent?.id) {
+    if (!live.current) return;
+    listRequest.current?.abort();
+    if (!eventId) {
       setLoading(false);
       return;
     }
+    const controller = new AbortController();
+    listRequest.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getUnits(currentEvent.id);
-      if (res.ok && res.data) {
+      const res = await apiClient.getUnits(eventId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.ok && Array.isArray(res.data)) {
         setUnits(res.data);
         setLastLoadedAt(new Date().toISOString());
       } else {
+        setUnits([]);
+        setLastLoadedAt(null);
+        setSelectedUnitForCaps(null);
+        setShowModal(false);
         setError(res.error || copyRef.current.loadError);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : copyRef.current.networkError);
+      if (!controller.signal.aborted) {
+        setUnits([]);
+        setLastLoadedAt(null);
+        setSelectedUnitForCaps(null);
+        setShowModal(false);
+        setError(err instanceof Error ? err.message : copyRef.current.networkError);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [currentEvent?.id]);
+  }, [eventId]);
 
   useEffect(() => {
-    if (!currentEvent?.id && events.length > 0) {
-      selectEvent(events[0].id);
-    } else {
-      void fetchUnits();
+    live.current = true;
+    void fetchUnits();
+    return () => { live.current = false; listRequest.current?.abort(); };
+  }, [fetchUnits]);
+
+  useEffect(() => {
+    if (restorePickerFocus.current && operationPicker.current) {
+      restorePickerFocus.current = false;
+      operationPicker.current.focus();
     }
-  }, [currentEvent?.id, events, selectEvent, fetchUnits]);
+  }, [restorePickerFocus]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!eventId || !canManage || loading || error || submitting) return;
     if (!formData.name.trim() || !formData.slug.trim()) {
       setFormError(copy.nameRequiredError);
       return;
@@ -107,7 +147,7 @@ export default function AdminUnitsPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      const res = await apiClient.createUnit(currentEvent!.id, {
+      const res = await apiClient.createUnit(eventId, {
         name: formData.name.trim(),
         slug: formData.slug.trim().toLowerCase(),
         description: formData.description.trim() || undefined,
@@ -115,6 +155,7 @@ export default function AdminUnitsPage() {
         kind: formData.kind,
       });
 
+      if (!live.current) return;
       if (res.ok) {
         setShowModal(false);
         setFormData({ name: '', slug: '', description: '', parentId: '', kind: 'TEAM' });
@@ -123,9 +164,9 @@ export default function AdminUnitsPage() {
         setFormError(res.error || copy.createFailed);
       }
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : copy.createFailed);
+      if (live.current) setFormError(err instanceof Error ? err.message : copy.createFailed);
     } finally {
-      setSubmitting(false);
+      if (live.current) setSubmitting(false);
     }
   };
 
@@ -136,27 +177,28 @@ export default function AdminUnitsPage() {
   };
 
   const handleSaveCapabilities = async () => {
-    if (!currentEvent?.id || !selectedUnitForCaps) return;
+    if (!eventId || !canManage || loading || error || savingCaps || !selectedUnitForCaps) return;
 
     setSavingCaps(true);
     setCapsError(null);
     try {
       const res = await apiClient.setUnitCapabilities(
-        currentEvent.id,
+        eventId,
         selectedUnitForCaps.id,
         selectedCaps
       );
+      if (!live.current) return;
       if (res.ok) {
         setSelectedUnitForCaps(null);
         await fetchUnits();
-        await refreshWorkspace();
+        if (live.current) await refreshWorkspace();
       } else {
         setCapsError(res.error || copy.updateCapsFailed);
       }
     } catch (err: unknown) {
-      setCapsError(err instanceof Error ? err.message : copy.updateCapsFailed);
+      if (live.current) setCapsError(err instanceof Error ? err.message : copy.updateCapsFailed);
     } finally {
-      setSavingCaps(false);
+      if (live.current) setSavingCaps(false);
     }
   };
 
@@ -274,9 +316,13 @@ export default function AdminUnitsPage() {
             )}
             {events.length > 0 && (
               <select
+                ref={operationPicker}
                 aria-label={copy.selectEventAria}
-                value={currentEvent?.id || ''}
-                onChange={(e) => selectEvent(e.target.value)}
+                value={eventId || ''}
+                onChange={(e) => {
+                  restorePickerFocus.current = document.activeElement === e.currentTarget;
+                  selectEvent(e.target.value);
+                }}
                 style={{
                   fontSize: '12px',
                   padding: '6px 8px',
@@ -307,6 +353,7 @@ export default function AdminUnitsPage() {
               <button
                 type="button"
                 onClick={() => setShowModal(true)}
+                disabled={loading || Boolean(error)}
                 className="btn btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
               >
