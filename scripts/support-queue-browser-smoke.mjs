@@ -153,14 +153,23 @@ try {
     await changeRequest(participant, 'resolve', () => participant.getByRole('button', { name: 'Označit jako vyřešené' }).click());
     await requestButton(participant, primaryTitle).waitFor({ state: 'hidden' });
     await participant.setViewportSize({ width: 390, height: 844 });
-    // The requester has two resolved navigation requests and no active ones.
-    // Reload first, as a returning participant would, then filter the active inbox.
+    // Navigation has no active requests, but the requester still has an active
+    // task request. The empty state must describe the filter, not the entire queue.
     await participant.reload();
-    await requestButton(participant, 'Chybějící přehled úkolů').waitFor();
-    await participant.locator('.helpdesk-inbox select').selectOption('NAVIGATION');
-    await participant.getByText('Žádné aktivní žádosti. Uzavřené najdete pod filtrem „Vyřešeno“.', {
+    const activeTask = requestButton(participant, 'Chybějící přehled úkolů');
+    await activeTask.waitFor();
+    const category = participant.getByRole('combobox', { name: 'Filtrovat podle kategorie' });
+    await category.selectOption('NAVIGATION');
+    const filteredEmpty = participant.getByText('Žádná žádost neodpovídá hledání nebo kategorii.', {
       exact: true,
-    }).waitFor();
+    });
+    await filteredEmpty.waitFor();
+    await participant.getByRole('button', { name: 'Zrušit hledání a kategorii', exact: true }).click();
+    await activeTask.waitFor();
+    assert.equal(await category.inputValue(), 'ALL');
+    assert.equal(await active(participant).getAttribute('aria-pressed'), 'true');
+    await category.selectOption('NAVIGATION');
+    await filteredEmpty.waitFor();
     const resolved = participant.getByRole('button', { name: 'Vyřešeno 2', exact: true });
     await resolved.click();
     await requestButton(participant, primaryTitle).waitFor();
