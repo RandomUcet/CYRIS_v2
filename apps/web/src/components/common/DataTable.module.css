@@ -1,0 +1,11 @@
+.compact {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 700px) {
+  .compact { display: block; }
+  .full { display: none; }
+}

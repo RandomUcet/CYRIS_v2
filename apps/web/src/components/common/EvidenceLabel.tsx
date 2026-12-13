@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Printer, X } from 'lucide-react';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 
 export interface EvidenceLabelProps {
   evidenceNumber: string;
@@ -25,7 +26,8 @@ export function EvidenceLabel({
   caseNumber,
   onClose,
 }: EvidenceLabelProps) {
-  const { formatTime } = usePreferences();
+  const { formatTime, locale, t } = usePreferences();
+  const copy = getEvidenceDomainCopy(locale);
   const barcodeRef = useRef<SVGSVGElement | null>(null);
   const [qrSvg, setQrSvg] = useState<string>('');
 
@@ -96,10 +98,10 @@ export function EvidenceLabel({
       }}
     >
       <div className="no-print" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: 600, fontSize: '13px' }}>Print Physical Evidence Tag</span>
+        <span style={{ fontWeight: 600, fontSize: '13px' }}>{t('evidence.detail.labelTitle')}</span>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button type="button" onClick={handlePrint} className="btn-primary" style={{ padding: '4px 10px', fontSize: '12px' }}>
-            <Printer size={14} /> Print Label
+            <Printer size={14} /> {t('evidence.detail.printLabel')}
           </button>
           {onClose && (
             <button type="button" onClick={onClose} className="btn-ghost" style={{ padding: '4px' }}>
@@ -127,15 +129,15 @@ export function EvidenceLabel({
             <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '2px' }}>
               {title}
             </div>
-            <div style={{ fontSize: '9px', color: '#374151' }}>TYPE: {evidenceType}</div>
+            <div style={{ fontSize: '9px', color: '#374151' }}>{copy.typeLabel}: {evidenceType}</div>
             {securedAt && (
               <div style={{ fontSize: '9px', color: '#374151' }}>
-                SECURED: {formatTime(securedAt)}
+                {t('evidence.detail.securedAt')}: <time dateTime={securedAt}>{formatTime(securedAt)}</time>
               </div>
             )}
-            <div style={{ fontSize: '8px', color: '#6b7280', marginTop: '4px', wordBreak: 'break-all' }}>
+            {evidenceId && <div style={{ fontSize: '8px', color: '#6b7280', marginTop: '4px', wordBreak: 'break-all' }}>
               ID: {evidenceId}
-            </div>
+            </div>}
           </div>
 
           <div
