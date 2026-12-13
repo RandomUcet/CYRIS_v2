@@ -57,12 +57,16 @@ export async function checkAuditPageRecovery(browser, base, width = 390) {
     await page.getByText('Auditor strany 2',{exact:true}).waitFor();
     assert.deepEqual(queries.slice(before),[3,2].map(p=>({p,limit:100,q:'historie',scope:account,category:'identity'})));
     assert.equal(await search.inputValue(),'historie');
+    const confirmedTotal = page.getByText('101 záznamů',{exact:true});
+    await confirmedTotal.waitFor();
     status=503;
     const failed=queries.length;
     await refresh.click();
     await page.getByText('Synthetic temporary audit outage',{exact:true}).waitFor();
     assert.deepEqual(queries.slice(failed).map(x=>x.p),[2],'A failed request must not jump to page one');
     await pager.waitFor({state:'hidden'});
+    assert.equal(await confirmedTotal.count(),0);
+    assert.equal(await page.getByText('0 záznamů',{exact:true}).count(),0);
     assert.deepEqual(writes,[]);
     console.log('Audit pagination: a confirmed shrink reloads the last page with the same account and filters; outage does not jump.');
   } finally { await context.close(); }
