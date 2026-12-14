@@ -20,7 +20,13 @@
 
 @media (max-width: 640px) {
   .identity {
+    /* Keep identity readable and leave the adjacent Actions control in view. */
+    min-inline-size: min(9.5rem, 40vw);
     max-width: min(12rem, 42vw);
+  }
+
+  .tagList {
+    min-inline-size: 7rem;
   }
 
   .disclosure {
@@ -37,4 +43,10 @@
     min-height: 40px;
     overflow-wrap: anywhere;
   }
+}
+
+.roleFilter {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
