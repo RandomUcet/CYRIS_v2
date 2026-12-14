@@ -1,7 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -23,7 +23,9 @@ export default function CourtDocketPage() {
   const params = useParams();
   const eventId = params.eventId as string;
   const { currentUser, viewAs } = useAuth();
-  const scope = [eventId, currentUser?.user.id, viewAs?.id].join(':');
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
   return <CourtDocketWorkspace key={scope} eventId={eventId} />;
 }
 
@@ -42,7 +44,14 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
 
   const [courtCases, setCourtCases] = useState<CourtCaseListItemDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<'unavailable' | 'forbidden' | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const pageSize = 20;
+  const request = useRef(0);
+  const pager = useRef<HTMLElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const restorePagerFocus = useRef(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -78,48 +87,74 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
     canRespondRequest: hasPermission('court.request.respond', eventId),
   });
 
-  const fetchCourtCases = async () => {
+  const fetchCourtCases = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
     setError(null);
+    const clear = (state: 'unavailable' | 'forbidden') => {
+      setCourtCases([]);
+      setTotal(0);
+      setError(state);
+    };
     try {
-      const res = await apiClient.getCourtCases(eventId);
-      if (res.ok && res.data) {
-        setCourtCases(res.data);
-      } else {
-        setError(res.error || 'Failed to load court docket');
+      const res = await apiClient.listCourtCases(eventId, { page, limit: pageSize, status: statusFilter || undefined });
+      if (request.current !== current) return;
+      const data = res.data;
+      if (!res.ok || !data || data.page !== page || data.limit !== pageSize || !Array.isArray(data.items)
+          || !Number.isSafeInteger(data.total) || data.total < 0 || !data.items.every(row => row?.eventId === eventId)) {
+        clear(res.status === 401 || res.status === 403 || res.status === 404 ? 'forbidden' : 'unavailable');
+        return;
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Network error');
+      const last = Math.max(1, Math.ceil(data.total / pageSize));
+      if (page > last) {
+        request.current++;
+        setPage(last);
+        return;
+      }
+      setCourtCases(data.items);
+      setTotal(data.total);
+    } catch {
+      if (request.current === current) clear('unavailable');
     } finally {
-      setLoading(false);
+      if (request.current === current) setLoading(false);
     }
-  };
+  }, [eventId, page, statusFilter]);
 
   useEffect(() => {
-    if (eventId) {
-      void fetchCourtCases();
-    }
-  }, [eventId]);
+    void fetchCourtCases();
+    return () => { request.current++; };
+  }, [fetchCourtCases]);
 
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const c of courtCases) counts[c.status] = (counts[c.status] ?? 0) + 1;
-    return counts;
-  }, [courtCases]);
+  useEffect(() => {
+    if (loading || error || !restorePagerFocus.current) return;
+    restorePagerFocus.current = false;
+    (pager.current ?? refreshButton.current)?.focus();
+  }, [loading, error]);
+
+  function changePage(next: number) {
+    restorePagerFocus.current = true;
+    request.current++;
+    setLoading(true);
+    setPage(next);
+  }
+
+  function changeStatus(value: string) {
+    if (value === statusFilter) return;
+    restorePagerFocus.current = false;
+    request.current++;
+    setLoading(true);
+    setStatusFilter(value);
+    setPage(1);
+  }
 
   const filteredCases = useMemo(() => {
-    return courtCases.filter((c) => {
-      const matchSearch =
-        !search ||
-        c.courtCaseNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        c.title?.toLowerCase().includes(search.toLowerCase()) ||
-        c.summary?.toLowerCase().includes(search.toLowerCase()) ||
-        c.originatingCaseNumber?.toLowerCase().includes(search.toLowerCase());
-
-      const matchStatus = !statusFilter || c.status === statusFilter;
-      return matchSearch && matchStatus;
+    const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').replace(/ß/g, 'ss');
+    const words = fold(search).trim().split(/\s+/).filter(Boolean);
+    return courtCases.filter(row => {
+      const text = fold([row.courtCaseNumber, row.title, row.summary, row.originatingCaseNumber].filter(Boolean).join(' '));
+      return words.every(word => text.includes(word));
     });
-  }, [courtCases, search, statusFilter]);
+  }, [courtCases, search]);
 
   const handleCreateCourtCase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,7 +269,9 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
             <button
               type="button"
               className="btn btn-secondary"
+              ref={refreshButton}
               onClick={fetchCourtCases}
+              disabled={loading}
               title={tr('docket.refresh')}
               aria-label={tr('docket.refresh')}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
@@ -301,32 +338,6 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
           <span style={{ color: 'var(--text-secondary)' }}>{tr('role.boundaryNote')}</span>
         </div>
 
-        {courtCases.length > 0 && (
-          <div className={workStyles.views} role="group" aria-label={tr('docket.statusFilter')}>
-            <button
-              type="button"
-              className={workStyles.view}
-              aria-pressed={statusFilter === ''}
-              onClick={() => setStatusFilter('')}
-            >
-              {tr('docket.allStatuses')} ({courtCases.length})
-            </button>
-            {(['PREPARATION', 'FILED', 'ACTIVE', 'DELIBERATION', 'DECIDED', 'CLOSED'] as const)
-              .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
-              .map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={workStyles.view}
-                  aria-pressed={statusFilter === st}
-                  onClick={() => setStatusFilter(statusFilter === st ? '' : st)}
-                >
-                  {tr(`status.${st}` as Parameters<typeof ct>[1])} ({statusCounts[st] ?? 0})
-                </button>
-              ))}
-          </div>
-        )}
-
         <FilterBar
           searchValue={search}
           onSearchChange={setSearch}
@@ -344,19 +355,30 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
                 { label: tr('status.DECIDED'), value: 'DECIDED' },
                 { label: tr('status.CLOSED'), value: 'CLOSED' },
               ],
-              onChange: setStatusFilter,
+              onChange: changeStatus,
             },
           ]}
         />
 
+        {!loading && !error && total > pageSize && (
+          <nav ref={pager} tabIndex={-1} className={workStyles.views} aria-label={tr('docket.pages')}>
+            <button type="button" className={workStyles.view} disabled={page === 1}
+              onClick={() => changePage(page - 1)}>{tr('docket.previous')}</button>
+            <span role="status">{tr('docket.page')} {page} / {Math.ceil(total / pageSize)} · {total}</span>
+            <button type="button" className={workStyles.view} disabled={page >= Math.ceil(total / pageSize)}
+              onClick={() => changePage(page + 1)}>{tr('docket.next')}</button>
+          </nav>
+        )}
+
         {loading ? (
           <LoadingState message={tr('docket.loading')} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchCourtCases} />
+          <ErrorState message={tr(error === 'forbidden' ? 'docket.forbidden' : 'docket.unavailable')}
+            onRetry={error === 'unavailable' ? fetchCourtCases : undefined} />
         ) : filteredCases.length === 0 ? (
           <EmptyState
             title={tr('docket.emptyTitle')}
-            description={search || statusFilter ? tr('docket.emptyFiltered') : tr('docket.emptyDefault')}
+            description={search.trim() && courtCases.length > 0 ? tr('docket.emptyPageSearch') : statusFilter ? tr('docket.emptyFiltered') : tr('docket.emptyDefault')}
           />
         ) : (
           <div style={{ marginTop: '16px' }}>

@@ -12,7 +12,9 @@ export async function checkCourtDisclosureRetry(browser, base) {
     targetHref:'/events/'+event+'/evidence/synthetic',principalLabel:'Ukázkový tým',reason:'Doložení předání',
     actorDisplayName:'Zkušební uživatel',actorRoles:[],disclosedAt:stamp,status:'ACTIVE',active:true,canRevoke:false};
   const ctx = await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
-  let mode = 'outage', detailReads = 0;
+  let mode = 'outage', detailReads = 0, docketStatus = 200, docketTotal = 21;
+  const docketReads=[];
+  const oldCase={...courtCase,title:'Předání měření',courtCaseNumber:'COURT-42',originatingCaseNumber:'CASE-71'};
   const writes = [];
   try {
     await ctx.addCookies([{name:'cyris_session',value:'synthetic-court-disclosures',url:base}]);
@@ -29,6 +31,13 @@ export async function checkCourtDisclosureRetry(browser, base) {
       }});
       if (url.pathname === '/api/events') return route.fulfill({json:[{id:event,name:'Ukázková operace',status:'ACTIVE',startsAt:stamp}]});
       if (url.pathname === '/api/preferences/me') return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
+      if (url.pathname === '/api'+path.slice(0,-id.length-1)) {
+        const pageNumber=Number(url.searchParams.get('page')), status=url.searchParams.get('status');
+        docketReads.push([pageNumber,status]);
+        if (docketStatus!==200) return route.fulfill({status:docketStatus,json:{message:'Only isolated fixture data'}});
+        const list=pageNumber===2 ? (docketTotal===21?[oldCase]:[]) : [courtCase];
+        return route.fulfill({json:{items:list,total:docketTotal,page:pageNumber,limit:20}});
+      }
       if (url.pathname === '/api'+path) { detailReads++; return route.fulfill({json:courtCase}); }
       if (url.pathname === '/api'+path+'/disclosures') {
         if (mode === 'outage' || mode === 'denied') return route.fulfill({status:mode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
@@ -62,7 +71,40 @@ export async function checkCourtDisclosureRetry(browser, base) {
     await page.getByText('Záznamy o zpřístupnění nejsou přístupné.',{exact:true}).waitFor();
     assert.equal(await retry.count(),0);
     assert.equal(await shown.count(),0);
+    await page.goto(base+path.slice(0,-id.length-1),{waitUntil:'domcontentloaded',timeout:55000});
+    const pages=page.getByRole('navigation',{name:'Stránky rejstříku'});
+    const status=page.getByRole('combobox',{name:'Stav řízení',exact:true});
+    const search=page.getByRole('textbox',{name:'Hledat na této stránce…',exact:true});
+    await pages.getByText('Stránka 1 / 2 · 21',{exact:true}).waitFor();
+    await status.selectOption('ACTIVE');
+    await pages.getByText('Stránka 1 / 2 · 21',{exact:true}).waitFor();
+    await search.fill('predani CASE-71');
+    await page.getByText('Na této stránce žádný spis neodpovídá hledání.',{exact:true}).waitFor();
+    docketStatus=503;
+    await pages.getByRole('button',{name:'Další',exact:true}).press('Enter');
+    await page.getByRole('alert').getByText('Soudní rejstřík se nepodařilo načíst.',{exact:true}).waitFor();
+    assert.equal(await pages.count(),0);
+    docketStatus=200;
+    await retry.click();
+    await page.getByText(oldCase.title,{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'predani CASE-71');
+    assert.equal(await status.inputValue(),'ACTIVE');
+    assert.equal(await pages.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(docketReads.slice(-3),[[1,'ACTIVE'],[2,'ACTIVE'],[2,'ACTIVE']]);
+    docketTotal=1;
+    const refresh=page.getByRole('button',{name:'Obnovit spisy',exact:true});
+    await refresh.click();
+    await page.getByText('Na této stránce žádný spis neodpovídá hledání.',{exact:true}).waitFor();
+    assert.deepEqual(docketReads.slice(-2),[[2,'ACTIVE'],[1,'ACTIVE']]);
+    assert.equal(await search.inputValue(),'predani CASE-71');
+    await search.fill('');
+    await page.getByText(courtCase.title,{exact:true}).waitFor();
+    docketStatus=403;
+    await refresh.click();
+    await page.getByRole('alert').getByText('Soudní rejstřík není přístupný.',{exact:true}).waitFor();
+    assert.equal(await page.getByText(courtCase.title,{exact:true}).count(),0);
+    assert.equal(await retry.count(),0);
     assert.deepEqual(writes,[]);
-    console.log('Court disclosures: an unavailable list can be retried in place without reloading the court case.');
+    console.log('Court docket: older pages, in-page search and status survive retrieval failure; verified shrink returns to an available page.');
   } finally { await ctx.close(); }
 }
