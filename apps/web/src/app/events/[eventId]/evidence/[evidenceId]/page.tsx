@@ -13,6 +13,7 @@ import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
+import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts';
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { EvidenceLabel } from '@/components/common/EvidenceLabel';
@@ -78,8 +79,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const [error, setError] = useState<string | null>(null);
 
   const [evidenceData, setEvidenceData] = useState<any>(null);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timeline, setTimeline] = useState<
+    { kind: 'loading' | 'unavailable' | 'denied' } | { kind: 'ready'; items: ActivityEventItem[] }
+  >({ kind: 'loading' });
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
+  const timelineText = (c: string, e: string, d: string, p: string) =>
+    locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
   // Inspector & Modals
   const [inspectorOverride, setInspectorOpen] = useState<boolean | null>(null);
@@ -140,20 +145,6 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     }
   };
 
-  const fetchTimeline = async () => {
-    setTimelineLoading(true);
-    try {
-      const res = await apiClient.getResourceTimeline(evidenceId);
-      if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch (err) {
-      console.error('Failed to load evidence timeline', err);
-    } finally {
-      setTimelineLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (eventId && evidenceId) {
       fetchEvidenceDetails();
@@ -161,10 +152,24 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   }, [eventId, evidenceId]);
 
   useEffect(() => {
-    if (evidenceId && activeTab === 'timeline') {
-      fetchTimeline();
+    if (!evidenceId || activeTab !== 'timeline') {
+      setTimeline({ kind: 'loading' });
+      return;
     }
-  }, [evidenceId, activeTab]);
+    let active = true;
+    setTimeline({ kind: 'loading' });
+    void apiClient.getResourceTimeline(evidenceId).then(response => {
+      if (!active) return;
+      if ([401, 403, 404].includes(response.status ?? 0)) { setTimeline({ kind: 'denied' }); return; }
+      const parsed = TimelineResponseSchema.safeParse(response.data);
+      if (!response.ok || !parsed.success || parsed.data.items.some(item => item.eventId !== eventId || !Number.isFinite(Date.parse(item.occurredAt)))) {
+        setTimeline({ kind: 'unavailable' });
+        return;
+      }
+      setTimeline({ kind: 'ready', items: parsed.data.items });
+    }).catch(() => { if (active) setTimeline({ kind: 'unavailable' }); });
+    return () => { active = false; };
+  }, [eventId, evidenceId, activeTab, timelineAttempt]);
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -371,7 +376,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
           tabs={[
             { id: 'overview', label: t('evidence.detail.overview'), icon: <FolderOpen size={14} /> },
             { id: 'custody', label: t('evidence.detail.custody'), count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
-            { id: 'timeline', label: t('evidence.detail.timeline'), count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'timeline', label: t('evidence.detail.timeline'), count: timeline.kind === 'ready' ? timeline.items.length : undefined, icon: <Clock size={14} /> },
             { id: 'relations', label: t('evidence.detail.relations'), count: relationships.length, icon: <Share2 size={14} /> },
             ...(canSeeForensics?[{id:'forensics',label:t('evidence.detail.forensics')}]:[]),
             ...(canSeeLab?[{id:'lab',label:t('evidence.detail.lab')}]:[]),
@@ -585,13 +590,27 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             {activeTab === 'timeline' && (
               <div>
                 <div style={{ marginBottom: '14px', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                  Operational and lifecycle activity log for Evidence{' '}
-                  <strong style={{ color: 'var(--color-text-main)' }}>{evidence.evidenceNumber}</strong>.
+                  {timelineText('Historie důkazu', 'Evidence activity history', 'Verlauf des Beweismittels', 'Historia dowodu')}{' '}
+                  <strong style={{ color: 'var(--color-text-main)' }}>{evidence.evidenceNumber}</strong>
                 </div>
-                {timelineLoading ? (
-                  <LoadingState message="Reconstructing evidence activity log..." />
+                {timeline.kind === 'loading' ? (
+                  <LoadingState message={timelineText('Načítám historii důkazu…', 'Loading evidence history…', 'Der Verlauf wird geladen…', 'Wczytywanie historii dowodu…')} />
+                ) : timeline.kind === 'ready' ? (
+                  <TimelineView items={timeline.items}
+                    emptyTitle={timelineText('Žádné události v historii důkazu', 'No evidence history events', 'Keine Ereignisse im Verlauf', 'Brak zdarzeń w historii dowodu')}
+                    emptyDescription={timelineText('U tohoto důkazu zatím nejsou zaznamenané dostupné události.', 'There are no recorded events available for this item.', 'Für dieses Beweismittel sind keine aufgezeichneten Ereignisse verfügbar.', 'Dla tego dowodu nie ma dostępnych zapisanych zdarzeń.')} />
                 ) : (
-                  <TimelineView items={timelineItems} />
+                  <div>
+                    <p role="alert">{timeline.kind === 'denied'
+                      ? timelineText('Historie důkazu není přístupná.', 'Evidence history is not accessible.', 'Der Verlauf ist nicht zugänglich.', 'Historia dowodu jest niedostępna.')
+                      : timelineText('Historii důkazu se nepodařilo načíst.', 'Unable to load evidence history.', 'Der Verlauf konnte nicht geladen werden.', 'Nie udało się wczytać historii dowodu.')}</p>
+                    {timeline.kind === 'unavailable' && (
+                      <button type="button" className="btn btn-secondary" onClick={() => {
+                        setTimeline({ kind: 'loading' });
+                        setTimelineAttempt(attempt => attempt + 1);
+                      }}>{timelineText('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}</button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

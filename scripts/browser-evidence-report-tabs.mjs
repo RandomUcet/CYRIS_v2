@@ -22,6 +22,8 @@ export async function checkEvidenceReportTabs(browser, base) {
     let evidenceSecuredAt = securedAt;
     let locale = 'cs';
     let labReads = 0;
+    let historyMode = 'outage';
+    let detailReads = 0;
     let forensicReads = 0;
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', route => {
@@ -30,10 +32,20 @@ export async function checkEvidenceReportTabs(browser, base) {
         errors.push('Unexpected request in the synthetic evidence fixture');
         return route.abort();
       }
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['evidence.read', ...(mayReadLab ? ['lab.read'] : []), ...(mayReadForensics ? ['forensics.read'] : [])], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['evidence.read', 'timeline.read', ...(mayReadLab ? ['lab.read'] : []), ...(mayReadForensics ? ['forensics.read'] : [])], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale, timezone: 'Europe/Prague' } });
-      if (url.pathname === '/api' + path) return route.fulfill({ json: { ...evidence, securedAt: evidenceSecuredAt, custodyHistory: [], relationships: [] } });
+      if (url.pathname === '/api' + path) {
+        ++detailReads;
+        return route.fulfill({ json: { ...evidence, securedAt: evidenceSecuredAt, custodyHistory: [], relationships: [] } });
+      }
+      if (url.pathname === '/api/resources/' + id + '/timeline') {
+        if (historyMode === 'outage' || historyMode === 'denied') return route.fulfill({status: historyMode === 'outage' ? 503 : 403, json: {message: 'Fixture detail'}});
+        return route.fulfill({json: {items: historyMode === 'empty' ? [] : [{
+          id: analysisId, eventId: event, resourceId: id, title: 'Převzetí syntetického dokumentu',
+          occurredAt: now, activityType: 'evidence.received', visibility: 'EVENT',
+        }], nextCursor: null}});
+      }
       if (url.pathname === '/api/events/' + event + '/lab') {
         ++labReads;
         assert.equal(url.searchParams.get('evidenceId'), id);
@@ -93,7 +105,7 @@ export async function checkEvidenceReportTabs(browser, base) {
       // The timeline can include a registration event. Verify its label independently from the count.
       expected[2] = expected[2].replace(/ 0$/, '');
       for (const [index, label] of expected.entries()) {
-        const button = index === 2 ? translated.getByRole('button', { name: new RegExp('^' + label + ' [0-9]+$') }) : translated.getByRole('button', { name: label, exact: true });
+        const button = index === 2 ? translated.getByRole('button', { name: new RegExp('^' + label + '$') }) : translated.getByRole('button', { name: label, exact: true });
         await button.waitFor();
         assert.equal(await button.getAttribute('aria-pressed'), String(index === 5));
       }
@@ -124,6 +136,35 @@ export async function checkEvidenceReportTabs(browser, base) {
     await openLabel.click();
     await sticker.getByText('Typ: Dokument', { exact: true }).waitFor();
     assert.equal(await sticker.locator('[class~="evidence-label-box"] time').count(), 0, 'Registration time is not a fallback for an unsecured item');
+    locale = 'cs';
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({width, height: 844});
+      historyMode = 'outage';
+      await page.goto(base + path + '?from=fixture&tab=timeline', {waitUntil:'domcontentloaded'});
+      const failure = page.getByRole('alert').getByText('Historii důkazu se nepodařilo načíst.', {exact: true});
+      const empty = page.getByText('Žádné události v historii důkazu', {exact: true});
+      const entry = page.getByText('Převzetí syntetického dokumentu', {exact: true});
+      const retry = page.getByRole('button', {name:'Zkusit znovu', exact:true});
+      await failure.waitFor();
+      assert.equal(await empty.count(), 0);
+      historyMode = 'ready';
+      const originalDetails = detailReads;
+      await retry.press('Enter');
+      await entry.waitFor();
+      assert.equal(detailReads, originalDetails, 'Retry history only, without reloading the evidence');
+      assert.equal(page.url(), base + path + '?from=fixture&tab=timeline');
+      await overview.click();
+      historyMode = 'denied';
+      await sections.getByRole('button', {name:'Časová osa', exact:true}).click();
+      await page.getByRole('alert').getByText('Historie důkazu není přístupná.', {exact:true}).waitFor();
+      assert.equal(await retry.count(), 0);
+      assert.equal(await entry.count(), 0);
+      await overview.click();
+      historyMode = 'empty';
+      await sections.getByRole('button', {name:'Časová osa', exact:true}).click();
+      await empty.waitFor();
+    }
+    console.log('Evidence history: the API envelope shows recorded events, retry stays on the same item, and denial is not an empty history.');
     assert.deepEqual(errors, []);
     console.log('Evidence browser check passed: navigable lab deep link and print target, scoped fallback, history at 390 px.');
   } finally { await context.close(); }
