@@ -162,4 +162,50 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     console.log('Legal reply revision: a refresh keeps the draft, blocks the old revision, and only explicit review followed by submit sends the new revision.');
     console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery with retained disabled draft, denial, and confirmed empty.');
   } finally { await context.close(); }
+  await checkLegalRequestLocales(browser, base);
+}
+
+// Keep the populated inbox and assigned reply in the chosen language.
+async function checkLegalRequestLocales(browser, base) {
+  const event='ad577a03-3fe0-47ac-9276-3af97f662f11', user='ad577a03-3fe0-47ac-9276-3af97f662f12';
+  const now='2020-01-02T16:20:00Z';
+  const operation={id:event,name:'Ukázkové cvičení',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
+  const request={id:'pending',eventId:event,status:'IN_PROGRESS',subject:'REQ-014 · Podklad ke spisu',dueAt:'2020-02-01T10:00:00Z',kind:'DOCUMENT',createdAt:now,revision:2,details:'Pouze syntetická data.',history:[],canOpenCase:true,courtCaseId:'c-test',canRespond:true};
+  for(const [locale, width, copy] of [
+   ['de',390,['Anfragen','Version 2','Antworten','Frist','Überfällig','In der Gerichtsakte öffnen','Auf Anfrage antworten','Antwortstatus','Antwort / Ergebnis','Verfügbare Unterlage anhängen','Antwort senden','Abbrechen']],
+   ['pl',1440,['wniosków','Wersja 2','Odpowiedzi','Termin','Po terminie','Otwórz w sprawie sądowej','Odpowiedz na wniosek','Status odpowiedzi','Odpowiedź / wnioski','Dołącz dostępny materiał','Wyślij odpowiedź','Anuluj']],
+  ]){
+   const context=await browser.newContext({locale,viewport:{width,height:844},serviceWorkers:'block'});
+   await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
+   try {
+   const page=await context.newPage(); const writes=[];
+   page.setDefaultTimeout(12000);
+   await page.route(base+'/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(route.request().method()!=='GET'){writes.push(path);return route.abort();}
+    if(path==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'legal@example.invalid',displayName:'Test'},memberships:[{eventId:event,status:'ACTIVE',permissions:['court.request.read','court.request.create','court.request.respond','court.read'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
+    if(path==='/api/events')return route.fulfill({json:[operation]});
+    if(path==='/api/preferences/me')return route.fulfill({json:{locale,timezone:'Europe/Prague'}});
+    if(path.endsWith('/legal-requests'))return route.fulfill({json:[request]});
+    if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
+    return route.fulfill({status:404,json:{message:'Only isolated fixture data'}});
+   });
+   await page.goto(base+'/events/'+event+'/legal-requests',{waitUntil:'domcontentloaded',timeout:55000});
+   const main=page.locator('.legal-inbox-workspace'), row=main.getByRole('article').filter({hasText:request.subject});
+   await row.waitFor({timeout:30000});
+   await main.getByRole('status').filter({hasText:'1 / 1 '+copy[0]}).waitFor();
+   for(const label of copy.slice(1,5))await row.getByText(label,{exact:false}).first().waitFor();
+   await row.getByRole('link',{name:copy[5],exact:true}).waitFor();
+   await row.getByRole('button',{name:copy[6],exact:true}).click();
+   await row.locator('label').filter({hasText:copy[7]}).locator('select').waitFor();
+   await row.getByRole('textbox',{name:copy[8],exact:true}).fill('Syntetická odpověď.');
+   await row.getByText(copy[9],{exact:true}).first().waitFor();
+   assert(await row.getByRole('button',{name:copy[10],exact:true}).isEnabled());
+   await row.getByRole('button',{name:copy[11],exact:true}).click();
+   assert.deepEqual(writes,[]);
+   console.log(locale,width,'Populated queue and reply controls localized; no writes');
+   } finally {
+     await context.close();
+   }
+  }
 }
