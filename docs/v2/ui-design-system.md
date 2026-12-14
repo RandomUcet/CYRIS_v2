@@ -13,15 +13,15 @@
 - **Work Surfaces (Light Default):** Neutral cool canvas `--bg-canvas: #F5F6F7`, working panel `--bg-panel: #FFFFFF`, subtle secondary surface `--bg-surface: #F0F2F4`, crisp borders (`#E7EAEE` subtle, `#D9DEE5` default, `#B8C1CC` strong).
 
 ### CYRIS-Specific Operational Palette
-- **Operational Accent (`--accent-primary`):** Steel-blue / petrol `#1E607A` (`#174B60` hover, `rgba(30, 96, 122, 0.11)` active tint, `#1E607A` focus ring). Distinguishes operational navigation, links, active contextual selection, and interactive focus from CYLAB brand orange and from semantic statuses.
+- **Operational Accent (`--accent-primary`):** Steel-blue / petrol `#1E607A` (`#174B60` hover, `rgba(30, 96, 122, 0.11)` active tint, `#1E607A` focus ring, `--btn-primary-bg: #1E607A`). Distinguishes operational navigation, links, active contextual selection, and interactive focus from CYLAB brand orange and from semantic statuses.
 - **Functional Status Colors (Never Blended with Brand Orange):**
-  - Success / Clear: `--status-success: #10B981`
-  - Warning / Caution: `--status-warning: #F59E0B`
-  - Danger / Critical / Blocked: `--status-danger: #EF4444`
-  - Info / Telemetry: `--status-info: #0EA5E9`
-  - Restricted / Judicial Seal: `--status-restricted: #8B5CF6`
-  - Neutral / Archived: `--status-neutral: #64748B`
-- **Dark Theme (`[data-theme="dark"]`):** Deep graphite canvas (`#17191C`), elevated panels (`#1F2226`), subtle surface (`#262A2F`), crisp borders (`#353B43`), high-contrast slate text (`#F1F5F9` / `#B8C0CC`), `#222426` sidebar, `#E86A2C` orange, and `#4EA3C4` steel-blue operational accent.
+  - Success / Clear: `--status-success: #10B981` (`#34D399` in dark mode)
+  - Warning / Caution: `--status-warning: #F59E0B` (`#FBBF24` in dark mode)
+  - Danger / Critical / Blocked: `--status-danger: #EF4444` (`#F87171` in dark mode)
+  - Info / Telemetry: `--status-info: #0EA5E9` (`#38BDF8` in dark mode)
+  - Restricted / Judicial Seal: `--status-restricted: #8B5CF6` (`#A78BFA` in dark mode)
+  - Neutral / Archived: `--status-neutral: #64748B` (`#94A3B8` in dark mode)
+- **Dark Theme (`:root[data-theme="dark"]`):** Deep graphite canvas (`#17191C`), elevated panels (`#1F2226`), subtle surface (`#262A2F`), crisp borders (`#353B43`), high-contrast slate text (`#F1F5F9` / `#B8C0CC`), `#222426` sidebar (`--bg-sidebar-hover` `#35383C`), `#E86A2C` orange, `#4EA3C4` link/focus accent, and `#1D6480` primary action fill (`--btn-primary-bg`, maintaining WCAG AA+ white-text contrast on `btn-primary` and `.topbar-broadcast-trigger`).
 
 ### Typography, Spacing & Geometry
 - **Sans-serif:** `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif` (13px base body, tabular numerals for counts, compact 18–22px page titles).
@@ -52,7 +52,11 @@
 
 ### Track A — Implemented / P0 Reference Foundations (`ag/cylab-design-foundation`)
 1. **Sign-in (`apps/web/src/app/page.tsx`, `.login-card`):** Compact `420px` rectangular surface (`6px` radius, `1px` border), CYLAB graphite header (`#313131`) with crisp white+orange `CyrisWordmark`, `3px` `#E15C19` top/bottom signal rule, local/LDAP/OIDC selector preserving clean focus states, high-contrast `#E15C19` primary Sign-in CTA, and restrained `CzechCybertron · CylabLogo` footer.
-2. **Shared Shell (`SideNav.module.css`, `TopBar.module.css`):** Tokenized CYLAB graphite sidebar + `#1E607A` steel-blue active states on light `#F5F6F7` / `#FFFFFF` working canvas, supporting both light and `[data-theme="dark"]`.
+2. **Shared Shell, Theme Switching & 4-Locale Consistency (`SideNav.module.css`, `TopBar.tsx`, `PreferencesContext.tsx`, `DataTable.tsx`, `admin/layout.tsx`, `i18n.ts`):**
+   - Tokenized CYLAB graphite sidebar (`--bg-sidebar-hover`) + `#1E607A` / `#4EA3C4` active operational states on light `#F5F6F7` and `:root[data-theme="dark"]` `#17191C` canvases.
+   - End-to-end **Light / Dark / System** appearance preference in `PreferencesContext` (`cyris_theme` localStorage persistence + `prefers-color-scheme: dark` sync + `document.documentElement.dataset.theme`), exposed via a 4-locale segmented toggle (`pref.theme*`) inside the `TopBar` user menu (with `pref.language` Polish `Język` fix).
+   - 4-locale (`cs`/`en`/`de`/`pl`) coverage on shared `DataTable` pagination controls and `AdminLayout` access boundaries.
+   - Verified on `1440px` desktop + `390px` mobile across Sign-in, My Work, Tasks, Cases, Forensics, Communications, EXCON, and Admin System Health (`0` page errors, `0` 5xx responses, `0px` horizontal overflow).
 
 ### Track B — P0 Beta Administration Spec (Coordinate with UI Owner for `#373`)
 3. **Platform User Administration (`/admin/users` + unified `#373` account workflow):**

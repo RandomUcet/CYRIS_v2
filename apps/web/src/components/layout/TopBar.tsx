@@ -5,8 +5,8 @@ import styles from './TopBar.module.css';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
-import { usePreferences } from '@/contexts/PreferencesContext';
-import { Menu, Search, ChevronDown, User, LogOut, Calendar, Shield, Send } from 'lucide-react';
+import { usePreferences, type ThemePreference } from '@/contexts/PreferencesContext';
+import { Menu, Search, ChevronDown, User, LogOut, Calendar, Shield, Send, Sun, Moon, Monitor } from 'lucide-react';
 import { StatusBadge } from '../common/Badges';
 import { OperationalHoldSlot } from './EventOperationalHoldNotice';
 import { EventSwitcherModal } from './EventSwitcherModal';
@@ -35,7 +35,7 @@ interface TopBarProps {
 export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcrumbs = [] }: TopBarProps) {
   const { currentUser, isPlatformAdmin, hasPermission, logout, viewAs } = useAuth();
   const { selectedEvent, events } = useEvent();
-  const { locale, timezone, setLocale, setTimezone, t } = usePreferences();
+  const { locale, timezone, theme, setLocale, setTimezone, setTheme, t } = usePreferences();
   const trBar = (csText: string, enText: string, deText: string, plText: string) =>
     locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
@@ -286,7 +286,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                             alignItems: 'center',
                             gap: '4px',
                             padding: '4px 6px',
-                            background: locale === l.code ? 'rgba(56, 189, 248, 0.15)' : 'var(--bg-surface)',
+                            background: locale === l.code ? 'var(--accent-subtle)' : 'var(--bg-surface)',
                             border: locale === l.code ? '1px solid var(--accent-active)' : '1px solid var(--border-subtle)',
                             borderRadius: 'var(--radius-xs)',
                             fontSize: '11px',
@@ -298,6 +298,49 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                           <span>{l.name}</span>
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* Appearance Theme Selector */}
+                  <div style={{ padding: '4px 8px', marginBottom: '8px' }}>
+                    <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px', textTransform: 'uppercase' }}>
+                      {t('pref.theme')}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px' }}>
+                      {(
+                        [
+                          { value: 'light' as ThemePreference, label: t('pref.themeLight'), Icon: Sun },
+                          { value: 'dark' as ThemePreference, label: t('pref.themeDark'), Icon: Moon },
+                          { value: 'system' as ThemePreference, label: t('pref.themeSystem'), Icon: Monitor },
+                        ]
+                      ).map(({ value, label, Icon }) => {
+                        const active = theme === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={active}
+                            data-theme-option={value}
+                            onClick={() => setTheme(value)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '4px',
+                              padding: '4px 6px',
+                              background: active ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                              border: active ? '1px solid var(--accent-active)' : '1px solid var(--border-subtle)',
+                              borderRadius: 'var(--radius-xs)',
+                              fontSize: '11px',
+                              cursor: 'pointer',
+                              color: active ? 'var(--accent-active)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            <Icon size={11} aria-hidden="true" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
