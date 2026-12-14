@@ -266,6 +266,15 @@ const de: Record<string,string> = {
   "Exercise administration": "Einsatzverwaltung",
   "Identity & access": "Identität & Zugriff",
   "System & operations": "System & Betrieb",
+  "Žádosti o důkazy a posudky": "Beweis- und Gutachtenanfragen",
+  "Filter records...": "Einträge filtern…",
+  "Clear": "Zurücksetzen",
+  "Tým": "Einheit",
+  "Unit": "Einheit",
+  "Akce záznamu": "Datensatzaktionen",
+};
+const en: Record<string,string> = {
+  "Žádosti o důkazy a posudky": "Evidence & expert requests",
 };
 const pl: Record<string,string> = {
   "Work & overview": "Praca i przegląd",
@@ -286,11 +295,17 @@ const pl: Record<string,string> = {
   "Exercise administration": "Administracja operacji",
   "Identity & access": "Tożsamość i dostęp",
   "System & operations": "System i działanie",
+  "Žádosti o důkazy a posudky": "Wnioski o dowody i opinie",
+  "Filter records...": "Filtruj rekordy…",
+  "Clear": "Wyczyść",
+  "Tým": "Zespół",
+  "Unit": "Zespół",
+  "Akce záznamu": "Akcje rekordu",
 };
 const legacyKeys:Record<string,string>={Overview:'nav.adminOverview',Command:'nav.command',Operations:'nav.operations',Tasks:'nav.tasks',Incidents:'nav.incidents',Registry:'nav.registry',Cases:'nav.cases',Evidence:'nav.evidence',Medical:'nav.medical',Court:'nav.court',Scenario:'nav.scenario',Evaluation:'nav.evaluation',Briefings:'nav.briefings',Documents:'nav.documents',Timeline:'nav.timeline',Administration:'nav.administration',Settings:'nav.settings',Events:'nav.events','Platform overview':'nav.adminOverview','Units & Teams':'nav.units','Users & Access':'nav.users','Roles & Perms':'nav.roles','Audit Log':'nav.audit','Identity Providers':'nav.identity','Integrations & AI':'nav.integrations','Chemical Analysis':'nav.laboratory','Forensics / Technical':'nav.forensics'};
 export const workspaceLabel=(locale:SupportedLocale,label:string)=>{
   if(locale==='cs')return cs[label]??label;
-  if(locale==='en')return label;
+  if(locale==='en')return en[label]??label;
   if(locale==='de'&&de[label])return de[label]!;
   if(locale==='pl'&&pl[label])return pl[label]!;
   return legacyKeys[label]?translate(locale,legacyKeys[label]!):label;

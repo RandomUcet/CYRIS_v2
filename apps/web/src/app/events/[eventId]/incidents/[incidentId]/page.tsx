@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import React, { useEffect, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
@@ -30,9 +31,10 @@ import {
 
 export default function IncidentDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const { formatTime, locale } = usePreferences();
   const cs = locale === 'cs';
+  const tr = (csText: string, enText: string, deText: string, plText: string) =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
   const eventId = params.eventId as string;
   const incidentId = params.incidentId as string;
   const { hasPermission, viewAs } = useAuth();
@@ -44,15 +46,39 @@ export default function IncidentDetailPage() {
   const [incidentData, setIncidentData] = useState<any>(null);
   const [timelineItems, setTimelineItems] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
 
-  // Edit Modal
+  const detailAbort = useRef<AbortController | null>(null);
+  const timelineAbort = useRef<AbortController | null>(null);
+
+  // Edit Modal (aligns cleanly with IncidentStatusSchema & UpdateIncidentRequestSchema.description)
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editStatus, setEditStatus] = useState('REPORTED');
+  const [editStatus, setEditStatus] = useState('NEW');
   const [editPriority, setEditPriority] = useState('HIGH');
-  const [editSummary, setEditSummary] = useState('');
+  const [editDescription, setEditDescription] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const draftRestoredRef = useRef(false);
+
+  const isTriageDraftDirty = Boolean(
+    incidentData &&
+      (editStatus !== (incidentData.status || 'NEW') ||
+        editPriority !== (incidentData.priority || 'HIGH') ||
+        editDescription !== (incidentData.description || incidentData.summary || ''))
+  );
+
+  const { hasRestoredDraft: hasTriageDraft, clearDraft: clearTriageDraft } = useUnsavedDraft({
+    storageKey: `incident-triage:${eventId}:${incidentId}`,
+    value: { status: editStatus, priority: editPriority, description: editDescription },
+    isDirty: isTriageDraftDirty,
+    onRestore: (saved) => {
+      draftRestoredRef.current = true;
+      if (saved.status) setEditStatus(saved.status);
+      if (saved.priority) setEditPriority(saved.priority);
+      if (typeof saved.description === 'string') setEditDescription(saved.description);
+    },
+  });
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
@@ -72,49 +98,68 @@ export default function IncidentDetailPage() {
   const canLink = !viewAs && hasPermission('registry.relationship.manage', eventId);
 
   const fetchIncidentDetails = async () => {
+    detailAbort.current?.abort();
+    const controller = new AbortController();
+    detailAbort.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getIncident(eventId, incidentId);
+      const res = await apiClient.getIncident(eventId, incidentId, controller.signal);
+      if (controller.signal.aborted) return;
       if (res.ok && res.data) {
         setIncidentData(res.data);
-        setEditStatus(res.data.status || 'REPORTED');
-        setEditPriority(res.data.priority || 'HIGH');
-        setEditSummary(res.data.summary || '');
+        if (!draftRestoredRef.current) {
+          setEditStatus(res.data.status || 'NEW');
+          setEditPriority(res.data.priority || 'HIGH');
+          setEditDescription(res.data.description || res.data.summary || '');
+        }
       } else {
-        setError(res.error || 'Failed to load incident record');
+        setError(res.error || tr('Nepodařilo se načíst záznam incidentu.', 'Failed to load incident record', 'Vorfallsdatensatz konnte nicht geladen werden.', 'Nie udało się wczytać incydentu.'));
       }
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      if (!controller.signal.aborted) {
+        setError(err.message || tr('Chyba sítě.', 'Network error', 'Netzwerkfehler', 'Błąd sieci'));
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   const fetchTimeline = async () => {
+    timelineAbort.current?.abort();
+    const controller = new AbortController();
+    timelineAbort.current = controller;
     setTimelineLoading(true);
+    setTimelineError(null);
     try {
-      const res = await apiClient.getResourceTimeline(incidentId);
+      const res = await apiClient.getResourceTimeline(incidentId, controller.signal);
+      if (controller.signal.aborted) return;
       if (res.ok && res.data) {
         setTimelineItems(Array.isArray(res.data) ? res.data : []);
+      } else {
+        setTimelineError(res.error || tr('Časová osa je nedostupná.', 'Timeline is unavailable.', 'Zeitleiste nicht verfügbar.', 'Oś czasu jest niedostępna.'));
       }
-    } catch (err) {
-      console.error('Failed to load incident timeline', err);
+    } catch (err: any) {
+      if (!controller.signal.aborted) {
+        setTimelineError(err?.message || tr('Chyba načtení časové osy.', 'Failed to load incident timeline.', 'Zeitleiste konnte nicht geladen werden.', 'Nie udało się wczytać osi czasu.'));
+      }
     } finally {
-      setTimelineLoading(false);
+      if (!controller.signal.aborted) setTimelineLoading(false);
     }
   };
 
   useEffect(() => {
     if (eventId && incidentId) {
-      fetchIncidentDetails();
+      void fetchIncidentDetails();
     }
+    return () => detailAbort.current?.abort();
   }, [eventId, incidentId]);
 
   useEffect(() => {
     if (incidentId && activeTab === 'timeline') {
-      fetchTimeline();
+      void fetchTimeline();
     }
+    return () => timelineAbort.current?.abort();
   }, [incidentId, activeTab]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -126,17 +171,19 @@ export default function IncidentDetailPage() {
       const res = await apiClient.updateIncident(eventId, incidentId, {
         status: editStatus,
         priority: editPriority,
-        summary: editSummary,
+        description: editDescription,
       });
 
       if (res.ok) {
+        draftRestoredRef.current = false;
+        clearTriageDraft();
         setShowEditModal(false);
-        fetchIncidentDetails();
+        await fetchIncidentDetails();
       } else {
-        setEditError(res.error || (cs ? 'Úpravu se nepodařilo uložit.' : 'Update failed.'));
+        setEditError(res.error || tr('Úpravu se nepodařilo uložit.', 'Update failed.', 'Aktualisierung fehlgeschlagen.', 'Nie udało się zapisać zmian.'));
       }
     } catch (err: any) {
-      setEditError(err.message || (cs ? 'Chyba sítě.' : 'Network error.'));
+      setEditError(err.message || tr('Chyba sítě.', 'Network error.', 'Netzwerkfehler.', 'Błąd sieci.'));
     } finally {
       setSavingEdit(false);
     }
@@ -220,27 +267,31 @@ export default function IncidentDetailPage() {
           title={incidentData.title}
           status={<StatusBadge status={incidentData.status} />}
           priority={<PriorityBadge priority={incidentData.priority} />}
-          classification={<span className="badge badge-neutral">OPERATIONAL ALERT</span>}
-          owningUnit={incidentData.owningUnitId ? `Unit: ${incidentData.owningUnitId.slice(0, 8)}` : undefined}
-          lead={incidentData.leadUserId ? `Owner: ${incidentData.leadUserId.slice(0, 8)}` : 'SOC Triage Desk'}
+          classification={<span className="badge badge-neutral">{tr('OPERAČNÍ INCIDENT', 'OPERATIONAL ALERT', 'EINSATZVORFALL', 'INCYDENT OPERACYJNY')}</span>}
+          owningUnit={incidentData.owningUnitName || undefined}
+          lead={incidentData.leadUserName || tr('Třídicí pracoviště', 'Triage Desk', 'Triage-Stelle', 'Stanowisko triażu')}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
+                type="button"
                 onClick={() => setInspectorOpen(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {inspectorOpen ? tr('Skrýt detail', 'Hide', 'Ausblenden', 'Ukryj') : tr('Inspektor', 'Inspect', 'Inspektor', 'Inspektor')}
               </button>
               {canUpdate && (
                 <button
+                  type="button"
                   onClick={() => setShowEditModal(true)}
                   className="btn btn-secondary"
                   style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
                   <Edit2 size={13} />
-                  Update Triage
+                  {hasTriageDraft
+                    ? tr('Pokračovat v úpravě', 'Resume triage draft', 'Entwurf fortsetzen', 'Wznów edycję')
+                    : tr('Upravit třídění', 'Update triage', 'Triage aktualisieren', 'Aktualizuj triaż')}
                 </button>
               )}
             </div>
@@ -250,9 +301,9 @@ export default function IncidentDetailPage() {
         {/* Tabs */}
         <RecordTabs
           tabs={[
-            { id: 'overview', label: 'Triage Overview', icon: <AlertTriangle size={14} /> },
-            { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
-            { id: 'relations', label: 'Affected Resources & Graph', count: relationships.length, icon: <Share2 size={14} /> },
+            { id: 'overview', label: tr('Přehled třídění', 'Triage overview', 'Triage-Übersicht', 'Przegląd triażu'), icon: <AlertTriangle size={14} /> },
+            { id: 'timeline', label: tr('Časová osa', 'Timeline', 'Zeitleiste', 'Oś czasu'), count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'relations', label: tr('Dotčené zdroje a graf', 'Affected resources & graph', 'Betroffene Ressourcen', 'Powiązane zasoby'), count: relationships.length, icon: <Share2 size={14} /> },
           ]}
           activeTab={activeTab}
           onChange={(tab) => setActiveTab(tab as any)}
@@ -261,6 +312,37 @@ export default function IncidentDetailPage() {
         {/* Body */}
         <div style={{ flex: 1, display: 'flex', position: 'relative', overflow: 'hidden' }}>
           <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
+            {hasTriageDraft && canUpdate && !showEditModal && (
+              <div className="draft-notice" role="status">
+                <span>
+                  {tr(
+                    'Máte rozpracované změny třídění tohoto incidentu.',
+                    'Unsaved triage edits were restored for this incident.',
+                    'Ungespeicherte Triage-Änderungen wurden wiederhergestellt.',
+                    'Przywrócono niezapisane zmiany triażu tego incydentu.'
+                  )}
+                </span>
+                <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                  <button type="button" className="btn btn-secondary" style={{ fontSize: '11px', padding: '3px 10px' }} onClick={() => setShowEditModal(true)}>
+                    {tr('Otevřít koncept', 'Open draft', 'Entwurf öffnen', 'Otwórz wersję roboczą')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: '11px', padding: '3px 8px' }}
+                    onClick={() => {
+                      draftRestoredRef.current = false;
+                      clearTriageDraft();
+                      setEditStatus(incidentData.status || 'NEW');
+                      setEditPriority(incidentData.priority || 'HIGH');
+                      setEditDescription(incidentData.description || incidentData.summary || '');
+                    }}
+                  >
+                    {tr('Zahodit', 'Discard', 'Verwerfen', 'Odrzuć')}
+                  </button>
+                </div>
+              </div>
+            )}
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -283,10 +365,10 @@ export default function IncidentDetailPage() {
                       marginBottom: '8px',
                     }}
                   >
-                    Incident Summary & Impact
+                    {tr('Souhrn a dopad incidentu', 'Incident summary & impact', 'Vorfallszusammenfassung & Auswirkung', 'Podsumowanie i wpływ incydentu')}
                   </div>
-                  <div style={{ fontSize: '13px', color: 'var(--color-text-main)', lineHeight: '1.6' }}>
-                    {incidentData.summary || 'No detailed impact summary documented.'}
+                  <div style={{ fontSize: '13px', color: 'var(--color-text-main)', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>
+                    {incidentData.description || incidentData.summary || tr('Podrobný popis dopadu zatím nebyl doplněn.', 'No detailed impact description documented.', 'Keine detaillierte Auswirkungsbeschreibung vorhanden.', 'Brak szczegółowego opisu wpływu.')}
                   </div>
                 </div>
 
@@ -356,11 +438,13 @@ export default function IncidentDetailPage() {
             {activeTab === 'timeline' && (
               <div>
                 <div style={{ marginBottom: '14px', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                  Chronological event history for Incident{' '}
+                  {tr('Chronologická historie incidentu', 'Chronological event history for incident', 'Chronologischer Verlauf für Vorfall', 'Chronologiczna historia incydentu')}{' '}
                   <strong style={{ color: 'var(--color-text-main)' }}>{incidentData.incidentNumber}</strong>.
                 </div>
                 {timelineLoading ? (
-                  <LoadingState message="Reconstructing incident timeline..." />
+                  <LoadingState message={tr('Načítám časovou osu…', 'Reconstructing incident timeline...', 'Lade Zeitleiste…', 'Wczytuję oś czasu…')} />
+                ) : timelineError ? (
+                  <ErrorState message={timelineError} onRetry={() => void fetchTimeline()} />
                 ) : (
                   <TimelineView items={timelineItems} />
                 )}
@@ -453,10 +537,12 @@ export default function IncidentDetailPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Edit2 size={15} color="var(--color-accent-ops)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Update Incident Triage Status
+                    {tr('Aktualizovat třídění incidentu', 'Update Incident Triage Status', 'Vorfall-Triage aktualisieren', 'Aktualizuj status triażu')}
                   </span>
                 </div>
                 <button
+                  type="button"
+                  aria-label={tr('Zavřít', 'Close', 'Schließen', 'Zamknij')}
                   onClick={() => setShowEditModal(false)}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
                 >
@@ -473,7 +559,7 @@ export default function IncidentDetailPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      Status
+                      {tr('Stav', 'Status', 'Status', 'Status')}
                     </label>
                     <select
                       value={editStatus}
@@ -481,17 +567,17 @@ export default function IncidentDetailPage() {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      <option value="REPORTED">Reported</option>
-                      <option value="TRIAGED">Triaged</option>
-                      <option value="CONTAINED">Contained</option>
-                      <option value="RESOLVED">Resolved</option>
-                      <option value="CLOSED">Closed</option>
+                      <option value="NEW">{tr('Nový', 'New', 'Neu', 'Nowy')}</option>
+                      <option value="ACTIVE">{tr('Aktivní', 'Active', 'Aktiv', 'Aktywny')}</option>
+                      <option value="CONTAINED">{tr('Izolováno', 'Contained', 'Eingedämmt', 'Odizolowany')}</option>
+                      <option value="RESOLVED">{tr('Vyřešeno', 'Resolved', 'Behoben', 'Rozwiązany')}</option>
+                      <option value="CLOSED">{tr('Uzavřeno', 'Closed', 'Geschlossen', 'Zamknięty')}</option>
                     </select>
                   </div>
 
                   <div>
                     <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      Severity
+                      {tr('Závažnost', 'Severity', 'Schweregrad', 'Priorytet')}
                     </label>
                     <select
                       value={editPriority}
@@ -499,22 +585,22 @@ export default function IncidentDetailPage() {
                       className="select-field"
                       style={{ width: '100%' }}
                     >
-                      <option value="LOW">Low</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="HIGH">High</option>
-                      <option value="CRITICAL">Critical</option>
+                      <option value="LOW">{tr('Nízká', 'Low', 'Niedrig', 'Niski')}</option>
+                      <option value="MEDIUM">{tr('Střední', 'Medium', 'Mittel', 'Średni')}</option>
+                      <option value="HIGH">{tr('Vysoká', 'High', 'Hoch', 'Wysoki')}</option>
+                      <option value="CRITICAL">{tr('Kritická', 'Critical', 'Kritisch', 'Krytyczny')}</option>
                     </select>
                   </div>
                 </div>
 
                 <div style={{ marginBottom: '18px' }}>
                   <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                    Updated Impact Summary
+                    {tr('Popis dopadu a průběhu', 'Updated impact description', 'Aktualisierte Auswirkungsbeschreibung', 'Opis wpływu i przebiegu')}
                   </label>
                   <textarea
                     rows={4}
-                    value={editSummary}
-                    onChange={(e) => setEditSummary(e.target.value)}
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
                     className="input-field"
                     style={{ width: '100%', resize: 'vertical' }}
                   />
@@ -527,10 +613,10 @@ export default function IncidentDetailPage() {
                     className="btn btn-secondary"
                     disabled={savingEdit}
                   >
-                    Cancel
+                    {tr('Zrušit', 'Cancel', 'Abbrechen', 'Anuluj')}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={savingEdit}>
-                    {savingEdit ? 'Saving...' : 'Save Triage'}
+                    {savingEdit ? tr('Ukládám…', 'Saving...', 'Speichere…', 'Zapisuję…') : tr('Uložit třídění', 'Save Triage', 'Triage speichern', 'Zapisz triaż')}
                   </button>
                 </div>
               </form>

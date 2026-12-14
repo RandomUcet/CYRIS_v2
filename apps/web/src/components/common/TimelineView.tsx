@@ -15,11 +15,13 @@ interface TimelineViewProps {
 
 export function TimelineView({
   items,
-  emptyTitle = 'No timeline events recorded',
-  emptyDescription = 'No operational activities have been logged for this scope yet.',
+  emptyTitle,
+  emptyDescription,
   onExplainActivity,
 }: TimelineViewProps) {
   const { locale, timezone } = usePreferences();
+  const tr = (csText: string, enText: string, deText: string, plText: string) =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   const toggleExpand = (id: string) => {
@@ -27,7 +29,12 @@ export function TimelineView({
   };
 
   if (!items || items.length === 0) {
-    return <EmptyState title={emptyTitle} description={emptyDescription} />;
+    return (
+      <EmptyState
+        title={emptyTitle || tr('Žádné události v časové ose', 'No timeline events recorded', 'Keine Zeitleistenereignisse', 'Brak zdarzeń na osi czasu')}
+        description={emptyDescription || tr('V tomto kontextu zatím nebyly zaznamenány žádné aktivity.', 'No operational activities have been logged for this scope yet.', 'In diesem Bereich wurden noch keine Aktivitäten protokolliert.', 'W tym zakresie nie zarejestrowano jeszcze żadnych działań.')}
+      />
+    );
   }
 
   return (
@@ -97,7 +104,7 @@ export function TimelineView({
 
               {item.reason && !isExpanded && (
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                  Reason: {item.reason}
+                  {tr('Důvod', 'Reason', 'Begründung', 'Powód')}: {item.reason}
                 </div>
               )}
 
@@ -105,37 +112,20 @@ export function TimelineView({
                 <div className="timeline-details">
                   {item.reason && (
                     <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Reason:</strong> {item.reason}
-                    </div>
-                  )}
-
-                  {item.actorUserId && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Actor ID:</strong> <code>{item.actorUserId}</code>
-                    </div>
-                  )}
-
-                  {item.causationId && (
-                    <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Triggered / Caused by:</strong>{' '}
-                      <code>{item.causationId}</code>
+                      <strong style={{ color: 'var(--text-secondary)' }}>{tr('Důvod', 'Reason', 'Begründung', 'Powód')}:</strong> {item.reason}
                     </div>
                   )}
 
                   {item.relatedResourceIds && item.relatedResourceIds.length > 0 && (
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '2px' }}>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Related Resources:</strong>
-                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                        {item.relatedResourceIds.map((rid) => (
-                          <code key={rid}>{rid.slice(0, 8)}…</code>
-                        ))}
-                      </div>
+                    <div>
+                      <strong style={{ color: 'var(--text-secondary)' }}>{tr('Navázané záznamy', 'Related records', 'Verknüpfte Datensätze', 'Powiązane rekordy')}:</strong>{' '}
+                      <span>{item.relatedResourceIds.length}</span>
                     </div>
                   )}
 
                   {item.source && (
                     <div>
-                      <strong style={{ color: 'var(--text-secondary)' }}>Source:</strong> {item.source}
+                      <strong style={{ color: 'var(--text-secondary)' }}>{tr('Zdroj', 'Source', 'Quelle', 'Źródło')}:</strong> {item.source}
                     </div>
                   )}
 
@@ -151,7 +141,7 @@ export function TimelineView({
                         style={{ fontSize: '11px', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                       >
                         <HelpCircle size={11} style={{ color: 'var(--accent-active)' }} />
-                        Explain Causation
+                        {tr('Vysvětlit souvislost', 'Explain causation', 'Ursache erklären', 'Wyjaśnij powiązanie')}
                       </button>
                     </div>
                   )}

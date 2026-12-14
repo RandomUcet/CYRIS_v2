@@ -2286,6 +2286,7 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
 /* Global EXCON quick action in all authenticated workspaces, including /admin. */
 .topbar-broadcast-trigger{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;min-width:0;max-width:180px;padding:5px 10px;background:var(--btn-primary-bg);color:white;border:1px solid var(--btn-primary-bg);border-radius:var(--radius-xs);font:inherit;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
 .topbar-broadcast-trigger:hover{background:var(--btn-primary-hover)}
+.draft-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:12px;background:var(--status-warning-bg);border:1px solid var(--border-default);border-left:3px solid var(--status-warning);border-radius:var(--radius-sm);font-size:12px;color:var(--text-primary)}
 .topbar-broadcast-trigger:focus-visible{outline:2px solid var(--border-focus);outline-offset:2px}
 @media(max-width:860px){.topbar-broadcast-trigger{width:34px;padding:5px}.topbar-broadcast-trigger span{display:none}}
 

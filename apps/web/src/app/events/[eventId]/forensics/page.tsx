@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
@@ -70,6 +71,29 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   const canRequest = !viewAs&&hasPermission('forensics.request',eventId);
   const alive=React.useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const isForensicDraftDirty = Boolean(
+    formData.purpose.trim() ||
+      formData.methodology.trim() ||
+      formData.evidenceId?.trim() ||
+      formData.deviceId?.trim() ||
+      formData.analysisType !== 'DISK_IMAGE' ||
+      formData.priority !== 'MEDIUM'
+  );
+  const { hasRestoredDraft: hasForensicDraft, clearDraft: clearForensicDraft } = useUnsavedDraft({
+    storageKey: `forensics-create:${eventId}`,
+    value: formData,
+    isDirty: isForensicDraftDirty,
+    onRestore: (saved) => {
+      setFormData({
+        analysisType: saved.analysisType ?? 'DISK_IMAGE',
+        priority: saved.priority ?? 'MEDIUM',
+        purpose: saved.purpose ?? '',
+        methodology: saved.methodology ?? '',
+        evidenceId: saved.evidenceId ?? '',
+        deviceId: saved.deviceId ?? '',
+      });
+    },
+  });
 
   useEffect(()=>{
     if(!showCreateModal||!canRequest)return;
@@ -132,6 +156,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
       const res = await apiClient.createForensicAnalysis(eventId, payload);
       if(!alive.current)return;
       if (res.ok && res.data) {
+        clearForensicDraft();
         setShowCreateModal(false);
         setFormData({
           analysisType: 'DISK_IMAGE',
@@ -246,6 +271,42 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
             )}
           </div>
         </header>
+
+        {hasForensicDraft && canRequest && !showCreateModal && (
+          <div className="draft-notice" role="status">
+            <span>
+              {tr(
+                'An unsaved forensic analysis request draft was restored.',
+                'Rozpracovaná žádanka o forenzní analýzu byla obnovena.',
+                'Ein ungespeicherter Entwurf für eine forensische Analyse wurde wiederhergestellt.',
+                'Przywrócono niezapisaną wersję roboczą zlecenia kryminalistycznego.'
+              )}
+            </span>
+            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+              <button type="button" className="btn btn-secondary" style={{ fontSize: '11px', padding: '3px 10px' }} onClick={() => setShowCreateModal(true)}>
+                {tr('Open draft', 'Otevřít koncept', 'Entwurf öffnen', 'Otwórz wersję roboczą')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: '11px', padding: '3px 8px' }}
+                onClick={() => {
+                  clearForensicDraft();
+                  setFormData({
+                    analysisType: 'DISK_IMAGE',
+                    priority: 'MEDIUM',
+                    purpose: '',
+                    methodology: '',
+                    evidenceId: '',
+                    deviceId: '',
+                  });
+                }}
+              >
+                {tr('Discard', 'Zahodit', 'Verwerfen', 'Odrzuć')}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className={workStyles.views} role="group" aria-label={tr('Work view', 'Pracovní pohled', 'Arbeitsansicht', 'Widok pracy')}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={workStyles.view} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?tr('All accessible','Vše dostupné','Alle zugänglichen','Wszystkie dostępne'):value==='requested'?tr('My requests','Moje žádanky','Meine Anfragen','Moje zlecenia'):tr('My work and unclaimed team requests','Moje práce a nepřevzaté žádanky týmu','Meine Arbeit & offene Teamanfragen','Moja praca i nieprzypisane zlecenia zespołu')}</button>)}</div>
         <FilterBar

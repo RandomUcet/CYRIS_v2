@@ -35,6 +35,7 @@ test('TopBar renders localized 3-option appearance switcher without hardcoded cy
   assert.match(topBar, /t\('pref\.themeDark'\)/);
   assert.match(topBar, /t\('pref\.themeSystem'\)/);
   assert.match(topBar, /data-theme-option=\{value\}/);
+  assert.match(topBar, /zIndex:\s*60/);
 });
 
 test('DataTable and AdminLayout cover cs/en/de/pl without binary Czech/English fallback', () => {
@@ -46,4 +47,40 @@ test('DataTable and AdminLayout cover cs/en/de/pl without binary Czech/English f
   assert.ok(adminLayout.includes('Verwaltung'));
   assert.ok(adminLayout.includes('Administracja'));
   assert.ok(adminLayout.includes('Powrót do obszaru roboczego'));
+});
+
+test('Incident triage detail/list align with canonical statuses, bind description, and expose zero UUID slices', () => {
+  const detail = read('../app/events/[eventId]/incidents/[incidentId]/page.tsx');
+  assert.ok(!detail.includes('owningUnitId.slice(0, 8)'));
+  assert.ok(!detail.includes('leadUserId.slice(0, 8)'));
+  assert.ok(!detail.includes("value=\"REPORTED\""));
+  assert.ok(!detail.includes("value=\"TRIAGED\""));
+  assert.match(detail, /value="NEW"/);
+  assert.match(detail, /value="ACTIVE"/);
+  assert.match(detail, /description:\s*editDescription/);
+  assert.match(detail, /useUnsavedDraft/);
+
+  const list = read('../app/events/[eventId]/incidents/page.tsx');
+  assert.ok(!list.includes("value: 'REPORTED'"));
+  assert.match(list, /value:\s*'NEW'/);
+  assert.match(list, /value:\s*'ACTIVE'/);
+});
+
+test('Lab queue aborts stale fetches, isolates unit lookup, and renders analystName', () => {
+  const lab = read('../app/events/[eventId]/lab/page.tsx');
+  assert.match(lab, /AbortController/);
+  assert.match(lab, /Promise\.allSettled/);
+  assert.match(lab, /item\.analystName/);
+  assert.match(lab, /useUnsavedDraft/);
+});
+
+test('FilterBar tokens and WorkspaceNavigation legal-requests localization cover all 4 locales', () => {
+  const filterBar = read('../components/common/FilterBar.tsx');
+  assert.ok(!filterBar.includes('rgba(2, 132, 199, 0.1)'));
+  assert.match(filterBar, /var\(--accent-subtle\)/);
+
+  const nav = read('../lib/workspace-navigation.ts');
+  assert.ok(nav.includes('Evidence & expert requests'));
+  assert.ok(nav.includes('Beweis- und Gutachtenanfragen'));
+  assert.ok(nav.includes('Wnioski o dowody i opinie'));
 });

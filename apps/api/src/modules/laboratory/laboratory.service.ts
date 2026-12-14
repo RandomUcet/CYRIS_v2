@@ -323,39 +323,68 @@ export class LaboratoryService {
       .where(and(eq(resources.eventId, eventId),evidenceId?inArray(labAnalyses.id,this.db.select({id:labAnalysisEvidence.analysisId}).from(labAnalysisEvidence).where(eq(labAnalysisEvidence.evidenceId,evidenceId))):undefined))
       .orderBy(desc(labAnalyses.createdAt));
 
-    const accessible: LabAnalysisResponse[] = [];
+    const visibleRows: typeof rows = [];
     for (const r of rows) {
       if (await this.resourceAccessService.canAccessResource(user, r.analysis.id, Permissions.LAB_READ)) {
-        const evidenceLinks = await this.db
-          .select({ evidenceId: labAnalysisEvidence.evidenceId })
-          .from(labAnalysisEvidence)
-          .where(eq(labAnalysisEvidence.analysisId, r.analysis.id));
-
-        accessible.push(await this.viewerReport({
-          id: r.analysis.id,
-          eventId: r.resource.eventId,
-          analysisNumber: r.analysis.analysisNumber,
-          status: r.analysis.status,
-          requestedByUserId: r.analysis.requestedByUserId,
-          requestedFromUnitId: r.analysis.requestedFromUnitId,
-          assignedToUserId: r.analysis.assignedToUserId,
-          assignedUnitId: r.analysis.assignedUnitId,
-          requestedAt: r.analysis.requestedAt.toISOString(),
-          acceptedAt: r.analysis.acceptedAt ? r.analysis.acceptedAt.toISOString() : null,
-          startedAt: r.analysis.startedAt ? r.analysis.startedAt.toISOString() : null,
-          completedAt: r.analysis.completedAt ? r.analysis.completedAt.toISOString() : null,
-          approvedAt: r.analysis.approvedAt ? r.analysis.approvedAt.toISOString() : null,
-          analysisType: r.analysis.analysisType,
-          purpose: r.analysis.purpose,
-          method: r.analysis.method,
-          findings: r.analysis.findings,
-          conclusion: r.analysis.conclusion,
-          visibility: r.resource.visibility,
-          createdAt: r.analysis.createdAt.toISOString(),
-          updatedAt: r.analysis.updatedAt.toISOString(),
-          evidenceIds: evidenceLinks.map((l) => l.evidenceId),
-        },user));
+        visibleRows.push(r);
       }
+    }
+
+    const analysisIds = visibleRows.map((r) => r.analysis.id);
+    const evidenceByAnalysis = new Map<string, string[]>();
+    if (analysisIds.length > 0) {
+      const evidenceLinks = await this.db
+        .select({ analysisId: labAnalysisEvidence.analysisId, evidenceId: labAnalysisEvidence.evidenceId })
+        .from(labAnalysisEvidence)
+        .where(inArray(labAnalysisEvidence.analysisId, analysisIds));
+      for (const link of evidenceLinks) {
+        const list = evidenceByAnalysis.get(link.analysisId) ?? [];
+        list.push(link.evidenceId);
+        evidenceByAnalysis.set(link.analysisId, list);
+      }
+    }
+
+    const unitIds = [...new Set(visibleRows.flatMap((r) => [r.analysis.assignedUnitId, r.analysis.requestedFromUnitId]).filter((id): id is string => Boolean(id)))];
+    const userIds = [...new Set(visibleRows.flatMap((r) => [r.analysis.requestedByUserId, r.analysis.assignedToUserId]).filter((id): id is string => Boolean(id)))];
+    const [unitRows, userRows] = await Promise.all([
+      unitIds.length
+        ? this.db.select({ id: organizationalUnits.id, name: organizationalUnits.name }).from(organizationalUnits).where(and(eq(organizationalUnits.eventId, eventId), inArray(organizationalUnits.id, unitIds)))
+        : Promise.resolve([]),
+      userIds.length
+        ? this.db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, userIds))
+        : Promise.resolve([]),
+    ]);
+    const lookup = {
+      units: new Map(unitRows.map((u) => [u.id, u.name])),
+      users: new Map(userRows.map((u) => [u.id, u.displayName])),
+    };
+
+    const accessible: LabAnalysisResponse[] = [];
+    for (const r of visibleRows) {
+      accessible.push(await this.viewerReport({
+        id: r.analysis.id,
+        eventId: r.resource.eventId,
+        analysisNumber: r.analysis.analysisNumber,
+        status: r.analysis.status,
+        requestedByUserId: r.analysis.requestedByUserId,
+        requestedFromUnitId: r.analysis.requestedFromUnitId,
+        assignedToUserId: r.analysis.assignedToUserId,
+        assignedUnitId: r.analysis.assignedUnitId,
+        requestedAt: r.analysis.requestedAt.toISOString(),
+        acceptedAt: r.analysis.acceptedAt ? r.analysis.acceptedAt.toISOString() : null,
+        startedAt: r.analysis.startedAt ? r.analysis.startedAt.toISOString() : null,
+        completedAt: r.analysis.completedAt ? r.analysis.completedAt.toISOString() : null,
+        approvedAt: r.analysis.approvedAt ? r.analysis.approvedAt.toISOString() : null,
+        analysisType: r.analysis.analysisType,
+        purpose: r.analysis.purpose,
+        method: r.analysis.method,
+        findings: r.analysis.findings,
+        conclusion: r.analysis.conclusion,
+        visibility: r.resource.visibility,
+        createdAt: r.analysis.createdAt.toISOString(),
+        updatedAt: r.analysis.updatedAt.toISOString(),
+        evidenceIds: evidenceByAnalysis.get(r.analysis.id) ?? [],
+      }, user, lookup));
     }
 
     return accessible;
@@ -410,15 +439,30 @@ export class LaboratoryService {
     },user);
   }
 
-  private async viewerReport(record:LabAnalysisResponse,user:AuthenticatedUser):Promise<LabAnalysisResponse>{
+  private async viewerReport(
+    record: LabAnalysisResponse,
+    user: AuthenticatedUser,
+    lookup?: { units: Map<string, string>; users: Map<string, string> }
+  ): Promise<LabAnalysisResponse> {
     const reportAvailable=record.status==='APPROVED'&&!!record.approvedAt;
     const internal=reportAvailable||(await Promise.all([Permissions.LAB_WORK,Permissions.LAB_COMPLETE,Permissions.LAB_APPROVE,Permissions.LAB_CORRECT].map(p=>this.resourceAccessService.canAccessResource(user,record.id,p)))).some(Boolean);
     const evidenceIds:string[]=[];
     for(const id of record.evidenceIds??[])if(await this.resourceAccessService.canAccessResource(user,id,Permissions.EVIDENCE_READ))evidenceIds.push(id);
-    const [requester]=await this.db.select({name:users.displayName}).from(users).where(eq(users.id,record.requestedByUserId)).limit(1);
-    const [unit]=record.assignedUnitId?await this.db.select({name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.id,record.assignedUnitId),eq(organizationalUnits.eventId,record.eventId))).limit(1):[];
-    const [origin]=record.requestedFromUnitId?await this.db.select({name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.id,record.requestedFromUnitId),eq(organizationalUnits.eventId,record.eventId))).limit(1):[];
-    return {...record,evidenceIds,reportAvailable,requesterName:requester?.name??null,requestingUnitName:origin?.name??null,unitName:unit?.name??null,...(!internal&&{method:null,findings:null,conclusion:null})};
+    let requesterName: string | null = lookup ? lookup.users.get(record.requestedByUserId) ?? null : null;
+    let analystName: string | null = record.assignedToUserId && lookup ? lookup.users.get(record.assignedToUserId) ?? null : null;
+    let unitName: string | null = record.assignedUnitId && lookup ? lookup.units.get(record.assignedUnitId) ?? null : null;
+    let requestingUnitName: string | null = record.requestedFromUnitId && lookup ? lookup.units.get(record.requestedFromUnitId) ?? null : null;
+    if (!lookup) {
+      const [requester]=await this.db.select({name:users.displayName}).from(users).where(eq(users.id,record.requestedByUserId)).limit(1);
+      const [analyst]=record.assignedToUserId?await this.db.select({name:users.displayName}).from(users).where(eq(users.id,record.assignedToUserId)).limit(1):[];
+      const [unit]=record.assignedUnitId?await this.db.select({name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.id,record.assignedUnitId),eq(organizationalUnits.eventId,record.eventId))).limit(1):[];
+      const [origin]=record.requestedFromUnitId?await this.db.select({name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.id,record.requestedFromUnitId),eq(organizationalUnits.eventId,record.eventId))).limit(1):[];
+      requesterName = requester?.name ?? null;
+      analystName = analyst?.name ?? null;
+      unitName = unit?.name ?? null;
+      requestingUnitName = origin?.name ?? null;
+    }
+    return {...record,evidenceIds,reportAvailable,requesterName,analystName,requestingUnitName,unitName,...(!internal&&{method:null,findings:null,conclusion:null})};
   }
 
   private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect){

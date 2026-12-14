@@ -93,7 +93,8 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
           justifyContent: 'space-between',
           padding: '0 16px',
           flexShrink: 0,
-          zIndex: 20,
+          position: 'relative',
+          zIndex: 60,
         }}
       >
         {/* Left: Event Banner & Breadcrumbs */}
@@ -255,7 +256,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                     borderRadius: 'var(--radius-sm)',
                     padding: '8px',
                     boxShadow: '0 5px 16px rgba(0, 0, 0, 0.15)',
-                    zIndex: 50,
+                    zIndex: 100,
                   }}
                   className="workspace-user-menu"
                   role="dialog"

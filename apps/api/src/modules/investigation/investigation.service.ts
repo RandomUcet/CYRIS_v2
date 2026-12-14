@@ -21,6 +21,8 @@ import {
   locations,
   vehicles,
   devices,
+  organizationalUnits,
+  users,
   type ResourceVisibilityValue,
 } from '@cyris/db';
 import { generateId, Permissions } from '@cyris/shared';
@@ -53,6 +55,30 @@ export class InvestigationService {
     return this.databaseService.client;
   }
 
+  /** Batch-resolves unit names and lead display names without N+1 queries. */
+  private async resolveOwnershipNames(
+    eventId: string,
+    items: Array<{ owningUnitId: string | null; leadUserId: string | null }>
+  ): Promise<{ unitNames: Map<string, string>; userNames: Map<string, string> }> {
+    const unitIds = [...new Set(items.map((item) => item.owningUnitId).filter((id): id is string => Boolean(id)))];
+    const userIds = [...new Set(items.map((item) => item.leadUserId).filter((id): id is string => Boolean(id)))];
+    const [unitRows, userRows] = await Promise.all([
+      unitIds.length
+        ? this.db
+            .select({ id: organizationalUnits.id, name: organizationalUnits.name })
+            .from(organizationalUnits)
+            .where(and(eq(organizationalUnits.eventId, eventId), inArray(organizationalUnits.id, unitIds)))
+        : Promise.resolve([]),
+      userIds.length
+        ? this.db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, userIds))
+        : Promise.resolve([]),
+    ]);
+    return {
+      unitNames: new Map(unitRows.map((u) => [u.id, u.name])),
+      userNames: new Map(userRows.map((u) => [u.id, u.displayName])),
+    };
+  }
+
   // ============================================================================
   // Incidents
   // ============================================================================
@@ -65,29 +91,35 @@ export class InvestigationService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(incidents.createdAt));
 
-    const accessible: IncidentResponse[] = [];
+    const visibleRows: typeof rows = [];
     for (const r of rows) {
       if (await this.resourceAccessService.canAccessResource(user, r.inc.id, Permissions.INCIDENT_READ)) {
-        accessible.push({
-          id: r.inc.id,
-          eventId: r.resource.eventId,
-          incidentNumber: r.inc.incidentNumber,
-          title: r.inc.title,
-          description: r.inc.description,
-          status: r.inc.status,
-          priority: r.inc.priority,
-          occurredAt: r.inc.occurredAt ? r.inc.occurredAt.toISOString() : null,
-          detectedAt: r.inc.detectedAt ? r.inc.detectedAt.toISOString() : null,
-          owningUnitId: r.inc.owningUnitId,
-          leadUserId: r.inc.leadUserId,
-          closedAt: r.inc.closedAt ? r.inc.closedAt.toISOString() : null,
-          visibility: r.resource.visibility,
-          createdAt: r.inc.createdAt.toISOString(),
-          updatedAt: r.inc.updatedAt.toISOString(),
-        });
+        visibleRows.push(r);
       }
     }
-    return accessible;
+    const { unitNames, userNames } = await this.resolveOwnershipNames(
+      eventId,
+      visibleRows.map((r) => r.inc)
+    );
+    return visibleRows.map((r) => ({
+      id: r.inc.id,
+      eventId: r.resource.eventId,
+      incidentNumber: r.inc.incidentNumber,
+      title: r.inc.title,
+      description: r.inc.description,
+      status: r.inc.status,
+      priority: r.inc.priority,
+      occurredAt: r.inc.occurredAt ? r.inc.occurredAt.toISOString() : null,
+      detectedAt: r.inc.detectedAt ? r.inc.detectedAt.toISOString() : null,
+      owningUnitId: r.inc.owningUnitId,
+      owningUnitName: r.inc.owningUnitId ? unitNames.get(r.inc.owningUnitId) ?? null : null,
+      leadUserId: r.inc.leadUserId,
+      leadUserName: r.inc.leadUserId ? userNames.get(r.inc.leadUserId) ?? null : null,
+      closedAt: r.inc.closedAt ? r.inc.closedAt.toISOString() : null,
+      visibility: r.resource.visibility,
+      createdAt: r.inc.createdAt.toISOString(),
+      updatedAt: r.inc.updatedAt.toISOString(),
+    }));
   }
 
   async createIncident(
@@ -198,6 +230,8 @@ export class InvestigationService {
       throw new NotFoundException(`Incident '${incidentId}' not found`);
     }
 
+    const { unitNames, userNames } = await this.resolveOwnershipNames(eventId, [row.inc]);
+
     return {
       id: row.inc.id,
       eventId: row.resource.eventId,
@@ -209,7 +243,9 @@ export class InvestigationService {
       occurredAt: row.inc.occurredAt ? row.inc.occurredAt.toISOString() : null,
       detectedAt: row.inc.detectedAt ? row.inc.detectedAt.toISOString() : null,
       owningUnitId: row.inc.owningUnitId,
+      owningUnitName: row.inc.owningUnitId ? unitNames.get(row.inc.owningUnitId) ?? null : null,
       leadUserId: row.inc.leadUserId,
+      leadUserName: row.inc.leadUserId ? userNames.get(row.inc.leadUserId) ?? null : null,
       closedAt: row.inc.closedAt ? row.inc.closedAt.toISOString() : null,
       visibility: row.resource.visibility,
       createdAt: row.inc.createdAt.toISOString(),
@@ -272,6 +308,8 @@ export class InvestigationService {
     return {
       ...existing,
       ...updated!,
+      owningUnitName: updated!.owningUnitId === existing.owningUnitId ? existing.owningUnitName ?? null : null,
+      leadUserName: updated!.leadUserId === existing.leadUserId ? existing.leadUserName ?? null : null,
       occurredAt: updated!.occurredAt ? updated!.occurredAt.toISOString() : null,
       detectedAt: updated!.detectedAt ? updated!.detectedAt.toISOString() : null,
       closedAt: updated!.closedAt ? updated!.closedAt.toISOString() : null,
@@ -308,28 +346,34 @@ export class InvestigationService {
       .where(eq(resources.eventId, eventId))
       .orderBy(desc(cases.createdAt));
 
-    const accessible: CaseResponse[] = [];
+    const visibleRows: typeof rows = [];
     for (const r of rows) {
       if (await this.resourceAccessService.canAccessResource(user, r.cs.id, Permissions.CASE_READ)) {
-        accessible.push({
-          id: r.cs.id,
-          eventId: r.resource.eventId,
-          caseNumber: r.cs.caseNumber,
-          title: r.cs.title,
-          summary: r.cs.summary,
-          status: r.cs.status,
-          priority: r.cs.priority,
-          owningUnitId: r.cs.owningUnitId,
-          leadUserId: r.cs.leadUserId,
-          openedAt: r.cs.openedAt.toISOString(),
-          closedAt: r.cs.closedAt ? r.cs.closedAt.toISOString() : null,
-          visibility: r.resource.visibility,
-          createdAt: r.cs.createdAt.toISOString(),
-          updatedAt: r.cs.updatedAt.toISOString(),
-        });
+        visibleRows.push(r);
       }
     }
-    return accessible;
+    const { unitNames, userNames } = await this.resolveOwnershipNames(
+      eventId,
+      visibleRows.map((r) => r.cs)
+    );
+    return visibleRows.map((r) => ({
+      id: r.cs.id,
+      eventId: r.resource.eventId,
+      caseNumber: r.cs.caseNumber,
+      title: r.cs.title,
+      summary: r.cs.summary,
+      status: r.cs.status,
+      priority: r.cs.priority,
+      owningUnitId: r.cs.owningUnitId,
+      owningUnitName: r.cs.owningUnitId ? unitNames.get(r.cs.owningUnitId) ?? null : null,
+      leadUserId: r.cs.leadUserId,
+      leadUserName: r.cs.leadUserId ? userNames.get(r.cs.leadUserId) ?? null : null,
+      openedAt: r.cs.openedAt.toISOString(),
+      closedAt: r.cs.closedAt ? r.cs.closedAt.toISOString() : null,
+      visibility: r.resource.visibility,
+      createdAt: r.cs.createdAt.toISOString(),
+      updatedAt: r.cs.updatedAt.toISOString(),
+    }));
   }
 
   async createCase(
@@ -429,6 +473,8 @@ export class InvestigationService {
       throw new NotFoundException(`Case '${caseId}' not found`);
     }
 
+    const { unitNames, userNames } = await this.resolveOwnershipNames(eventId, [row.cs]);
+
     return {
       id: row.cs.id,
       eventId: row.resource.eventId,
@@ -438,7 +484,9 @@ export class InvestigationService {
       status: row.cs.status,
       priority: row.cs.priority,
       owningUnitId: row.cs.owningUnitId,
+      owningUnitName: row.cs.owningUnitId ? unitNames.get(row.cs.owningUnitId) ?? null : null,
       leadUserId: row.cs.leadUserId,
+      leadUserName: row.cs.leadUserId ? userNames.get(row.cs.leadUserId) ?? null : null,
       openedAt: row.cs.openedAt.toISOString(),
       closedAt: row.cs.closedAt ? row.cs.closedAt.toISOString() : null,
       visibility: row.resource.visibility,

@@ -34,8 +34,9 @@ export function RecordHeader({
 }: RecordHeaderProps) {
   const finalLead = leadOrHolder || lead;
   const {locale}=usePreferences();
-  const cs=locale==='cs';
   const label=(value:string)=>workspaceLabel(locale,value);
+  const unitLabel = label('Unit');
+  const actionsAria = label('Akce záznamu');
 
   return (
     <header className="record-header">
@@ -49,13 +50,13 @@ export function RecordHeader({
             {classification && (typeof classification === 'string' ? <ClassificationBadge classification={classification} /> : classification)}
           </div>
         </div>
-        {actions && <div className="record-header-actions" role="group" aria-label={cs?'Akce záznamu':'Record actions'}>{actions}</div>}
+        {actions && <div className="record-header-actions" role="group" aria-label={actionsAria}>{actions}</div>}
       </div>
 
       <dl className="record-meta-strip">
         {owningUnit && (
           <div className="record-meta-item">
-            <dt className="record-meta-label">{cs?'Tým':'Unit'}:</dt>
+            <dt className="record-meta-label">{unitLabel}:</dt>
             <dd>{owningUnit}</dd>
           </div>
         )}
