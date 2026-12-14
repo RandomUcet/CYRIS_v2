@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -49,10 +49,17 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 
 export default function EvaluationPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
+  return <EvaluationWorkspace key={scope} eventId={eventId} />;
+}
+
+function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
@@ -63,6 +70,9 @@ export default function EvaluationPage() {
 
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
+  const [observationPage, setObservationPage] = useState(1);
+  const pageSize = 50;
+  const latestLoad = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,6 +95,8 @@ export default function EvaluationPage() {
   const [newObjDesc, setNewObjDesc] = useState('');
   const [newObjWeight, setNewObjWeight] = useState('1.0');
   const [submittingObj, setSubmittingObj] = useState(false);
+  const [objectiveError, setObjectiveError] = useState('');
+  const [lockError, setLockError] = useState('');
   useDialogAccessibility(showAddObjModal, () => { if (!submittingObj) setShowAddObjModal(false); });
 
   const [locking, setLocking] = useState(false);
@@ -117,36 +129,32 @@ export default function EvaluationPage() {
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
-  const fetchData = async () => {
+  const fetchData = async (page = observationPage) => {
+    const loadId = ++latestLoad.current;
     setLoading(true);
     setError(null);
     try {
       const [objsRes, obsRes] = await Promise.all([
         apiClient.listEvaluationObjectives(eventId),
-        apiClient.listEvaluationObservations(eventId),
+        apiClient.listEvaluationObservations(eventId, { page, limit: pageSize }),
       ]);
-
-      if (objsRes.ok && objsRes.data) {
-        setObjectives(objsRes.data);
+      if (loadId !== latestLoad.current) return;
+      if (!objsRes.ok || !objsRes.data || !obsRes.ok || !obsRes.data) {
+        throw new Error(objsRes.error || obsRes.error || local('Vyhodnocení se nepodařilo načíst.', 'Could not load evaluation.', 'Auswertung konnte nicht geladen werden.', 'Nie udało się wczytać oceny.'));
       }
-      if (obsRes.ok && obsRes.data) {
-        setObservations(obsRes.data);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to load evaluation data');
+      setObjectives(objsRes.data);
+      setObservations(obsRes.data);
+      setObservationPage(page);
+    } catch (err) {
+      if (loadId === latestLoad.current) setError(err instanceof Error ? err.message : copy.saveError);
     } finally {
-      setLoading(false);
+      if (loadId === latestLoad.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (eventId) {
-      setRelatedRecordId('');
-      setSelectedObjectiveId('');
-      setSelectedCriterionId('');
-      setCriterionObjectiveId('');
-      fetchData();
-    }
+    void fetchData(1);
+    return () => { latestLoad.current++; };
   }, [eventId]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
@@ -185,7 +193,8 @@ export default function EvaluationPage() {
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, 50));
+        if (observationPage === 1) setObservations(current => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, pageSize));
+        await fetchData(1);
       } else {
         setSaveError(res.status === 404 && relatedRecordId ? copy.recordUnavailable : copy.saveError);
       }
@@ -238,36 +247,43 @@ export default function EvaluationPage() {
 
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newObjCode.trim() || !newObjTitle.trim()) return;
-
+    if (!canManage || evaluationClosed || submittingObj) return;
+    const weight = Number(newObjWeight);
+    if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim() || !Number.isInteger(weight) || weight < 1 || weight > 2147483647) {
+      setObjectiveError(local('Vyplňte kód, název, popis a kladnou celočíselnou váhu.', 'Enter a code, title, description and positive whole-number weight.', 'Geben Sie Code, Titel, Beschreibung und ein positives ganzzahliges Gewicht ein.', 'Wpisz kod, tytuł, opis i dodatnią wagę całkowitą.'));
+      return;
+    }
     setSubmittingObj(true);
+    setObjectiveError('');
     try {
       const res = await apiClient.createEvaluationObjective(eventId, {
-        code: newObjCode.trim(),
-        title: newObjTitle.trim(),
-        description: newObjDesc.trim(),
-        weight: Number(newObjWeight) || 1,
-        status: 'ACTIVE',
+        code: newObjCode.trim(), title: newObjTitle.trim(), description: newObjDesc.trim(), weight, status: 'ACTIVE',
       });
-
-      if (res.ok && res.data) {
-        setShowAddObjModal(false);
-        setNewObjCode('');
-        setNewObjTitle('');
-        setNewObjDesc('');
-        fetchData();
-      }
+      if (!res.ok || !res.data) throw new Error('Objective creation failed');
+      setShowAddObjModal(false);
+      setNewObjCode('');
+      setNewObjTitle('');
+      setNewObjDesc('');
+      setNewObjWeight('1');
+      await fetchData();
+    } catch {
+      setObjectiveError(local('Cíl se nepodařilo uložit.', 'Could not save the objective.', 'Ziel konnte nicht gespeichert werden.', 'Nie udało się zapisać celu.'));
     } finally {
       setSubmittingObj(false);
     }
   };
 
   const handleLockEvaluation = async () => {
-    if (!confirm('Lock evaluation? This prevents further edits to live observations.')) return;
+    if (!canLock || locking || evaluationClosed || loading || error || objectives.length === 0) return;
+    if (!confirm(local('Uzamknout vyhodnocení? Další úpravy nebudou možné.', 'Lock evaluation? Further edits will be disabled.', 'Auswertung sperren? Weitere Änderungen sind nicht möglich.', 'Zablokować ocenę? Dalsze zmiany nie będą możliwe.'))) return;
     setLocking(true);
+    setLockError('');
     try {
-      await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
-      fetchData();
+      const res = await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
+      if (!res.ok) throw new Error('Lock failed');
+      await fetchData();
+    } catch {
+      setLockError(local('Vyhodnocení se nepodařilo uzamknout.', 'Could not lock evaluation.', 'Auswertung konnte nicht gesperrt werden.', 'Nie udało się zablokować oceny.'));
     } finally {
       setLocking(false);
     }
@@ -280,7 +296,7 @@ export default function EvaluationPage() {
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
-            onClick={fetchData}
+            onClick={() => void fetchData()}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -297,7 +313,8 @@ export default function EvaluationPage() {
           </button>
           {canManage && (
             <button
-              onClick={() => setShowAddObjModal(true)}
+              onClick={() => { setObjectiveError(''); setShowAddObjModal(true); }}
+              disabled={evaluationClosed || loading || Boolean(error)}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -308,7 +325,7 @@ export default function EvaluationPage() {
           {canLock && (
             <button
               onClick={handleLockEvaluation}
-              disabled={locking}
+              disabled={locking || evaluationClosed || loading || Boolean(error) || objectives.length === 0}
               className="btn btn-ghost"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -320,6 +337,7 @@ export default function EvaluationPage() {
       }
     >
       <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1400px' }}>
+        {lockError && <p role="alert">{lockError}</p>}
         {/* Navigation Tabs */}
         <div
           style={{
@@ -347,7 +365,7 @@ export default function EvaluationPage() {
               }}
             >
               <Eye size={14} />
-              Live Observations & Field Notes ({observations.length})
+              {local('Průběžná pozorování', 'Live observations', 'Laufende Beobachtungen', 'Bieżące obserwacje')}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/evaluation`)}
@@ -377,7 +395,7 @@ export default function EvaluationPage() {
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchData} />
+          <ErrorState message={error} onRetry={() => void fetchData()} />
         ) : activeTab === 'OBSERVATIONS' ? (
           <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
@@ -407,13 +425,13 @@ export default function EvaluationPage() {
               >
                 <span>{tr("Recorded Live Observations")}</span>
                 <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
-                  {observations.length} total
+                  {local('Na stránce', 'On this page', 'Auf dieser Seite', 'Na tej stronie')}: {observations.length}
                 </span>
               </div>
 
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                  No evaluator observations recorded yet. Use the logger on the right to record field observations.
+                  {observationPage > 1 ? local('Na této stránce nejsou další pozorování.', 'No more observations on this page.', 'Keine weiteren Beobachtungen auf dieser Seite.', 'Brak dalszych obserwacji na tej stronie.') : local('Zatím nejsou zaznamenána žádná pozorování.', 'No observations recorded yet.', 'Noch keine Beobachtungen erfasst.', 'Nie zapisano jeszcze obserwacji.')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -497,6 +515,13 @@ export default function EvaluationPage() {
                   })}
                 </div>
               )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '12px 16px' }}>
+                <button type="button" className="btn btn-secondary" disabled={observationPage === 1 || savingObservation}
+                  onClick={() => void fetchData(observationPage - 1)}>{local('Předchozí', 'Previous', 'Zurück', 'Poprzednia')}</button>
+                <span>{local('Strana', 'Page', 'Seite', 'Strona')} {observationPage}</span>
+                <button type="button" className="btn btn-secondary" disabled={observations.length < pageSize || savingObservation}
+                  onClick={() => void fetchData(observationPage + 1)}>{local('Další', 'Next', 'Weiter', 'Następna')}</button>
+              </div>
             </div>
 
             {/* Right Column: Fast Live Observation Form */}
@@ -791,8 +816,8 @@ export default function EvaluationPage() {
       )}
 
       {/* New Objective Modal */}
-      {showAddObjModal && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setShowAddObjModal(false)}>
+      {showAddObjModal && canManage && !evaluationClosed && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Add Evaluation Objective" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
               <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
@@ -804,6 +829,7 @@ export default function EvaluationPage() {
             </div>
 
             <form onSubmit={handleCreateObjective} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {objectiveError && <p role="alert">{objectiveError}</p>}
               <div>
                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
                   Objective Code *
@@ -811,6 +837,7 @@ export default function EvaluationPage() {
                 <input
                   type="text"
                   value={newObjCode}
+                  maxLength={64}
                   onChange={(e) => setNewObjCode(e.target.value)}
                   placeholder="e.g. OBJ-INC-01"
                   style={{
@@ -834,6 +861,7 @@ export default function EvaluationPage() {
                 <input
                   type="text"
                   value={newObjTitle}
+                  maxLength={255}
                   onChange={(e) => setNewObjTitle(e.target.value)}
                   placeholder="e.g. Timely Initial Incident Assessment"
                   style={{
@@ -855,6 +883,8 @@ export default function EvaluationPage() {
                 </label>
                 <textarea
                   value={newObjDesc}
+                  required
+                  maxLength={5000}
                   onChange={(e) => setNewObjDesc(e.target.value)}
                   rows={3}
                   placeholder="Details of performance expectations..."
@@ -876,9 +906,10 @@ export default function EvaluationPage() {
                 </label>
                 <input
                   type="number"
-                  step="0.1"
-                  min="0.1"
-                  max="10"
+                  step="1"
+                  min="1"
+                  max="2147483647"
+                  required
                   value={newObjWeight}
                   onChange={(e) => setNewObjWeight(e.target.value)}
                   style={{

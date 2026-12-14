@@ -100,7 +100,7 @@ export class EvaluationService {
       .where(
         and(
           eq(evaluationObjectives.eventId, eventId),
-          eq(evaluationObjectives.status, 'LOCKED')
+          inArray(evaluationObjectives.status, ['LOCKED', 'PUBLISHED'])
         )
       )
       .limit(1);
@@ -818,7 +818,8 @@ export class EvaluationService {
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(...whereConditions))
       .orderBy(desc(evaluationObservations.observedAt), desc(evaluationObservations.id))
-      .limit(filters.limit || 50);
+      .limit(filters.limit || 50)
+      .offset(((filters.page || 1) - 1) * (filters.limit || 50));
 
     const records = await this.getReadableObservationRecords(eventId, user, rows.map(({ obs }) => obs.relatedResourceId));
 
