@@ -17,6 +17,7 @@ import subprocess
 import json
 import urllib.request
 import urllib.error
+import urllib.parse
 import http.client
 from http.cookies import SimpleCookie
 import shutil
@@ -147,6 +148,48 @@ def docker_compose_cmd(*args, capture=True, check=True):
     return run_command(cmd, check=check, capture=capture)
 
 
+def validate_allowed_origins(public_web_url, additional=None, production=True):
+    """Validate optional CYRIS_ALLOWED_ORIGINS alongside canonical PUBLIC_WEB_URL."""
+    def parse_origin(value, require_https):
+        parsed = urllib.parse.urlsplit(value)
+        if not value or "*" in value:
+            raise ValueError("Invalid web origin: wildcards and empty entries are not allowed")
+        if parsed.scheme not in ("https", "http"):
+            raise ValueError(f"Unsupported origin scheme in '{value}'")
+        if require_https and parsed.scheme != "https":
+            raise ValueError(f"Production additional origin must use HTTPS: '{value}'")
+        if parsed.username or parsed.password or not parsed.netloc:
+            raise ValueError(f"Invalid origin authority in '{value}'")
+        if parsed.path not in ("", "/") or (value.endswith("/") and parsed.path == "/") or parsed.query or parsed.fragment:
+            raise ValueError(f"Origin must not contain path, trailing slash, query, or fragment: '{value}'")
+        if parsed.port is not None:
+            default_port = 443 if parsed.scheme == "https" else 80
+            if parsed.port == default_port:
+                raise ValueError(f"Origin must use canonical serialization without default port: '{value}'")
+        return f"{parsed.scheme}://{parsed.netloc}".lower() if parsed.hostname else f"{parsed.scheme}://{parsed.netloc}"
+
+    canonical = urllib.parse.urlsplit(public_web_url or "")
+    if canonical.scheme not in ("https", "http") or not canonical.netloc:
+        raise ValueError("PUBLIC_WEB_URL must be a valid HTTP(S) URL")
+    canonical_origin = f"{canonical.scheme}://{canonical.netloc}"
+
+    if additional is None or additional == "":
+        return [canonical_origin]
+
+    entries = [part.strip() for part in additional.split(",")]
+    if len(entries) > 16:
+        raise ValueError("At most 16 explicit entries are allowed in CYRIS_ALLOWED_ORIGINS")
+    if production and canonical.scheme != "https":
+        raise ValueError("PUBLIC_WEB_URL must use HTTPS when CYRIS_ALLOWED_ORIGINS is enabled in production")
+
+    seen = [canonical_origin]
+    for entry in entries:
+        normalized = parse_origin(entry, require_https=production)
+        if normalized not in seen:
+            seen.append(normalized)
+    return seen
+
+
 # ------------------------------------------------------------------------------
 # 1. Config Check
 # ------------------------------------------------------------------------------
@@ -204,6 +247,18 @@ def cmd_config_check(args):
     node_env = env.get("NODE_ENV", "production")
     if node_env != "production":
         warnings.append(f"NODE_ENV is set to '{node_env}'. Production systems should use 'production'.")
+
+    allowed_origins_raw = env.get("CYRIS_ALLOWED_ORIGINS")
+    if allowed_origins_raw is not None and allowed_origins_raw != "":
+        try:
+            origins = validate_allowed_origins(
+                env.get("PUBLIC_WEB_URL", ""),
+                allowed_origins_raw,
+                production=(node_env == "production"),
+            )
+            print_pass(f"Trusted web origins ({len(origins)}): {', '.join(origins)}")
+        except ValueError as err:
+            errors.append(f"Invalid CYRIS_ALLOWED_ORIGINS: {err}")
 
     # Output results
     for w in warnings:
@@ -390,6 +445,16 @@ def cmd_status(args):
     version = get_installed_version()
     env = load_env()
     env_name = env.get("NODE_ENV", "production")
+    public_web = env.get("PUBLIC_WEB_URL", "unset")
+    allowed_raw = env.get("CYRIS_ALLOWED_ORIGINS", "")
+    origins_display = public_web
+    if allowed_raw:
+        try:
+            origins_display = ", ".join(
+                validate_allowed_origins(public_web, allowed_raw, production=(env_name == "production"))
+            )
+        except ValueError:
+            origins_display = f"{public_web} (INVALID CYRIS_ALLOWED_ORIGINS)"
 
     print(f"{COLOR_BOLD}CYRIS System Status{COLOR_RESET}")
     print(f"Host         {COLOR_GREEN if host_ok == 'PASS' else COLOR_YELLOW}{host_ok}{COLOR_RESET}")
@@ -402,6 +467,7 @@ def cmd_status(args):
     print(f"Web          {COLOR_GREEN if web_status == 'PASS' else COLOR_RED}{web_status}{COLOR_RESET}")
     print(f"Version      {version}")
     print(f"Environment  {env_name}")
+    print(f"Web Origins  {origins_display}")
 
     all_pass = all(s == "PASS" for s in [host_ok, pg_status, redis_status, type_status, minio_status, api_status, worker_status, web_status])
     if all_pass:
