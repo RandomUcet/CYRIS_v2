@@ -110,9 +110,10 @@ export function NotificationCenter(){
 
   const isReadOnly=Boolean(viewAs);
   const busy=pending!==null;
+  const actionsUnavailable=busy||loading||loadError;
 
   async function mutate(key:string,request:()=>Promise<{ok:boolean;error?:string}>){
-    if(busy||mutationRef.current||isReadOnly||!activeRef.current||scopeRef.current!==scopeKey)return;
+    if(actionsUnavailable||mutationRef.current||isReadOnly||!activeRef.current||scopeRef.current!==scopeKey)return;
     const token={};mutationRef.current=token;
     const current=()=>activeRef.current&&scopeRef.current===scopeKey&&mutationRef.current===token;
     setPending(key);setActionError(false);
@@ -180,11 +181,11 @@ export function NotificationCenter(){
         </div>
         {!isReadOnly&&<div className={styles.itemActions}>
           {isNew&&<button type="button" aria-label={t('action.markRead')}
-            title={t('action.markRead')} disabled={busy}
+            title={t('action.markRead')} disabled={actionsUnavailable}
             onClick={()=>void mutate(item.id,()=>apiClient.markNotificationRead(item.id))}>
             <Check size={15}/></button>}
           <button type="button" aria-label={t('action.dismiss')} title={t('action.dismiss')}
-            disabled={busy} onClick={()=>void mutate(item.id,()=>apiClient.dismissNotification(item.id))}>
+            disabled={actionsUnavailable} onClick={()=>void mutate(item.id,()=>apiClient.dismissNotification(item.id))}>
             <X size={15}/></button>
         </div>}
       </div>
@@ -217,7 +218,7 @@ export function NotificationCenter(){
         <h2 id={titleId}>{t('notification.title')}</h2>
         <div className={styles.headerActions}>
           {visibleData.unreadCount>0&&!isReadOnly&&view==='ALL'&&!query.trim()&&<button type="button" className={styles.markAll}
-            disabled={busy||loading||loadError} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
+            disabled={actionsUnavailable} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
             <CheckCheck size={15} aria-hidden="true"/>
             <span>{t('action.markAllRead')}</span>
           </button>}
@@ -265,7 +266,7 @@ export function NotificationCenter(){
             ?<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
             :noMatches
               ?<div className={styles.empty}>
-                <p role="status">{t('notification.noMatches')}</p>
+                <p role="status">{loadError?t('notification.cachedNoMatches'):t('notification.noMatches')}</p>
                 <button type="button" className={styles.filterButton} onClick={()=>{
                   setView('ALL');setQuery('');searchRef.current?.focus();
                 }}>{t('notification.clearFilters')}</button>
