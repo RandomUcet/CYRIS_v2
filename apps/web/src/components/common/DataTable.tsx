@@ -24,7 +24,7 @@ export interface DataTableProps<T> {
   data: T[];
   keyField?: keyof T | ((row: T) => string);
   keyExtractor?: (row: T) => string;
-  onRowClick?: (row: T) => void;
+  onRowClick?: (row: T, trigger: HTMLTableRowElement) => void;
   selectedRowId?: string | null;
   loading?: boolean;
   emptyTitle?: string;
@@ -175,12 +175,12 @@ export function DataTable<T extends Record<string, any>>({
               <tr
                 key={rowId} role="row"
                 className={`${onRowClick ? 'clickable' : ''} ${isSelected ? 'selected' : ''}`}
-                onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row); }}
+                onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row, event.currentTarget); }}
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={(e) => {
                   if (onRowClick && e.target===e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    onRowClick(row);
+                    onRowClick(row, e.currentTarget);
                   }
                 }}
               >

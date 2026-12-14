@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef, useId } from 'react';
+import React, { useCallback, useEffect, useState, useRef, useId } from 'react';
 import { useParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -16,15 +16,18 @@ import { FileText, Upload, Download, RefreshCw, X, History, FileCheck } from 'lu
 import type { DocumentItem, DocumentDetail } from '@cyris/contracts';
 
 /** Native modal top layer also isolates the nested version editor from its parent. */
-function DocumentDialog({children,title,onClose,busy=false,drawer=false}:{children:React.ReactNode;title:string;onClose:()=>void;busy?:boolean;drawer?:boolean}){
+function DocumentDialog({children,title,onClose,restoreFocus,busy=false,drawer=false}:{children:React.ReactNode;title:string;onClose:()=>void;restoreFocus?:()=>void;busy?:boolean;drawer?:boolean}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const dialog=ref.current;
     if(!dialog)return;
     const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
     dialog.showModal();
-    return()=>{dialog.close();if(previous?.isConnected)previous.focus();};
-  },[]);
+    return()=>{
+      dialog.close();
+      if(restoreFocus)restoreFocus();else if(previous?.isConnected)previous.focus();
+    };
+  },[restoreFocus]);
   return <dialog ref={ref} aria-label={title} className={drawer?styles.drawer:styles.modal} onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>{children}</dialog>;
 }
 export default function DocumentsPage(){
@@ -66,6 +69,19 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const [selectedDoc, setSelectedDoc] = useState<DocumentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailure, setDetailFailure] = useState<{ retryId: string | null } | null>(null);
+  const detailOrigin = useRef<HTMLTableRowElement | null>(null);
+  const detailRetryButton = useRef<HTMLButtonElement>(null);
+  const catalogSearch = useRef<HTMLInputElement>(null);
+  const focusDocumentOrigin = useCallback(() => {
+    const row = detailOrigin.current;
+    if (row?.isConnected && row.tabIndex >= 0) row.focus();
+    else catalogSearch.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (detailFailure?.retryId && document.activeElement === detailOrigin.current) {
+      detailRetryButton.current?.focus();
+    }
+  }, [detailFailure]);
 
   // Upload Document Modal
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -133,8 +149,9 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     }
   }, [eventId, typeFilter, statusFilter, submitted, page]);
 
-  const openDocumentDetail = async (docId: string) => {
+  const openDocumentDetail = async (docId: string, origin?: HTMLTableRowElement) => {
     if(uploadLock.current)return;
+    if(origin)detailOrigin.current=origin;
     const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setDetailFailure(null);
     try {
       const res=await apiClient.getDocument(eventId,docId);
@@ -374,7 +391,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         </div>
       </header>
       <form className={styles.filters} onSubmit={e=>{e.preventDefault();setPage(1);setSubmitted(search.trim());}}>
-        <label className={styles.search}>{t('docs.search')}<input type="search" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <label className={styles.search}>{t('docs.search')}<input ref={catalogSearch} type="search" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label>
         <label>{t('docs.category')}<select value={typeFilter} onChange={e=>{setPage(1);setTypeFilter(e.target.value);}}><option value="">{t('docs.allTypes')}</option>{Object.values(DocumentType).map(type=><option key={type} value={type}>{t('docs.type.'+type)}</option>)}</select></label>
         <label>{t('field.status')}<select value={statusFilter} onChange={e=>{setPage(1);setStatusFilter(e.target.value);}}><option value="">{t('events.allStatuses')}</option>{Object.values(DocumentStatus).map(status=><option key={status} value={status}>{status==='FINAL'?t('docs.final'):t('status.'+status.toLowerCase())}</option>)}</select></label>
         <button type="submit" className="btn btn-secondary">{t('docs.apply')}</button>
@@ -383,7 +400,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       {detailFailure && !loading && !error && (
         <div className={styles.detailNotice}>
           <span role="alert">{t('docs.detailError')}</span>
-          {retryDetailId && <button type="button" className="btn btn-secondary" onClick={() => openDocumentDetail(retryDetailId)}>{t('state.retry')}</button>}
+          {retryDetailId && <button ref={detailRetryButton} type="button" className="btn btn-secondary" onClick={() => openDocumentDetail(retryDetailId)}>{t('state.retry')}</button>}
         </div>
       )}
       {showStaleList && !loading && <div className={styles.detailNotice}>
@@ -405,7 +422,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
           data={documents}
           pageSize={pageSize}
           keyExtractor={(d) => d.id}
-          onRowClick={error ? undefined : (d) => openDocumentDetail(d.id)}
+          onRowClick={error ? undefined : (d, row) => openDocumentDetail(d.id, row)}
         />
       )}
 
@@ -414,7 +431,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       </div>
       {/* DOCUMENT DETAIL DRAWER */}
       {selectedDoc && (
-        <DocumentDialog title={selectedDoc.title} onClose={closeDetail} busy={uploading} drawer>
+        <DocumentDialog title={selectedDoc.title} onClose={closeDetail} restoreFocus={focusDocumentOrigin} busy={uploading} drawer>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div style={{minWidth:0,overflowWrap:'anywhere'}}>
                 <span style={{ fontSize: '11px', color: 'var(--accent-primary)', fontWeight: 600, textTransform: 'uppercase' }}>

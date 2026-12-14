@@ -55,18 +55,22 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     const second = page.getByText(b.title, { exact: true });
     const notice = page.getByRole('alert').getByText('Detail dokumentu není dostupný.', { exact: true });
     const retry = page.getByRole('button', { name: 'Zkusit znovu', exact: true });
-    await first.click();
+    const firstRow=page.getByRole('row').filter({hasText:a.title});
+    await firstRow.press('Enter');
     await notice.waitFor();
+    assert(await retry.evaluate(el=>el===document.activeElement));
     assert(await first.isVisible());
     assert(await second.isVisible());
     assert(await page.getByText('Odpovídající dokumenty: 2', { exact: true }).isVisible());
     const beforeRetry = listReads;
-    await retry.click();
+    await retry.press('Enter');
     const detail = page.getByRole('dialog', { name: a.title, exact: true });
     await detail.waitFor();
     assert.equal(detailReads, 2);
     assert.equal(listReads, beforeRetry);
-    await detail.getByRole('button', { name: 'Zavřít dokument', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await detail.waitFor({state:'hidden'});
+    assert(await firstRow.evaluate(el=>el===document.activeElement));
     await second.click();
     await notice.waitFor();
     assert.equal(await retry.count(), 0);
@@ -107,6 +111,7 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     await second.waitFor();
     assert.equal(await search.inputValue(), 'druhy');
     assert.deepEqual(errors, []);
+    console.log('Document detail: keyboard retry focuses the retry button; Escape returns to the original document row.');
     console.log(`Document browser check passed at ${width}px: detail retry is independent; catalog outages retain only the current read-only filter, and denied reads clear it.`);
   } finally {
     await context.close();
