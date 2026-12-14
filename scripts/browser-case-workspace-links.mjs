@@ -8,6 +8,9 @@ export async function checkCaseWorkspaceLinks(browser, base) {
   const root = '/events/' + event;
   const casePath = root + '/cases/' + source.id;
   const evidencePath = root + '/evidence/' + target.id;
+  const listFilters = 'q=skladu&status=OPEN&priority=HIGH';
+  const caseLocation = casePath + '?' + listFilters + '&from=case-list';
+  const evidenceLocation = evidencePath + '?' + listFilters + '&from=case-list&sourceCase=' + source.id;
   const date = '2026-12-10T12:15:00Z';
   const edge = {
     id: 'stored-relationship', sourceResourceId: source.id, targetResourceId: target.id,
@@ -55,7 +58,7 @@ export async function checkCaseWorkspaceLinks(browser, base) {
     });
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
-    await page.goto(base + casePath, {timeout: 55000, waitUntil: 'domcontentloaded'});
+    await page.goto(base + caseLocation, {timeout: 55000, waitUntil: 'domcontentloaded'});
     const tab = page.getByRole('button', {name: /Vztahy a souvislosti/});
     await tab.click();
     const list = page.getByRole('list', {name: 'Tabulka vazeb'});
@@ -65,18 +68,22 @@ export async function checkCaseWorkspaceLinks(browser, base) {
     assert.equal(await page.getByRole('combobox', {name: 'Typ vazby'}).locator('option[value="ATTACHED_TO"]').textContent(), 'Připojeno k');
     await link.focus();
     await link.press('Enter');
-    await page.waitForURL(base + evidencePath);
+    await page.waitForURL(base + evidenceLocation);
     await page.getByRole('heading', {name: target.title, exact: true}).first().waitFor();
 
     const back = page.getByRole('link', {name:'Open Case',exact:true});
     await back.press('Enter');
-    await page.waitForURL(base + casePath);
+    await page.waitForURL(base + caseLocation);
+    assert.equal(await page.getByRole('link',{name:'Zpět na případy',exact:true}).getAttribute('href'), root + '/cases?' + listFilters);
     await page.getByText('Připojené právní poznámky',{exact:true}).press('Enter');
     await page.locator('summary').filter({hasText:note.title}).press('Enter');
     await page.getByText(note.body,{exact:true}).waitFor();
     assert.ok(notesReads.length > 0);
     assert.ok(notesReads.every(([type,id]) => type === note.targetType && id === source.id));
-    console.log('Investigator opened the attached evidence, returned to the case, and read its legal note.');
+    console.log('Investigator opened the attached evidence, returned to the case, and read its legal note without losing the original case list filters.');
+
+    await page.goto(base + evidenceLocation.replace('sourceCase=' + source.id,'sourceCase=case-002'),{waitUntil:'domcontentloaded'});
+    assert.equal(await back.getAttribute('href'),casePath);
 
     graph = undefined;
     await page.goto(base + casePath, {waitUntil: 'domcontentloaded'});

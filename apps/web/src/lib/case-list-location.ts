@@ -27,3 +27,25 @@ export function caseHrefFromList(eventId: string, caseId: string, filters: CaseF
   params.set('from', 'case-list');
   return root + '?' + params.toString();
 }
+
+type Query = Pick<URLSearchParams, 'get'>;
+
+function filtersFromQuery(search: Query) {
+  return { q: search.get('q'), status: search.get('status'), priority: search.get('priority') };
+}
+
+export function evidenceHrefFromCase(eventId: string, evidenceId: string, caseId: string, search: Query) {
+  const root = '/events/' + encodeURIComponent(eventId) + '/evidence/' + encodeURIComponent(evidenceId);
+  if (search.get('from') !== 'case-list') return root;
+  const params = caseListParams(filtersFromQuery(search));
+  if (!params.size) return root;
+  params.set('from', 'case-list');
+  params.set('sourceCase', caseId);
+  return root + '?' + params.toString();
+}
+
+export function caseHrefFromEvidence(eventId: string, linkedCaseId: string, search: Query) {
+  const filters = search.get('from') === 'case-list' && search.get('sourceCase') === linkedCaseId
+    ? filtersFromQuery(search) : {};
+  return caseHrefFromList(eventId, linkedCaseId, filters);
+}

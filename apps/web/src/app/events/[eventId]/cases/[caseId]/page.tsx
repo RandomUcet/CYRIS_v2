@@ -14,7 +14,7 @@ import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import type { CaseWorkspaceLink } from '@cyris/contracts';
 import { getRelationshipsCopy, relationshipTypeLabel } from '@/lib/investigation-copy';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
-import { caseListHref } from '@/lib/case-list-location';
+import { caseListHref, evidenceHrefFromCase } from '@/lib/case-list-location';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -798,7 +798,7 @@ export default function CaseDetailPage() {
                       columns={evidenceColumns}
                       data={linkedEvidence}
                       keyExtractor={(item) => item.id}
-                      onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
+                      onRowClick={(item) => router.push(evidenceHrefFromCase(eventId, item.id, caseId, searchParams))}
                     />
                   </div>
                 )}
@@ -834,7 +834,10 @@ export default function CaseDetailPage() {
                   <>
                     <ul aria-label={relationshipCopy.listView} style={{ margin: '0 0 14px', paddingInlineStart: '20px', overflowWrap: 'anywhere' }}>
                       {relationships.map(({ id, target, relationshipType }) => {
-                        const href = relationshipRecordHref(eventId, target);
+                        const recordHref = relationshipRecordHref(eventId, target);
+                        const href = recordHref && target.type.toLowerCase() === 'evidence'
+                          ? evidenceHrefFromCase(eventId, target.id, caseId, searchParams)
+                          : recordHref;
                         const title = [target.identifier, target.title].filter(Boolean).join(' · ');
                         return (
                           <li key={id} style={{ marginBottom: '6px' }}>

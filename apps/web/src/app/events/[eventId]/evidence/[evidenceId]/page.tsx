@@ -13,6 +13,7 @@ import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
+import { caseHrefFromEvidence } from '@/lib/case-list-location';
 import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts';
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
@@ -493,7 +494,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                       </div>
                     </div>
                     <Link
-                      href={`/events/${eventId}/cases/${linkedCase.id}`}
+                      href={caseHrefFromEvidence(eventId, linkedCase.id, searchParams)}
                       className="btn btn-secondary"
                       style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                     >
