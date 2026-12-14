@@ -16,10 +16,14 @@ export async function checkCaseWorkspaceLinks(browser, base) {
   const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width: 390, height: 844}});
   const writes = [];
   let graph = [edge];
+  const note = {id:'0edc0b10-2a56-45a1-8678-7d93c1e3be33',eventId:event,
+    targetType:'INVESTIGATION_CASE',targetId:source.id,title:'Podmínky předání',
+    authorName:'Zkušební autor',asOf:'2026-12-10',body:'Poznámka k ukázkovému případu.',citations:[]};
+  const notesReads = [];
   try {
     await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-case-relationships', url: base}]);
     await ctx.route(base + '/api/**', route => {
-      const path = new URL(route.request().url()).pathname;
+      const {pathname: path, searchParams} = new URL(route.request().url());
       if (route.request().method() !== 'GET') {
         writes.push(path);
         return route.abort();
@@ -41,7 +45,12 @@ export async function checkCaseWorkspaceLinks(browser, base) {
       if (path === '/api' + evidencePath) return route.fulfill({json: {
         id: target.id, title: target.title, evidenceNumber: target.identifier,
         status: 'SECURED', evidenceType: 'DIGITAL', createdAt: date,
+        case: {id:source.id,caseNumber:source.identifier,title:source.title,status:'OPEN'},
       }});
+      if (path === '/api' + root + '/legal-library/notes') {
+        notesReads.push([searchParams.get('targetType'),searchParams.get('targetId')]);
+        return route.fulfill({json:[note]});
+      }
       return route.fulfill({status: 404, json: {message: 'Not mocked'}});
     });
     const page = await ctx.newPage();
@@ -58,6 +67,16 @@ export async function checkCaseWorkspaceLinks(browser, base) {
     await link.press('Enter');
     await page.waitForURL(base + evidencePath);
     await page.getByRole('heading', {name: target.title, exact: true}).first().waitFor();
+
+    const back = page.getByRole('link', {name:'Open Case',exact:true});
+    await back.press('Enter');
+    await page.waitForURL(base + casePath);
+    await page.getByText('Připojené právní poznámky',{exact:true}).press('Enter');
+    await page.locator('summary').filter({hasText:note.title}).press('Enter');
+    await page.getByText(note.body,{exact:true}).waitFor();
+    assert.ok(notesReads.length > 0);
+    assert.ok(notesReads.every(([type,id]) => type === note.targetType && id === source.id));
+    console.log('Investigator opened the attached evidence, returned to the case, and read its legal note.');
 
     graph = undefined;
     await page.goto(base + casePath, {waitUntil: 'domcontentloaded'});
