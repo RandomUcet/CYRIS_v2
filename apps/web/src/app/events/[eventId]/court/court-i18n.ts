@@ -18,6 +18,7 @@ export const COURT_MESSAGES = {
     de: 'Aktenvorbereitung, Eingaben, Verhandlungen, kontrollierte Offenlegung und Entscheidungen.',
     pl: 'Przygotowanie akt, pisma, rozprawy, kontrolowane udostępnianie dowodów i orzeczenia.',
   },
+  'docket.back': { cs: 'Zpět do rejstříku', en: 'Back to docket', de: 'Zurück zum Register', pl: 'Wróć do wykazu' },
   'docket.refresh': { cs: 'Obnovit spisy', en: 'Refresh docket', de: 'Register aktualisieren', pl: 'Odśwież wykaz' },
   'docket.legalLibrary': { cs: 'Právní knihovna', en: 'Legal library', de: 'Rechtsbibliothek', pl: 'Biblioteka prawna' },
   'docket.requests': { cs: 'Žádosti o podklady', en: 'Evidence requests', de: 'Beweisanfragen', pl: 'Wnioski o materiały' },

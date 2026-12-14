@@ -14,7 +14,9 @@ export async function checkCourtDisclosureRetry(browser, base) {
   const ctx = await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
   let mode = 'outage', detailReads = 0, docketStatus = 200, docketTotal = 21;
   const docketReads=[];
-  const oldCase={...courtCase,title:'Předání měření',courtCaseNumber:'COURT-42',originatingCaseNumber:'CASE-71'};
+  const oldId='0edc0b10-2a56-45a1-8678-7d93c1e3be34';
+  const oldPath=path.slice(0,-id.length)+oldId;
+  const oldCase={...courtCase,id:oldId,title:'Předání měření',courtCaseNumber:'COURT-42',originatingCaseNumber:'CASE-71'};
   const writes = [];
   try {
     await ctx.addCookies([{name:'cyris_session',value:'synthetic-court-disclosures',url:base}]);
@@ -39,6 +41,7 @@ export async function checkCourtDisclosureRetry(browser, base) {
         return route.fulfill({json:{items:list,total:docketTotal,page:pageNumber,limit:20}});
       }
       if (url.pathname === '/api'+path) { detailReads++; return route.fulfill({json:courtCase}); }
+      if (url.pathname === '/api'+oldPath) return route.fulfill({json:oldCase});
       if (url.pathname === '/api'+path+'/disclosures') {
         if (mode === 'outage' || mode === 'denied') return route.fulfill({status:mode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
         return route.fulfill({json:mode === 'empty' ? [] : [item]});
@@ -91,6 +94,16 @@ export async function checkCourtDisclosureRetry(browser, base) {
     assert.equal(await status.inputValue(),'ACTIVE');
     assert.equal(await pages.evaluate(el=>document.activeElement===el),true);
     assert.deepEqual(docketReads.slice(-3),[[1,'ACTIVE'],[2,'ACTIVE'],[2,'ACTIVE']]);
+    await page.getByRole('link',{name:'Otevřít spis',exact:true}).click();
+    await page.waitForURL(base+oldPath);
+    await page.getByRole('heading',{name:oldCase.title,exact:true}).waitFor();
+    await page.getByRole('link',{name:'Zpět do rejstříku',exact:true}).click();
+    await page.getByText(oldCase.title,{exact:true}).waitFor();
+    await pages.getByText('Stránka 2 / 2 · 21',{exact:true}).waitFor();
+    assert.equal(await search.inputValue(),'predani CASE-71');
+    assert.equal(await status.inputValue(),'ACTIVE');
+    assert.equal(new URL(page.url()).search,'','The search text must not appear in the URL');
+    assert.deepEqual(docketReads.at(-1),[2,'ACTIVE']);
     docketTotal=1;
     const refresh=page.getByRole('button',{name:'Obnovit spisy',exact:true});
     await refresh.click();

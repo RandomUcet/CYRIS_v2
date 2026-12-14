@@ -18,6 +18,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Award,
+  ArrowLeft,
   Users,
   AlertTriangle,
   Folder,
@@ -661,6 +662,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Link className="btn btn-secondary" href={`/events/${eventId}/court`}>
+                <ArrowLeft size={14} aria-hidden="true" /> {tr('docket.back')}
+              </Link>
               <Link
                 className="btn btn-secondary"
                 href={`/events/${eventId}/court/${courtCaseId}/print`}

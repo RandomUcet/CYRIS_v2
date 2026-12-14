@@ -18,15 +18,12 @@ import { Award, Plus, RefreshCw, X, ArrowRight, BookOpen, FileText, Shield } fro
 import type { CourtCaseListItemDto } from '@cyris/contracts';
 import { ct } from './court-i18n';
 import { resolveCourtRoleProfile } from './court-workspace-model';
+import { useCourtDocketView } from './court-docket-view';
 
 export default function CourtDocketPage() {
   const params = useParams();
   const eventId = params.eventId as string;
-  const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
-    currentUser?.memberships.find(membership => membership.eventId === eventId),
-    currentUser?.platformPermissions]);
-  return <CourtDocketWorkspace key={scope} eventId={eventId} />;
+  return <CourtDocketWorkspace eventId={eventId} />;
 }
 
 function CourtDocketWorkspace({ eventId }: { eventId: string }) {
@@ -45,17 +42,13 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
   const [courtCases, setCourtCases] = useState<CourtCaseListItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<'unavailable' | 'forbidden' | null>(null);
-  const [page, setPage] = useState(1);
+  const { page, setPage, search, setSearch, statusFilter, setStatusFilter } = useCourtDocketView();
   const [total, setTotal] = useState(0);
   const pageSize = 20;
   const request = useRef(0);
   const pager = useRef<HTMLElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const restorePagerFocus = useRef(false);
-
-  // Filters
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
 
   // Modal: Create Court Case
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -118,7 +111,7 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
     } finally {
       if (request.current === current) setLoading(false);
     }
-  }, [eventId, page, statusFilter]);
+  }, [eventId, page, setPage, statusFilter]);
 
   useEffect(() => {
     void fetchCourtCases();
