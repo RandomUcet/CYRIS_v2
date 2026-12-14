@@ -129,16 +129,35 @@ The application backend implements startup validation. If any critical configura
 
 ### Internal and external hostnames (multi-origin configuration)
 
-Keep one instance and one data store. Configure each approved hostname in the TLS gateway and preserve the original request URI and browser Origin through any external proxy. Authenticate the upstream TLS peer against the site's CA; do not disable certificate checks or replace browser Origin.
+Keep one CYRIS instance and one PostgreSQL/Redis/Typesense/MinIO data store serving both the internal laboratory hostname (`https://cyris.cylab.local`) and the external public-beta hostname (`https://cyris.cylab.tech`). Configure each approved hostname in the TLS gateway and preserve the original request URI, `Host` (or explicit SNI/vhost routing), `Origin`, `Referer`, and `Sec-Fetch-Site` through any external reverse proxy. Never rewrite `Origin` headers at the proxy or relax certificate validation (`tls_insecure_skip_verify` must remain disabled).
 
 ```dotenv
-PUBLIC_WEB_URL=https://cyris.internal
-CYRIS_ALLOWED_ORIGINS=https://cyris.example.org
+PUBLIC_WEB_URL=https://cyris.cylab.local
+CYRIS_ALLOWED_ORIGINS=https://cyris.cylab.tech
 ```
 
-The canonical URL is always included. Additional origins are optional and comma-separated; use exact serialized HTTPS origins (no trailing slash, paths, credentials, queries or wildcard) in production. An omitted or empty setting preserves the existing single-origin behavior. This is a deployment setting, not a way to relax session, resource or browser security. With multiple approved origins, explicit cross-origin Fetch Metadata and browser writes without Origin/Referer evidence are rejected. Sessions remain hostname-specific. OIDC callbacks and outbound notification links remain canonical; choose the canonical URL based on deployment requirements and do not assume alternate-host OIDC sign-in is supported by this change.
+**Authenticated TLS between external proxy and CYRIS origin:**
+- Terminate public TLS (`https://cyris.cylab.tech`) at the edge reverse proxy using its public CA certificate, and open an **authenticated HTTPS upstream connection** to the internal CYRIS Caddy/gateway.
+- Pin the internal CYRIS CA certificate (`/var/lib/cyris/caddy` root CA or institutional PKI CA) on the edge proxy (and prefer mutual TLS where supported) so upstream traffic cannot be intercepted or redirected.
+- Internal LAN access (`https://cyris.cylab.local`) must connect directly to the internal CYRIS gateway without traversing public DNS or depending on external internet availability.
 
-After an approved upgrade including the new API image and Compose mapping, verify both HTTPS hosts using isolated accounts: login/logout, an authorized mutation and upload, correct static assets, denial of unapproved browser origins, internal operation without internet, and rollback. Restrict external staging to approved testers and synthetic records until these checks and site TLS review pass.
+**Configuration rules & security boundaries:**
+- The canonical `PUBLIC_WEB_URL` is always trusted automatically. `CYRIS_ALLOWED_ORIGINS` is optional, accepts up to 16 comma-separated exact serialized HTTPS origins (no trailing slash, path, query, fragment, credentials, default `:443` port, or `*` wildcard). An omitted or empty setting preserves exact single-origin behavior.
+- Sessions (`cyris_session`, `HttpOnly; SameSite=Lax; Secure` in production) remain **hostname-specific** (host-only cookies, no `Domain=` attribute). Signing in or out on `cyris.cylab.tech` does not authenticate or revoke a separate session on `cyris.cylab.local`.
+- With multiple approved origins configured, browser write requests (`POST`/`PUT`/`PATCH`/`DELETE`) with `Sec-Fetch-Site: cross-site`, `same-site`, or `none`, contradictory `Origin`/`Referer`, or missing origin evidence when `Sec-Fetch-Site` is present are rejected (`403 Request origin is not allowed`).
+- **LDAP & OIDC compatibility:** Local accounts and configured LDAP directories work independently on both approved hostnames (because `/api/auth/login` and `/api/auth/ldap` are same-origin browser POSTs on each host). **OIDC limitation:** OIDC callback URLs (`/api/auth/oidc/:providerId/callback`) and outbound notification links remain anchored to canonical `PUBLIC_WEB_URL` (`cyris.cylab.local`); alternate-host OIDC sign-in from `cyris.cylab.tech` is not supported until explicitly verified with multi-callback provider configuration.
+
+**Deployment upgrade, verification, and rollback (`#366` / `#367`):**
+1. Backup first: `sudo cyrisctl backup`, verify `/etc/cyris/cyris.env` sets `PUBLIC_WEB_URL` and optional `CYRIS_ALLOWED_ORIGINS`, and run `sudo cyrisctl config check`.
+2. Update operator CLI first if upgrading from an older release: `sudo cyrisctl self-update`.
+3. Refresh Compose mapping (`api.environment.CYRIS_ALLOWED_ORIGINS`) and pull target images: `sudo cyrisctl update --version <target-version> --refresh-compose` (note exact printed stopped-writer snapshot path).
+4. Verify `sudo cyrisctl status` (confirm `Web Origins` lists both origins), then validate with isolated synthetic accounts on **both** `https://cyris.cylab.local` and `https://cyris.cylab.tech`:
+   - Static CSS/JS assets load with valid TLS (`SEC-UX-01`),
+   - Local and LDAP login + logout work independently on each hostname without cross-host session leakage,
+   - Authenticated mutation (e.g., task creation) and multipart document upload succeed on each hostname,
+   - Unapproved `Origin` / `Sec-Fetch-Site: cross-site` write requests fail closed (`403`),
+   - Internal `cyris.cylab.local` access works while public WAN/external proxy is disconnected.
+5. **Rollback:** If verification fails, restore the stopped-writer snapshot and start services explicitly: `sudo cyrisctl restore "$BACKUP_PATH" && sudo cyrisctl start`. Keep public staging restricted to approved testers and synthetic data until both hosts pass deployment verification.
 
 *Note: CYRIS never silently generates transient production secrets on startup.*
 

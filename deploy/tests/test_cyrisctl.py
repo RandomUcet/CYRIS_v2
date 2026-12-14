@@ -353,9 +353,49 @@ class ComposeRefreshPolicy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"networks"):
             ctl.validate_compose_refresh(old,new)
         new = copy.deepcopy(old)
+        new["services"]["api"]["environment"] = {"PUBLIC_WEB_URL": "${PUBLIC_WEB_URL:-http://localhost:3000}", "CYRIS_ALLOWED_ORIGINS": "${CYRIS_ALLOWED_ORIGINS:-}"}
+        ctl.validate_compose_refresh(old, new)
+        new = copy.deepcopy(old)
         del new["services"]["worker"]
         with self.assertRaisesRegex(ValueError,"topology"):
             ctl.validate_compose_refresh(old,new)
+
+
+class AllowedOriginsPolicy(unittest.TestCase):
+    def test_accepts_single_and_dual_https_origins(self):
+        self.assertEqual(
+            ctl.validate_allowed_origins("https://cyris.cylab.local", None, production=True),
+            ["https://cyris.cylab.local"],
+        )
+        self.assertEqual(
+            ctl.validate_allowed_origins("https://cyris.cylab.local", "", production=True),
+            ["https://cyris.cylab.local"],
+        )
+        self.assertEqual(
+            ctl.validate_allowed_origins(
+                "https://cyris.cylab.local",
+                "https://cyris.cylab.local, https://cyris.cylab.tech",
+                production=True,
+            ),
+            ["https://cyris.cylab.local", "https://cyris.cylab.tech"],
+        )
+
+    def test_rejects_malformed_wildcard_path_credentials_and_http_in_production(self):
+        for bad in [
+            "*",
+            "https://*.cylab.tech",
+            "https://cyris.cylab.tech/",
+            "https://cyris.cylab.tech/login",
+            "https://cyris.cylab.tech?foo=bar",
+            "https://user:pass@cyris.cylab.tech",
+            "http://cyris.cylab.tech",
+            "https://cyris.cylab.tech:443",
+            " ",
+            "https://cyris.cylab.tech,",
+        ]:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    ctl.validate_allowed_origins("https://cyris.cylab.local", bad, production=True)
 
 
 class DiagnosticSummary(unittest.TestCase):
