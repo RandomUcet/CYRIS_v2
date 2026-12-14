@@ -1183,7 +1183,7 @@ try{
   await cp.getByLabel('Observed condition of received sample').fill('Synthetic intact package');
   const confirmIntake=cp.getByRole('button',{name:'Confirm physical receipt',exact:true});
   assert.equal(await confirmIntake.isDisabled(),true,'Incomplete checklist must not submit');
-  const labIntake=cp.getByRole('group',{name:'Sample intake checklist',exact:true});
+  const labIntake=cp.getByRole('group',{name:/^Sample intake checklist/});
   await labIntake.waitFor();
   const labels=['Sample label matches the request','Sample and packaging condition recorded','Discrepancies or their absence recorded','Request scope and receipt responsibility verified'];
   for(const label of labels)await labIntake.getByLabel(label,{exact:true}).selectOption('DONE');
@@ -1193,6 +1193,15 @@ try{
   assert.equal((await chem.context.request.post(labEndpoint+'/sample-receipts',{data:badReceipt})).status(),400,'API must reject malformed supplied checklist');
   assert.equal((await readEvidence()).pendingCustody.dispatchId,dispatched.pendingCustody.dispatchId,'Invalid checklist must not resolve dispatch');
   await labIntake.getByLabel('Reason for exception',{exact:true}).fill('Exercise fixture: no discrepancy to record');
+  assert.equal(await confirmIntake.isEnabled(),true);
+  const acceptUnload=dialog=>dialog.accept();
+  cp.on('dialog',acceptUnload);
+  try { await cp.reload(); } finally { cp.off('dialog',acceptUnload); }
+  await cp.getByText('Evidence Input',{exact:false}).first().click();
+  await cp.getByText('Your intake draft was restored.',{exact:true}).waitFor();
+  assert.equal(await cp.getByLabel('Observed condition of received sample').inputValue(),'Synthetic intact package');
+  assert.equal(await labIntake.getByLabel(labels[2],{exact:true}).inputValue(),'NOT_APPLICABLE');
+  assert.equal(await labIntake.getByLabel('Reason for exception',{exact:true}).inputValue(),'Exercise fixture: no discrepancy to record');
   assert.equal(await confirmIntake.isEnabled(),true);
   await cp.screenshot({path:join(output,'specialist-lab-intake-checklist.png'),fullPage:true});
   await confirmIntake.click();

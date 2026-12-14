@@ -70,6 +70,7 @@ export function useUnsavedDraft<T>({
   onRestore: (draft: T) => void;
 }) {
   const [hasRestoredDraft, setHasRestoredDraft] = useState(false);
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = readDraftEntry<T>(browserSessionStorage(), storageKey);
@@ -79,13 +80,16 @@ export function useUnsavedDraft<T>({
     } else {
       setHasRestoredDraft(false);
     }
+    setRestoredKey(storageKey);
     // Restore only when the logical record draft key changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   useEffect(() => {
+    // Do not write the empty initial form over the draft being restored.
+    if (restoredKey !== storageKey) return;
     syncDraftEntry(browserSessionStorage(), storageKey, value, isDirty);
-  }, [storageKey, value, isDirty]);
+  }, [storageKey, restoredKey, value, isDirty]);
 
   useEffect(() => {
     if (!isDirty || typeof window === 'undefined') return;
