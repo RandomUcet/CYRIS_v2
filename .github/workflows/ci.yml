@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   validate:
+    permissions:
+      contents: read
+      packages: read
     outputs:
       recovery_sha256: ${{ steps.recovery.outputs.sha256 }}
       recovery_source_boot: ${{ steps.recovery.outputs.source_boot }}
@@ -229,6 +232,13 @@ jobs:
           node apps/api/dist/scripts/search-reindex.js
           node scripts/browser-release-smoke.mjs
 
+          # Reuse the disposable stack, but seed support only after the release
+          # smoke so its separate tenants do not change other browser fixtures.
+          export CYRIS_SUPPORT_FIXTURE="$temp/support-fixture.json"
+          export CYRIS_SUPPORT_ORIGIN="$PUBLIC_WEB_URL"
+          pnpm exec tsx scripts/support-queue-browser-fixture.ts
+          node scripts/support-queue-browser-smoke.mjs
+
       - name: Upload browser acceptance screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -250,12 +260,23 @@ jobs:
           python3 ./deploy/cyrisctl --help
           docker compose -f deploy/compose.prod.yml config > /dev/null
 
+      - name: Authenticate published workspace image reads
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-fresh-runner-workspace' && (vars.CYRIS_CI_RUNNER == '' || vars.CYRIS_CI_RUNNER == 'ubuntu-24.04') }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Restore encrypted backup on an isolated Compose project and prepare the recovery artifact
         id: recovery
+        env:
+          # Rehearse the full user journey once on standard hosted Ubuntu, not on normal PRs or release.
+          CYRIS_RECOVERY_WORKSPACE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-fresh-runner-workspace' && (vars.CYRIS_CI_RUNNER == '' || vars.CYRIS_CI_RUNNER == 'ubuntu-24.04') }}
         run: |
           set -euo pipefail
           mkdir -m 0700 "$RUNNER_TEMP/cyris-recovery-handoff"
-          sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" bash deploy/tests/recovery-smoke.sh snapshot
+          sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" CYRIS_RECOVERY_WORKSPACE="$CYRIS_RECOVERY_WORKSPACE" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/recovery-smoke.sh snapshot
           echo "sha256=$(sha256sum "$RUNNER_TEMP/cyris-recovery-handoff/fixture.tar.gz.gpg" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "source_boot=$(sha256sum /proc/sys/kernel/random/boot_id | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -273,6 +294,7 @@ jobs:
     needs: validate
     permissions:
       contents: read
+      packages: read
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -281,11 +303,20 @@ jobs:
         with:
           name: cyris-disposable-recovery-${{ github.run_id }}
           path: ${{ runner.temp }}/cyris-recovery-handoff
+      - name: Authenticate published workspace image reads
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-fresh-runner-workspace' && (vars.CYRIS_CI_RUNNER == '' || vars.CYRIS_CI_RUNNER == 'ubuntu-24.04') }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Recover all four stores on a fresh hosted runner
         env:
           ARCHIVE_SHA256: ${{ needs.validate.outputs.recovery_sha256 }}
           SOURCE_BOOT_HASH: ${{ needs.validate.outputs.recovery_source_boot }}
-        run: sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" ARCHIVE_SHA256="$ARCHIVE_SHA256" SOURCE_BOOT_HASH="$SOURCE_BOOT_HASH" bash deploy/tests/recovery-smoke.sh recover
+          CYRIS_RECOVERY_WORKSPACE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-fresh-runner-workspace' && (vars.CYRIS_CI_RUNNER == '' || vars.CYRIS_CI_RUNNER == 'ubuntu-24.04') }}
+        run: sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" ARCHIVE_SHA256="$ARCHIVE_SHA256" SOURCE_BOOT_HASH="$SOURCE_BOOT_HASH" CYRIS_RECOVERY_WORKSPACE="$CYRIS_RECOVERY_WORKSPACE" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/recovery-smoke.sh recover
 
   upgrade-images:
     permissions:
@@ -350,6 +381,11 @@ jobs:
           for role in api worker web; do
             docker image inspect "cyris-upgrade-candidate-$role:local" >/dev/null
           done
+      # One 100-actor rehearsal on this same-repository draft only.
+      - name: Measure a ready isolated CYRIS stack with 100 synthetic actors
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/271-isolated-100-actor-rehearsal'
+        timeout-minutes: 16
+        run: bash deploy/tests/load-stack-boot.sh
       - name: Rehearse published image upgrades and rollback on isolated Compose
         run: |
           set -euo pipefail
@@ -363,10 +399,19 @@ jobs:
             done
           } > "$evidence_dir/identity.txt"
           printf 'baseline\tduration_seconds\tstatus\n' > "$evidence_dir/rehearsals.tsv"
-          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0; do
+          for baseline in 2.4.22 2.5.1 2.5.2 2.5.3 2.5.4 2.5.5 2.6.0 2.7.0; do
+            flags=()
+            if [[ "$baseline" == 2.7.0 && "$(cat VERSION)" == "$baseline" ]]; then
+              # This exact published tree has no candidate change to rehearse.
+              if [[ "$(git rev-parse HEAD^{tree})" == c6fd848fa0b0f4a39ae2c6987ed55bd4d130f3d9 ]]; then
+                printf '%s\t0\tskipped-identical-tree\n' "$baseline" >> "$evidence_dir/rehearsals.tsv"
+                continue
+              fi
+              flags+=(--same-schema-rebuild)
+            fi
             started=$SECONDS
             result=0
-            sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" || result=$?
+            sudo env GITHUB_ACTIONS=true GITHUB_RUN_ID="$GITHUB_RUN_ID" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" bash deploy/tests/upgrade-image-smoke.sh "$baseline" "${flags[@]}" || result=$?
             printf '%s\t%s\t%s\n' "$baseline" "$((SECONDS-started))" "$result" >> "$evidence_dir/rehearsals.tsv"
             if [[ "$result" != 0 ]]; then exit "$result"; fi
           done
