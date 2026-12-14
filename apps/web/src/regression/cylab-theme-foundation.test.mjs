@@ -134,3 +134,48 @@ test('Licence workspace and view-model replace raw .slice(0, 8) UUID fallbacks',
   const section = read('../components/registry/LicenceWorkspaceSection.tsx');
   assert.ok(!section.includes('.slice(0, 8)'));
 });
+
+test('Operational holds sync cross-tab via BroadcastChannel and surface restored/expired hold history', () => {
+  const notice = read('../components/layout/EventOperationalHoldNotice.tsx');
+  assert.match(notice, /broadcastOperationalHoldUpdate/);
+  assert.match(notice, /BroadcastChannel/);
+  assert.match(notice, /cyris-hold-sync/);
+
+  const panel = read('../components/admin/OperationalHoldsPanel.tsx');
+  assert.match(panel, /broadcastOperationalHoldUpdate\(eventId\)/);
+  assert.match(panel, /<details[\s\S]*historyHeading/);
+});
+
+test('Cases and Registry provide PrintSheet print views and Case edit draft preservation without UUID slices', () => {
+  const caseDetail = read('../app/events/[eventId]/cases/[caseId]/page.tsx');
+  assert.match(caseDetail, /useUnsavedDraft/);
+  assert.match(caseDetail, /cases\/\$\{caseId\}\/print/);
+
+  const casePrint = read('../app/events/[eventId]/cases/[caseId]/print/page.tsx');
+  assert.match(casePrint, /<PrintSheet/);
+  assert.ok(!casePrint.includes('.slice(0, 8)'));
+
+  const regDetail = read('../app/events/[eventId]/registry/[entityType]/[id]/page.tsx');
+  assert.match(regDetail, /registry\/\$\{entityType\}\/\$\{id\}\/print/);
+
+  const regPrint = read('../app/events/[eventId]/registry/[entityType]/[id]/print/page.tsx');
+  assert.match(regPrint, /<PrintSheet/);
+  assert.ok(!regPrint.includes('.slice(0, 8)'));
+});
+
+test('Briefings scheduled delivery, Communications UUID cleanup, and TriageBadge semantic styling are wired', () => {
+  const briefings = read('../app/events/[eventId]/briefings/page.tsx');
+  assert.match(briefings, /SCHEDULED_TIME/);
+  assert.match(briefings, /AUTO_RELEASE/);
+
+  const comms = read('../app/events/[eventId]/communications/page.tsx');
+  assert.ok(!comms.includes('.slice(0, 8)'));
+
+  const triage = read('../components/medical/TriageBadge.tsx');
+  assert.ok(!triage.includes('bg-slate-800'));
+  assert.ok(!triage.includes('bg-rose-950'));
+  assert.match(triage, /var\(--status-danger-bg\)/);
+  assert.ok(triage.includes('OKAMŽITÝ'));
+  assert.ok(triage.includes('SOFORT'));
+  assert.ok(triage.includes('NATYCHMIASTOWY'));
+});

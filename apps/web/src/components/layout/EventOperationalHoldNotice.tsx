@@ -15,6 +15,23 @@ type HoldRecord = {scope: string; status: CurrentOperationalHolds | null; unavai
 const EMPTY_RECORD: HoldRecord = {scope:'', status:null, unavailable:false};
 const HostContext = createContext<((node:HTMLDivElement|null)=>void)|null>(null);
 
+const HOLD_CHANNEL = 'cyris-hold-sync';
+const HOLD_STORAGE_KEY = 'cyris.hold.ping';
+
+export function broadcastOperationalHoldUpdate(eventId: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(HOLD_CHANNEL);
+      ch.postMessage({ eventId, ts: Date.now() });
+      ch.close();
+    }
+  } catch {}
+  try {
+    window.localStorage.setItem(HOLD_STORAGE_KEY, JSON.stringify({ eventId, ts: Date.now() }));
+  } catch {}
+}
+
 export function OperationalHoldSlot() {
   const register=useContext(HostContext);
   if (!register) return null;
@@ -94,7 +111,7 @@ export function EventOperationalHoldNotice({eventId,children}:{eventId:string;ch
      intervalMs:15000,focusCooldownMs:3000,customEvents:['cyris:operational-hold-updated'],
      fetcher:async signal=>{
        try{
-         const response=await apiClient.getOperationalHoldsCurrent(eventId);
+         const response=await apiClient.getOperationalHoldsCurrent(eventId,signal);
          if(signal.aborted)return false;
          if(!response.ok||response.data?.eventId!==eventId||!Array.isArray(response.data.holds)){markUnavailable();return false;}
          const status=response.data;
@@ -103,7 +120,31 @@ export function EventOperationalHoldNotice({eventId,children}:{eventId:string;ch
        }catch{if(!signal.aborted)markUnavailable();return false;}
      }
    });
-   return()=>poller.stop();
+   let channel:BroadcastChannel|null=null;
+   const onMessage=(ev:MessageEvent)=>{
+     const payload=ev.data as {eventId?:string}|undefined;
+     if(payload?.eventId===eventId)void poller.trigger({force:true});
+   };
+   try{
+     if(typeof BroadcastChannel!=='undefined'){
+       channel=new BroadcastChannel(HOLD_CHANNEL);
+       channel.addEventListener('message',onMessage);
+     }
+   }catch{}
+   const onStorage=(ev:StorageEvent)=>{
+     if(ev.key!==HOLD_STORAGE_KEY||!ev.newValue)return;
+     try{
+       const parsed=JSON.parse(ev.newValue) as {eventId?:string}|null;
+       if(parsed?.eventId===eventId)void poller.trigger({force:true});
+     }catch{}
+   };
+   window.addEventListener('storage',onStorage);
+   return()=>{
+     channel?.removeEventListener('message',onMessage);
+     channel?.close();
+     window.removeEventListener('storage',onStorage);
+     poller.stop();
+   };
  },[userId,eventId,scopeKey]);
  const scopedRecord=record.scope===scopeKey?record:null;
  const indicator=userId?<HoldIndicator key={scopeKey} eventId={eventId} record={scopedRecord} inline={Boolean(host)}/>:null;

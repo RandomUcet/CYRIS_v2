@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
@@ -31,6 +32,7 @@ import {
   FileText,
   Activity,
   CheckCircle2,
+  Printer,
   X,
   Sparkles,
 } from 'lucide-react';
@@ -65,6 +67,26 @@ export default function CaseDetailPage() {
   const [editDescription, setEditDescription] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const draftRestoredRef = useRef(false);
+
+  const isCaseDraftDirty = Boolean(
+    caseData &&
+      (editStatus !== (caseData.status || 'OPEN') ||
+        editPriority !== (caseData.priority || 'MEDIUM') ||
+        editDescription !== (caseData.summary || ''))
+  );
+
+  const { hasRestoredDraft: hasCaseDraft, clearDraft: clearCaseDraft } = useUnsavedDraft({
+    storageKey: `case-edit:${eventId}:${caseId}`,
+    value: { status: editStatus, priority: editPriority, description: editDescription },
+    isDirty: isCaseDraftDirty,
+    onRestore: (saved: { status?: string; priority?: string; description?: string }) => {
+      draftRestoredRef.current = true;
+      if (saved.status) setEditStatus(saved.status);
+      if (saved.priority) setEditPriority(saved.priority);
+      if (typeof saved.description === 'string') setEditDescription(saved.description);
+    },
+  });
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
@@ -148,9 +170,11 @@ export default function CaseDetailPage() {
           allowedTransitions: workspace.allowedTransitions ?? [],
           recentActivity: workspace.recentActivity ?? [],
         });
-        setEditStatus(workspace.case.status || 'OPEN');
-        setEditPriority(workspace.case.priority || 'MEDIUM');
-        setEditDescription(workspace.case.summary || '');
+        if (!draftRestoredRef.current) {
+          setEditStatus(workspace.case.status || 'OPEN');
+          setEditPriority(workspace.case.priority || 'MEDIUM');
+          setEditDescription(workspace.case.summary || '');
+        }
       } else {
         setError(res.error || 'Failed to load case');
       }
@@ -274,6 +298,8 @@ export default function CaseDetailPage() {
         summary: editDescription,
       });
       if (res.ok) {
+        draftRestoredRef.current = false;
+        clearCaseDraft();
         setShowEditModal(false);
         setEditError(null);
         fetchCaseDetails();
@@ -423,6 +449,16 @@ export default function CaseDetailPage() {
               <Link href={`/events/${eventId}/cases`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
                 Back to Cases
               </Link>
+              <Link
+                href={`/events/${eventId}/cases/${caseId}/print`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <Printer size={13} />
+                {locale === 'cs' ? 'Tisk / PDF' : locale === 'de' ? 'Druck / PDF' : locale === 'pl' ? 'Druk / PDF' : 'Print / PDF'}
+              </Link>
               <button
                 onClick={() => setInspectorOpen(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
@@ -478,6 +514,43 @@ export default function CaseDetailPage() {
               padding: '20px 24px',
             }}
           >
+            {hasCaseDraft && canUpdate && !showEditModal && (
+              <div className="draft-notice" role="status">
+                <span>
+                  {locale === 'cs'
+                    ? 'Byly obnoveny neuložené úpravy tohoto případu.'
+                    : locale === 'de'
+                      ? 'Nicht gespeicherte Falländerungen wurden wiederhergestellt.'
+                      : locale === 'pl'
+                        ? 'Przywrócono niezapisane zmiany w tej sprawie.'
+                        : 'Unsaved edits were restored for this case.'}
+                </span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ minHeight: '26px', fontSize: '11px', padding: '2px 8px' }}
+                    onClick={() => setShowEditModal(true)}
+                  >
+                    {locale === 'cs' ? 'Otevřít koncept' : locale === 'de' ? 'Entwurf öffnen' : locale === 'pl' ? 'Otwórz szkic' : 'Open draft'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ minHeight: '26px', fontSize: '11px', padding: '2px 8px' }}
+                    onClick={() => {
+                      draftRestoredRef.current = false;
+                      clearCaseDraft();
+                      setEditStatus(caseData.status || 'OPEN');
+                      setEditPriority(caseData.priority || 'MEDIUM');
+                      setEditDescription(caseData.summary || '');
+                    }}
+                  >
+                    {locale === 'cs' ? 'Zahodit koncept' : locale === 'de' ? 'Verwerfen' : locale === 'pl' ? 'Odrzuć' : 'Discard draft'}
+                  </button>
+                </div>
+              </div>
+            )}
             {/* OVERVIEW TAB */}
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (

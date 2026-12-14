@@ -24,6 +24,8 @@ type ReceiptKind = 'read' | 'acknowledge';
 
 type BriefingFilter = 'all' | 'unread' | 'ack_pending' | 'acknowledged';
 
+type DeliveryMode = 'IMMEDIATE' | 'SCHEDULED' | 'QUEUE';
+
 type BriefingDraft = {
   title: string;
   content: string;
@@ -31,7 +33,8 @@ type BriefingDraft = {
   targetType: 'EVENT' | 'UNIT';
   targetUnitId: string;
   requiresAcknowledgement: boolean;
-  publishNow: boolean;
+  deliveryMode: DeliveryMode;
+  scheduledAt: string;
 };
 
 const EMPTY_BRIEFING_DRAFT: BriefingDraft = {
@@ -41,7 +44,8 @@ const EMPTY_BRIEFING_DRAFT: BriefingDraft = {
   targetType: 'EVENT',
   targetUnitId: '',
   requiresAcknowledgement: false,
-  publishNow: true,
+  deliveryMode: 'IMMEDIATE',
+  scheduledAt: '',
 };
 
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
@@ -97,7 +101,12 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
     storageKey: `briefing-create:${eventId}`,
     value: draft,
     isDirty: Boolean(draft.title.trim() || draft.content.trim()),
-    onRestore: (saved) => setDraft({ ...EMPTY_BRIEFING_DRAFT, ...saved }),
+    onRestore: (saved) => {
+      const legacy = saved as Partial<BriefingDraft> & { publishNow?: boolean };
+      const restoredMode: DeliveryMode =
+        legacy.deliveryMode ?? (legacy.publishNow === false ? 'QUEUE' : 'IMMEDIATE');
+      setDraft({ ...EMPTY_BRIEFING_DRAFT, ...saved, deliveryMode: restoredMode });
+    },
   });
 
   useDialogAccessibility(createOpen, () => {
@@ -236,6 +245,25 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
       return;
     }
 
+    const effectiveMode: DeliveryMode =
+      !canPublishBriefing && draft.deliveryMode === 'IMMEDIATE' ? 'QUEUE' : draft.deliveryMode;
+    let scheduledIso: string | undefined;
+    if (effectiveMode === 'SCHEDULED') {
+      const parsedMs = Date.parse(draft.scheduledAt);
+      if (!draft.scheduledAt || !Number.isFinite(parsedMs)) {
+        setCreateError(
+          tr(
+            'Vyberte platný čas plánovaného doručení.',
+            'Please choose a valid scheduled delivery time.',
+            'Bitte eine gültige geplante Zustellzeit angeben.',
+            'Proszę wybrać prawidłowy czas zaplanowanego dostarczenia.'
+          )
+        );
+        return;
+      }
+      scheduledIso = new Date(parsedMs).toISOString();
+    }
+
     setCreating(true);
     setCreateError(null);
     setActionError(null);
@@ -247,9 +275,10 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         participantTitle: title,
         participantContent: content,
         priority: draft.priority,
-        triggerType: 'MANUAL',
-        releasePolicy: 'MANUAL_CONFIRMATION',
+        triggerType: effectiveMode === 'SCHEDULED' ? 'SCHEDULED_TIME' : 'MANUAL',
+        releasePolicy: effectiveMode === 'SCHEDULED' ? 'AUTO_RELEASE' : 'MANUAL_CONFIRMATION',
         conditionLogic: 'ALL',
+        scheduledAt: scheduledIso ?? null,
         requiresAcknowledgement: draft.requiresAcknowledgement,
         dependencies: [],
         conditions: [],
@@ -274,8 +303,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         return;
       }
 
-      const willRelease = Boolean(draft.publishNow && canPublishBriefing);
-      if (willRelease) {
+      if (effectiveMode === 'IMMEDIATE') {
         const released = await apiClient.releaseScenarioInject(eventId, created.data.id);
         if (!mountedRef.current) return;
         clearDraft();
@@ -298,6 +326,18 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
             `Briefing ${created.data.injectNumber} was created and delivered to the selected recipients.`,
             `Briefing ${created.data.injectNumber} wurde erstellt und an die ausgewählten Empfänger zugestellt.`,
             `Odprawa ${created.data.injectNumber} została utworzona i dostarczona wybranym odbiorcom.`
+          )
+        );
+      } else if (effectiveMode === 'SCHEDULED') {
+        clearDraft();
+        setDraft(EMPTY_BRIEFING_DRAFT);
+        setCreateOpen(false);
+        setCreateStatus(
+          tr(
+            `Briefing ${created.data.injectNumber} byl naplánován k automatickému doručení (${formatTime(scheduledIso!)}).`,
+            `Briefing ${created.data.injectNumber} is scheduled for automatic delivery (${formatTime(scheduledIso!)}).`,
+            `Briefing ${created.data.injectNumber} ist zur automatischen Zustellung geplant (${formatTime(scheduledIso!)}).`,
+            `Odprawa ${created.data.injectNumber} została zaplanowana do automatycznego dostarczenia (${formatTime(scheduledIso!)}).`
           )
         );
       } else {
@@ -775,26 +815,53 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                       )}
                     </span>
                   </label>
-                  {canPublishBriefing && (
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
+                    <div>
+                      <label className="field-label" htmlFor="briefing-delivery-mode">
+                        {tr('Způsob doručení', 'Delivery mode', 'Zustellmodus', 'Tryb dostarczenia')}
+                      </label>
+                      <select
+                        id="briefing-delivery-mode"
                         disabled={creating}
-                        checked={draft.publishNow}
+                        value={!canPublishBriefing && draft.deliveryMode === 'IMMEDIATE' ? 'QUEUE' : draft.deliveryMode}
                         onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, publishNow: e.target.checked }))
+                          setDraft((prev) => ({
+                            ...prev,
+                            deliveryMode: e.target.value as DeliveryMode,
+                          }))
                         }
-                      />
-                      <span>
-                        {tr(
-                          'Rozeslat týmům ihned po vytvoření',
-                          'Deliver immediately to teams on save',
-                          'Sofort nach dem Erstellen an Teams zustellen',
-                          'Dostarcz zespołom natychmiast po zapisaniu'
+                      >
+                        {canPublishBriefing && (
+                          <option value="IMMEDIATE">
+                            {tr('Doručit ihned', 'Deliver immediately', 'Sofort zustellen', 'Dostarcz natychmiast')}
+                          </option>
                         )}
-                      </span>
-                    </label>
-                  )}
+                        <option value="SCHEDULED">
+                          {tr('Naplánovat podle času scénáře', 'Schedule at scenario time', 'Zur Szenariozeit planen', 'Zaplanuj w czasie scenariusza')}
+                        </option>
+                        <option value="QUEUE">
+                          {tr('Uložit do fronty scénáře', 'Queue in Scenario Studio', 'Im Szenario-Studio einreihen', 'Zapisz w scenariuszu')}
+                        </option>
+                      </select>
+                    </div>
+                    {draft.deliveryMode === 'SCHEDULED' && (
+                      <div>
+                        <label className="field-label" htmlFor="briefing-scheduled-at">
+                          {tr('Čas doručení', 'Scheduled time', 'Geplante Zeit', 'Zaplanowany czas')}
+                        </label>
+                        <input
+                          id="briefing-scheduled-at"
+                          type="datetime-local"
+                          required
+                          disabled={creating}
+                          value={draft.scheduledAt}
+                          onChange={(e) =>
+                            setDraft((prev) => ({ ...prev, scheduledAt: e.target.value }))
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
@@ -809,9 +876,11 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                 <button type="submit" className="btn btn-primary" disabled={creating}>
                   {creating
                     ? tr('Odesílám…', 'Sending…', 'Wird gesendet…', 'Wysyłanie…')
-                    : draft.publishNow && canPublishBriefing
+                    : draft.deliveryMode === 'IMMEDIATE' && canPublishBriefing
                       ? tr('Vytvořit a doručit', 'Create & deliver', 'Erstellen & zustellen', 'Utwórz i dostarcz')
-                      : tr('Uložit do fronty scénáře', 'Queue in Scenario Studio', 'Im Szenario-Studio einreihen', 'Zapisz w scenariuszu')}
+                      : draft.deliveryMode === 'SCHEDULED'
+                        ? tr('Naplánovat briefing', 'Schedule briefing', 'Briefing planen', 'Zaplanuj odprawę')
+                        : tr('Uložit do fronty scénáře', 'Queue in Scenario Studio', 'Im Szenario-Studio einreihen', 'Zapisz w scenariuszu')}
                 </button>
               </div>
             </form>

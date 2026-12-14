@@ -136,6 +136,10 @@ export interface HoldsCopy {
   resumeBtn: string;
   cancel: string;
   endPauseBtn: string;
+  historyHeading: string;
+  restoredStatus: string;
+  expiredStatus: string;
+  restoredAtLabel: string;
   footerNote: string;
 }
 
@@ -221,6 +225,10 @@ const HOLDS_COPY: Record<AvailabilityLocale, HoldsCopy> = {
     resumeBtn: 'Obnovit provoz',
     cancel: 'Zrušit',
     endPauseBtn: 'Ukončit pauzu',
+    historyHeading: 'Historie provozních pauz',
+    restoredStatus: 'Obnoveno',
+    expiredStatus: 'Vypršela',
+    restoredAtLabel: 'Obnoveno v',
     footerNote: 'Poznámka: blokování platí pro interaktivní API operace. Automatické injekce a externí integrace vyžadují další ověření.',
   },
   en: {
@@ -258,6 +266,10 @@ const HOLDS_COPY: Record<AvailabilityLocale, HoldsCopy> = {
     resumeBtn: 'Resume',
     cancel: 'Cancel',
     endPauseBtn: 'End pause',
+    historyHeading: 'Operational hold history',
+    restoredStatus: 'Restored',
+    expiredStatus: 'Expired',
+    restoredAtLabel: 'Restored at',
     footerNote: 'Note: the lock controls interactive API operations. Automatic injects and external integrations require further verification.',
   },
   de: {
@@ -295,6 +307,10 @@ const HOLDS_COPY: Record<AvailabilityLocale, HoldsCopy> = {
     resumeBtn: 'Betrieb fortsetzen',
     cancel: 'Abbrechen',
     endPauseBtn: 'Pause beenden',
+    historyHeading: 'Verlauf der Betriebspausen',
+    restoredStatus: 'Aufgehoben',
+    expiredStatus: 'Abgelaufen',
+    restoredAtLabel: 'Aufgehoben am',
     footerNote: 'Hinweis: Die Sperre gilt für interaktive API-Vorgänge. Automatische Einspielungen und externe Integrationen erfordern separate Prüfung.',
   },
   pl: {
@@ -332,6 +348,10 @@ const HOLDS_COPY: Record<AvailabilityLocale, HoldsCopy> = {
     resumeBtn: 'Wznów działanie',
     cancel: 'Anuluj',
     endPauseBtn: 'Zakończ przerwę',
+    historyHeading: 'Historia przerw operacyjnych',
+    restoredStatus: 'Przywrócona',
+    expiredStatus: 'Wygasła',
+    restoredAtLabel: 'Przywrócono',
     footerNote: 'Uwaga: blokada dotyczy interaktywnych operacji API. Automatyczne zdarzenia i integracje zewnętrzne wymagają osobnej weryfikacji.',
   },
 };

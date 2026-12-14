@@ -24,6 +24,8 @@ export default function CommunicationsPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { viewAs } = useAuth();
   const { locale } = usePreferences();
+  const tr = (c: string, e: string, d: string, p: string) =>
+    locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
   const copy = useMemo(() => getCommunicationsCopy(locale), [locale]);
   const readOnlyPreview = Boolean(viewAs);
 
@@ -178,13 +180,16 @@ export default function CommunicationsPage() {
 
   const recipientLabel = (ref: CommunicationRecipientRef): string => {
     if (ref.type === 'USER') {
-      return directory?.users.find((u) => u.id === ref.id)?.displayName ?? ref.id.slice(0, 8);
+      return directory?.users.find((u) => u.id === ref.id)?.displayName
+        ?? tr('Člen týmu', 'Team member', 'Teammitglied', 'Członek zespołu');
     }
-    return directory?.units.find((u) => u.id === ref.id)?.name ?? ref.id.slice(0, 8);
+    return directory?.units.find((u) => u.id === ref.id)?.name
+      ?? tr('Tým', 'Team', 'Team', 'Zespół');
   };
 
   const resourceLabel = (id: string): string =>
-    directory?.attachableResources.find((r) => r.id === id)?.label ?? id.slice(0, 8);
+    directory?.attachableResources.find((r) => r.id === id)?.label
+      ?? tr('Přiložený záznam', 'Attached record', 'Angehängter Datensatz', 'Załączony rekord');
 
   const submitCompose = async (saveAsDraft: boolean) => {
     if (readOnlyPreview || busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()) {
