@@ -6,19 +6,33 @@ type RequestHeaders = Readonly<Record<string, string | string[] | undefined>>;
  * cross-site/same-site metadata and no verified origin are rejected.
  * Authentication and resource authorization still apply independently.
  */
-export function permitsWriteOrigin(method: string, headers: RequestHeaders, trustedOrigin: string): boolean {
+export function permitsWriteOrigin(method: string, headers: RequestHeaders, trustedOrigin: string | readonly string[]): boolean {
   if (['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) return true;
   const origin = headers.origin;
   const site = headers['sec-fetch-site'];
   const referer = headers.referer;
   if (Array.isArray(origin) || Array.isArray(site) || Array.isArray(referer)) return false;
-  if (origin !== undefined) return origin === trustedOrigin;
+  const origins = typeof trustedOrigin === 'string' ? [trustedOrigin] : trustedOrigin;
+  const multi = origins.length > 1;
+  // Multiple approved hosts are still separate browser origins. Reject explicit
+  // cross-origin Fetch Metadata; do not make a secondary host a CSRF exception.
+  if (multi && site !== undefined && site !== 'same-origin') return false;
+  if (origin !== undefined) {
+    if (!origins.includes(origin)) return false;
+    if (multi && referer !== undefined) {
+      try {
+        const url = new URL(referer);
+        return !url.username && !url.password && url.origin === origin;
+      } catch { return false; }
+    }
+    return true;
+  }
   if (referer !== undefined) {
     try {
       const url = new URL(referer);
-      return !url.username && !url.password && url.origin === trustedOrigin;
+      return !url.username && !url.password && origins.includes(url.origin);
     } catch { return false; }
   }
-  if (site !== undefined) return site === 'same-origin';
+  if (site !== undefined) return !multi && site === 'same-origin';
   return true; // CLI/service requests without browser-origin signals.
 }
