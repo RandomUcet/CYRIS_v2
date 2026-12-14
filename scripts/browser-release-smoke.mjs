@@ -774,6 +774,62 @@ try{
       await page.unroute(briefsUrl,listBriefs);
     }
   }
+  // Controller message queue: fixture-only dispatch actions, using the same
+  // page as the real receipt walkthrough above. No actual inject is released.
+  {
+    const queueUrl=base+'/api/events/'+fixture.event+'/scenario/injects';
+    const id='63f6341d-d7cf-4cb0-a4fa-ef8f99a02dac';
+    const title='Synthetic queued controller message';
+    let status='READY',failQueue=false,releaseAttempts=0;
+    const dispatch=()=>({
+      id,eventId:fixture.event,injectNumber:'INJ-SMOKE-QUEUE',title,participantTitle:title,
+      participantContent:'Fixture-only message.',status,priority:'NORMAL',triggerType:'MANUAL',
+      releasePolicy:'MANUAL_CONFIRMATION',scheduledAt:null,designReadOnly:false,
+      dependencies:[],conditions:[],actions:[],targets:[{targetType:'EVENT'}],
+      updatedAt:'2026-04-04T10:00:00Z',
+    });
+    const list=route=>route.fulfill(failQueue
+      ? {status:503,json:{message:'Fixture queue unavailable'}}
+      : {json:[dispatch()]});
+    const detail=route=>route.fulfill({json:dispatch()});
+    const release=route=>{
+      assert.equal(route.request().method(),'POST');
+      releaseAttempts++;
+      status='RELEASED';
+      return route.fulfill({json:{success:true}});
+    };
+    await page.route(queueUrl,list);
+    await page.route(queueUrl+'/'+id,detail);
+    await page.route(queueUrl+'/'+id+'/release',release);
+    try {
+      await page.goto(base+'/events/'+fixture.event+'/briefings');
+      const queue=page.getByRole('region',{name:'Controller message queue',exact:true});
+      await queue.getByText(title,{exact:true}).waitFor();
+      const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+      assert.equal(await refresh.count(),1,'one global refresh action');
+      failQueue=true;
+      await refresh.click();
+      const retry=queue.getByRole('button',{name:'Retry message queue',exact:true});
+      await retry.waitFor();
+      assert.equal(await queue.getByRole('button',{name:'Deliver',exact:true}).count(),0);
+      failQueue=false;
+      await retry.click();
+      await queue.getByText(title,{exact:true}).waitFor();
+      page.once('dialog',dialog=>dialog.accept());
+      await queue.getByRole('button',{name:'Deliver',exact:true}).click();
+      await queue.getByText(title,{exact:true}).waitFor({state:'hidden'});
+      await queue.getByRole('checkbox',{name:'Include history',exact:true}).check();
+      await queue.getByText(title,{exact:true}).waitFor();
+      await queue.getByText('Released',{exact:true}).waitFor();
+      assert.equal(await queue.getByRole('button',{name:'Deliver',exact:true}).count(),0);
+      assert.equal(await queue.getByRole('button',{name:'Cancel',exact:true}).count(),0);
+      assert.equal(releaseAttempts,1);
+    } finally {
+      await page.unroute(queueUrl+'/'+id+'/release',release);
+      await page.unroute(queueUrl+'/'+id,detail);
+      await page.unroute(queueUrl,list);
+    }
+  }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
   {

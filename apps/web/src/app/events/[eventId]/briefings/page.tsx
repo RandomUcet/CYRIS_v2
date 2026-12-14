@@ -610,8 +610,6 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                 <Link className="btn btn-secondary" href={`/events/${eventId}/scenario/control`}>
                   {tr('Řízení scénáře', 'Scenario control', 'Szenariosteuerung', 'Sterowanie scenariuszem')}
                 </Link>
-                <button type="button" className="btn btn-secondary" disabled={dispatchLoading || dispatchBusy}
-                  onClick={() => void loadDispatches()}><RefreshCw size={13} /> {t('action.refresh')}</button>
               </div>
             </div>
             <p className={styles.cardBody}>{tr(
@@ -620,7 +618,11 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
               'Einfache Szenarionachrichten ohne zusätzliche Aktionen. Komplexe Einspielungen werden in der Szenariosteuerung verwaltet.',
               'Proste wiadomości scenariusza bez dodatkowych akcji. Złożone zdarzenia obsługuj w sterowaniu scenariuszem.')}</p>
             {dispatchLoading ? <p role="status">{tr('Načítám…', 'Loading…', 'Wird geladen…', 'Wczytywanie…')}</p> : dispatchError ? (
-              <div role="alert" className={styles.alertBox}>{dispatchError}</div>
+              <div role="alert" className={styles.alertBox}>
+                <span>{dispatchError}</span>
+                <button type="button" className="btn btn-secondary" disabled={dispatchBusy}
+                  onClick={() => void loadDispatches()}>{tr('Zkusit znovu načíst frontu', 'Retry message queue', 'Nachrichtenwarteschlange erneut laden', 'Ponownie wczytaj kolejkę')}</button>
+              </div>
             ) : visibleDispatches.length === 0 ? (
               <p className={styles.cardBody}>{tr('Žádné zprávy v tomto pohledu.', 'No messages in this view.', 'Keine Nachrichten in dieser Ansicht.', 'Brak wiadomości w tym widoku.')}</p>
             ) : visibleDispatches.map(item => {
