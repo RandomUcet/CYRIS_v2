@@ -127,6 +127,19 @@ The application backend implements startup validation. If any critical configura
 - `CYRIS_MASTER_KEY`: 256-bit AES cryptographic root key (32 bytes base64-encoded).
 - `PUBLIC_WEB_URL`: Canonical public origin used for safe deep links and OAuth redirects.
 
+### Internal and external hostnames (multi-origin configuration)
+
+Keep one instance and one data store. Configure each approved hostname in the TLS gateway and preserve the original request URI and browser Origin through any external proxy. Authenticate the upstream TLS peer against the site's CA; do not disable certificate checks or replace browser Origin.
+
+```dotenv
+PUBLIC_WEB_URL=https://cyris.internal
+CYRIS_ALLOWED_ORIGINS=https://cyris.example.org
+```
+
+The canonical URL is always included. Additional origins are optional and comma-separated; use exact serialized HTTPS origins (no trailing slash, paths, credentials, queries or wildcard) in production. An omitted or empty setting preserves the existing single-origin behavior. This is a deployment setting, not a way to relax session, resource or browser security. With multiple approved origins, explicit cross-origin Fetch Metadata and browser writes without Origin/Referer evidence are rejected. Sessions remain hostname-specific. OIDC callbacks and outbound notification links remain canonical; choose the canonical URL based on deployment requirements and do not assume alternate-host OIDC sign-in is supported by this change.
+
+After an approved upgrade including the new API image and Compose mapping, verify both HTTPS hosts using isolated accounts: login/logout, an authorized mutation and upload, correct static assets, denial of unapproved browser origins, internal operation without internet, and rollback. Restrict external staging to approved testers and synthetic records until these checks and site TLS review pass.
+
 *Note: CYRIS never silently generates transient production secrets on startup.*
 
 ---
