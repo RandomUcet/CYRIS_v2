@@ -912,7 +912,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                               <small>{measurementLabels[c.measurementType]}{c.maximumScore != null ? ` · ${maximumLabel}: ${c.maximumScore}` : ''}</small>
                             </div>
                           ))}
-                          {obj.criteria.length === 0 && <span>—</span>}
+                          {obj.criteria.length === 0 && <span>0</span>}
                           {canAddObjective && (
                             <button type="button" className="btn btn-secondary" onClick={() => openCriterion(obj.id)}>
                               <Plus size={12} /> {addCriterionLabel}
