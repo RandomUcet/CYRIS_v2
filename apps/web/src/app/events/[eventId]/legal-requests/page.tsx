@@ -40,6 +40,9 @@ const replyRevisionCopy = {
   pl: { changed: 'Wniosek zmienił się w trakcie pisania. Szkic został zachowany. Przed wysłaniem sprawdź stan i historię wniosku.', confirm: 'Kontynuuj z aktualną wersją' },
 } as const;
 const CASE_PAGE_SIZE = 20;
+const legalInboxLocale = (locale: string) => locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
+const legalInboxTranslator = (locale: ReturnType<typeof legalInboxLocale>) =>
+  (c: string, e: string, d: string, p: string) => locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
 export default function LegalRequestInboxPage() {
   const params=useParams(),eventId=params.eventId as string;
@@ -108,7 +111,6 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     });
     return () => { active = false; };
   }, [composer, mayCreate, eventId, casePage, caseRetry, caseSearch]);
-  const cs=locale==='cs', tr=(c:string,e:string)=>cs?c:e;
   const display=(value:string)=>legalRequestLabel(locale,value);
   const [requests,setRequests]=useState<InboxRequest[]>([]);
   const [loading,setLoading]=useState(true),[error,setError]=useState<'unavailable' | 'denied' | null>(null);
@@ -140,9 +142,8 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   },[eventId,refresh,authLoading,mayRead]);
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
-  const copyLocale = locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
-  const tr4 = (c: string, e: string, d: string, p: string) =>
-    copyLocale === 'cs' ? c : copyLocale === 'de' ? d : copyLocale === 'pl' ? p : e;
+  const copyLocale = legalInboxLocale(locale);
+  const tr4 = legalInboxTranslator(copyLocale);
   const copy = emptyCopy[copyLocale];
   const picker = casePickerCopy[copyLocale];
   const loadCopy = inboxLoadCopy[copyLocale];
@@ -238,7 +239,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         <label><span id="legal-filter-deadline">{tr4('Termín','Deadline','Frist','Termin')}</span><select aria-labelledby="legal-filter-deadline" className="field-input" value={deadline} onChange={e=>selectDeadline(e.target.value)}><option value="ALL">{display('ALL')}</option><option value="OVERDUE">{overdueLabel}</option></select></label>
         {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
       </div>
-      {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr('žádostí','requests')}</p>}
+      {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr4('žádostí','requests','Anfragen','wniosków')}</p>}
       {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<>{hasSavedRows&&<p>{cachedNotice}</p>}<button type="button" className="btn btn-secondary" onClick={reload}>{loadCopy.retry}</button></>}</div>}
       {loading&&<p role="status">{loadCopy.loading}</p>}
       {canEdit&&visible.length===0
@@ -256,14 +257,14 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
             <strong>{req.subject}</strong>
             <span>{display(req.status)}</span>
           </div>
-          <small>{display(req.kind)} · {formatTime(req.createdAt)} · {tr('Revize','Revision')} {req.revision} · {tr('Vyjádření','Replies')}: {req.history.length}</small>
-          {req.dueAt&&<p style={{color:requestOverdue(req,now)?'var(--status-danger)':'var(--text-secondary)'}}>{tr('Termín','Due')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+tr('Po termínu','Overdue'):''}</p>}
+          <small>{display(req.kind)} · {formatTime(req.createdAt)} · {tr4('Revize','Revision','Version','Wersja')} {req.revision} · {tr4('Vyjádření','Replies','Antworten','Odpowiedzi')}: {req.history.length}</small>
+          {req.dueAt&&<p style={{color:requestOverdue(req,now)?'var(--status-danger)':'var(--text-secondary)'}}>{tr4('Termín','Due','Frist','Termin')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+overdueLabel:''}</p>}
           <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{req.details}</p>
           <RequestDeliveryHistory eventId={eventId} request={req}/>
           {!viewAs&&req.canRespond&&<AssignedReply key={req.id} eventId={eventId} request={req} onSaved={reload} stale={!canEdit}/>}
           {canEdit&&req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
             href={'/events/'+eventId+'/court/'+req.courtCaseId+'?tab=requests'}>
-            {tr('Otevřít žádost v soudním spisu','Open in judicial case')}
+            {tr4('Otevřít žádost v soudním spisu','Open in judicial case','In der Gerichtsakte öffnen','Otwórz w sprawie sądowej')}
           </Link>}
         </article>)}</div>}
     </div>
@@ -272,11 +273,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
 
 function AssignedReply({eventId,request,onSaved,stale}:{eventId:string;request:CourtRequestItem;onSaved:()=>void;stale:boolean}){
  const {locale}=usePreferences(),{hasPermission,viewAs}=useAuth();
- const cs=locale==='cs',tr=(c:string,e:string)=>cs?c:e;
+ const copyLocale=legalInboxLocale(locale),tr4=legalInboxTranslator(copyLocale);
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[response,setResponse]=useState(''),[linkedId,setLinkedId]=useState(''),[status,setStatus]=useState<'IN_PROGRESS'|'FULFILLED'|'DECLINED'>('FULFILLED');
  const [reviewedRevision,setReviewedRevision]=useState<number|null>(null);
  const revisionChanged=reviewedRevision!==null&&reviewedRevision!==request.revision;
- const revisionCopy=replyRevisionCopy[locale==='cs'||locale==='de'||locale==='pl'?locale:'en'];
+ const revisionCopy=replyRevisionCopy[copyLocale];
  const replyField=useRef<HTMLTextAreaElement>(null);
  const lock=useRef(false),alive=useRef(true);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -288,12 +289,12 @@ function AssignedReply({eventId,request,onSaved,stale}:{eventId:string;request:C
   try{
    const result=await apiClient.replyAssignedLegalRequest(eventId,request.id,{expectedRevision:reviewedRevision,status,response:response.trim(),linkedResourceId:linkedId||undefined});
    if(!alive.current)return;
-   if(!result.ok||result.data?.id!==request.id||result.data.eventId!==eventId)throw Error(result.error||tr('Odpověď se nepodařilo uložit.','Unable to save response.'));
+   if(!result.ok||result.data?.id!==request.id||result.data.eventId!==eventId)throw Error(result.error||tr4('Odpověď se nepodařilo uložit.','Unable to save response.','Die Antwort konnte nicht gespeichert werden.','Nie udało się zapisać odpowiedzi.'));
    setOpen(false);setResponse('');setLinkedId('');setReviewedRevision(null);onSaved();
-  }catch(cause){if(alive.current)setError(cause instanceof Error?cause.message:tr('Odpověď se nepodařilo uložit.','Unable to save response.'));}
+  }catch(cause){if(alive.current)setError(cause instanceof Error?cause.message:tr4('Odpověď se nepodařilo uložit.','Unable to save response.','Die Antwort konnte nicht gespeichert werden.','Nie udało się zapisać odpowiedzi.'));}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
- if(!open)return <button type="button" className="btn btn-primary" style={{justifySelf:'start'}} disabled={stale} onClick={()=>{setReviewedRevision(previous=>previous??request.revision);setOpen(true);}}>{tr('Vyřídit žádost','Respond to request')}</button>;
+ if(!open)return <button type="button" className="btn btn-primary" style={{justifySelf:'start'}} disabled={stale} onClick={()=>{setReviewedRevision(previous=>previous??request.revision);setOpen(true);}}>{tr4('Vyřídit žádost','Respond to request','Auf Anfrage antworten','Odpowiedz na wniosek')}</button>;
  return <form className="legal-inbox-composer" onSubmit={e=>{e.preventDefault();void save();}}>
   {revisionChanged&&<div>
     <p role="alert">{revisionCopy.changed}</p>
@@ -303,10 +304,10 @@ function AssignedReply({eventId,request,onSaved,stale}:{eventId:string;request:C
       replyField.current?.focus();
     }}>{revisionCopy.confirm}</button>
   </div>}
-  <label>{tr('Stav odpovědi','Response status')}<select className="field-input" value={status} disabled={busy||stale} onChange={e=>setStatus(e.target.value as typeof status)}>{(['IN_PROGRESS','FULFILLED','DECLINED'] as const).map(s=><option key={s} value={s}>{legalRequestLabel(locale,s)}</option>)}</select></label>
-  <label style={{maxWidth:'none'}}>{tr('Odpověď / závěr','Response / conclusion')}<textarea ref={replyField} aria-label={tr('Odpověď / závěr','Response / conclusion')} className="field-input" value={response} required minLength={5} maxLength={8000} rows={4} disabled={busy||stale} onChange={e=>setResponse(e.target.value)}/></label>
-  <ResourcePicker eventId={eventId} value={linkedId} onChange={setLinkedId} types={legalAttachmentType(request.kind)??'document,evidence,lab_analysis,forensic_analysis,medical_encounter'} label={tr('Přiložit dostupný podklad','Attach accessible record')} disabled={busy||stale}/>
+  <label>{tr4('Stav odpovědi','Response status','Antwortstatus','Status odpowiedzi')}<select className="field-input" value={status} disabled={busy||stale} onChange={e=>setStatus(e.target.value as typeof status)}>{(['IN_PROGRESS','FULFILLED','DECLINED'] as const).map(s=><option key={s} value={s}>{legalRequestLabel(locale,s)}</option>)}</select></label>
+  <label style={{maxWidth:'none'}}>{tr4('Odpověď / závěr','Response / conclusion','Antwort / Ergebnis','Odpowiedź / wnioski')}<textarea ref={replyField} aria-label={tr4('Odpověď / závěr','Response / conclusion','Antwort / Ergebnis','Odpowiedź / wnioski')} className="field-input" value={response} required minLength={5} maxLength={8000} rows={4} disabled={busy||stale} onChange={e=>setResponse(e.target.value)}/></label>
+  <ResourcePicker eventId={eventId} value={linkedId} onChange={setLinkedId} types={legalAttachmentType(request.kind)??'document,evidence,lab_analysis,forensic_analysis,medical_encounter'} label={tr4('Přiložit dostupný podklad','Attach accessible record','Verfügbare Unterlage anhängen','Dołącz dostępny materiał')} disabled={busy||stale}/>
   {error&&<p role="alert">{error}</p>}
-  <div className="legal-inbox-actions"><button className="btn btn-primary" disabled={busy||stale||revisionChanged||response.trim().length<5}>{tr('Odeslat odpověď','Submit response')}</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setOpen(false)}>{tr('Zrušit','Cancel')}</button></div>
+  <div className="legal-inbox-actions"><button className="btn btn-primary" disabled={busy||stale||revisionChanged||response.trim().length<5}>{tr4('Odeslat odpověď','Submit response','Antwort senden','Wyślij odpowiedź')}</button><button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setOpen(false)}>{tr4('Zrušit','Cancel','Abbrechen','Anuluj')}</button></div>
  </form>;
 }
