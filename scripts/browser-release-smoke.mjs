@@ -24,6 +24,7 @@ import {checkAdminUnitScope} from './browser-admin-unit-scope.mjs';
 import { checkAuditPageRecovery } from './browser-audit-page-recovery.mjs';
 import {checkRelationshipInspector} from './browser-relationship-inspector.mjs';
 import {checkCaseWorkspaceLinks} from './browser-case-workspace-links.mjs';
+import {checkCourtDisclosureRetry} from './browser-court-disclosure-retry.mjs';
 import {checkCombinedEvidencePrint} from './browser-evidence-registration-print.mjs';
 import {checkTaskActionReconciliation} from './browser-task-action-reconciliation.mjs';
 import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
@@ -78,6 +79,7 @@ try{
   await checkAuditPageRecovery(browser,base);
   await checkRelationshipInspector(browser,base);
   await checkCaseWorkspaceLinks(browser,base);
+  await checkCourtDisclosureRetry(browser,base);
   await checkCombinedEvidencePrint(browser,base);
   await checkTaskActionReconciliation(browser,base);
   await checkTaskQueueSearch(browser,base);
