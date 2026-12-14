@@ -53,7 +53,7 @@ const taskDetailCopy: Record<ParticipantLocale, TaskDetailCopy> = {
     unavailableDraft: 'Akce už není dostupná. Rozepsaný text si ještě můžete zkopírovat.',
     discardDraft: 'Zahodit rozepsaný text',
     discardDraftConfirm: 'Zahodit neuložený text?',
-    saved: 'Změna uložena.', confirmLeave: 'Rozepsaný text není uložen. Opustit úkol?',
+    saved: 'Změna uložena.', confirmLeave: 'Máte neuložené změny. Opustit úkol?',
     history: 'Průběh úkolu', created: 'Vytvořeno', acknowledged: 'Převzato',
     started: 'Zahájeno', completed: 'Dokončeno', resume: 'Pokračovat v práci',
     actions: {
@@ -74,7 +74,7 @@ const taskDetailCopy: Record<ParticipantLocale, TaskDetailCopy> = {
     unavailableDraft: 'This action is no longer available. You can still copy your unsaved note.',
     discardDraft: 'Discard unsaved note',
     discardDraftConfirm: 'Discard the unsaved note?',
-    saved: 'Change saved.', confirmLeave: 'The note is unsaved. Leave this task?',
+    saved: 'Change saved.', confirmLeave: 'You have unsaved changes. Leave this task?',
     history: 'Task history', created: 'Created', acknowledged: 'Acknowledged',
     started: 'Started', completed: 'Completed', resume: 'Resume work',
     actions: {
@@ -95,7 +95,7 @@ const taskDetailCopy: Record<ParticipantLocale, TaskDetailCopy> = {
     unavailableDraft: 'Diese Aktion ist nicht mehr verfügbar. Sie können Ihre ungespeicherte Notiz noch kopieren.',
     discardDraft: 'Ungespeicherte Notiz verwerfen',
     discardDraftConfirm: 'Ungespeicherte Notiz verwerfen?',
-    saved: 'Änderung gespeichert.', confirmLeave: 'Die Notiz ist ungespeichert. Aufgabe verlassen?',
+    saved: 'Änderung gespeichert.', confirmLeave: 'Es gibt ungespeicherte Änderungen. Aufgabe verlassen?',
     history: 'Aufgabenverlauf', created: 'Erstellt', acknowledged: 'Übernommen',
     started: 'Begonnen', completed: 'Abgeschlossen', resume: 'Arbeit fortsetzen',
     actions: {
@@ -116,7 +116,7 @@ const taskDetailCopy: Record<ParticipantLocale, TaskDetailCopy> = {
     unavailableDraft: 'Ta czynność nie jest już dostępna. Możesz jeszcze skopiować niezapisaną notatkę.',
     discardDraft: 'Odrzuć niezapisaną notatkę',
     discardDraftConfirm: 'Odrzucić niezapisaną notatkę?',
-    saved: 'Zapisano zmianę.', confirmLeave: 'Notatka nie została zapisana. Opuścić zadanie?',
+    saved: 'Zapisano zmianę.', confirmLeave: 'Masz niezapisane zmiany. Opuścić zadanie?',
     history: 'Historia zadania', created: 'Utworzono', acknowledged: 'Przyjęto',
     started: 'Rozpoczęto', completed: 'Zakończono', resume: 'Wznów pracę',
     actions: {

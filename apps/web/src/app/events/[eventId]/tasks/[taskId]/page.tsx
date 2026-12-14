@@ -61,6 +61,7 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   const [saved, setSaved] = useState(false);
   const [unit, setUnit] = useState('');
   const [person, setPerson] = useState('');
+  const originalAssignment = useRef({ unit: '', person: '' });
   const [choices, setChoices] = useState<TaskAssignmentOptions | null>(null);
   const [choicesFailed, setChoicesFailed] = useState(false);
   const [choicesRevision, reloadChoices] = useState(0);
@@ -72,8 +73,11 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
   const taskActions = readOnly || viewAs || previewInvalid ? [] : task?.availableActions ?? [];
   const allowed = checking || loadFailed ? [] : taskActions;
   const choosingAssignee = action === 'assign' && allowed.includes('assign');
-  const dirty = Boolean(action && note.trim());
-  const unavailableDraft = dirty && !checking && action !== null && !allowed.includes(action);
+  const noteDirty = Boolean(action && note.trim());
+  const assignmentDirty = action === 'assign' &&
+    (unit !== originalAssignment.current.unit || person !== originalAssignment.current.person);
+  const dirty = noteDirty || assignmentDirty;
+  const unavailableDraft = noteDirty && !checking && action !== null && !allowed.includes(action);
   const canLeave = (event: MouseEvent<HTMLAnchorElement>) => {
     if (busy || (dirty && !window.confirm(copy.confirmLeave))) event.preventDefault();
   };
@@ -173,8 +177,10 @@ function TaskDetail({ eventId, taskId }: { eventId: string; taskId: string }) {
       void apply(key);
       return;
     }
-    setUnit(task?.assignedUnitId ?? '');
-    setPerson(task?.assignedUserId ?? '');
+    const assignment = { unit: task?.assignedUnitId ?? '', person: task?.assignedUserId ?? '' };
+    originalAssignment.current = assignment;
+    setUnit(assignment.unit);
+    setPerson(assignment.person);
     setChoices(null);
     setChoicesFailed(false);
     setAction(key);

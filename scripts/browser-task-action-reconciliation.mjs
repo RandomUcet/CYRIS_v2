@@ -8,7 +8,7 @@ export async function checkTaskActionReconciliation(browser, base) {
  const path='/api/events/'+event+'/tasks/'+id;
  const now=new Date().toISOString();
  const operation={id:event,name:'Isolated operation',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
- const task={id,eventId:event,taskNumber:'T-042',title:'Ověřit servisní záznam',status:'IN_PROGRESS',priority:'MEDIUM',createdAt:now,availableActions:['complete','block']};
+ const task={id,eventId:event,taskNumber:'T-042',title:'Ověřit servisní záznam',status:'IN_PROGRESS',priority:'MEDIUM',createdAt:now,availableActions:['complete','block','assign']};
  let state='initial',release,posts=[];
  try {
   await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
@@ -28,6 +28,10 @@ export async function checkTaskActionReconciliation(browser, base) {
    if(p==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
    if(p==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
    if(p.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
+   if(p===path+'/assignment-options')return route.fulfill({json:{
+    units:[{id:'team-a',name:'Původní tým'},{id:'team-b',name:'Nový tým'}],
+    assignees:[],canAssignWithoutUnit:false,
+   }});
    if(p===path){
      if(state==='delayed') await new Promise(resolve=>{release=resolve;});
      if(state==='completed')return route.fulfill({json:{...task,status:'COMPLETED',availableActions:[],completionNote:'Potvrzeno v záznamu'}});
@@ -77,6 +81,27 @@ export async function checkTaskActionReconciliation(browser, base) {
   assert.equal(await note.count(),0);
   assert.equal(await retained.count(),0);
   assert.equal(await page.getByRole('heading',{name:task.title,exact:true}).count(),0);
+  state='initial'; await page.goto(target);
+  const assign=page.getByRole('button',{name:'Změnit přiřazení',exact:true});
+  await assign.click();
+  const team=page.getByRole('combobox',{name:'Tým',exact:true});
+  await team.selectOption('team-b');
+  const dialog = page.waitForEvent('dialog',{timeout:4000});
+  const follow=page.getByRole('link',{name:/Moje práce/}).last().click();
+  const guard = await dialog;
+  assert.equal(guard.message(),'Máte neuložené změny. Opustit úkol?');
+  await guard.dismiss();
+  await follow;
+  assert.equal(page.url(),target);
+  assert.equal(await team.inputValue(),'team-b');
+  const back=page.getByRole('button',{name:'Zpět',exact:true});
+  page.once('dialog',d=>d.accept());
+  await back.click();
+  assert.equal(await team.count(),0);
+  await assign.click();
+  await back.click();
+  await assign.waitFor();
+  console.log('An edited assignment cannot be lost by leaving the task without confirmation.');
   assert.deepEqual(posts,[{completionNote:'Rozepsaná servisní poznámka.'},{completionNote:'Rozepsaná servisní poznámka.'},{completionNote:'Nezobrazený text po odepření'}]);
   assert.deepEqual(errors,[]);
   console.log('PASS 390px cs: no replay while checking, safe retry with original note, copy-only draft when action no longer exists, hidden after explicit denial, preserved My Work return link.');
