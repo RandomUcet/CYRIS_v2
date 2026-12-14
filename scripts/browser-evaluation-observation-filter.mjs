@@ -171,9 +171,27 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     await page.goto(base+root,{waitUntil:'domcontentloaded'});
     await page.getByRole('button',{name:'Přidat kritérium',exact:true}).click();
     const modal=page.getByRole('dialog',{name:'Přidat kritérium',exact:true});
-    await modal.getByLabel('Kritérium',{exact:true}).fill('Čitelnost předávacího protokolu');
-    await modal.getByLabel('Maximum bodů',{exact:true}).fill('5');
-    await modal.getByRole('button',{name:'Přidat kritérium',exact:true}).click();
+    const description = modal.getByLabel('Kritérium',{exact:true});
+    const maximum = modal.getByLabel('Maximum bodů',{exact:true});
+    const criterionPath = '/api'+root+'/objectives/'+objective.id+'/criteria';
+    // Wait for the dialog's scheduled autofocus before moving to the next field.
+    await page.waitForFunction(() => document.activeElement?.id.endsWith('-criterion-description'));
+    await description.fill('Čitelnost předávacího protokolu');
+    await maximum.fill('5');
+    assert.equal(await description.inputValue(),'Čitelnost předávacího protokolu');
+    assert.equal(await maximum.inputValue(),'5');
+    const beforeCriterion = writes.length;
+    const submit = modal.getByRole('button',{name:'Přidat kritérium',exact:true});
+    const createResponse = page.waitForResponse(r => new URL(r.url()).pathname === criterionPath
+      && r.request().method() === 'POST', {timeout: 8000});
+    const [, response] = await Promise.all([submit.press('Enter'), createResponse]).catch(async (err) => {
+      const dialogStatus = await modal.isVisible() ? await modal.innerText() : 'dialog closed';
+      throw new Error('Criterion submit did not complete: '+dialogStatus, {cause:err});
+    });
+    assert.equal(response.status(),201);
+    assert.deepEqual(writes.slice(beforeCriterion),[{path:criterionPath,method:'POST',
+      body:{description:'Čitelnost předávacího protokolu',measurementType:'SCORE',maximumScore:5,sequence:1}}]);
+    await modal.waitFor({state:'hidden'});
     await page.getByText('Čitelnost předávacího protokolu',{exact:true}).waitFor();
     await page.goto(base+root+'/observations',{waitUntil:'domcontentloaded'});
     await page.getByRole('combobox',{name:'Cíl',exact:true}).selectOption(objective.id);
