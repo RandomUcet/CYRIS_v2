@@ -35,7 +35,8 @@ export default function PrintableMedicalRunSheet() {
     };
     void apiClient.listMedicalEncounters(eventId).then((response) => {
       if (!active) return;
-      if ([401, 403, 404].includes(response.status ?? 0)) { failure('denied'); return; }
+      const status = 'status' in response && typeof response.status === 'number' ? response.status : 0;
+      if ([401, 403, 404].includes(status)) { failure('denied'); return; }
       if (!response.ok || !Array.isArray(response.data)) { failure('unavailable'); return; }
       setResult({ eventId, retry, items: response.data });
     }).catch(() => failure('unavailable'));
