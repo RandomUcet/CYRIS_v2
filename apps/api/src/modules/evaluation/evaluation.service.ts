@@ -492,7 +492,7 @@ export class EvaluationService {
   ): Promise<AfterActionReviewResponse> {
     await this.assertEvaluationPermission(user, eventId, Permissions.EVALUATION_READ);
 
-    const [objectives, recentObservations, groups, taskCompletion] = await Promise.all([
+    const [objectives, recentObservations, groups, taskCompletion, criterionSummaries] = await Promise.all([
       this.listObjectives(eventId, {}, user),
       this.listObservations(eventId, { page: 1, limit: 25 }, user),
       this.db.select({
@@ -510,6 +510,26 @@ export class EvaluationService {
         .groupBy(organizationalUnits.id, organizationalUnits.name)
         .orderBy(organizationalUnits.name, organizationalUnits.id),
       this.getTaskCompletion(eventId, user),
+      this.db.select({
+        criterionId: evaluationCriteria.id,
+        observationsCount: sql<number>`count(*)::integer`,
+        scoresRecorded: sql<number>`count(${evaluationObservations.score})::integer`,
+        met: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'MET'))::integer`,
+        exceeded: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'EXCEEDED'))::integer`,
+        partiallyMet: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'PARTIALLY_MET'))::integer`,
+        notMet: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'NOT_MET'))::integer`,
+        unobserved: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'UNOBSERVED'))::integer`,
+      }).from(evaluationObservations)
+        .innerJoin(evaluationObjectives, and(
+          eq(evaluationObservations.objectiveId, evaluationObjectives.id),
+          eq(evaluationObjectives.eventId, evaluationObservations.eventId),
+        ))
+        .innerJoin(evaluationCriteria, and(
+          eq(evaluationObservations.criterionId, evaluationCriteria.id),
+          eq(evaluationCriteria.objectiveId, evaluationObjectives.id),
+        ))
+        .where(eq(evaluationObservations.eventId, eventId))
+        .groupBy(evaluationCriteria.id),
     ]);
     const unitSummaries = groups.flatMap(({ unitId, unitName, ...counts }) =>
       unitId && unitName !== null ? [{ unitId, unitName, ...counts }] : []);
@@ -526,6 +546,7 @@ export class EvaluationService {
       taskCompletion,
       unitSummaries,
       objectives,
+      criterionSummaries,
       recentObservations,
       generatedAt: new Date().toISOString(),
     };

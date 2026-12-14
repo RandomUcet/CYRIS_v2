@@ -125,6 +125,18 @@ test('observation links enforce canonical record access on creation, later viewi
     await assert.rejects(service.createObservation(eventId, { ...rubricObservation, score: 6 }, author), BadRequestException);
     await assert.rejects(service.updateObservation(eventId, assessment.id, { score: 6 }, author), BadRequestException);
     assert.equal((await service.updateObservation(eventId, assessment.id, { score: 5 }, author)).score, 5);
+    const unusedCriterion = await service.createCriterion(eventId, objective.id, {
+      description: 'Unassessed objective criterion', measurementType: 'OBSERVATION', sequence: 1,
+    }, author);
+    await service.createObservation(eventId, {
+      ...rubricObservation, note: 'Follow-up assessment', score: undefined, result: 'UNOBSERVED',
+    }, author);
+    const rubricReport = await service.getAfterActionReview(eventId, reviewer);
+    assert.deepEqual(rubricReport.criterionSummaries, [{
+      criterionId: criterion.id, observationsCount: 2, scoresRecorded: 1,
+      met: 0, exceeded: 0, partiallyMet: 0, notMet: 1, unobserved: 1,
+    }]);
+    assert.ok(rubricReport.objectives[0]?.criteria.some(c => c.id === unusedCriterion.id));
 
     const saved = await service.createObservation(eventId, observation(publicEvidence), author);
     assert.equal(saved.relatedResourceId, publicEvidence);
