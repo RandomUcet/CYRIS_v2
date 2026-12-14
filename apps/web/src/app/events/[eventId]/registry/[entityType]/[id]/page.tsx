@@ -144,7 +144,7 @@ export default function RegistryEntityDetailPage() {
       const res = await apiClient.getResourceTimeline(id);
       if(!valid())return;
       if (res?.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
+        setTimelineItems(Array.isArray(res.data.items) ? res.data.items.filter(item => item.eventId === eventId) : []);
       } else setTimelineError(res?.error||tr('Aktivita není dostupná.','Activity unavailable.'));
     } catch (err) {
       if(valid())setTimelineError(err instanceof Error?err.message:tr('Aktivita není dostupná.','Activity unavailable.'));

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -24,6 +24,7 @@ import {
 import type { AfterActionReviewResponse } from '@cyris/contracts';
 import { evaluationObservationTypeLabel, observationCopy } from '../observation-copy';
 import { ReviewMetrics } from './review-metrics';
+import { reviewStatusLabel } from './review-status-copy';
 import styles from './review.module.css';
 
 export default function AfterActionPage() {
@@ -46,7 +47,6 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
   const { currentEvent } = useEvent();
   const { formatTime,locale,t } = usePreferences();
   const tr=(c:string,e:string,d:string,p:string)=>locale==='cs'?c:locale==='de'?d:locale==='pl'?p:e;
-  const statusLabel=(value:string)=>t('status.'+value.toLowerCase());
   const title = tr('Závěrečné vyhodnocení','After Action Review','Abschlussauswertung','Ocena końcowa');
 
   const [aar, setAar] = useState<AfterActionReviewResponse | null>(null);
@@ -56,48 +56,77 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
   const [publishing, setPublishing] = useState(false);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+  const publishInFlight = useRef(false);
 
   const canPublish = !viewAs&&hasPermission('evaluation.publish',eventId);
+  const publishReady = canPublish && !loading && !error && aar?.eventId === eventId && aar.status !== 'PUBLISHED';
   useDialogAccessibility(confirmPublishOpen, () => {
     if (!publishing) setConfirmPublishOpen(false);
   });
 
   const fetchAar = async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoading(true);
     setError(null);
+    setConfirmPublishOpen(false);
+    setAar(null);
+    const failed = tr('Vyhodnocení se nepodařilo načíst.','Unable to load the review.','Die Auswertung konnte nicht geladen werden.','Nie udało się wczytać oceny.');
     try {
-      const res = await apiClient.getAfterActionReview(eventId);
-      if (res.ok && res.data) {
+      const res = await apiClient.getAfterActionReview(eventId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.ok && res.data?.eventId === eventId) {
         setAar(res.data);
       } else {
-        setError(res.error || 'Failed to compile After Action Review');
+        const unavailable = [401,403,404].includes(res.status ?? 0) || res.ok;
+        setError(unavailable ? tr('Vyhodnocení není dostupné.','The review is unavailable.','Die Auswertung ist nicht verfügbar.','Ocena jest niedostępna.') : failed);
       }
-    } catch (err: any) {
-      setError(err.message || 'Network error');
+    } catch {
+      if (!controller.signal.aborted) setError(failed);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (eventId) {
-      fetchAar();
-    }
+    if (eventId) void fetchAar();
+    return () => loadRequest.current?.abort();
   }, [eventId]);
 
   const handlePublish = async () => {
-    if (!canPublish||publishing||!aar) return;
+    if (!publishReady || !confirmPublishOpen || publishInFlight.current) return;
+    publishInFlight.current = true;
     setPublishing(true);
+    setPublishMessage(null);
+    const scope = loadRequest.current?.signal;
+    const uncertain = tr(
+      'Zveřejnění se nepodařilo potvrdit. Před dalším pokusem obnovte vyhodnocení.',
+      'Publication could not be confirmed. Refresh the review before trying again.',
+      'Die Veröffentlichung konnte nicht bestätigt werden. Aktualisieren Sie die Auswertung vor einem erneuten Versuch.',
+      'Nie udało się potwierdzić publikacji. Odśwież ocenę przed kolejną próbą.'
+    );
+    const failPublish = () => {
+      if (scope?.aborted) return;
+      setConfirmPublishOpen(false);
+      setAar(null);
+      setError(uncertain);
+    };
     try {
       const res = await apiClient.publishEvaluation(eventId, {
         notes: 'Official After Action Review concluded.',
       });
+      if (scope?.aborted) return;
       if (res.ok) {
         setConfirmPublishOpen(false);
         setPublishMessage(tr('Vyhodnocení zveřejněno.','Review published.','Bericht veröffentlicht.','Ocena opublikowana.'));
-        fetchAar();
-      }else setError(res.error||tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));
-    }catch{setError(tr('Zveřejnění selhalo.','Publication failed.','Veröffentlichung fehlgeschlagen.','Publikacja nie powiodła się.'));} finally {
+        void fetchAar();
+      } else failPublish();
+    } catch {
+      failPublish();
+    } finally {
+      publishInFlight.current = false;
       setPublishing(false);
     }
   };
@@ -251,36 +280,20 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
             </div>
           ) : (
             aar.recentObservations.map((obs) => (
-              <div
-                key={obs.id}
-                style={{
-                  padding: '12px 16px',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '12px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ color: 'var(--color-text-dim)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
-                    {formatTime(obs.observedAt)}
-                  </span>
-                  {obs.targetUnitName && (
-                    <span style={{ padding: '2px 6px', borderRadius: '3px', backgroundColor: 'var(--color-bg-panel)', border: '1px solid var(--color-border-subtle)', fontSize: '10px' }}>
-                      {obs.targetUnitName}
-                    </span>
-                  )}
-                  <div className={styles.observationText}>
-                    <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
-                    {obs.criterionDescription && <span className={styles.observationRecord}>{obs.criterionDescription}</span>}
-                    {obs.result && <span className={styles.observationRecord}>{resultLabels[obs.result]}</span>}
-                    {obs.relatedResourceTitle && <span className={styles.observationRecord}>
-                      {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
-                    </span>}
-                  </div>
+              <div key={obs.id} className={styles.observationRow}>
+                <div className={styles.observationMeta}>
+                  <time dateTime={obs.observedAt}>{formatTime(obs.observedAt)}</time>
+                  {obs.targetUnitName && <span className={styles.observationUnit}>{obs.targetUnitName}</span>}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className={styles.observationText}>
+                  <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
+                  {obs.criterionDescription && <span className={styles.observationRecord}>{obs.criterionDescription}</span>}
+                  {obs.result && <span className={styles.observationRecord}>{resultLabels[obs.result]}</span>}
+                  {obs.relatedResourceTitle && <span className={styles.observationRecord}>
+                    {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
+                  </span>}
+                </div>
+                <div className={styles.observationMarks}>
                   {obs.score !== null && obs.score !== undefined && (
                     <span style={{ color: 'var(--color-accent-ops)', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
                       {tr('Body','Score','Punkte','Punkty')}: {obs.score}
@@ -317,6 +330,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           </button>
           <button
             onClick={fetchAar}
+            disabled={loading || publishing}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -337,7 +351,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
             <button
               type="button"
               onClick={() => setConfirmPublishOpen(true)}
-              disabled={publishing||loading||!aar}
+              disabled={publishing||!publishReady}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -390,7 +404,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
             <div style={{ backgroundColor: 'var(--color-bg-panel)', padding: '6px 12px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--color-border-subtle)', color: 'var(--color-text-main)' }}>
-              {tr('Stav','Status','Status','Stan')}: <strong>{aar?statusLabel(aar.status):'—'}</strong>
+              {tr('Stav','Status','Status','Stan')}: <strong>{aar?reviewStatusLabel(locale, aar.status):'—'}</strong>
             </div>
           </div>
         </div>
@@ -411,7 +425,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
         ) : reportSections}
       </div>
 
-      {confirmPublishOpen && canPublish && (
+      {confirmPublishOpen && publishReady && (
         <div className="dialog-overlay" role="presentation">
           <div
             className="dialog-surface"
@@ -449,7 +463,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           title={title}
           identifier={currentEvent?.id === eventId ? currentEvent.name : tr('Operace', 'Operation', 'Einsatz', 'Operacja')}
           institution="CYLAB"
-          documentStatus={statusLabel(aar.status)}
+          documentStatus={reviewStatusLabel(locale, aar.status)}
         >
           {reportSections}
         </PrintSheet>

@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter, usePathname } from 'next/navigation';
+import { useParams, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -30,6 +30,8 @@ import {
   type EvaluationObservationItem,
 } from '@cyris/contracts';
 import { observationCopy } from './observation-copy';
+import { objectiveCopy } from './objective-copy';
+import { lockCopy } from './lock-copy';
 import styles from './observations.module.css';
 
 const observationRecordRoutes: Record<EvaluationObservationRecordType, string> = {
@@ -47,34 +49,57 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 };
 
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
+const OBSERVATION_WINDOW = 50;
+const foldObservation = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export default function EvaluationPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { currentUser, viewAs, loading } = useAuth();
   if (loading) return <AppShell><LoadingState /></AppShell>;
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
-    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
   return <EvaluationWorkspace key={scope} eventId={eventId} />;
 }
 
 function EvaluationWorkspace({ eventId }: { eventId: string }) {
-  const router = useRouter();
   const pathname = usePathname();
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
   const copy = observationCopy[locale];
   const formId = useId();
+  const objective = objectiveCopy[locale];
+  const lock = lockCopy[locale];
 
   const activeTab = pathname.endsWith('/observations') ? 'OBSERVATIONS' : 'OBJECTIVES';
 
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
-  const [observationPage, setObservationPage] = useState(1);
-  const pageSize = 50;
-  const latestLoad = useRef(0);
+  const [observationResult, setObservationResult] = useState<ObservationResult | ''>('');
+  const [observationSearch, setObservationSearch] = useState('');
+  const observationSearchInput = useRef<HTMLInputElement>(null);
+  const searchTerms = foldObservation(observationSearch.trim()).split(/\s+/).filter(Boolean);
+  const matchesSearch = (item: EvaluationObservationItem) => {
+    const searchable = foldObservation([item.note, item.relatedResourceIdentifier, item.relatedResourceTitle].filter(Boolean).join(' '));
+    return searchTerms.every(term => searchable.includes(term));
+  };
+  const visibleObservations = observations.filter(item =>
+    (!observationResult || item.result === observationResult) && matchesSearch(item));
+  const resetObservationFilters = () => {
+    setObservationSearch('');
+    setObservationResult('');
+    observationSearchInput.current?.focus();
+  };
+  const limitedObservations = observations.length >= OBSERVATION_WINDOW;
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+  const ready = !loading && !loadError;
 
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
@@ -84,8 +109,20 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [note, setNote] = useState('');
   const [result, setResult] = useState<ObservationResult>('MET');
   const [score, setScore] = useState<number | ''>('');
+  const [scoreInvalid, setScoreInvalid] = useState(false);
+  const scoreField = useRef<HTMLInputElement>(null);
   const [savingObservation, setSavingObservation] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [savedObservationId, setSavedObservationId] = useState<string | null>(null);
+  const savedObservation = observations.find(item => item.id === savedObservationId);
+  const savedOutsideFilter = !!(savedObservation && !visibleObservations.includes(savedObservation));
+  const savedObservationRow = useRef<HTMLDivElement>(null);
+  const focusSavedObservation = useRef(false);
+
+  useEffect(() => {
+    if (!focusSavedObservation.current) return;
+    focusSavedObservation.current = false;
+    savedObservationRow.current?.focus();
+  }, [observationResult, observationSearch]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modal: Add Objective
@@ -95,11 +132,19 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [newObjDesc, setNewObjDesc] = useState('');
   const [newObjWeight, setNewObjWeight] = useState('1.0');
   const [submittingObj, setSubmittingObj] = useState(false);
-  const [objectiveError, setObjectiveError] = useState('');
-  const [lockError, setLockError] = useState('');
-  useDialogAccessibility(showAddObjModal, () => { if (!submittingObj) setShowAddObjModal(false); });
+  const [objectiveError, setObjectiveError] = useState<string | null>(null);
+  const restoreObjectiveFocus = useRef(false);
+  const newObjectiveButton = useRef<HTMLButtonElement>(null);
+  const refreshEvaluationButton = useRef<HTMLButtonElement>(null);
 
   const [locking, setLocking] = useState(false);
+  const [showLockDialog, setShowLockDialog] = useState(false);
+  const [lockOutcome, setLockOutcome] = useState<'unknown' | 'rejected' | null>(null);
+  const lockInFlight = useRef(false);
+  const restoreLockFocus = useRef(false);
+  const finalPhase = objectives.some(item => item.status === 'PUBLISHED') ? 'published'
+    : objectives.some(item => item.status === 'LOCKED') ? 'locked' : null;
+
   const local = (cs: string, en: string, de: string, pl: string) => locale === 'cs' ? cs : locale === 'de' ? de : locale === 'pl' ? pl : en;
   const [criterionObjectiveId, setCriterionObjectiveId] = useState('');
   const [criterionDescription, setCriterionDescription] = useState('');
@@ -110,7 +155,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const criterionObjective = objectives.find(o => o.id === criterionObjectiveId);
   const selectedObjective = objectives.find(o => o.id === selectedObjectiveId);
   const selectedCriterion = selectedObjective?.criteria.find(c => c.id === selectedCriterionId);
-  const evaluationClosed = objectives.some(o => o.status === 'LOCKED' || o.status === 'PUBLISHED');
+  const evaluationClosed = Boolean(finalPhase);
   const measurementLabels: Record<EvaluationCriterionItem['measurementType'], string> = {
     OBSERVATION: local('Pozorování', 'Observation', 'Beobachtung', 'Obserwacja'),
     BOOLEAN: local('Ano / ne', 'Yes / no', 'Ja / nein', 'Tak / nie'),
@@ -121,51 +166,67 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const maximumLabel = local('Maximum bodů', 'Maximum score', 'Maximalpunktzahl', 'Maksymalna liczba punktów');
   const addCriterionLabel = local('Přidat kritérium', 'Add criterion', 'Kriterium hinzufügen', 'Dodaj kryterium');
   const scoreLimit = selectedCriterion?.maximumScore ?? 100;
-  useDialogAccessibility(Boolean(criterionObjective), () => {
+
+  const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
+
+  const canLock = !viewAs && hasPermission('evaluation.lock', eventId) && !previewInvalid;
+  const lockEligible = canLock && ready && objectives.length > 0 && !finalPhase;
+  useDialogAccessibility(showLockDialog && canLock, () => {
+    if (!lockInFlight.current) setShowLockDialog(false);
+  });
+  const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
+  const authoringReady = ready && !finalPhase && !locking && lockOutcome !== 'unknown';
+  const canAddObjective = canManage && authoringReady;
+  const canAddObservation = canObserve && authoringReady;
+  useDialogAccessibility(showAddObjModal && canAddObjective, () => { if (!submittingObj) setShowAddObjModal(false); });
+  useDialogAccessibility(Boolean(criterionObjective && canAddObjective), () => {
     if (!criterionSaving) setCriterionObjectiveId('');
   });
 
-  const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
-  const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
-  const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
-
-  const fetchData = async (page = observationPage) => {
-    const loadId = ++latestLoad.current;
+  const fetchData = useCallback(async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    const fail = (status?: number) => {
+      setObjectives([]);
+      setObservations([]);
+      setLoadError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'unavailable');
+    };
     try {
       const [objsRes, obsRes] = await Promise.all([
-        apiClient.listEvaluationObjectives(eventId),
-        apiClient.listEvaluationObservations(eventId, { page, limit: pageSize }),
+        apiClient.listEvaluationObjectives(eventId, undefined, controller.signal),
+        apiClient.listEvaluationObservations(eventId, { limit: OBSERVATION_WINDOW }, controller.signal),
       ]);
-      if (loadId !== latestLoad.current) return;
-      if (!objsRes.ok || !objsRes.data || !obsRes.ok || !obsRes.data) {
-        throw new Error(objsRes.error || obsRes.error || local('Vyhodnocení se nepodařilo načíst.', 'Could not load evaluation.', 'Auswertung konnte nicht geladen werden.', 'Nie udało się wczytać oceny.'));
+      if (controller.signal.aborted) return;
+      if (!objsRes.ok || !Array.isArray(objsRes.data) || !obsRes.ok || !Array.isArray(obsRes.data)) {
+        const denied = [objsRes.status, obsRes.status].find(status => status === 401 || status === 403 || status === 404);
+        fail(denied);
+        return;
       }
-      setObjectives(objsRes.data);
+      const nextObjectives = objsRes.data;
+      setObjectives(nextObjectives);
       setObservations(obsRes.data);
-      setObservationPage(page);
-    } catch (err) {
-      if (loadId === latestLoad.current) setError(err instanceof Error ? err.message : copy.saveError);
+      setSelectedObjectiveId(current => nextObjectives.some(objective => objective.id === current) ? current : '');
+      return nextObjectives;
+    } catch {
+      if (!controller.signal.aborted) fail();
     } finally {
-      if (loadId === latestLoad.current) setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  };
+  }, [eventId]);
 
   useEffect(() => {
-    void fetchData(1);
-    return () => { latestLoad.current++; };
-  }, [eventId]);
+    void fetchData();
+    return () => loadRequest.current?.abort();
+  }, [fetchData]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canObserve || savingObservation || evaluationClosed) return;
+    if (!canAddObservation || savingObservation) return;
     if ((selectedObjectiveId && !selectedObjective) || (selectedCriterionId && !selectedCriterion)) {
       setSaveError(copy.saveError);
-      return;
-    }
-    if (score !== '' && (!Number.isInteger(score) || score < 0 || score > scoreLimit)) {
-      setSaveError(local('Zadejte platný počet bodů.', 'Enter a valid score.', 'Geben Sie eine gültige Punktzahl ein.', 'Wpisz prawidłową liczbę punktów.'));
       return;
     }
     if (!note.trim()) {
@@ -173,8 +234,14 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       return;
     }
 
+    if (score !== '' && (!Number.isInteger(score) || score < 0 || score > scoreLimit)) {
+      setScoreInvalid(true);
+      scoreField.current?.focus();
+      return;
+    }
+
     setSavingObservation(true);
-    setSaveSuccess(false);
+    setSavedObservationId(null);
     setSaveError(null);
     try {
       const res = await apiClient.createEvaluationObservation(eventId, {
@@ -184,17 +251,16 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         observationType: selectedCriterion ? 'CRITERION_EVALUATION' : 'NOTE',
         note: note.trim(),
         result: result || undefined,
-        score: score !== '' ? Number(score) : undefined,
+        score: score === '' ? undefined : score,
       });
 
       if (res.ok && res.data) {
         const saved = res.data;
-        setSaveSuccess(true);
+        setSavedObservationId(saved.id);
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        if (observationPage === 1) setObservations(current => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, pageSize));
-        await fetchData(1);
+        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, OBSERVATION_WINDOW));
       } else {
         setSaveError(res.status === 404 && relatedRecordId ? copy.recordUnavailable : copy.saveError);
       }
@@ -215,7 +281,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
   const handleCreateCriterion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManage || previewInvalid || evaluationClosed || !criterionObjective || criterionSaving) return;
+    if (!canAddObjective || !criterionObjective || criterionSaving) return;
     const description = criterionDescription.trim();
     const maximum = criterionMaximum === '' ? undefined : Number(criterionMaximum);
     if (!description || (maximum !== undefined && (!Number.isInteger(maximum) || maximum < 1 || maximum > 2147483647))) {
@@ -245,46 +311,88 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     }
   };
 
+  useEffect(() => {
+    if (loading || !restoreObjectiveFocus.current) return;
+    restoreObjectiveFocus.current = false;
+    if (document.activeElement === document.body) {
+      (newObjectiveButton.current ?? refreshEvaluationButton.current)?.focus();
+    }
+  }, [loading]);
+
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManage || evaluationClosed || submittingObj) return;
-    const weight = Number(newObjWeight);
-    if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim() || !Number.isInteger(weight) || weight < 1 || weight > 2147483647) {
-      setObjectiveError(local('Vyplňte kód, název, popis a kladnou celočíselnou váhu.', 'Enter a code, title, description and positive whole-number weight.', 'Geben Sie Code, Titel, Beschreibung und ein positives ganzzahliges Gewicht ein.', 'Wpisz kod, tytuł, opis i dodatnią wagę całkowitą.'));
+    if (!canAddObjective || submittingObj) return;
+    if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim()) {
+      setObjectiveError(objective.required);
       return;
     }
+    const weight = Number(newObjWeight);
+    if (!Number.isInteger(weight) || weight < 1 || weight > 10) {
+      setObjectiveError(objective.weightHint);
+      return;
+    }
+
+    setObjectiveError(null);
     setSubmittingObj(true);
-    setObjectiveError('');
     try {
       const res = await apiClient.createEvaluationObjective(eventId, {
-        code: newObjCode.trim(), title: newObjTitle.trim(), description: newObjDesc.trim(), weight, status: 'ACTIVE',
+        code: newObjCode.trim(),
+        title: newObjTitle.trim(),
+        description: newObjDesc.trim(),
+        weight,
+        status: 'ACTIVE',
       });
-      if (!res.ok || !res.data) throw new Error('Objective creation failed');
-      setShowAddObjModal(false);
-      setNewObjCode('');
-      setNewObjTitle('');
-      setNewObjDesc('');
-      setNewObjWeight('1');
-      await fetchData();
+
+      if (res.ok && res.data) {
+        restoreObjectiveFocus.current = true;
+        setShowAddObjModal(false);
+        setNewObjCode('');
+        setNewObjTitle('');
+        setNewObjDesc('');
+        fetchData();
+      } else {
+        setObjectiveError(!res.status || res.status >= 500 ? objective.unconfirmed : objective.rejected);
+      }
     } catch {
-      setObjectiveError(local('Cíl se nepodařilo uložit.', 'Could not save the objective.', 'Ziel konnte nicht gespeichert werden.', 'Nie udało się zapisać celu.'));
+      setObjectiveError(objective.unconfirmed);
     } finally {
       setSubmittingObj(false);
     }
   };
 
+  const handleRefresh = async () => {
+    if (lockInFlight.current) return;
+    if (await fetchData()) setLockOutcome(null);
+  };
+
+  useEffect(() => {
+    if (!restoreLockFocus.current || locking || loading) return;
+    restoreLockFocus.current = false;
+    if (document.activeElement === document.body) refreshEvaluationButton.current?.focus();
+  }, [locking, loading]);
+
   const handleLockEvaluation = async () => {
-    if (!canLock || locking || evaluationClosed || loading || error || objectives.length === 0) return;
-    if (!confirm(local('Uzamknout vyhodnocení? Další úpravy nebudou možné.', 'Lock evaluation? Further edits will be disabled.', 'Auswertung sperren? Weitere Änderungen sind nicht möglich.', 'Zablokować ocenę? Dalsze zmiany nie będą możliwe.'))) return;
+    if (!showLockDialog || !lockEligible || lockOutcome === 'unknown' || lockInFlight.current) return;
+    lockInFlight.current = true;
     setLocking(true);
-    setLockError('');
+    setLockOutcome(null);
+    let response: Awaited<ReturnType<typeof apiClient.lockEvaluation>> | undefined;
     try {
-      const res = await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
-      if (!res.ok) throw new Error('Lock failed');
-      await fetchData();
+      response = await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
     } catch {
-      setLockError(local('Vyhodnocení se nepodařilo uzamknout.', 'Could not lock evaluation.', 'Auswertung konnte nicht gesperrt werden.', 'Nie udało się zablokować oceny.'));
+      // A transport failure does not determine whether the write reached the server.
+    }
+    restoreLockFocus.current = true;
+    setShowLockDialog(false);
+    try {
+      const current = await fetchData();
+      const confirmed = current?.some(item => item.status === 'LOCKED' || item.status === 'PUBLISHED');
+      if (!confirmed) {
+        const rejected = !response?.ok && !!response?.status && response.status >= 400 && response.status < 500;
+        setLockOutcome(rejected ? 'rejected' : 'unknown');
+      }
     } finally {
+      lockInFlight.current = false;
       setLocking(false);
     }
   };
@@ -294,110 +402,75 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       title="Exercise Evaluation"
       breadcrumbs={[{ label: 'Evaluation', href: `/events/${eventId}/evaluation` }]}
       actions={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className={styles.actions}>
           <button
-            onClick={() => void fetchData()}
+            ref={refreshEvaluationButton}
+            onClick={handleRefresh}
+            disabled={loading || locking}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             {tr("Refresh")}
           </button>
-          <button
-            onClick={() => router.push(`/events/${eventId}/evaluation/after-action`)}
-            className="btn btn-secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
-          >
-            <Award size={13} style={{ color: 'var(--color-accent-ops)' }} />
-            After Action Review
-          </button>
-          {canManage && (
+          <Link href={`/events/${eventId}/evaluation/after-action`} className="btn btn-secondary">
+            <Award size={13} aria-hidden="true" style={{ color: 'var(--color-accent-ops)' }} />
+            {copy.afterAction}
+          </Link>
+          {canAddObjective && (
             <button
-              onClick={() => { setObjectiveError(''); setShowAddObjModal(true); }}
-              disabled={evaluationClosed || loading || Boolean(error)}
+              ref={newObjectiveButton}
+              onClick={() => { setObjectiveError(null); setShowAddObjModal(true); }}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <Plus size={14} />
-              New Objective
+              {objective.open}
             </button>
           )}
-          {canLock && (
+          {lockEligible && (
             <button
-              onClick={handleLockEvaluation}
-              disabled={locking || evaluationClosed || loading || Boolean(error) || objectives.length === 0}
+              onClick={() => { setLockOutcome(null); setShowLockDialog(true); }}
+              disabled={locking || lockOutcome === 'unknown'}
               className="btn btn-ghost"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
               <Lock size={13} />
-              Lock
+              {lock.action}
             </button>
           )}
         </div>
       }
     >
-      <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1400px' }}>
-        {lockError && <p role="alert">{lockError}</p>}
-        {/* Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            paddingBottom: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '13px' }}>
-            <button
-              onClick={() => router.push(`/events/${eventId}/evaluation/observations`)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 10px',
-                background: 'transparent',
-                border: 'none',
-                borderBottom: activeTab === 'OBSERVATIONS' ? '2px solid var(--color-accent-ops)' : '2px solid transparent',
-                color: activeTab === 'OBSERVATIONS' ? 'var(--color-accent-ops)' : 'var(--color-text-dim)',
-                fontWeight: activeTab === 'OBSERVATIONS' ? 700 : 500,
-                cursor: 'pointer',
-              }}
-            >
-              <Eye size={14} />
-              {local('Průběžná pozorování', 'Live observations', 'Laufende Beobachtungen', 'Bieżące obserwacje')}
-            </button>
-            <button
-              onClick={() => router.push(`/events/${eventId}/evaluation`)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 10px',
-                background: 'transparent',
-                border: 'none',
-                borderBottom: activeTab === 'OBJECTIVES' ? '2px solid var(--color-accent-ops)' : '2px solid transparent',
-                color: activeTab === 'OBJECTIVES' ? 'var(--color-accent-ops)' : 'var(--color-text-dim)',
-                fontWeight: activeTab === 'OBJECTIVES' ? 700 : 500,
-                cursor: 'pointer',
-              }}
-            >
-              <Target size={14} />
-              Exercise Objectives ({objectives.length})
-            </button>
-          </div>
-
-          <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-            Confidential · Evaluator / Exercise Control Access Only
-          </div>
+      <div className={styles.workspace}>
+        {ready && finalPhase && (
+          <p role="status" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[finalPhase]}</p>
+        )}
+        {canLock && lockOutcome && (
+          <p role="alert" style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{lock[lockOutcome]}</p>
+        )}
+        <div className={styles.navigationRow}>
+          <nav aria-label={copy.navigation} className={styles.navigation}>
+            <Link href={`/events/${eventId}/evaluation/observations`}
+              aria-current={activeTab === 'OBSERVATIONS' ? 'page' : undefined}>
+              <Eye size={14} aria-hidden="true" />
+              <span>{copy.observations}{ready && !limitedObservations ? ` (${observations.length})` : ''}</span>
+            </Link>
+            <Link href={`/events/${eventId}/evaluation`}
+              aria-current={activeTab === 'OBJECTIVES' ? 'page' : undefined}>
+              <Target size={14} aria-hidden="true" />
+              <span>{copy.objectives}{ready ? ` (${objectives.length})` : ''}</span>
+            </Link>
+          </nav>
+          <p className={styles.confidential}>{copy.confidential}</p>
         </div>
 
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
-        ) : error ? (
-          <ErrorState message={error} onRetry={() => void fetchData()} />
+        ) : loadError ? (
+          <ErrorState message={loadError === 'forbidden' ? copy.workspaceForbidden : copy.workspaceUnavailable} onRetry={handleRefresh} />
         ) : activeTab === 'OBSERVATIONS' ? (
-          <div className={canObserve ? styles.withAuthoring : undefined}>
+          <div className={canAddObservation ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
             <div
               style={{
@@ -424,22 +497,47 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 }}
               >
                 <span>{tr("Recorded Live Observations")}</span>
-                <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
-                  {local('Na stránce', 'On this page', 'Auf dieser Seite', 'Na tej stronie')}: {observations.length}
+                <span role="status" style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
+                  {copy.shown}: {visibleObservations.length} / {observations.length}
                 </span>
               </div>
 
+              {observations.length > 0 && (
+                <div className={styles.logFilters}>
+                  <label>
+                    <span>{copy.searchObservations}</span>
+                    <input type="search" className="field-input" ref={observationSearchInput}
+                      value={observationSearch} onChange={event => setObservationSearch(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>{copy.filterAssessment}</span>
+                    <select className="field-input" value={observationResult}
+                      onChange={event => setObservationResult(event.target.value as ObservationResult | '')}>
+                      <option value="">{copy.allAssessments}</option>
+                      {Object.entries(copy.results).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  {limitedObservations && <p>{copy.recentOnly}</p>}
+                </div>
+              )}
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                  {observationPage > 1 ? local('Na této stránce nejsou další pozorování.', 'No more observations on this page.', 'Keine weiteren Beobachtungen auf dieser Seite.', 'Brak dalszych obserwacji na tej stronie.') : local('Zatím nejsou zaznamenána žádná pozorování.', 'No observations recorded yet.', 'Noch keine Beobachtungen erfasst.', 'Nie zapisano jeszcze obserwacji.')}
+                  {canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
+                </div>
+              ) : visibleObservations.length === 0 ? (
+                <div className={styles.logNoMatch}>
+                  <p>{searchTerms.length ? copy.noSearchMatch : copy.noAssessmentMatch}</p>
+                  <button type="button" className="btn btn-ghost" onClick={resetObservationFilters}>{copy.resetObservationFilters}</button>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {observations.map((obs) => {
+                  {visibleObservations.map((obs) => {
                     const recordType = EvaluationObservationRecordTypes.find((type) => type === obs.relatedResourceType);
                     const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
                     return <div
                       key={obs.id}
+                      ref={obs.id === savedObservationId ? savedObservationRow : undefined}
+                      tabIndex={obs.id === savedObservationId ? -1 : undefined}
                       style={{
                         padding: '14px 16px',
                         borderBottom: '1px solid var(--color-border-subtle)',
@@ -448,8 +546,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                         gap: '8px',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div className={styles.recordMetadata}>
+                        <div>
                           <span style={{ color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)' }}>
                             {formatTime(obs.observedAt)}
                           </span>
@@ -458,11 +556,11 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                           )}
                           {obs.targetUnitName && (
                             <span style={{ color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                              Unit: {obs.targetUnitName}
+                              {copy.unit}: {obs.targetUnitName}
                             </span>
                           )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div>
                           {obs.result && (
                             <span
                               style={{
@@ -490,7 +588,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                                 fontFamily: 'var(--font-mono)',
                               }}
                             >
-                              Score: {obs.score}
+                              {copy.scoreLabel}: {obs.score}
                             </span>
                           )}
                         </div>
@@ -515,17 +613,10 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                   })}
                 </div>
               )}
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '12px 16px' }}>
-                <button type="button" className="btn btn-secondary" disabled={observationPage === 1 || savingObservation}
-                  onClick={() => void fetchData(observationPage - 1)}>{local('Předchozí', 'Previous', 'Zurück', 'Poprzednia')}</button>
-                <span>{local('Strana', 'Page', 'Seite', 'Strona')} {observationPage}</span>
-                <button type="button" className="btn btn-secondary" disabled={observations.length < pageSize || savingObservation}
-                  onClick={() => void fetchData(observationPage + 1)}>{local('Další', 'Next', 'Weiter', 'Następna')}</button>
-              </div>
             </div>
 
             {/* Right Column: Fast Live Observation Form */}
-            {canObserve && <div
+            {canAddObservation && <div
               style={{
                 backgroundColor: 'var(--color-bg-surface)',
                 border: '1px solid var(--color-border-subtle)',
@@ -542,9 +633,19 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 </h3>
               </div>
 
-              {saveSuccess && (
-                <div role="status" style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <CheckCircle size={13} aria-hidden="true" /> {copy.saved}
+              {savedObservation && (
+                <div style={{ marginBottom: '12px', padding: '8px 12px', backgroundColor: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-xs)', color: 'var(--color-status-success)', fontSize: '12px' }}>
+                  <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <CheckCircle size={13} aria-hidden="true" /> {savedOutsideFilter ? copy.savedOutsideFilter : copy.saved}
+                  </div>
+                  {savedOutsideFilter && <button type="button" className="btn btn-secondary" style={{ marginTop: '8px' }}
+                    onClick={() => {
+                      focusSavedObservation.current = true;
+                      if (savedObservation && !matchesSearch(savedObservation)) setObservationSearch('');
+                      setObservationResult(savedObservation.result ?? '');
+                    }}>
+                    {copy.showSaved}
+                  </button>}
                 </div>
               )}
 
@@ -680,13 +781,24 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                     </label>
                     <input
                       id={`${formId}-score`}
+                      ref={scoreField}
                       disabled={savingObservation}
                       type="number"
                       min="0"
                       max={scoreLimit}
-                      step={1}
+                      step="1"
                       value={score}
-                      onChange={(e) => setScore(e.target.value ? Number(e.target.value) : '')}
+                      aria-invalid={scoreInvalid || undefined}
+                      aria-describedby={`${formId}-score-hint${scoreInvalid ? ' ' + formId + '-score-error' : ''}`}
+                      onInvalid={(event) => {
+                        event.preventDefault();
+                        setScoreInvalid(true);
+                        scoreField.current?.focus();
+                      }}
+                      onChange={(event) => {
+                        setScore(event.target.value === '' ? '' : event.target.valueAsNumber);
+                        setScoreInvalid(false);
+                      }}
                       style={{
                         width: '100%',
                         padding: '6px 8px',
@@ -698,6 +810,12 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                         fontSize: '11px',
                       }}
                     />
+                    <p id={`${formId}-score-hint`}>{copy.scoreHint}</p>
+                    {scoreInvalid && (
+                      <p id={`${formId}-score-error`} role="alert" style={{ color: 'var(--color-danger)' }}>
+                        {copy.scoreError}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -714,61 +832,49 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
             </div>}
           </div>
         ) : (
-          /* OBJECTIVES TAB */
-          <div
-            style={{
-              backgroundColor: 'var(--color-bg-surface)',
-              border: '1px solid var(--color-border-subtle)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse', fontSize: '12px' }}>
-              <thead>
-                <tr style={{ backgroundColor: 'var(--color-bg-panel)', borderBottom: '1px solid var(--color-border-subtle)', color: 'var(--color-text-dim)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                  <th style={{ padding: '10px 16px', width: '120px' }}>{tr("Code")}</th>
-                  <th style={{ padding: '10px 16px' }}>{tr("Title & Description")}</th>
-                  <th style={{ padding: '10px 16px', width: '120px' }}>{tr("Category")}</th>
-                  <th style={{ padding: '10px 16px', width: '90px' }}>{tr("Weight")}</th>
-                  <th style={{ padding: '10px 16px', minWidth: '180px' }}>{local('Kritéria', 'Criteria', 'Kriterien', 'Kryteria')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {objectives.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-dim)' }}>
-                      No evaluation objectives registered for this event.
-                    </td>
+          <div className={styles.objectivesPanel}>
+            {objectives.length === 0 ? (
+              <p className={styles.noObjectives}>{objective.empty}</p>
+            ) : (
+              <table className={styles.objectivesTable} role="table" aria-label={copy.objectives}>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader">{objective.code}</th>
+                    <th scope="col" role="columnheader">{objective.titleAndDescription}</th>
+                    <th scope="col" role="columnheader">{objective.category}</th>
+                    <th scope="col" role="columnheader">{objective.weight}</th>
+                    <th scope="col" role="columnheader">{objective.criteria}</th>
                   </tr>
-                ) : (
-                  objectives.map((obj) => (
-                    <tr key={obj.id} style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--color-accent-ops)' }}>
-                        <RecordIdentifier id={obj.code} prefix="" />
+                </thead>
+                <tbody role="rowgroup">
+                  {objectives.map((obj) => (
+                    <tr role="row" key={obj.id}>
+                      <td role="cell" className={styles.objectiveCode}>
+                        <span className={styles.objectiveIdentifier}>{obj.code}</span>
                       </td>
-                      <td style={{ padding: '12px 16px' }}>
-                        <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{obj.title}</div>
-                        {obj.description && (
-                          <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px', marginTop: '2px' }}>{obj.description}</div>
-                        )}
+                      <td role="cell" className={styles.objectiveName}>
+                        <strong>{obj.title}</strong>
+                        {obj.description && <div className={styles.objectiveDescription}>{obj.description}</div>}
                       </td>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>
-                        {obj.category || 'GENERAL'}
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.category}</span>
+                        <span>{!obj.category || obj.category === 'GENERAL' ? objective.general : obj.category}</span>
                       </td>
-                      <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--color-text-main)' }}>
-                        {obj.weight ?? 1.0}
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.weight}</span>
+                        <span>{obj.weight ?? 1}</span>
                       </td>
-                      <td style={{ padding: '12px 16px', color: 'var(--color-text-dim)' }}>
+                      <td role="cell">
+                        <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.criteria}</span>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                          {obj.criteria.map(c => (
+                          {(obj.criteria ?? []).map(c => (
                             <div key={c.id} style={{ overflowWrap: 'anywhere' }}>
                               <div style={{ color: 'var(--color-text-main)' }}>{c.description}</div>
                               <small>{measurementLabels[c.measurementType]}{c.maximumScore != null ? ` · ${maximumLabel}: ${c.maximumScore}` : ''}</small>
                             </div>
                           ))}
-                          {obj.criteria.length === 0 && <span>—</span>}
-                          {canManage && !previewInvalid && !evaluationClosed && (
+                          {(!obj.criteria || obj.criteria.length === 0) && <span>—</span>}
+                          {canAddObjective && (
                             <button type="button" className="btn btn-secondary" onClick={() => openCriterion(obj.id)}>
                               <Plus size={12} /> {addCriterionLabel}
                             </button>
@@ -776,15 +882,15 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
       </div>
 
-      {criterionObjective && canManage && !previewInvalid && !evaluationClosed && (
+      {criterionObjective && canAddObjective && (
         <div className="modal-backdrop" role="presentation" onClick={() => { if (!criterionSaving) setCriterionObjectiveId(''); }}>
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={addCriterionLabel}
             style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
@@ -815,31 +921,47 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
         </div>
       )}
 
+      {showLockDialog && canLock && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!lockInFlight.current) setShowLockDialog(false); }}>
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={`${formId}-lock-heading`}
+            aria-describedby={`${formId}-lock-description`} onClick={event => event.stopPropagation()} style={{ maxWidth: '440px' }}>
+            <h3 id={`${formId}-lock-heading`} style={{ margin: '0 0 8px', fontSize: '15px' }}>{lock.heading}</h3>
+            <p id={`${formId}-lock-description`} style={{ margin: '0 0 16px', color: 'var(--color-text-secondary)' }}>{lock.explanation}</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px' }}>
+              <button type="button" className="btn btn-secondary" disabled={locking} onClick={() => setShowLockDialog(false)}>{lock.cancel}</button>
+              <button type="button" className="btn btn-primary" disabled={locking || !lockEligible} onClick={() => void handleLockEvaluation()}>
+                {locking ? lock.pending : lock.confirm}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* New Objective Modal */}
-      {showAddObjModal && canManage && !evaluationClosed && (
+      {showAddObjModal && canAddObjective && (
         <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
-          <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Add Evaluation Objective" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby={`${formId}-obj-heading`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
-                Add Evaluation Objective
+              <h3 id={`${formId}-obj-heading`} style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
+                {objective.title}
               </h3>
-              <button className="btn btn-ghost" type="button" onClick={() => setShowAddObjModal(false)}>
+              <button className="btn btn-ghost" type="button" aria-label={objective.close} disabled={submittingObj} onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
                 <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateObjective} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {objectiveError && <p role="alert">{objectiveError}</p>}
+            <form onSubmit={handleCreateObjective} aria-busy={submittingObj} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  Objective Code *
+                <label htmlFor={`${formId}-obj-code`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.code} *
                 </label>
                 <input
                   type="text"
+                  id={`${formId}-obj-code`}
+                  disabled={submittingObj}
                   value={newObjCode}
                   maxLength={64}
                   onChange={(e) => setNewObjCode(e.target.value)}
-                  placeholder="e.g. OBJ-INC-01"
+                  placeholder="OBJ-01"
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -855,15 +977,16 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  Title *
+                <label htmlFor={`${formId}-obj-name`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.name} *
                 </label>
                 <input
                   type="text"
+                  id={`${formId}-obj-name`}
+                  disabled={submittingObj}
                   value={newObjTitle}
                   maxLength={255}
                   onChange={(e) => setNewObjTitle(e.target.value)}
-                  placeholder="e.g. Timely Initial Incident Assessment"
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -878,16 +1001,17 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  {tr("Description")}
+                <label htmlFor={`${formId}-obj-description`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.description} *
                 </label>
                 <textarea
+                  id={`${formId}-obj-description`}
+                  disabled={submittingObj}
                   value={newObjDesc}
                   required
                   maxLength={5000}
                   onChange={(e) => setNewObjDesc(e.target.value)}
                   rows={3}
-                  placeholder="Details of performance expectations..."
                   style={{
                     width: '100%',
                     padding: '8px 10px',
@@ -901,15 +1025,18 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                  {tr("Weight")}
+                <label htmlFor={`${formId}-obj-weight`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
+                  {objective.weight}
                 </label>
                 <input
                   type="number"
+                  id={`${formId}-obj-weight`}
+                  disabled={submittingObj}
+                  aria-describedby={`${formId}-obj-weight-hint`}
+                  required
                   step="1"
                   min="1"
-                  max="2147483647"
-                  required
+                  max="10"
                   value={newObjWeight}
                   onChange={(e) => setNewObjWeight(e.target.value)}
                   style={{
@@ -925,12 +1052,14 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 />
               </div>
 
+              <p id={`${formId}-obj-weight-hint`} style={{ margin: 0 }}>{objective.weightHint}</p>
+              {objectiveError && <p role="alert" style={{ margin: 0, color: 'var(--color-danger)' }}>{objectiveError}</p>}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowAddObjModal(false)}>
+                <button type="button" className="btn btn-secondary" disabled={submittingObj} onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
                   {tr("Cancel")}
                 </button>
                 <button type="submit" disabled={submittingObj} className="btn btn-primary">
-                  {submittingObj ? 'Creating...' : 'Create Objective'}
+                  {submittingObj ? objective.pending : objective.create}
                 </button>
               </div>
             </form>

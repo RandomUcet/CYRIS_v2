@@ -18,50 +18,45 @@ export default function PrintableMedicalRunSheet() {
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
-  const [items, setItems] = useState<MedicalEncounterItem[] | null>(null);
-  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{
+    eventId: string;
+    retry: number;
+    items: MedicalEncounterItem[] | null;
+    error?: 'denied' | 'unavailable';
+  } | null>(null);
+  const scoped = result?.eventId === eventId && result.retry === retry ? result : null;
+  const items = scoped?.items;
 
   useEffect(() => {
     let active = true;
+    const failure = (error: 'denied' | 'unavailable') => {
+      if (active) setResult({ eventId, retry, items: null, error });
+    };
     void apiClient.listMedicalEncounters(eventId).then((response) => {
       if (!active) return;
-      if (!response.ok || !response.data) {
-        throw new Error(
-          response.error ||
-            tr(
-              'Zdravotnické záznamy nejsou přístupné',
-              'Medical records are unavailable',
-              'Sanitätsakten sind nicht zugänglich',
-              'Karty medyczne są niedostępne'
-            )
-        );
-      }
-      setItems(response.data);
-    }).catch((reason) => {
-      if (active) {
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : tr('Načítání selhalo', 'Loading failed', 'Laden fehlgeschlagen', 'Wczytywanie nie powiodło się')
-        );
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [eventId]);
+      const status = 'status' in response && typeof response.status === 'number' ? response.status : 0;
+      if ([401, 403, 404].includes(status)) { failure('denied'); return; }
+      if (!response.ok || !Array.isArray(response.data)) { failure('unavailable'); return; }
+      setResult({ eventId, retry, items: response.data });
+    }).catch(() => failure('unavailable'));
+    return () => { active = false; };
+  }, [eventId, retry]);
 
-  if (error) {
+  if (scoped?.error) {
     return (
-      <p role="alert">
-        {tr(
-          'Nelze vytvořit zdravotnický přehled:',
-          'Unable to create medical run sheet:',
-          'Sanitätsübersicht konnte nicht erstellt werden:',
-          'Nie można utworzyć zestawienia medycznego:'
-        )}{' '}
-        {error}
-      </p>
+      <div>
+        <p role="alert">
+          {scoped.error === 'denied'
+            ? tr('Zdravotnické záznamy nejsou přístupné.', 'Medical records are not accessible.', 'Sanitätsakten sind nicht zugänglich.', 'Karty medyczne są niedostępne.')
+            : tr('Zdravotnický přehled se nepodařilo načíst.', 'Unable to load the medical run sheet.', 'Die Sanitätsübersicht konnte nicht geladen werden.', 'Nie udało się wczytać zestawienia medycznego.')}
+        </p>
+        {scoped.error === 'unavailable' && (
+          <button type="button" className="btn btn-secondary" onClick={() => setRetry(value => value + 1)}>
+            {tr('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}
+          </button>
+        )}
+      </div>
     );
   }
   if (!items) {

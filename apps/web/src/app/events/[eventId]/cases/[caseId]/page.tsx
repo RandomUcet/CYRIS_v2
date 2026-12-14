@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -12,11 +12,16 @@ import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
+import type { CaseWorkspaceLink } from '@cyris/contracts';
+import { getRelationshipsCopy, relationshipTypeLabel } from '@/lib/investigation-copy';
+import { relationshipRecordHref } from '@/lib/relationship-routing';
+import { caseListHref, evidenceHrefFromCase } from '@/lib/case-list-location';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Briefcase,
   AlertTriangle,
@@ -44,9 +49,14 @@ export default function CaseDetailPage() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const caseId = params.caseId as string;
+  const searchParams = useSearchParams();
+  const returnHref = caseListHref(eventId, searchParams);
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale } = usePreferences();
   const cs = locale === 'cs';
+  const caseListLabel = { cs: 'Případy', en: 'Cases', de: 'Fälle', pl: 'Sprawy' }[locale];
+  const returnLabel = { cs: 'Zpět na případy', en: 'Back to Cases', de: 'Zurück zu den Fällen', pl: 'Wróć do spraw' }[locale];
+  const relationshipCopy = getRelationshipsCopy(locale);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'evidence' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -58,7 +68,11 @@ export default function CaseDetailPage() {
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
   // Inspector toggle
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  useEffect(() => {
+    // At narrow widths RecordInspector is a modal overlay; don't cover the case on entry.
+    setInspectorOpen(window.matchMedia('(min-width: 1025px)').matches);
+  }, []);
 
   // Edit Case Modal
   const [showEditModal, setShowEditModal] = useState(false);
@@ -162,11 +176,7 @@ export default function CaseDetailPage() {
           incidents: workspace.related?.incidents ?? [],
           entities: workspace.related?.entities ?? [],
           tasks: workspace.related?.tasks ?? [],
-          relationships: [
-            ...(workspace.related?.incidents ?? []),
-            ...(workspace.related?.evidence ?? []),
-            ...(workspace.related?.entities ?? []),
-          ],
+          relationshipGraph: workspace.relationshipGraph,
           allowedTransitions: workspace.allowedTransitions ?? [],
           recentActivity: workspace.recentActivity ?? [],
         });
@@ -346,7 +356,7 @@ export default function CaseDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
+          { label: caseListLabel, href: returnHref },
           { label: 'Loading...' },
         ]}
       >
@@ -362,7 +372,7 @@ export default function CaseDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
+          { label: caseListLabel, href: returnHref },
           { label: 'Error' },
         ]}
       >
@@ -375,7 +385,7 @@ export default function CaseDetailPage() {
 
   const linkedIncident = caseData.incident;
   const linkedEvidence = caseData.evidence || [];
-  const relationships = caseData.relationships || [];
+  const relationships: CaseWorkspaceLink[] | undefined = caseData.relationshipGraph;
   const owningUnitLabel =
     caseData.owningUnitName ||
     (caseData.owningUnitId ? unitNames[caseData.owningUnitId] : undefined) ||
@@ -431,7 +441,7 @@ export default function CaseDetailPage() {
     <AppShell
       breadcrumbs={[
         { label: 'Operations', href: `/events/${eventId}/overview` },
-        { label: 'Cases', href: `/events/${eventId}/cases` },
+        { label: caseListLabel, href: returnHref },
         { label: caseData.caseNumber || caseData.id },
       ]}
     >
@@ -446,8 +456,8 @@ export default function CaseDetailPage() {
           lead={leadUserLabel}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
-              <Link href={`/events/${eventId}/cases`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
-                Back to Cases
+              <Link href={returnHref} className="btn btn-ghost" style={{ fontSize: '12px' }}>
+                {returnLabel}
               </Link>
               <Link
                 href={`/events/${eventId}/cases/${caseId}/print`}
@@ -498,7 +508,7 @@ export default function CaseDetailPage() {
             { id: 'overview', label: 'Overview', icon: <Briefcase size={14} /> },
             { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
             { id: 'evidence', label: 'Evidence', count: linkedEvidence.length, icon: <FolderOpen size={14} /> },
-            { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
+            { id: 'relations', label: relationshipCopy.breadcrumbPage, count: relationships?.length, icon: <Share2 size={14} /> },
           ]}
           activeTab={activeTab}
           onChange={(tab) => setActiveTab(tab as any)}
@@ -552,9 +562,10 @@ export default function CaseDetailPage() {
               </div>
             )}
             {/* OVERVIEW TAB */}
-            {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', maxWidth: '960px' }}>
+                <CaseLegalNotes eventId={eventId} targetType="INVESTIGATION_CASE" targetId={caseId} />
+
                 {/* Summary & Operational Context */}
                 <div>
                   <div className="cyris-section-header">
@@ -860,7 +871,7 @@ export default function CaseDetailPage() {
                       columns={evidenceColumns}
                       data={linkedEvidence}
                       keyExtractor={(item) => item.id}
-                      onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
+                      onRowClick={(item) => router.push(evidenceHrefFromCase(eventId, item.id, caseId, searchParams))}
                     />
                   </div>
                 )}
@@ -879,7 +890,7 @@ export default function CaseDetailPage() {
                   }}
                 >
                   <div style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                    Resource topology and relationship graph centered on this case.
+                    {relationshipCopy.subtitle}
                   </div>
                   {canLink && (
                     <button
@@ -892,14 +903,37 @@ export default function CaseDetailPage() {
                   )}
                 </div>
 
-                <RelationshipGraph
-                  eventId={eventId}
-                  centerResourceId={caseId}
-                  relationships={relationships}
-                  currentResourceTitle={caseData.title}
-                  currentResourceType="CASE"
-                  height="540px"
-                />
+                {relationships?.length ? (
+                  <>
+                    <ul aria-label={relationshipCopy.listView} style={{ margin: '0 0 14px', paddingInlineStart: '20px', overflowWrap: 'anywhere' }}>
+                      {relationships.map(({ id, target, relationshipType }) => {
+                        const recordHref = relationshipRecordHref(eventId, target);
+                        const href = recordHref && target.type.toLowerCase() === 'evidence'
+                          ? evidenceHrefFromCase(eventId, target.id, caseId, searchParams)
+                          : recordHref;
+                        const title = [target.identifier, target.title].filter(Boolean).join(' · ');
+                        return (
+                          <li key={id} style={{ marginBottom: '6px' }}>
+                            {href ? <Link href={href}>{title}</Link> : <span>{title}</span>}
+                            {' · '}{relationshipTypeLabel(locale, relationshipType)}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <RelationshipGraph
+                      eventId={eventId}
+                      centerResourceId={caseId}
+                      relationships={relationships}
+                      currentResourceTitle={caseData.title}
+                      currentResourceType="CASE"
+                      height="540px"
+                    />
+                  </>
+                ) : relationships ? (
+                  <EmptyState title={relationshipCopy.emptyTitle} description={relationshipCopy.emptyNone} />
+                ) : (
+                  <ErrorState message={relationshipCopy.caseLinksUnavailable} onRetry={fetchCaseDetails} />
+                )}
               </div>
             )}
           </div>
@@ -1308,13 +1342,13 @@ export default function CaseDetailPage() {
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="INVESTIGATES">INVESTIGATES</option>
-                    <option value="AFFECTS">AFFECTS</option>
-                    <option value="SUSPECT_IN">SUSPECT_IN</option>
-                    <option value="VICTIM_OF">VICTIM_OF</option>
-                    <option value="USED_IN">USED_IN</option>
-                    <option value="COMMUNICATED_WITH">COMMUNICATED_WITH</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
+                    <option value="INVESTIGATES">{relationshipTypeLabel(locale, 'INVESTIGATES')}</option>
+                    <option value="AFFECTS">{relationshipTypeLabel(locale, 'AFFECTS')}</option>
+                    <option value="SUSPECT_IN">{relationshipTypeLabel(locale, 'SUSPECT_IN')}</option>
+                    <option value="VICTIM_OF">{relationshipTypeLabel(locale, 'VICTIM_OF')}</option>
+                    <option value="USED_IN">{relationshipTypeLabel(locale, 'USED_IN')}</option>
+                    <option value="COMMUNICATED_WITH">{relationshipTypeLabel(locale, 'COMMUNICATED_WITH')}</option>
                   </select>
                 </div>
 

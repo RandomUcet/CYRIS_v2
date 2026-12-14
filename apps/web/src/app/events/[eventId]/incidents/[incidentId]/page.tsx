@@ -14,9 +14,11 @@ import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/commo
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
+import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import {
   AlertTriangle,
   Briefcase,
@@ -44,10 +46,24 @@ export default function IncidentDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [incidentData, setIncidentData] = useState<any>(null);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
-  const [timelineError, setTimelineError] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [timeline, setTimeline] = useState<
+    { kind: 'loading' | 'unavailable' | 'denied' } | { kind: 'ready'; items: ActivityEventItem[] }
+  >({ kind: 'loading' });
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
+  const retryTimeline = () => {
+    setTimeline({ kind: 'loading' });
+    setTimelineAttempt(attempt => attempt + 1);
+  };
+  const [inspectorOverride, setInspectorOverride] = useState<boolean | null>(null);
+  const [desktopInspector, setDesktopInspector] = useState(false);
+  const inspectorOpen = inspectorOverride ?? desktopInspector;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)');
+    const update = () => setDesktopInspector(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   const detailAbort = useRef<AbortController | null>(null);
   const timelineAbort = useRef<AbortController | null>(null);
@@ -125,29 +141,6 @@ export default function IncidentDetailPage() {
     }
   };
 
-  const fetchTimeline = async () => {
-    timelineAbort.current?.abort();
-    const controller = new AbortController();
-    timelineAbort.current = controller;
-    setTimelineLoading(true);
-    setTimelineError(null);
-    try {
-      const res = await apiClient.getResourceTimeline(incidentId, controller.signal);
-      if (controller.signal.aborted) return;
-      if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
-      } else {
-        setTimelineError(res.error || tr('Časová osa je nedostupná.', 'Timeline is unavailable.', 'Zeitleiste nicht verfügbar.', 'Oś czasu jest niedostępna.'));
-      }
-    } catch (err: any) {
-      if (!controller.signal.aborted) {
-        setTimelineError(err?.message || tr('Chyba načtení časové osy.', 'Failed to load incident timeline.', 'Zeitleiste konnte nicht geladen werden.', 'Nie udało się wczytać osi czasu.'));
-      }
-    } finally {
-      if (!controller.signal.aborted) setTimelineLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (eventId && incidentId) {
       void fetchIncidentDetails();
@@ -156,11 +149,22 @@ export default function IncidentDetailPage() {
   }, [eventId, incidentId]);
 
   useEffect(() => {
-    if (incidentId && activeTab === 'timeline') {
-      void fetchTimeline();
-    }
-    return () => timelineAbort.current?.abort();
-  }, [incidentId, activeTab]);
+    timelineAbort.current?.abort();
+    setTimeline({ kind: 'loading' });
+    if (!eventId || !incidentId || activeTab !== 'timeline') return;
+    const controller = new AbortController();
+    timelineAbort.current = controller;
+    void apiClient.getResourceTimeline(incidentId, controller.signal).then(response => {
+      if (controller.signal.aborted) return;
+      if ([401, 403, 404].includes(response.status ?? 0)) { setTimeline({ kind: 'denied' }); return; }
+      const parsed = TimelineResponseSchema.safeParse(response.data);
+      if (!response.ok || !parsed.success) { setTimeline({ kind: 'unavailable' }); return; }
+      const items = parsed.data.items.filter(item => item.eventId === eventId);
+      setTimeline(items.some(item => !Number.isFinite(Date.parse(item.occurredAt)))
+        ? { kind: 'unavailable' } : { kind: 'ready', items });
+    }).catch(() => { if (!controller.signal.aborted) setTimeline({ kind: 'unavailable' }); });
+    return () => { controller.abort(); };
+  }, [eventId, incidentId, activeTab, timelineAttempt]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -274,12 +278,13 @@ export default function IncidentDetailPage() {
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => setInspectorOpen(!inspectorOpen)}
+                aria-expanded={inspectorOpen}
+                onClick={() => setInspectorOverride(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? tr('Skrýt detail', 'Hide', 'Ausblenden', 'Ukryj') : tr('Inspektor', 'Inspect', 'Inspektor', 'Inspektor')}
+                {inspectorOpen ? tr('Skrýt detail', 'Hide details', 'Details ausblenden', 'Ukryj szczegóły') : tr('Zobrazit detail', 'Show details', 'Details anzeigen', 'Pokaż szczegóły')}
               </button>
               {canUpdate && (
                 <button
@@ -302,7 +307,7 @@ export default function IncidentDetailPage() {
         <RecordTabs
           tabs={[
             { id: 'overview', label: tr('Přehled třídění', 'Triage overview', 'Triage-Übersicht', 'Przegląd triażu'), icon: <AlertTriangle size={14} /> },
-            { id: 'timeline', label: tr('Časová osa', 'Timeline', 'Zeitleiste', 'Oś czasu'), count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'timeline', label: tr('Časová osa', 'Timeline', 'Zeitleiste', 'Oś czasu'), count: timeline.kind === 'ready' ? timeline.items.length : undefined, icon: <Clock size={14} /> },
             { id: 'relations', label: tr('Dotčené zdroje a graf', 'Affected resources & graph', 'Betroffene Ressourcen', 'Powiązane zasoby'), count: relationships.length, icon: <Share2 size={14} /> },
           ]}
           activeTab={activeTab}
@@ -441,12 +446,16 @@ export default function IncidentDetailPage() {
                   {tr('Chronologická historie incidentu', 'Chronological event history for incident', 'Chronologischer Verlauf für Vorfall', 'Chronologiczna historia incydentu')}{' '}
                   <strong style={{ color: 'var(--color-text-main)' }}>{incidentData.incidentNumber}</strong>.
                 </div>
-                {timelineLoading ? (
-                  <LoadingState message={tr('Načítám časovou osu…', 'Reconstructing incident timeline...', 'Lade Zeitleiste…', 'Wczytuję oś czasu…')} />
-                ) : timelineError ? (
-                  <ErrorState message={timelineError} onRetry={() => void fetchTimeline()} />
+                {timeline.kind === 'loading' ? (
+                  <LoadingState message={tr('Načítám časovou osu incidentu…', 'Loading the incident timeline…', 'Lade Vorfalls-Zeitleiste…', 'Wczytywanie osi czasu incydentu…')} />
+                ) : timeline.kind === 'ready' ? (
+                  <TimelineView items={timeline.items}
+                    emptyTitle={tr('Časová osa incidentu je prázdná', 'No incident timeline events', 'Keine Zeitleisteneinträge', 'Brak zdarzeń na osi czasu')}
+                    emptyDescription={tr('Pro tento incident zatím nejsou zaznamenané dostupné události.', 'There are no recorded events available for this incident.', 'Für diesen Vorfall liegen keine Ereignisse vor.', 'Brak zarejestrowanych zdarzeń dla tego incydentu.')} />
+                ) : timeline.kind === 'denied' ? (
+                  <ErrorState message={tr('Časová osa incidentu není přístupná.', 'The incident timeline is not accessible.', 'Vorfalls-Zeitleiste nicht zugänglich.', 'Oś czasu incydentu nie jest dostępna.')} />
                 ) : (
-                  <TimelineView items={timelineItems} />
+                  <ErrorState message={cs ? 'Časovou osu incidentu se nepodařilo načíst.' : 'Unable to load the incident timeline.'} onRetry={retryTimeline} />
                 )}
               </div>
             )}
@@ -496,7 +505,7 @@ export default function IncidentDetailPage() {
           <RecordInspector
             title={cs ? 'Detail incidentu' : 'Incident Triage Inspector'}
             isOpen={inspectorOpen}
-            onClose={() => setInspectorOpen(false)}
+            onClose={() => setInspectorOverride(false)}
             rows={[
               { label: cs ? 'Číslo incidentu' : 'Incident Number', value: incidentData.incidentNumber || '—', copyable: Boolean(incidentData.incidentNumber) },
               { label: cs ? 'Stav' : 'Current Status', value: <StatusBadge status={incidentData.status} /> },
@@ -696,10 +705,10 @@ export default function IncidentDetailPage() {
                     style={{ width: '100%' }}
                     disabled={addingRel}
                   >
-                    <option value="AFFECTS">{cs ? 'Ovlivňuje' : 'Affects'}</option>
-                    <option value="TARGETS">{cs ? 'Cílí na' : 'Targets'}</option>
-                    <option value="ORIGINATED_FROM">{cs ? 'Pochází z' : 'Originated from'}</option>
-                    <option value="RELATED_TO">{cs ? 'Souvisí s' : 'Related to'}</option>
+                    <option value="AFFECTS">{relationshipTypeLabel(locale, 'AFFECTS')}</option>
+                    <option value="TARGETS">{relationshipTypeLabel(locale, 'TARGETS')}</option>
+                    <option value="ORIGINATED_FROM">{relationshipTypeLabel(locale, 'ORIGINATED_FROM')}</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
                   </select>
                 </div>
 

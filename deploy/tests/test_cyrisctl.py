@@ -1,4 +1,6 @@
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -206,6 +208,64 @@ class Operations(unittest.TestCase):
         self.assertEqual(ctl.load_env(ctl.CYRIS_ENV_FILE)["CYRIS_API_IMAGE"], images["api"])
         self.assertEqual(len(list(Path(ctl.CYRIS_BACKUPS).glob("*.gpg"))), 1)
 
+    def _review_fixture(self, before, after, *, compose=b"published compose"):
+        manifest = {"version": "2.0.1",
+                    "images": {name: f"ghcr.io/randomucet/cyris-{name}@sha256:" + "a" * 64
+                               for name in ctl.APP_SERVICES}}
+        self.enterContext(patch.object(ctl, "github_release", return_value={"tag_name": "v2.0.1"}))
+        self.enterContext(patch.object(ctl, "release_asset",
+                                      side_effect=[json.dumps(manifest).encode(), compose]))
+        runner = self.enterContext(patch.object(ctl, "run_command",
+                                   side_effect=[Mock(stdout=json.dumps(before)),
+                                                Mock(stdout=json.dumps(after)), Mock()]))
+        return runner
+
+    def test_compose_dry_run_redacts_values_and_never_touches_installation(self):
+        def config(value, hidden_key):
+            return {"services": {name: ({"environment": {"TOKEN": value}, hidden_key: value}
+                                       if name == "api" else {}) for name in ctl.APP_SERVICES}}
+        before_config = config("PRIVATE_BEFORE", "PRIVATE_CUSTOM_FIELD")
+        after_config = config("PRIVATE_AFTER", "PRIVATE_NEW_FIELD")
+        runner = self._review_fixture(before_config, after_config)
+        paths = [Path(getattr(ctl, name)) for name in
+                 ("CYRIS_ENV_FILE", "CYRIS_MANIFEST_FILE", "CYRIS_COMPOSE_FILE")]
+        installed = {path: path.read_bytes() for path in paths}
+        output = StringIO()
+        with redirect_stdout(output), patch.object(ctl, "cmd_backup") as backup:
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertIn("api: environment, other settings", output.getvalue())
+        self.assertIn("No images pulled", output.getvalue())
+        self.assertNotIn("PRIVATE_", output.getvalue())
+        self.assertEqual(installed, {path: path.read_bytes() for path in paths})
+        self.assertEqual([call.args[0][-2:] for call in runner.call_args_list],
+                         [["--format", "json"], ["--format", "json"], ["config", "--quiet"]])
+        self.assertTrue(all(not Path(call.args[0][5]).exists() for call in runner.call_args_list))
+        backup.assert_not_called()
+        self.docker.assert_not_called()
+
+    def test_compose_dry_run_rejects_protected_changes(self):
+        before = {"services": {**{name: {} for name in ctl.APP_SERVICES}, "postgres": {"image": "old"}}}
+        after = {"services": {**before["services"], "postgres": {"image": "new"}}}
+        runner = self._review_fixture(before, after)
+        with self.assertRaisesRegex(ValueError, "infrastructure service postgres changed"):
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertEqual(runner.call_count, 2)
+        self.docker.assert_not_called()
+
+    def test_compose_dry_run_without_refresh_fails_before_network(self):
+        with patch.object(ctl, "github_release") as release:
+            with self.assertRaisesRegex(ValueError, "--dry-run requires --refresh-compose"):
+                ctl.cmd_update(argparse.Namespace(version=None, force=False, dry_run=True))
+        release.assert_not_called()
+
+    def test_compose_comment_only_change_is_still_disclosed(self):
+        config = {"services": {name: {} for name in ctl.APP_SERVICES}}
+        self._review_fixture(config, config)
+        output = StringIO()
+        with redirect_stdout(output):
+            ctl.cmd_update(argparse.Namespace(version="v2.0.1", force=False, refresh_compose=True, dry_run=True))
+        self.assertIn("comments or formatting will still be replaced", output.getvalue())
+
     def test_release_asset_digest_required(self):
         good = hashlib.sha256(b"data").hexdigest()
         for digest in (None, "sha256:bad", "sha256:"+good):
@@ -217,6 +277,75 @@ class Operations(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         ctl.release_asset(rel, "asset")
 
+
+    def _self_update_release_fixture(self, *, tag="v2.7.0", manifest_version="2.7.0",
+                                     cli=b"print('verified test fixture')\n", digest=None,
+                                     prerelease=False):
+        manifest = json.dumps({
+            "version": manifest_version,
+            "images": {name: f"ghcr.io/randomucet/cyris-{name}@sha256:" + "a" * 64
+                       for name in ctl.APP_SERVICES},
+        }).encode()
+        release = {
+            "tag_name": tag, "draft": False, "prerelease": prerelease,
+            "assets": [
+                {"id": 101, "name": "release-manifest.json",
+                 "digest": "sha256:" + hashlib.sha256(manifest).hexdigest()},
+                {"id": 102, "name": "cyrisctl",
+                 "digest": digest if digest is not None else "sha256:" + hashlib.sha256(cli).hexdigest()},
+            ],
+        }
+        def get(endpoint, accept=None, **_):
+            if endpoint in {"/releases/latest", "/releases/tags/v2.7.0"}:
+                return json.dumps(release).encode()
+            self.assertEqual(accept, "application/octet-stream")
+            return {"/releases/assets/101": manifest, "/releases/assets/102": cli}[endpoint]
+        return get, cli
+
+    def test_self_update_pins_release_and_changes_only_cli(self):
+        for version, endpoint in [(None, "/releases/latest"),
+                                  ("v2.7.0", "/releases/tags/v2.7.0"),
+                                  ("2.7.0", "/releases/tags/v2.7.0")]:
+            with self.subTest(version=version):
+                cli_path = Path(ctl.CYRIS_OPT, "bin", "cyrisctl")
+                cli_path.parent.mkdir(exist_ok=True)
+                cli_path.write_bytes(b"old-cli")
+                get, cli = self._self_update_release_fixture()
+                with patch.object(ctl, "github_get", side_effect=get) as fetch, \
+                     patch.object(ctl, "run_command") as runner:
+                    ctl.cmd_self_update(argparse.Namespace(version=version))
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 [endpoint, "/releases/assets/101", "/releases/assets/102"])
+                self.assertEqual(cli_path.read_bytes(), cli)
+                self.assertEqual(cli_path.stat().st_mode & 0o777, 0o755)
+                runner.assert_not_called()
+        self.docker.assert_not_called()
+
+    def test_self_update_does_not_replace_cli_on_verification_failure(self):
+        cli_path = Path(ctl.CYRIS_OPT, "bin", "cyrisctl")
+        cli_path.parent.mkdir()
+        cli_path.write_bytes(b"old-cli")
+        for overrides, expected in [
+            ({"tag": "v2.7.1"}, ValueError),
+            ({"prerelease": True}, ValueError),
+            ({"manifest_version": "2.7.1"}, ValueError),
+            ({"digest": "sha256:" + "b" * 64}, ValueError),
+            ({"cli": b"def invalid("}, SyntaxError),
+        ]:
+            with self.subTest(overrides=overrides):
+                get, _ = self._self_update_release_fixture(**overrides)
+                with patch.object(ctl, "github_get", side_effect=get) as fetch:
+                    with self.assertRaises(expected):
+                        ctl.cmd_self_update(argparse.Namespace(version="v2.7.0"))
+                self.assertEqual(fetch.call_args_list[0].args[0], "/releases/tags/v2.7.0")
+                self.assertEqual(cli_path.read_bytes(), b"old-cli")
+        with patch.object(ctl, "github_get") as fetch:
+            for invalid in ("", "v2.7.0-rc.1", "latest"):
+                with self.subTest(version=invalid), self.assertRaises(ValueError):
+                    ctl.cmd_self_update(argparse.Namespace(version=invalid))
+            fetch.assert_not_called()
+        self.assertEqual(cli_path.read_bytes(), b"old-cli")
+        self.docker.assert_not_called()
 
     def test_ghcr_verify_inspects_all_three_images_by_digest(self):
         images = {s: f"ghcr.io/randomucet/cyris-{s}@sha256:" + "a"*64 for s in ctl.APP_SERVICES}

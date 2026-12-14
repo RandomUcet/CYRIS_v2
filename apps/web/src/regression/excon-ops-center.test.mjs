@@ -43,7 +43,7 @@ test('EXCON operations center provides complete cs/en/de/pl localization and enu
 });
 
 test('EXCON operations center separates real platform infrastructure from exercise holds/DEFCON', () => {
-  assert.match(pageSource, /apiClient\.getReadiness\(\)/);
+  assert.match(pageSource, /apiClient\.getReadiness\(controller\.signal\)/);
   assert.match(pageSource, /href="\/admin\/health"/);
   assert.match(pageSource, /data-infra=\{infraState\}/);
   assert.match(copySource, /separate from exercise holds and DEFCON/);
@@ -63,5 +63,5 @@ test('EXCON operations center keeps compact keyboard-accessible feed tabs and sm
 test('EXCON refresh callback avoids locale-triggered duplicate fetches and honors document.hidden', () => {
   assert.match(pageSource, /copyRef\.current/);
   assert.match(pageSource, /\[eventId, authLoading, allowed\]/);
-  assert.match(pageSource, /if \(!document\.hidden\) void refresh\(\)/);
+  assert.match(pageSource, /if \(!document\.hidden\) \{\s+void refresh\(\);\s+void checkInfra\(\);/);
 });

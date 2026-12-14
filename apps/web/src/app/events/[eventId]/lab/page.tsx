@@ -172,7 +172,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
         (workspace === 'mine' && a.assignedToUserId === user?.user.id) ||
         (workspace === 'requested' && a.requestedByUserId === user?.user.id) ||
         (workspace === 'unassigned' && !a.assignedToUserId) ||
-        (workspace === 'unit' && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
+        (workspace === 'unit' && Boolean(a.assignedUnitId) && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
         (workspace === 'completed' && ['COMPLETED', 'APPROVED'].includes(a.status));
       const q = search.trim().toLowerCase();
       const matchSearch =

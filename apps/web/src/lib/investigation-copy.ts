@@ -99,6 +99,15 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
 const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
   cs: {
     RELATED_TO: 'Souvisí s',
+    ATTACHED_TO: 'Připojeno k',
+    INVESTIGATES: 'Vyšetřuje',
+    AFFECTS: 'Ovlivňuje',
+    USED_IN: 'Použito v',
+    EXTRACTED_FROM: 'Získáno z',
+    FOUND_AT: 'Nalezeno na',
+    BELONGS_TO: 'Patří k',
+    TARGETS: 'Cílí na',
+    ORIGINATED_FROM: 'Pochází z',
     EMPLOYED_BY: 'Zaměstnán u',
     OWNS: 'Vlastní',
     LOCATED_AT: 'Nachází se na',
@@ -116,6 +125,15 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
   },
   en: {
     RELATED_TO: 'Related to',
+    ATTACHED_TO: 'Attached to',
+    INVESTIGATES: 'Investigates',
+    AFFECTS: 'Affects',
+    USED_IN: 'Used in',
+    EXTRACTED_FROM: 'Extracted from',
+    FOUND_AT: 'Found at',
+    BELONGS_TO: 'Belongs to',
+    TARGETS: 'Targets',
+    ORIGINATED_FROM: 'Originated from',
     EMPLOYED_BY: 'Employed by',
     OWNS: 'Owns',
     LOCATED_AT: 'Located at',
@@ -133,6 +151,15 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
   },
   de: {
     RELATED_TO: 'Verbunden mit',
+    ATTACHED_TO: 'Angehängt an',
+    INVESTIGATES: 'Untersucht',
+    AFFECTS: 'Betrifft',
+    USED_IN: 'Verwendet in',
+    EXTRACTED_FROM: 'Extrahiert aus',
+    FOUND_AT: 'Gefunden bei',
+    BELONGS_TO: 'Gehört zu',
+    TARGETS: 'Zielt auf',
+    ORIGINATED_FROM: 'Stammt aus',
     EMPLOYED_BY: 'Beschäftigt bei',
     OWNS: 'Besitzt',
     LOCATED_AT: 'Befindet sich in',
@@ -150,6 +177,15 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
   },
   pl: {
     RELATED_TO: 'Powiązany z',
+    ATTACHED_TO: 'Dołączono do',
+    INVESTIGATES: 'Bada',
+    AFFECTS: 'Dotyczy',
+    USED_IN: 'Użyto w',
+    EXTRACTED_FROM: 'Pozyskano z',
+    FOUND_AT: 'Znaleziono w',
+    BELONGS_TO: 'Należy do',
+    TARGETS: 'Jest skierowane na',
+    ORIGINATED_FROM: 'Pochodzi z',
     EMPLOYED_BY: 'Zatrudniony w',
     OWNS: 'Posiada',
     LOCATED_AT: 'Zlokalizowany w',
@@ -215,6 +251,7 @@ export interface RelationshipsCopy {
   wholeNetwork: string;
   largeNetworkNotice: string;
   loading: string;
+  caseLinksUnavailable: string;
   emptyTitle: string;
   emptyFiltered: string;
   emptyNone: string;
@@ -297,6 +334,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Celá síť',
     largeNetworkNotice: 'Síť přesahuje čitelný limit grafu. Zobrazuji kompletní stránkovanou tabulku — vyberte skupinu, zúžte filtry nebo zaměřte konkrétní záznam.',
     loading: 'Načítám síť souvislostí…',
+    caseLinksUnavailable: 'Vazby případu teď nejsou dostupné.',
     emptyTitle: 'Žádné odpovídající vazby',
     emptyFiltered: 'Upravte vyhledávání, výběr skupiny nebo vymažte aktivní filtry.',
     emptyNone: 'Zatím nebyly zaznamenány žádné propojené záznamy.',
@@ -377,6 +415,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Whole network',
     largeNetworkNotice: 'Network exceeds readable graph limits. Showing the complete paginated table — select a cluster, narrow filters, or focus a specific record.',
     loading: 'Loading relationship network…',
+    caseLinksUnavailable: 'Case relationships are not available right now.',
     emptyTitle: 'No matching relationships',
     emptyFiltered: 'Adjust your search, cluster selection, or clear active filters.',
     emptyNone: 'No linked records have been created yet.',
@@ -457,6 +496,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Gesamtes Netzwerk',
     largeNetworkNotice: 'Das Netzwerk überschreitet die übersichtliche Graph-Größe. Es wird die vollständige paginierte Tabelle angezeigt — wählen Sie eine Gruppe oder fokussieren Sie einen Datensatz.',
     loading: 'Beziehungsnetzwerk wird geladen…',
+    caseLinksUnavailable: 'Die Fallbeziehungen sind derzeit nicht verfügbar.',
     emptyTitle: 'Keine passenden Verbindungen',
     emptyFiltered: 'Passen Sie Suche oder Gruppenauswahl an oder setzen Sie Filter zurück.',
     emptyNone: 'Bisher wurden keine verknüpften Datensätze angelegt.',
@@ -537,6 +577,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Cała sieć',
     largeNetworkNotice: 'Sieć przekracza czytelny limit grafu. Wyświetlono pełną stronicowaną tabelę — wybierz grupę, zawęź filtry lub skup się na konkretnym rekordzie.',
     loading: 'Ładowanie sieci powiązań…',
+    caseLinksUnavailable: 'Powiązania sprawy są teraz niedostępne.',
     emptyTitle: 'Brak pasujących powiązań',
     emptyFiltered: 'Zmień wyszukiwanie, wybór grupy lub wyczyść aktywne filtry.',
     emptyNone: 'Nie utworzono jeszcze żadnych powiązanych rekordów.',
@@ -627,6 +668,7 @@ export interface CasesCopy {
   createSubmit: string;
   titleRequired: string;
   loadError: string;
+  listUnavailable: string;
   createError: string;
   networkError: string;
 }
@@ -670,6 +712,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Založit případ',
     titleRequired: 'Název případu je povinný.',
     loadError: 'Nepodařilo se načíst případy.',
+    listUnavailable: 'Seznam případů není pro tento přístup dostupný.',
     createError: 'Nepodařilo se založit případ.',
     networkError: 'Chyba sítě.',
   },
@@ -711,6 +754,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Create case',
     titleRequired: 'Title is required.',
     loadError: 'Failed to load cases.',
+    listUnavailable: 'The case list is not available with the current access.',
     createError: 'Failed to create case.',
     networkError: 'Network error.',
   },
@@ -752,6 +796,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Fall anlegen',
     titleRequired: 'Titel ist erforderlich.',
     loadError: 'Fälle konnten nicht geladen werden.',
+    listUnavailable: 'Die Fallliste ist mit dem aktuellen Zugriff nicht verfügbar.',
     createError: 'Fall konnte nicht erstellt werden.',
     networkError: 'Netzwerkfehler.',
   },
@@ -793,6 +838,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Utwórz sprawę',
     titleRequired: 'Tytuł jest wymagany.',
     loadError: 'Nie udało się załadować spraw.',
+    listUnavailable: 'Lista spraw nie jest dostępna przy obecnych uprawnieniach.',
     createError: 'Nie udało się utworzyć sprawy.',
     networkError: 'Błąd sieci.',
   },

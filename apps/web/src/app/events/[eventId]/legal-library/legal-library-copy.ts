@@ -29,6 +29,11 @@ export interface LegalLibraryCopy {
   searchButton: string;
   searching: string;
   noCatalogActs: string;
+  catalogLoading: string;
+  catalogLoadFailed: string;
+  catalogAccessUnavailable: string;
+  catalogRetry: string;
+  coverageUnknown: string;
   originBadgeOfficial: string;
   originBadgeCurated: string;
   provisionsCount: (n: number) => string;
@@ -64,6 +69,7 @@ export interface LegalLibraryCopy {
   compareFromDate: string;
   compareToDate: string;
   compareRun: string;
+  compareError: string;
   compareUnchanged: string;
   compareChanged: string;
   compareMissingVersion: string;
@@ -155,6 +161,11 @@ const CS: LegalLibraryCopy = {
   searchButton: 'Hledat',
   searching: 'Vyhledávám…',
   noCatalogActs: 'Žádné předpisy neodpovídají filtru.',
+  catalogLoading: 'Načítám předpisy…',
+  catalogLoadFailed: 'Katalog předpisů se nepodařilo načíst.',
+  catalogAccessUnavailable: 'Katalog předpisů není dostupný.',
+  catalogRetry: 'Zkusit načíst předpisy znovu',
+  coverageUnknown: 'Stav korpusu neověřen',
   originBadgeOfficial: 'Oficiální korpus',
   originBadgeCurated: 'Podklad operace',
   provisionsCount: (n) => `${n} ust.`,
@@ -191,6 +202,7 @@ const CS: LegalLibraryCopy = {
   compareFromDate: 'Datum A (dřívější)',
   compareToDate: 'Datum B (novější)',
   compareRun: 'Porovnat znění',
+  compareError: 'Porovnání se nepodařilo načíst. Zkuste to znovu.',
   compareUnchanged: 'Znění k oběma datům je totožné (shodný SHA-256).',
   compareChanged: 'Zjištěny rozdíly mezi vybranými časovými verzemi.',
   compareMissingVersion: 'Pro toto datum není v uloženém korpusu účinná verze.',
@@ -282,6 +294,11 @@ const EN: LegalLibraryCopy = {
   searchButton: 'Search',
   searching: 'Searching…',
   noCatalogActs: 'No acts match the current filter.',
+  catalogLoading: 'Loading legislation…',
+  catalogLoadFailed: 'The legislation catalog could not be loaded.',
+  catalogAccessUnavailable: 'The legislation catalog is unavailable.',
+  catalogRetry: 'Retry loading legislation',
+  coverageUnknown: 'Corpus status not verified',
   originBadgeOfficial: 'Official corpus',
   originBadgeCurated: 'Operation excerpt',
   provisionsCount: (n) => `${n} prov.`,
@@ -318,6 +335,7 @@ const EN: LegalLibraryCopy = {
   compareFromDate: 'Date A (earlier)',
   compareToDate: 'Date B (later)',
   compareRun: 'Compare wording',
+  compareError: 'The comparison could not be loaded. Try again.',
   compareUnchanged: 'Wording on both dates is identical (matching SHA-256).',
   compareChanged: 'Differences detected between the selected historical versions.',
   compareMissingVersion: 'No effective version stored for this date.',
@@ -409,6 +427,11 @@ const DE: LegalLibraryCopy = {
   searchButton: 'Suchen',
   searching: 'Suche läuft…',
   noCatalogActs: 'Keine Gesetze entsprechen dem Filter.',
+  catalogLoading: 'Rechtsvorschriften werden geladen…',
+  catalogLoadFailed: 'Der Rechtskatalog konnte nicht geladen werden.',
+  catalogAccessUnavailable: 'Der Rechtskatalog ist nicht verfügbar.',
+  catalogRetry: 'Rechtsvorschriften erneut laden',
+  coverageUnknown: 'Korpusstatus nicht überprüft',
   originBadgeOfficial: 'Amtlicher Korpus',
   originBadgeCurated: 'Einsatzunterlage',
   provisionsCount: (n) => `${n} Vorschr.`,
@@ -445,6 +468,7 @@ const DE: LegalLibraryCopy = {
   compareFromDate: 'Datum A (früher)',
   compareToDate: 'Datum B (später)',
   compareRun: 'Fassungen vergleichen',
+  compareError: 'Der Vergleich konnte nicht geladen werden. Versuchen Sie es erneut.',
   compareUnchanged: 'Der Wortlaut ist zu beiden Stichtagen identisch (gleicher SHA-256).',
   compareChanged: 'Unterschiede zwischen den gewählten Fassungen erkannt.',
   compareMissingVersion: 'Keine gültige Fassung für diesen Stichtag gespeichert.',
@@ -536,6 +560,11 @@ const PL: LegalLibraryCopy = {
   searchButton: 'Szukaj',
   searching: 'Wyszukiwanie…',
   noCatalogActs: 'Brak aktów spełniających kryteria.',
+  catalogLoading: 'Wczytywanie aktów prawnych…',
+  catalogLoadFailed: 'Nie udało się wczytać katalogu aktów prawnych.',
+  catalogAccessUnavailable: 'Katalog aktów prawnych jest niedostępny.',
+  catalogRetry: 'Ponów wczytywanie aktów prawnych',
+  coverageUnknown: 'Nie zweryfikowano stanu korpusu',
   originBadgeOfficial: 'Oficjalny korpus',
   originBadgeCurated: 'Materiał operacji',
   provisionsCount: (n) => `${n} przep.`,
@@ -572,6 +601,7 @@ const PL: LegalLibraryCopy = {
   compareFromDate: 'Data A (wcześniejsza)',
   compareToDate: 'Data B (późniejsza)',
   compareRun: 'Porównaj brzmienie',
+  compareError: 'Nie udało się wczytać porównania. Spróbuj ponownie.',
   compareUnchanged: 'Brzmienie w obu datach jest identyczne (ten sam SHA-256).',
   compareChanged: 'Wykryto różnice między wybranymi wersjami czasowymi.',
   compareMissingVersion: 'Brak zapisanej obowiązującej wersji dla tej daty.',
