@@ -31,6 +31,7 @@ import {
   Car,
   Cpu,
   MapPin,
+  Printer,
   X,
 } from 'lucide-react';
 
@@ -423,6 +424,16 @@ export default function RegistryEntityDetailPage() {
             <div style={{ display: 'flex', gap: '8px' }}>
               <Link href={`/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
                 {tr('Zpět do registru', 'Back to registry')}
+              </Link>
+              <Link
+                href={`/events/${eventId}/registry/${entityType}/${id}/print`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <Printer size={13} />
+                {tr('Tisk / PDF', 'Print / PDF')}
               </Link>
               {canEdit && <button
                 onClick={() => { setEditData({ ...entityData }); setEditOpen(true); }}

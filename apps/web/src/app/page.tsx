@@ -102,10 +102,10 @@ export default function RootPage() {
             maxWidth: '92vw',
             background: 'var(--bg-panel)',
             border: '1px solid var(--border-default)',
-            borderTop: '3px solid var(--accent-primary)',
+            borderTop: '3px solid var(--cylab-orange)',
             borderRadius: 'var(--radius-md)',
             padding: '24px',
-            boxShadow: '0 12px 36px rgba(0, 0, 0, 0.1)',
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.06)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
@@ -228,6 +228,11 @@ export default function RootPage() {
         <header className="login-brand"><CyrisWordmark /><span>{systemVersion}</span></header>
         <div className="login-body">
           <h1 id="login-title">{cs ? 'Přihlášení ke cvičení' : 'Exercise sign-in'}</h1>
+          <p className="login-subtitle">
+            {cs
+              ? 'Provozní a koordinační systém cvičení · CYLAB'
+              : 'Operational exercise management platform · CYLAB'}
+          </p>
           {oidcProviders.map(provider => (
             <a key={provider.id} href={`/api/auth/oidc/${provider.id}/authorize`} className="btn-secondary">
               {cs ? 'Přihlásit přes' : 'Sign in with'} {provider.displayName}

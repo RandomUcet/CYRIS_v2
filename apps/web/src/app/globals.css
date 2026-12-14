@@ -2,21 +2,32 @@
 @import './excon-workspace.css';
 
 :root {
-  /* Foundations & Surfaces */
+  color-scheme: light;
+  /* Foundations & Surfaces (CYLAB Product Family · Operational Light Canvas) */
   --bg-canvas: #f5f6f7;
   --bg-panel: #ffffff;
   --bg-surface: #f0f2f4;
   --bg-surface-hover: #e7eaee;
-  --bg-active: #dfe8f2;
+  --bg-active: #e2edf3;
   --bg-inset: #fafafa;
-  --bg-sidebar: #161a1f;
-  --bg-sidebar-elevated: #20252b;
+
+  /* CYLAB Graphite Navigation Shell */
+  --cylab-graphite: #313131;
+  --cylab-graphite-elevated: #3b3b3b;
+  --cylab-graphite-hover: #454545;
+  --cylab-graphite-border: #4a4a4a;
+  --bg-sidebar: var(--cylab-graphite);
+  --bg-sidebar-elevated: var(--cylab-graphite-elevated);
+  --bg-sidebar-hover: var(--cylab-graphite-hover);
+  --border-sidebar: var(--cylab-graphite-border);
+  --text-sidebar: #f3f4f6;
+  --text-sidebar-muted: #b8bec6;
 
   /* Borders */
   --border-subtle: #e7eaee;
   --border-default: #d9dee5;
   --border-strong: #b8c1cc;
-  --border-focus: #2f6f9f;
+  --border-focus: #1e607a;
 
   /* Typography Colors */
   --text-primary: #171a1f;
@@ -24,17 +35,20 @@
   --text-muted: #667085;
   --text-dim: #8a94a3;
 
-  /* Operational Brand & Accents */
-  --accent-primary: #2f6f9f;
-  --accent-hover: #245878;
-  --accent-subtle: rgba(47, 111, 159, 0.12);
-  --accent-active: #2f6f9f;
+  /* CYRIS Operational Steel-Blue / Petrol Accent */
+  --accent-primary: #1e607a;
+  --accent-hover: #174b60;
+  --accent-subtle: rgba(30, 96, 122, 0.11);
+  --accent-active: #1e607a;
+  --btn-primary-bg: #1e607a;
+  --btn-primary-hover: #174b60;
 
-  /* CYLAB Sister Identity Accent (Used Sparingly) */
+  /* CYLAB Brand Orange (Brand Recognition & Primary Actions) */
   --cylab-orange: #e15c19;
-  --cylab-orange-subtle: rgba(225, 92, 25, 0.14);
+  --cylab-orange-hover: #c94e12;
+  --cylab-orange-subtle: rgba(225, 92, 25, 0.12);
 
-  /* Status Colors */
+  /* Status Colors (Strictly Separated from Brand Colors) */
   --status-success: #10b981;
   --status-success-bg: rgba(16, 185, 129, 0.12);
   --status-warning: #f59e0b;
@@ -51,6 +65,15 @@
   /* Typography */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Spacing & Density Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --table-row-height: 36px;
 
   /* Radii (Modest & Disciplined) */
   --radius-xs: 2px;
@@ -87,6 +110,8 @@
   --color-border: var(--border-default);
   --color-border-focus: var(--border-focus);
   --color-text-primary: var(--text-primary);
+  --color-surface-elevated: var(--bg-surface);
+  --color-text: var(--text-primary);
 
   /* Component Palette Aliases */
   --accent-danger: var(--status-danger);
@@ -100,8 +125,68 @@
   --border: var(--border-default);
 
   --shadow-sm: none;
-  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* CYLAB Graphite Dark Workspace Surfaces */
+  --bg-canvas: #17191c;
+  --bg-panel: #1f2226;
+  --bg-surface: #262a2f;
+  --bg-surface-hover: #2f343b;
+  --bg-active: #24343e;
+  --bg-inset: #131518;
+
+  --cylab-graphite: #222426;
+  --cylab-graphite-elevated: #2b2e31;
+  --cylab-graphite-hover: #35383c;
+  --cylab-graphite-border: #3c4045;
+  --bg-sidebar: var(--cylab-graphite);
+  --bg-sidebar-elevated: var(--cylab-graphite-elevated);
+  --bg-sidebar-hover: var(--cylab-graphite-hover);
+  --border-sidebar: var(--cylab-graphite-border);
+  --text-sidebar: #f1f5f9;
+  --text-sidebar-muted: #a6b0bc;
+
+  --border-subtle: #2c3138;
+  --border-default: #353b43;
+  --border-strong: #4a525e;
+  --border-focus: #4ea3c4;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #b8c0cc;
+  --text-muted: #8c96a5;
+  --text-dim: #687382;
+
+  --accent-primary: #4ea3c4;
+  --accent-hover: #64b5d4;
+  --accent-subtle: rgba(78, 163, 196, 0.16);
+  --accent-active: #4ea3c4;
+  --btn-primary-bg: #1d6480;
+  --btn-primary-hover: #26799a;
+
+  --cylab-orange: #e86a2c;
+  --cylab-orange-hover: #f27b40;
+  --cylab-orange-subtle: rgba(232, 106, 44, 0.16);
+
+  /* Accessible Dark Status Colors */
+  --status-success: #34d399;
+  --status-success-bg: rgba(52, 211, 153, 0.16);
+  --status-warning: #fbbf24;
+  --status-warning-bg: rgba(251, 191, 36, 0.16);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(248, 113, 113, 0.16);
+  --status-info: #38bdf8;
+  --status-info-bg: rgba(56, 189, 248, 0.16);
+  --status-restricted: #a78bfa;
+  --status-restricted-bg: rgba(167, 139, 250, 0.16);
+  --status-neutral: #94a3b8;
+  --status-neutral-bg: rgba(148, 163, 184, 0.18);
+
+  --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.48);
 }
 
 .command-defcon-panel {
@@ -490,16 +575,16 @@
 }
 
 .app-sidebar {
-  --text-primary: #f1f5f9;
-  --text-secondary: #c2cad4;
-  --text-muted: #91a0b1;
-  --text-dim: #718096;
-  --border-subtle: #2b333c;
-  --border-default: #343d47;
-  --border-strong: #4a5663;
-  --bg-surface: #20252b;
-  --bg-surface-hover: #293039;
-  --bg-active: #303b47;
+  --text-primary: var(--text-sidebar);
+  --text-secondary: #d1d5db;
+  --text-muted: var(--text-sidebar-muted);
+  --text-dim: #8a94a0;
+  --border-subtle: #3d3d3d;
+  --border-default: var(--border-sidebar);
+  --border-strong: #5a5a5a;
+  --bg-surface: var(--bg-sidebar-elevated);
+  --bg-surface-hover: var(--bg-sidebar-hover);
+  --bg-active: #424242;
 }
 
 .app-topbar { color: var(--text-primary); }
@@ -577,14 +662,17 @@ button:disabled {
   cursor: not-allowed;
 }
 
-button.btn-primary {
-  background-color: var(--accent-primary);
-  border-color: var(--accent-primary);
+button.btn-primary,
+a.btn-primary {
+  background-color: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
   color: #ffffff;
 }
-button.btn-primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-  border-color: var(--accent-hover);
+button.btn-primary:hover:not(:disabled),
+a.btn-primary:hover {
+  background-color: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+  text-decoration: none;
 }
 
 button.btn-danger {
@@ -627,7 +715,7 @@ code {
   padding: 2px 5px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
-  color: #38bdf8;
+  color: var(--accent-primary);
 }
 
 kbd {
@@ -875,19 +963,19 @@ kbd {
 
 /* Priority Indicators */
 .priority-CRITICAL {
-  color: #ef4444;
+  color: var(--status-danger);
   font-weight: 600;
 }
 .priority-HIGH {
-  color: #f97316;
+  color: var(--cylab-orange);
   font-weight: 600;
 }
 .priority-MEDIUM {
-  color: #38bdf8;
+  color: var(--accent-primary);
   font-weight: 500;
 }
 .priority-LOW {
-  color: #94a3b8;
+  color: var(--text-muted);
   font-weight: 400;
 }
 
@@ -1324,7 +1412,7 @@ kbd {
 :root { --nav-width:232px; --topbar-height:56px; --radius-sm:5px; --radius-md:8px; --text-dim:#637083; --status-success:#087b57; --status-warning:#985500; --status-danger:#b4232b; --color-surface-raised:var(--bg-active); }
 html,body {font-size:14px}
 .app-sidebar {--text-dim:#a0adba;--accent-active:#f28a4e}
-.app-sidebar a:hover {background:var(--bg-surface-hover)}
+.app-sidebar a:hover {background:var(--bg-sidebar-hover)}
 .workspace-nav-placeholder {width:var(--nav-width);background:var(--bg-sidebar);flex-shrink:0}
 .workspace-mode-switch {padding:8px 12px 14px}
 .workspace-mode-switch a {display:flex;align-items:center;gap:8px;color:var(--text-primary);padding:9px;border:1px solid var(--border-default);border-radius:var(--radius-sm);font-size:12px;font-weight:600}
@@ -1430,26 +1518,30 @@ html,body {font-size:14px}
 .task-record :is(textarea, select) { background: var(--bg-panel); color: var(--text-primary); border: 1px solid var(--border-subtle); padding: .5rem; }
 a.my-work-item { color: inherit; text-decoration: none; }
 
-.cylab-wordmark { display: block; width: auto; height: 30px; }
-.workspace-brand-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; background: #f5f8fa; color: #404d60; border-top: 1px solid #d5dee4; font-size: 11px; font-weight: 600; flex-shrink: 0; }
+.cylab-wordmark { display: block; width: auto; height: 28px; }
+.workspace-brand-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; background: var(--bg-surface); color: var(--text-secondary); border-top: 1px solid var(--border-default); font-size: 11px; font-weight: 600; flex-shrink: 0; }
 .workspace-nav-body { min-height: 0; display: flex; flex-direction: column; }
 .workspace-nav-body > :first-child { flex-shrink: 0; }
 .workspace-nav-scroll { padding: 10px 0; overflow-y: auto; }
 .login-page { min-height: 100svh; padding: 24px 16px; display: grid; place-items: center; background: var(--bg-canvas); }
-.login-card { width: min(100%, 420px); overflow: hidden; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-panel); box-shadow: 0 14px 48px #1221321a; }
-.login-brand { display: flex; justify-content: space-between; align-items: center; padding: 26px clamp(20px, 6vw, 32px); background: #f5f8fa; border-bottom: 2px solid #0f7490; }
-.login-brand > span:last-child { font: 11px var(--font-mono); color: #536276; }
-.login-body { padding: 26px clamp(20px, 6vw, 32px) 30px; display: grid; gap: 16px; }
-.login-body h1 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -.02em; }
+.login-card { width: min(100%, 420px); overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-panel); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06); }
+.login-brand { display: flex; justify-content: space-between; align-items: center; padding: 20px clamp(20px, 6vw, 28px); background: var(--cylab-graphite); color: #ffffff; --text-primary: #ffffff; border-bottom: 3px solid var(--cylab-orange); }
+.login-brand > span:last-child { font: 11px var(--font-mono); color: var(--text-sidebar-muted); }
+.login-body { padding: 24px clamp(20px, 6vw, 28px) 26px; display: grid; gap: 14px; }
+.login-body h1 { margin: 0; font-size: 20px; line-height: 1.25; letter-spacing: -.015em; color: var(--text-primary); }
+.login-subtitle { margin: -6px 0 2px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
 .login-body form, .login-body label { display: grid; gap: 6px; }
-.login-body form { gap: 16px; }
-.login-body label { color: var(--text-secondary); font-size: 13px; font-weight: 600; }
-.login-body input, .login-body select, .login-body button { width: 100%; min-height: 40px; }
+.login-body form { gap: 14px; }
+.login-body label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+.login-body input, .login-body select, .login-body button { width: 100%; min-height: 38px; }
 .login-body input, .login-body select { min-width: 0; }
-.login-body .btn-primary { display: flex; justify-content: center; align-items: center; gap: 8px; }
+.login-body .btn-primary { display: flex; justify-content: center; align-items: center; gap: 8px; background: var(--cylab-orange); border-color: var(--cylab-orange); color: #ffffff; font-weight: 600; }
+.login-body .btn-primary:hover:not(:disabled) { background: var(--cylab-orange-hover); border-color: var(--cylab-orange-hover); }
+.login-body .btn-secondary { display: flex; justify-content: center; align-items: center; gap: 8px; text-decoration: none; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-weight: 600; font-size: 13px; }
+.login-body .btn-secondary:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
 .login-hint, .login-error { margin: 0; font-size: 13px; }
 .login-error { color: var(--status-danger); display: flex; align-items: center; gap: 6px; }
-.login-card footer { padding-inline: clamp(20px, 6vw, 32px); }
+.login-card footer { padding-inline: clamp(20px, 6vw, 28px); }
 .work-team-name { margin: 0 0 4px; color: var(--accent-active); font-size: 13px; font-weight: 650; }
 .work-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .work-shortcuts a { display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--text-primary); background: var(--bg-panel); border: 1px solid var(--border-default); border-radius: var(--radius-sm); text-decoration: none; font-size: 13px; }
@@ -1461,7 +1553,7 @@ a.my-work-item { color: inherit; text-decoration: none; }
   width: 114px;
   max-width: 100%;
   flex: 0 0 auto;
-  color: #14263b;
+  color: var(--text-primary);
 }
 
 .cyris-signature.compact {
@@ -1469,21 +1561,13 @@ a.my-work-item { color: inherit; text-decoration: none; }
   height: 30px;
 }
 
-.cyris-signal {
-  fill: #08778a;
-}
-
 .login-brand .cyris-signature {
-  width: 159px;
-  height: 42px;
+  width: 152px;
+  height: 40px;
 }
 
 .app-sidebar .cyris-signature {
-  color: #f2f6fa;
-}
-
-.app-sidebar .cyris-signal {
-  fill: #74d2d2;
+  color: var(--text-sidebar);
 }
 
 .workspace-shell {
@@ -2200,8 +2284,9 @@ form.form-dialog-surface { min-height: 0; max-height: calc(100dvh - 32px); overf
 .platform-admin-list span{font-size:11px;color:var(--text-muted)}
 
 /* Global EXCON quick action in all authenticated workspaces, including /admin. */
-.topbar-broadcast-trigger{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;min-width:0;max-width:180px;padding:5px 10px;background:var(--accent-primary);color:white;border:1px solid var(--accent-primary);border-radius:var(--radius-xs);font:inherit;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
-.topbar-broadcast-trigger:hover{background:var(--accent-hover)}
+.topbar-broadcast-trigger{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;min-width:0;max-width:180px;padding:5px 10px;background:var(--btn-primary-bg);color:white;border:1px solid var(--btn-primary-bg);border-radius:var(--radius-xs);font:inherit;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
+.topbar-broadcast-trigger:hover{background:var(--btn-primary-hover)}
+.draft-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:12px;background:var(--status-warning-bg);border:1px solid var(--border-default);border-left:3px solid var(--status-warning);border-radius:var(--radius-sm);font-size:12px;color:var(--text-primary)}
 .topbar-broadcast-trigger:focus-visible{outline:2px solid var(--border-focus);outline-offset:2px}
 @media(max-width:860px){.topbar-broadcast-trigger{width:34px;padding:5px}.topbar-broadcast-trigger span{display:none}}
 

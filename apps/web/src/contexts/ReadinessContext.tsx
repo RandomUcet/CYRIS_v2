@@ -62,17 +62,19 @@ export function ReadinessProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
 
+  const trReadiness = (csText: string, enText: string, deText: string, plText: string) =>
+    locale === 'cs' ? csText : locale === 'de' ? deText : locale === 'pl' ? plText : enText;
   const notice = noticeState && noticeState.scope === scopeKey ? noticeState.snapshot : null;
   const bulletin = notice && (
     <aside role="alert" className="readiness-bulletin">
       <div>
         <strong>
-          {locale === 'cs' ? 'Změna připravenosti' : 'Exercise readiness changed'} · DEFCON {notice.level}
+          {trReadiness('Změna stupně pohotovosti', 'Readiness level changed', 'Bereitschaftsstufe geändert', 'Zmiana poziomu gotowości')} · DEFCON {notice.level}
         </strong>
         {notice.publicMessage && <p>{notice.publicMessage}</p>}
       </div>
       <button
-        aria-label={locale === 'cs' ? 'Zavřít upozornění' : 'Dismiss alert'}
+        aria-label={trReadiness('Zavřít upozornění', 'Dismiss alert', 'Warnung schließen', 'Zamknij powiadomienie')}
         onClick={() => setNoticeState(null)}
       >
         ×

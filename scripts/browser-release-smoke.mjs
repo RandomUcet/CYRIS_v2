@@ -774,6 +774,62 @@ try{
       await page.unroute(briefsUrl,listBriefs);
     }
   }
+  // Controller message queue: fixture-only dispatch actions, using the same
+  // page as the real receipt walkthrough above. No actual inject is released.
+  {
+    const queueUrl=base+'/api/events/'+fixture.event+'/scenario/injects';
+    const id='63f6341d-d7cf-4cb0-a4fa-ef8f99a02dac';
+    const title='Synthetic queued controller message';
+    let status='READY',failQueue=false,releaseAttempts=0;
+    const dispatch=()=>({
+      id,eventId:fixture.event,injectNumber:'INJ-SMOKE-QUEUE',title,participantTitle:title,
+      participantContent:'Fixture-only message.',status,priority:'NORMAL',triggerType:'MANUAL',
+      releasePolicy:'MANUAL_CONFIRMATION',scheduledAt:null,designReadOnly:false,
+      dependencies:[],conditions:[],actions:[],targets:[{targetType:'EVENT'}],
+      updatedAt:'2026-04-04T10:00:00Z',
+    });
+    const list=route=>route.fulfill(failQueue
+      ? {status:503,json:{message:'Fixture queue unavailable'}}
+      : {json:[dispatch()]});
+    const detail=route=>route.fulfill({json:dispatch()});
+    const release=route=>{
+      assert.equal(route.request().method(),'POST');
+      releaseAttempts++;
+      status='RELEASED';
+      return route.fulfill({json:{success:true}});
+    };
+    await page.route(queueUrl,list);
+    await page.route(queueUrl+'/'+id,detail);
+    await page.route(queueUrl+'/'+id+'/release',release);
+    try {
+      await page.goto(base+'/events/'+fixture.event+'/briefings');
+      const queue=page.getByRole('region',{name:'Controller message queue',exact:true});
+      await queue.getByText(title,{exact:true}).waitFor();
+      const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+      assert.equal(await refresh.count(),1,'one global refresh action');
+      failQueue=true;
+      await refresh.click();
+      const retry=queue.getByRole('button',{name:'Retry message queue',exact:true});
+      await retry.waitFor();
+      assert.equal(await queue.getByRole('button',{name:'Deliver',exact:true}).count(),0);
+      failQueue=false;
+      await retry.click();
+      await queue.getByText(title,{exact:true}).waitFor();
+      page.once('dialog',dialog=>dialog.accept());
+      await queue.getByRole('button',{name:'Deliver',exact:true}).click();
+      await queue.getByText(title,{exact:true}).waitFor({state:'hidden'});
+      await queue.getByRole('checkbox',{name:'Include history',exact:true}).check();
+      await queue.getByText(title,{exact:true}).waitFor();
+      await queue.getByText('Released',{exact:true}).waitFor();
+      assert.equal(await queue.getByRole('button',{name:'Deliver',exact:true}).count(),0);
+      assert.equal(await queue.getByRole('button',{name:'Cancel',exact:true}).count(),0);
+      assert.equal(releaseAttempts,1);
+    } finally {
+      await page.unroute(queueUrl+'/'+id+'/release',release);
+      await page.unroute(queueUrl+'/'+id,detail);
+      await page.unroute(queueUrl,list);
+    }
+  }
   // Actual document upload, server-side search, native nested modal, and revision.
   // All writes target the disposable CI fixture only.
   {
@@ -1127,7 +1183,7 @@ try{
   await cp.getByLabel('Observed condition of received sample').fill('Synthetic intact package');
   const confirmIntake=cp.getByRole('button',{name:'Confirm physical receipt',exact:true});
   assert.equal(await confirmIntake.isDisabled(),true,'Incomplete checklist must not submit');
-  const labIntake=cp.getByRole('group',{name:'Sample intake checklist',exact:true});
+  const labIntake=cp.getByRole('group',{name:/^Sample intake checklist/});
   await labIntake.waitFor();
   const labels=['Sample label matches the request','Sample and packaging condition recorded','Discrepancies or their absence recorded','Request scope and receipt responsibility verified'];
   for(const label of labels)await labIntake.getByLabel(label,{exact:true}).selectOption('DONE');
@@ -1137,6 +1193,15 @@ try{
   assert.equal((await chem.context.request.post(labEndpoint+'/sample-receipts',{data:badReceipt})).status(),400,'API must reject malformed supplied checklist');
   assert.equal((await readEvidence()).pendingCustody.dispatchId,dispatched.pendingCustody.dispatchId,'Invalid checklist must not resolve dispatch');
   await labIntake.getByLabel('Reason for exception',{exact:true}).fill('Exercise fixture: no discrepancy to record');
+  assert.equal(await confirmIntake.isEnabled(),true);
+  const acceptUnload=dialog=>dialog.accept();
+  cp.on('dialog',acceptUnload);
+  try { await cp.reload(); } finally { cp.off('dialog',acceptUnload); }
+  await cp.getByText('Evidence Input',{exact:false}).first().click();
+  await cp.getByText('Your intake draft was restored.',{exact:true}).waitFor();
+  assert.equal(await cp.getByLabel('Observed condition of received sample').inputValue(),'Synthetic intact package');
+  assert.equal(await labIntake.getByLabel(labels[2],{exact:true}).inputValue(),'NOT_APPLICABLE');
+  assert.equal(await labIntake.getByLabel('Reason for exception',{exact:true}).inputValue(),'Exercise fixture: no discrepancy to record');
   assert.equal(await confirmIntake.isEnabled(),true);
   await cp.screenshot({path:join(output,'specialist-lab-intake-checklist.png'),fullPage:true});
   await confirmIntake.click();

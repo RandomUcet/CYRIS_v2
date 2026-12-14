@@ -134,7 +134,7 @@ export function FilterBar({
                 fontSize: '12px',
                 padding: '2px 8px',
                 borderColor: filterVal ? 'var(--color-accent-ops)' : 'var(--color-border-subtle)',
-                backgroundColor: filterVal ? 'rgba(2, 132, 199, 0.1)' : 'var(--color-bg-panel)',
+                backgroundColor: filterVal ? 'var(--accent-subtle)' : 'var(--color-bg-panel)',
               }}
             >
               {filter.options.map((opt) => (
@@ -161,7 +161,14 @@ export function FilterBar({
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {totalResults !== undefined && (
           <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)' }}>
-            {totalResults} {locale === 'cs' ? (totalResults === 1 ? 'záznam' : totalResults >= 2 && totalResults <= 4 ? 'záznamy' : 'záznamů') : totalResults === 1 ? 'record' : 'records'}
+            {totalResults}{' '}
+            {locale === 'cs'
+              ? totalResults === 1 ? 'záznam' : totalResults >= 2 && totalResults <= 4 ? 'záznamy' : 'záznamů'
+              : locale === 'de'
+                ? totalResults === 1 ? 'Eintrag' : 'Einträge'
+                : locale === 'pl'
+                  ? totalResults === 1 ? 'rekord' : 'rekordy'
+                  : totalResults === 1 ? 'record' : 'records'}
           </span>
         )}
         {extraActions}

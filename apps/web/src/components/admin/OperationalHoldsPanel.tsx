@@ -11,6 +11,7 @@ import {
 } from '@cyris/contracts';
 import { apiClient } from '@/lib/api-client';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { broadcastOperationalHoldUpdate } from '@/components/layout/EventOperationalHoldNotice';
 import { getHoldsCopy, localizedModuleLabel } from './availability-copy';
 import styles from './ModuleAvailability.module.css';
 
@@ -128,6 +129,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       setNotice(copy.activatedNotice);
       refresh();
       window.dispatchEvent(new Event('cyris:operational-hold-updated'));
+      broadcastOperationalHoldUpdate(eventId);
     } catch (e) {
       setError(e instanceof Error ? e.message : copy.loadError);
     } finally {
@@ -152,6 +154,7 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
       setNotice(copy.endedNotice);
       refresh();
       window.dispatchEvent(new Event('cyris:operational-hold-updated'));
+      broadcastOperationalHoldUpdate(eventId);
     } catch (e) {
       setError(e instanceof Error ? e.message : copy.loadError);
     } finally {
@@ -170,6 +173,9 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
 
   const relevant = holds.filter(
     (h) => !h.restoredAt && (!h.expiresAt || Date.parse(h.expiresAt) > Date.now())
+  );
+  const history = holds.filter(
+    (h) => Boolean(h.restoredAt) || Boolean(h.expiresAt && Date.parse(h.expiresAt) <= Date.now())
   );
   const targetName = (hold: OperationalHold) =>
     hold.targetType === 'EVENT'
@@ -413,6 +419,35 @@ export function OperationalHoldsPanel({ eventId }: { eventId: string }) {
           )}
         </article>
       ))}
+      {listReady && history.length > 0 && (
+        <details style={{ marginTop: '14px' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>
+            {copy.historyHeading} ({history.length})
+          </summary>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
+            {history.map((row) => (
+              <article className={styles.rule} key={`hist-${row.id}`}>
+                <div>
+                  <strong>
+                    {row.module === 'ALL'
+                      ? localizedModuleLabel('all', locale)
+                      : localizedModuleLabel(row.module, locale)}
+                  </strong>
+                  <p>
+                    {targetName(row)} · {row.restoredAt ? copy.restoredStatus : copy.expiredStatus}
+                  </p>
+                  <small>
+                    {formatTime(row.startsAt)} —{' '}
+                    {row.expiresAt ? formatTime(row.expiresAt) : copy.untilManual}
+                    {row.restoredAt ? ` · ${copy.restoredAtLabel}: ${formatTime(row.restoredAt)}` : ''}
+                  </small>
+                  <p className={styles.reason}>{row.reason}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </details>
+      )}
       <p className={styles.muted}>{copy.footerNote}</p>
     </section>
   );

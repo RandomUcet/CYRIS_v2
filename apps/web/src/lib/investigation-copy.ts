@@ -223,6 +223,7 @@ export interface RelationshipsCopy {
   targetCol: string;
   actionsCol: string;
   openRecord: string;
+  linkFromSelected: string;
   inspect: string;
   exploreConnections: string;
   paginationAria: string;
@@ -304,6 +305,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cíl',
     actionsCol: 'Akce',
     openRecord: 'Otevřít záznam',
+    linkFromSelected: 'Propojit z vybraného',
     inspect: 'Detail',
     exploreConnections: 'Zaměřit okolí',
     paginationAria: 'Stránkování tabulky vazeb',
@@ -383,6 +385,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Target',
     actionsCol: 'Actions',
     openRecord: 'Open record',
+    linkFromSelected: 'Link from selected',
     inspect: 'Inspect',
     exploreConnections: 'Focus neighborhood',
     paginationAria: 'Relationship table pagination',
@@ -462,6 +465,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Ziel',
     actionsCol: 'Aktionen',
     openRecord: 'Datensatz öffnen',
+    linkFromSelected: 'Von Auswahl verknüpfen',
     inspect: 'Details',
     exploreConnections: 'Umfeld fokussieren',
     paginationAria: 'Seitennavigation der Tabelle',
@@ -541,6 +545,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cel',
     actionsCol: 'Akcje',
     openRecord: 'Otwórz rekord',
+    linkFromSelected: 'Połącz z wybranym',
     inspect: 'Szczegóły',
     exploreConnections: 'Skup otoczenie',
     paginationAria: 'Stronicowanie tabeli powiązań',
@@ -837,7 +842,7 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Všechny stavy',
     priorityLabel: 'Priorita',
     allPriorities: 'Všechny priority',
-    statuses: { REPORTED: 'Nahlášeno', TRIAGED: 'Vyhodnoceno', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
+    statuses: { NEW: 'Nový', ACTIVE: 'Aktivní', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
     priorities: { CRITICAL: 'Kritická', HIGH: 'Vysoká', MEDIUM: 'Střední', LOW: 'Nízká' },
     colIdentifier: 'Identifikátor',
     colTitleImpact: 'Název a dopad incidentu',
@@ -867,7 +872,7 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'All statuses',
     priorityLabel: 'Priority',
     allPriorities: 'All priorities',
-    statuses: { REPORTED: 'Reported', TRIAGED: 'Triaged', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
+    statuses: { NEW: 'New', ACTIVE: 'Active', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
     priorities: { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' },
     colIdentifier: 'Identifier',
     colTitleImpact: 'Incident title & impact',
@@ -897,7 +902,7 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Alle Status',
     priorityLabel: 'Priorität',
     allPriorities: 'Alle Prioritäten',
-    statuses: { REPORTED: 'Gemeldet', TRIAGED: 'Bewertet', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
+    statuses: { NEW: 'Neu', ACTIVE: 'Aktiv', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
     priorities: { CRITICAL: 'Kritisch', HIGH: 'Hoch', MEDIUM: 'Mittel', LOW: 'Niedrig' },
     colIdentifier: 'Kennung',
     colTitleImpact: 'Vorfall & Auswirkung',
@@ -927,7 +932,7 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Wszystkie statusy',
     priorityLabel: 'Priorytet',
     allPriorities: 'Wszystkie priorytety',
-    statuses: { REPORTED: 'Zgłoszony', TRIAGED: 'Oceniony', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
+    statuses: { NEW: 'Nowy', ACTIVE: 'Aktywny', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
     priorities: { CRITICAL: 'Krytyczny', HIGH: 'Wysoki', MEDIUM: 'Średni', LOW: 'Niski' },
     colIdentifier: 'Identyfikator',
     colTitleImpact: 'Tytuł i wpływ incydentu',

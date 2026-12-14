@@ -551,7 +551,7 @@ export function LicenceWorkspaceSection({
                       <tr key={item.relationshipId}>
                         <td className={styles.mono}>
                           <RecordIdentifier
-                            id={item.resource.identifier || item.resource.id.slice(0, 8)}
+                            id={item.resource.identifier || '—'}
                             prefix=""
                           />
                         </td>

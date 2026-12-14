@@ -539,8 +539,8 @@ export class CyrisApiClient {
   async getLabAnalyses(eventId: string,evidenceId?:string,signal?:AbortSignal) {
     return this.fetchJson<import('@cyris/contracts').LabAnalysisResponse[]>(`/events/${eventId}/lab${evidenceId?'?evidenceId='+encodeURIComponent(evidenceId):''}`,signal);
   }
-  async getLabUnits(eventId: string) {
-    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`);
+  async getLabUnits(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<Array<{ id: string; name: string }>>(`/events/${eventId}/lab/units`, signal);
   }
   async getLabWorkers(eventId: string, unitId: string) {
     return this.fetchJson<Array<{ id: string; displayName: string }>>(
@@ -571,8 +571,8 @@ export class CyrisApiClient {
     const q = type ? `?type=${encodeURIComponent(type)}` : '';
     return this.fetchJson<any>(`/events/${eventId}/timeline${q}`);
   }
-  async getResourceTimeline(resourceId: string) {
-    return this.fetchJson<any>(`/resources/${resourceId}/timeline`);
+  async getResourceTimeline(resourceId: string, signal?: AbortSignal) {
+    return this.fetchJson<any>(`/resources/${resourceId}/timeline`, signal);
   }
   async getCaseTimeline(caseId: string) {
     return this.fetchJson<any>(`/cases/${caseId}/timeline`);
@@ -696,8 +696,8 @@ export class CyrisApiClient {
   }
 
   // Incident & Case Details & Updates
-  async getIncident(eventId: string, incidentId: string) {
-    return this.fetchJson<any>(`/events/${eventId}/incidents/${incidentId}`);
+  async getIncident(eventId: string, incidentId: string, signal?: AbortSignal) {
+    return this.fetchJson<any>(`/events/${eventId}/incidents/${incidentId}`, signal);
   }
   async updateIncident(eventId: string, incidentId: string, data: any) {
     return this.patchJson<any>(`/events/${eventId}/incidents/${incidentId}`, data);
@@ -1009,8 +1009,11 @@ export class CyrisApiClient {
   // Participant Briefings
   // ============================================================================
 
-  async getParticipantBriefings(eventId: string): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string }> {
-    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`);
+  async getParticipantBriefings(
+    eventId: string,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; data?: ParticipantBriefingsListResponse; error?: string }> {
+    return this.fetchJson<ParticipantBriefingsListResponse>(`/events/${eventId}/briefings`, signal);
   }
 
   async markBriefingRead(eventId: string, deliveryId: string): Promise<{ ok: boolean; error?: string }> {
@@ -1668,8 +1671,8 @@ export class CyrisApiClient {
   async listOperationalHolds(eventId: string): Promise<{ok:boolean; data?:OperationalHold[]; error?:string}> {
     return this.fetchJson<OperationalHold[]>('/events/' + encodeURIComponent(eventId) + '/operational-holds');
   }
-  async getOperationalHoldsCurrent(eventId: string): Promise<{ok:boolean; data?:CurrentOperationalHolds; error?:string}> {
-    return this.fetchJson<CurrentOperationalHolds>('/events/' + encodeURIComponent(eventId) + '/operational-holds/current');
+  async getOperationalHoldsCurrent(eventId: string, signal?: AbortSignal): Promise<{ok:boolean; data?:CurrentOperationalHolds; error?:string}> {
+    return this.fetchJson<CurrentOperationalHolds>('/events/' + encodeURIComponent(eventId) + '/operational-holds/current', signal);
   }
   async createOperationalHold(eventId: string, payload: CreateOperationalHold): Promise<{ok:boolean; data?:OperationalHold; error?:string}> {
     return this.postJson<OperationalHold>('/events/' + encodeURIComponent(eventId) + '/operational-holds', payload);

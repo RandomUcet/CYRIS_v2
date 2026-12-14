@@ -774,6 +774,10 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     // Preferences
     'pref.language': 'Language',
     'pref.timezone': 'Timezone',
+    'pref.theme': 'Appearance',
+    'pref.themeLight': 'Light',
+    'pref.themeDark': 'Dark',
+    'pref.themeSystem': 'System',
     'pref.userPreferences': 'User Preferences',
   },
 
@@ -1533,6 +1537,10 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     // Preferences
     'pref.language': 'Jazyk',
     'pref.timezone': 'Časové pásmo',
+    'pref.theme': 'Vzhled',
+    'pref.themeLight': 'Světlý',
+    'pref.themeDark': 'Tmavý',
+    'pref.themeSystem': 'Systém',
     'pref.userPreferences': 'Uživatelské předvolby',
   },
 
@@ -2293,6 +2301,10 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     // Preferences
     'pref.language': 'Sprache',
     'pref.timezone': 'Zeitzone',
+    'pref.theme': 'Darstellung',
+    'pref.themeLight': 'Hell',
+    'pref.themeDark': 'Dunkel',
+    'pref.themeSystem': 'System',
     'pref.userPreferences': 'Benutzereinstellungen',
   },
 
@@ -3051,8 +3063,12 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     'admin.disabled': 'Wyłączony',
 
     // Preferences
-    'pref.language': 'Jazyk',
+    'pref.language': 'Język',
     'pref.timezone': 'Strefa czasowa',
+    'pref.theme': 'Wygląd',
+    'pref.themeLight': 'Jasny',
+    'pref.themeDark': 'Ciemny',
+    'pref.themeSystem': 'System',
     'pref.userPreferences': 'Preferencje użytkownika',
   },
 };

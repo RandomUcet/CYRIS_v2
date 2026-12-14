@@ -5,6 +5,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
@@ -49,11 +50,19 @@ interface EvidenceItem {
 }
 
 export default function EvidenceListPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const sourceCaseId = useSearchParams().get('caseId') || '';
+  const { currentUser, viewAs, loading, previewInvalid } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([eventId, sourceCaseId, currentUser?.user.id, viewAs?.id, previewInvalid,
+    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
+  return <EvidenceListWorkspace key={scope} eventId={eventId} sourceCaseId={sourceCaseId} />;
+}
+
+function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sourceCaseId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
-  const { hasPermission, currentUser, viewAs } = useAuth();
+  const { hasPermission, currentUser, viewAs, previewInvalid } = useAuth();
   const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
   const evCopy = getEvidenceDomainCopy(locale);
@@ -95,12 +104,42 @@ export default function EvidenceListPage() {
     title: '',
     description: '',
     evidenceType: 'DIGITAL',
-    caseId: '',
+    caseId: sourceCaseId,
   });
   const [availableCases, setAvailableCases] = useState<Array<{ id: string; caseNumber?: string; title: string }>>([]);
   const [casesLoading, setCasesLoading] = useState(false);
 
-  const canCreate = !viewAs && hasPermission('evidence.create', eventId);
+  const canCreate = !viewAs && !previewInvalid && hasPermission('evidence.create', eventId);
+  const tr = (c: string, e: string, d: string, p: string) => locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
+  const draftDirty = Boolean(formData.title.trim() || formData.description.trim() ||
+    formData.evidenceType !== 'DIGITAL' || formData.caseId !== sourceCaseId || Object.keys(checklist).length);
+  const { hasRestoredDraft, clearDraft } = useUnsavedDraft<{ form: typeof formData; checks: typeof checklist }>({
+    storageKey: canCreate && currentUser?.user.id ? `evidence-create:${eventId}:${currentUser.user.id}:${sourceCaseId}` : '',
+    value: { form: formData, checks: checklist },
+    isDirty: canCreate && draftDirty,
+    onRestore: saved => {
+      if (!saved.form || typeof saved.form.title !== 'string' || typeof saved.form.description !== 'string' ||
+          typeof saved.form.caseId !== 'string' || !Object.hasOwn(evidenceTypes, saved.form.evidenceType)) return;
+      setFormData(saved.form);
+      const restored = Object.fromEntries(evidenceChecklistItems(saved.form.evidenceType).flatMap(item => {
+        const answer = saved.checks?.[item.id];
+        return answer && ['DONE', 'NOT_DONE', 'NOT_APPLICABLE'].includes(answer.state) && typeof answer.note === 'string'
+          ? [[item.id, answer] as const] : [];
+      }));
+      setChecklist(restored);
+    },
+  });
+  const resetDraft = () => {
+    clearDraft();
+    setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: sourceCaseId });
+    setChecklist({});
+    setFormError(null);
+  };
+  const expectedItems = evidenceChecklistItems(formData.evidenceType);
+  const answeredCount = expectedItems.filter(item => {
+    const answer = checklist[item.id];
+    return answer && (answer.state === 'DONE' || answer.note.trim());
+  }).length;
 
   const fetchEvidence = async () => {
     setLoading(true);
@@ -139,12 +178,8 @@ export default function EvidenceListPage() {
   }, [showCreateModal, eventId]);
 
   useEffect(() => {
-    const caseId = searchParams.get('caseId');
-    if (caseId && canCreate) {
-      setFormData((current) => ({ ...current, caseId }));
-      setShowCreateModal(true);
-    }
-  }, [searchParams, canCreate]);
+    if (sourceCaseId && canCreate) setShowCreateModal(true);
+  }, [sourceCaseId, canCreate]);
 
   const filteredEvidence = useMemo(() => {
     return evidenceList.filter((e) => {
@@ -191,8 +226,7 @@ export default function EvidenceListPage() {
 
       if (res.ok && res.data) {
         setShowCreateModal(false);
-        setChecklist({});
-        setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: '' });
+        resetDraft();
         router.push(`/events/${eventId}/evidence/${res.data.id}`);
       } else {
         setFormError(res.error || 'Failed to register evidence');
@@ -455,6 +489,9 @@ export default function EvidenceListPage() {
                 )}
 
                 <div className="dialog-body">
+                {hasRestoredDraft && <p role="status" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  {tr('Rozepsaná registrace byla obnovena.', 'Your registration draft was restored.', 'Ihr Registrierungsentwurf wurde wiederhergestellt.', 'Przywrócono szkic rejestracji.')}
+                </p>}
                 <div style={{ marginBottom: '14px' }}>
                   <label htmlFor="evidence-title" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     {evCopy.fieldTitle}
@@ -522,7 +559,7 @@ export default function EvidenceListPage() {
                   />
                 </div>
                 <fieldset style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:12,marginBottom:16}}>
-                  <legend>{t('evidence.collection.title')} · v1</legend>
+                  <legend>{t('evidence.collection.title')} · v1 · {answeredCount}/{expectedItems.length}</legend>
                   <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{t('evidence.collection.help')}</p>
                   {evidenceChecklistItems(formData.evidenceType).map(item=><div key={item.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--color-border-subtle)'}}>
                     <label htmlFor={'collection-'+item.id}>{item[locale]}</label>
@@ -534,17 +571,21 @@ export default function EvidenceListPage() {
                   </div>)}
                 </fieldset>
                 </div>
-                <div className="dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <div className="dialog-footer" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' }}>
+                  {draftDirty && <button type="button" className="btn btn-secondary" disabled={submitting}
+                    onClick={() => {
+                      if (window.confirm(tr('Zahodit rozepsanou registraci?', 'Discard the registration draft?', 'Registrierungsentwurf verwerfen?', 'Odrzucić szkic rejestracji?'))) resetDraft();
+                    }}>{tr('Zahodit koncept', 'Discard draft', 'Entwurf verwerfen', 'Odrzuć szkic')}</button>}
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {draftDirty ? tr('Zavřít a ponechat koncept', 'Close and keep draft', 'Schließen und Entwurf behalten', 'Zamknij i zachowaj szkic') : t('action.cancel')}
                   </button>
-                  <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Registering...' : 'Secure & Register'}
+                  <button type="submit" className="btn btn-primary" disabled={submitting || answeredCount !== expectedItems.length}>
+                    {submitting ? tr('Ukládám…', 'Registering…', 'Wird registriert…', 'Rejestrowanie…') : tr('Zajistit a registrovat', 'Secure & Register', 'Sicherstellen und registrieren', 'Zabezpiecz i zarejestruj')}
                   </button>
                 </div>
               </form>

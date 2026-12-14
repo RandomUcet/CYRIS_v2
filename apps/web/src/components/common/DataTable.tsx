@@ -7,6 +7,13 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { reconcileTablePage, isInteractiveTableTarget } from '@/lib/table-interaction';
 
+const PAGINATION_LABELS = {
+  cs: { aria: 'Stránkování tabulky', prev: 'Předchozí', next: 'Další' },
+  en: { aria: 'Table pagination', prev: 'Previous', next: 'Next' },
+  de: { aria: 'Tabellennavigation', prev: 'Zurück', next: 'Weiter' },
+  pl: { aria: 'Stronicowanie tabeli', prev: 'Poprzednia', next: 'Następna' },
+} as const;
+
 export interface Column<T> {
   key?: string;
   header: string;
@@ -89,8 +96,8 @@ export function DataTable<T extends Record<string, any>>({
   // Persist reset and clamp even if a previous filter is restored later.
   if(nextPaging!==paging)setPaging(nextPaging);
   const page=nextPaging.page;
+  const paginationLabels = PAGINATION_LABELS[locale] ?? PAGINATION_LABELS.en;
   const visible=pageSize?sortedData.slice((page-1)*size,page*size):sortedData;
-  const cs=locale==='cs';
   const getRowId = (row: T): string => {
     if (keyExtractor) {
       return keyExtractor(row);
@@ -191,11 +198,11 @@ export function DataTable<T extends Record<string, any>>({
         </tbody>
       </table>
     </div>
-    {pageSize&&pages>1&&<nav className="data-table-pagination" aria-label={cs?'Stránkování tabulky':'Table pagination'}>
+    {pageSize&&pages>1&&<nav className="data-table-pagination" aria-label={paginationLabels.aria}>
       <span role="status">{(page-1)*size+1}–{Math.min(page*size,sortedData.length)} / {sortedData.length}</span>
-      <button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPaging({key:pagingKey,page:page-1})}>{cs?'Předchozí':'Previous'}</button>
+      <button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPaging({key:pagingKey,page:page-1})}>{paginationLabels.prev}</button>
       <span>{page} / {pages}</span>
-      <button type="button" className="btn btn-secondary" disabled={page===pages} onClick={()=>setPaging({key:pagingKey,page:page+1})}>{cs?'Další':'Next'}</button>
+      <button type="button" className="btn btn-secondary" disabled={page===pages} onClick={()=>setPaging({key:pagingKey,page:page+1})}>{paginationLabels.next}</button>
     </nav>}
     </React.Fragment>
   );

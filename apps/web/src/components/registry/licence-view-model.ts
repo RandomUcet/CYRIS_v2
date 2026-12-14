@@ -228,7 +228,7 @@ export function buildOwnershipAuthorityRows(
     }
     return {
       weaponId: item.weaponId,
-      identifier: item.identifier || item.weaponId.slice(0, 8),
+      identifier: item.identifier || '—',
       label: item.label,
       serialNumber: item.serialNumber || '—',
       ownershipLabel: dict.ownershipBadge,
@@ -371,7 +371,7 @@ export function buildLicencePrintModel(
     ownershipDistinctTitle: dict.ownershipDistinctTitle,
     ownershipDistinctBody: dict.ownershipDistinctBody,
     linkedObjects: dossier.linkedObjects.map((item) => ({
-      identifier: item.resource.identifier || item.resource.id.slice(0, 8),
+      identifier: item.resource.identifier || '—',
       label: item.resource.label,
       resourceTypeLabel:
         dict.resourceTypes[item.resource.resourceType] ?? item.resource.resourceType,

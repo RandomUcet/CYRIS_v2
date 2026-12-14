@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import type { SearchResultItem } from '@cyris/contracts';
 import {
   RefreshCw,
   Search,
@@ -14,6 +15,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Layers,
+  Link2,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { RelationshipGraph, type GraphNode } from '@/components/common/RelationshipGraph';
@@ -59,34 +61,40 @@ export default function DedicatedRelationshipsPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { currentUser, viewAs } = useAuth();
   return (
-    <RelationshipsWorkspace
-      key={JSON.stringify([eventId, currentUser?.user.id, viewAs?.id])}
-      eventId={eventId}
-    />
+    <Suspense fallback={null}>
+      <RelationshipsWorkspace
+        key={JSON.stringify([eventId, currentUser?.user.id, viewAs?.id])}
+        eventId={eventId}
+      />
+    </Suspense>
   );
 }
 
 function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { locale } = usePreferences();
   const { isPlatformAdmin, hasPermission, viewAs } = useAuth();
   const copy = getRelationshipsCopy(locale);
 
   const [relationships, setRelationships] = useState<RelationshipRecord[]>([]);
   const [loadedEvent, setLoadedEvent] = useState('');
-  const [relationFilter, setRelationFilter] = useState('ALL');
-  const [entityFilter, setEntityFilter] = useState('ALL');
-  const [clusterMode, setClusterMode] = useState('ALL');
-  const [search, setSearch] = useState('');
+  const [relationFilter, setRelationFilter] = useState(() => searchParams.get('rel') || 'ALL');
+  const [entityFilter, setEntityFilter] = useState(() => searchParams.get('entity') || 'ALL');
+  const [clusterMode, setClusterMode] = useState(() => searchParams.get('cluster') || 'ALL');
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [mode, setMode] = useState<'GRAPH' | 'LIST'>('GRAPH');
+  const [mode, setMode] = useState<'GRAPH' | 'LIST'>(() => (searchParams.get('mode') === 'LIST' ? 'LIST' : 'GRAPH'));
   const [focus, setFocus] = useState<{ id: string; title: string } | null>(null);
-  const [hops, setHops] = useState<1 | 2>(1);
+  const [pendingFocusId, setPendingFocusId] = useState(() => searchParams.get('focus') ?? '');
+  const [hops, setHops] = useState<1 | 2>(() => (searchParams.get('hops') === '2' ? 2 : 1));
   const [page, setPage] = useState(1);
   const [selectedEntity, setSelectedEntity] = useState<RelationshipEndpointSummary | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerSource, setComposerSource] = useState<SearchResultItem | null>(null);
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
 
@@ -193,14 +201,59 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     setClusterMode('ALL');
     setSearch('');
     setFocus(null);
+    setPendingFocusId('');
   };
+
+  useEffect(() => {
+    if (!pendingFocusId || focus || endpointIndex.size === 0) return;
+    const known = endpointIndex.get(pendingFocusId);
+    if (known) {
+      setFocus({ id: known.id, title: known.title });
+      setSelectedEntity(known);
+      setPendingFocusId('');
+    }
+  }, [pendingFocusId, focus, endpointIndex]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (search.trim()) next.set('q', search.trim());
+    if (relationFilter !== 'ALL') next.set('rel', relationFilter);
+    if (entityFilter !== 'ALL') next.set('entity', entityFilter);
+    if (clusterMode !== 'ALL') next.set('cluster', clusterMode);
+    if (mode !== 'GRAPH') next.set('mode', mode);
+    const activeFocusId = focus?.id || pendingFocusId;
+    if (activeFocusId) next.set('focus', activeFocusId);
+    if (hops !== 1) next.set('hops', String(hops));
+    const qs = next.toString();
+    const current = searchParams.toString();
+    if (qs !== current) {
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+    // Sync filter state outward into the URL without re-running on query updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, relationFilter, entityFilter, clusterMode, mode, focus?.id, pendingFocusId, hops, pathname, router]);
 
   function focusRecord(endpoint: { id: string; title: string }) {
     setFocus(endpoint);
+    setPendingFocusId('');
     setClusterMode('ALL');
     setPage(1);
     const known = endpointIndex.get(endpoint.id);
     if (known) setSelectedEntity(known);
+  }
+
+  function startLinkFromSelected(entity: RelationshipEndpointSummary) {
+    setComposerSource({
+      id: entity.id,
+      canonicalId: entity.id,
+      type: entity.type,
+      title: entity.title,
+      subtitle: entity.identifier || undefined,
+      eventId,
+      highlights: [],
+      tags: [],
+    });
+    setComposerOpen(true);
   }
 
   function handleGraphSelectNode(node: GraphNode | null) {
@@ -285,7 +338,10 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                 <button
                   type="button"
                   className={composerOpen ? 'btn btn-secondary' : 'btn btn-primary'}
-                  onClick={() => setComposerOpen((v) => !v)}
+                  onClick={() => {
+                    if (!composerOpen) setComposerSource(null);
+                    setComposerOpen((v) => !v);
+                  }}
                   aria-expanded={composerOpen}
                 >
                   {composerOpen ? <X size={14} /> : <Plus size={14} />}
@@ -308,7 +364,11 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
         <RelationshipComposer
           eventId={eventId}
           controlledOpen={composerOpen}
-          onOpenChange={setComposerOpen}
+          initialSource={composerSource}
+          onOpenChange={(nextOpen) => {
+            setComposerOpen(nextOpen);
+            if (!nextOpen) setComposerSource(null);
+          }}
           onCreated={() => setRevision((v) => v + 1)}
         />
 
@@ -429,7 +489,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                   <option value={2}>{copy.twoHops}</option>
                 </select>
               </label>
-              <button type="button" className="btn btn-secondary" onClick={() => setFocus(null)} style={{ minHeight: '30px', fontSize: '12px' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => { setFocus(null); setPendingFocusId(''); }} style={{ minHeight: '30px', fontSize: '12px' }}>
                 {copy.wholeNetwork}
               </button>
             </div>
@@ -595,6 +655,16 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                       <Crosshair size={13} />
                       {copy.exploreConnections}
                     </button>
+                    {canCreate && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => startLinkFromSelected(selectedEntity)}
+                      >
+                        <Link2 size={13} />
+                        {copy.linkFromSelected}
+                      </button>
+                    )}
                     {selectedHref ? (
                       <button
                         type="button"

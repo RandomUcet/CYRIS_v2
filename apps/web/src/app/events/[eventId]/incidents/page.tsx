@@ -19,8 +19,9 @@ interface IncidentItem {
   id: string;
   incidentNumber: string;
   title: string;
-  summary?: string;
-  status: 'REPORTED' | 'TRIAGED' | 'CONTAINED' | 'RESOLVED' | 'CLOSED';
+  description?: string | null;
+  summary?: string | null;
+  status: 'NEW' | 'ACTIVE' | 'CONTAINED' | 'RESOLVED' | 'CLOSED';
   priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
   occurredAt?: string;
   detectedAt?: string;
@@ -109,11 +110,12 @@ export default function IncidentsListPage() {
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
       const q = search.trim().toLowerCase();
+      const bodyText = inc.description || inc.summary || '';
       const matchSearch =
         !q ||
         inc.incidentNumber?.toLowerCase().includes(q) ||
         inc.title?.toLowerCase().includes(q) ||
-        inc.summary?.toLowerCase().includes(q);
+        bodyText.toLowerCase().includes(q);
 
       const matchStatus = !statusFilter || inc.status === statusFilter;
       const matchPriority = !priorityFilter || inc.priority === priorityFilter;
@@ -165,7 +167,7 @@ export default function IncidentsListPage() {
       accessor: (item) => (
         <div>
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
-          {item.summary && (
+          {(item.description || item.summary) && (
             <div
               style={{
                 fontSize: '11.5px',
@@ -176,7 +178,7 @@ export default function IncidentsListPage() {
                 maxWidth: '460px',
               }}
             >
-              {item.summary}
+              {item.description || item.summary}
             </div>
           )}
         </div>
@@ -258,7 +260,7 @@ export default function IncidentsListPage() {
             >
               {copy.allStatuses} ({incidents.length})
             </button>
-            {(['REPORTED', 'TRIAGED', 'CONTAINED', 'RESOLVED', 'CLOSED'] as const)
+            {(['NEW', 'ACTIVE', 'CONTAINED', 'RESOLVED', 'CLOSED'] as const)
               .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
               .map((st) => (
                 <button
@@ -284,8 +286,8 @@ export default function IncidentsListPage() {
               value: statusFilter,
               options: [
                 { label: copy.allStatuses, value: '' },
-                { label: copy.statuses.REPORTED, value: 'REPORTED' },
-                { label: copy.statuses.TRIAGED, value: 'TRIAGED' },
+                { label: copy.statuses.NEW, value: 'NEW' },
+                { label: copy.statuses.ACTIVE, value: 'ACTIVE' },
                 { label: copy.statuses.CONTAINED, value: 'CONTAINED' },
                 { label: copy.statuses.RESOLVED, value: 'RESOLVED' },
                 { label: copy.statuses.CLOSED, value: 'CLOSED' },

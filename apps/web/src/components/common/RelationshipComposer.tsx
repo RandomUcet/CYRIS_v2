@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, Link2, Search, ArrowRight } from 'lucide-react';
 import type { SearchResultItem } from '@cyris/contracts';
 import { apiClient } from '@/lib/api-client';
@@ -35,13 +35,17 @@ function SearchPicker({
   const [items, setItems] = useState<SearchResultItem[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const prevEventIdRef = useRef(eventId);
 
   useEffect(() => {
     setQuery('');
     setItems([]);
     setError('');
-    onChange(null);
-  }, [eventId]);
+    if (prevEventIdRef.current !== eventId) {
+      prevEventIdRef.current = eventId;
+      onChange(null);
+    }
+  }, [eventId, onChange]);
 
   useEffect(() => {
     // Never offer stale results from a previous search term.
@@ -177,11 +181,13 @@ export function RelationshipComposer({
   onCreated,
   controlledOpen,
   onOpenChange,
+  initialSource,
 }: {
   eventId: string;
   onCreated: () => void;
   controlledOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  initialSource?: SearchResultItem | null;
 }) {
   const { isPlatformAdmin, hasPermission, viewAs } = useAuth();
   const { locale } = usePreferences();
@@ -195,7 +201,7 @@ export function RelationshipComposer({
     onOpenChange?.(next);
   };
 
-  const [source, setSource] = useState<SearchResultItem | null>(null);
+  const [source, setSource] = useState<SearchResultItem | null>(initialSource ?? null);
   const [target, setTarget] = useState<SearchResultItem | null>(null);
   const [type, setType] = useState<string>('RELATED_TO');
   const [pending, setPending] = useState(false);
@@ -204,12 +210,20 @@ export function RelationshipComposer({
 
   useEffect(() => {
     if (!isControlled) setInternalOpen(false);
-    setSource(null);
+    setSource(initialSource ?? null);
     setTarget(null);
     setType('RELATED_TO');
     setError('');
     setMessage('');
   }, [eventId, isControlled]);
+
+  useEffect(() => {
+    if (open && initialSource) {
+      setSource(initialSource);
+      setError('');
+      setMessage('');
+    }
+  }, [open, initialSource]);
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
 
