@@ -73,6 +73,9 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
   const [kindFilter, setKindFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [activeTab, setActiveTab] = useState<'HISTORY' | 'PLANS'>('HISTORY');
+  const [inspectedPlan, setInspectedPlan] = useState<string | null>(null);
+  const inspectedCard = useRef<HTMLElement | null>(null);
+  const focusedPlan = useRef<string | null>(null);
   const mutation = useRef(false);
   const [history, setHistory] = useState<ExerciseBroadcastHistory>([]);
   const [plans, setPlans] = useState<ExerciseBroadcastPlanResponse[]>([]);
@@ -129,6 +132,8 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
       apiClient.listExerciseBroadcasts(eventId),
       apiClient.getExerciseBroadcastPlans(eventId),
     ]);
+    if (inspectedPlan && [401, 403, 404].some(status =>
+      status === units.status || status === items.status || status === saved.status)) setPlans([]);
     if (!units.ok || !units.data) throw new Error(units.error || copy.teamsUnavailable);
     if (!items.ok || !items.data) throw new Error(items.error || copy.historyUnavailable);
     if (!saved.ok || !saved.data) throw new Error(saved.error || copy.plansUnavailable);
@@ -139,6 +144,11 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
 
   useEffect(() => {
     let live = true;
+    const params = new URLSearchParams(window.location.search);
+    const inspection = params.get('inspectPlan');
+    setInspectedPlan(inspection);
+    focusedPlan.current = null;
+    if (inspection) setActiveTab('PLANS');
     setLoading(true);
     setError('');
     setTeams([]);
@@ -161,8 +171,8 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
         setTeams(u.data);
         setHistory(h.data);
         setPlans(p.data);
-        const linkedPlan = new URLSearchParams(window.location.search).get('plan');
-        if (linkedPlan && !readOnly) {
+        const linkedPlan = params.get('plan');
+        if (!inspection && linkedPlan && !readOnly) {
           const plan = p.data.find((row) => row.id === linkedPlan && row.eventId === eventId);
           if (plan?.status === 'DRAFT') {
             setEditing(plan);
@@ -402,9 +412,25 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
   }
 
   const visiblePlans = useMemo(
-    () => filterBroadcastRows(plans, search, kindFilter, statusFilter),
-    [plans, search, kindFilter, statusFilter],
+    () => inspectedPlan
+      ? plans.filter((row) => row.id === inspectedPlan && row.eventId === eventId)
+      : filterBroadcastRows(plans, search, kindFilter, statusFilter),
+    [plans, search, kindFilter, statusFilter, inspectedPlan, eventId],
   );
+  useEffect(() => {
+    if (!loading && activeTab === 'PLANS' && inspectedPlan
+        && focusedPlan.current !== inspectedPlan && inspectedCard.current) {
+      focusedPlan.current = inspectedPlan;
+      inspectedCard.current.focus();
+    }
+  }, [loading, activeTab, inspectedPlan, visiblePlans]);
+  function showAllPlans() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('inspectPlan');
+    window.history.replaceState(null, '', url);
+    setInspectedPlan(null);
+    setActiveTab('PLANS');
+  }
   const visibleHistory = useMemo(
     () => filterBroadcastRows(history, search, kindFilter),
     [history, search, kindFilter],
@@ -483,7 +509,9 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
                 type="button"
                 className={styles.btnSecondary}
                 disabled={loading}
-                onClick={() => void refresh().catch((e) => setError(e instanceof Error ? e.message : 'Refresh failed'))}
+                onClick={() => void refresh()
+                  .then(() => setError(''))
+                  .catch((e) => setError(e instanceof Error ? e.message : 'Refresh failed'))}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <RefreshCw size={14} />
@@ -799,7 +827,12 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
                   <span className={styles.tabBadge}>{visiblePlans.length}</span>
                 </button>
               </div>
-              {hasFilters && (
+              {inspectedPlan && activeTab === 'PLANS' && (
+                <button type="button" className={styles.btnGhost} onClick={showAllPlans}>
+                  {copy.showAllPlans}
+                </button>
+              )}
+              {hasFilters && !inspectedPlan && (
                 <button
                   type="button"
                   className={styles.btnGhost}
@@ -815,44 +848,45 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
               )}
             </div>
 
-            <div className={activeTab === 'PLANS' ? styles.filterRow : styles.filterRowTwo}>
-              <input
-                type="search"
-                className={styles.filterInput}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label={copy.searchPlaceholder}
-                placeholder={copy.searchPlaceholder}
-              />
-              <select
-                className={styles.filterSelect}
-                aria-label={copy.kindLabel}
-                value={kindFilter}
-                onChange={(e) => setKindFilter(e.target.value)}
-              >
-                <option value="ALL">{copy.allTypes}</option>
-                {KIND_ORDER.map((k) => (
-                  <option key={k} value={k}>
-                    {copy.kinds[k].label}
-                  </option>
-                ))}
-              </select>
-              {activeTab === 'PLANS' && (
+            {!(inspectedPlan && activeTab === 'PLANS') && (
+              <div className={activeTab === 'PLANS' ? styles.filterRow : styles.filterRowTwo}>
+                <input
+                  type="search"
+                  className={styles.filterInput}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  aria-label={copy.searchPlaceholder}
+                  placeholder={copy.searchPlaceholder}
+                />
                 <select
                   className={styles.filterSelect}
-                  aria-label={copy.allStatuses}
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label={copy.kindLabel}
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter(e.target.value)}
                 >
-                  {STATUS_ORDER.map((s) => (
-                    <option key={s} value={s}>
-                      {s === 'ALL' ? copy.allStatuses : copy.statuses[s]}
+                  <option value="ALL">{copy.allTypes}</option>
+                  {KIND_ORDER.map((k) => (
+                    <option key={k} value={k}>
+                      {copy.kinds[k].label}
                     </option>
                   ))}
                 </select>
-              )}
-            </div>
-
+                {activeTab === 'PLANS' && (
+                  <select
+                    className={styles.filterSelect}
+                    aria-label={copy.allStatuses}
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                  >
+                    {STATUS_ORDER.map((s) => (
+                      <option key={s} value={s}>
+                        {s === 'ALL' ? copy.allStatuses : copy.statuses[s]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
             {activeTab === 'PLANS' && <p className={styles.fieldHint}>{copy.plansTimezoneHint}</p>}
 
             <div className={styles.feedList}>
@@ -898,7 +932,9 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
                   })
                 )
               ) : visiblePlans.length === 0 ? (
-                <p className={styles.emptyText}>{plans.length ? copy.noPlansMatch : copy.noPlansYet}</p>
+                inspectedPlan
+                  ? (!error && <p role="status" className={styles.emptyText}>{copy.linkedPlanMissing}</p>)
+                  : <p className={styles.emptyText}>{plans.length ? copy.noPlansMatch : copy.noPlansYet}</p>
               ) : (
                 visiblePlans.map((plan) => {
                   const teamName =
@@ -906,7 +942,10 @@ function BroadcastWorkspace({ eventId }: { eventId: string }) {
                       ? copy.allRecipientsShort
                       : teams.find((t) => t.id === plan.unitId)?.name || copy.teamFallback;
                   return (
-                    <article key={plan.id} className={styles.card}>
+                    <article key={plan.id} className={styles.card}
+                      aria-label={inspectedPlan ? plan.title : undefined}
+                      tabIndex={inspectedPlan ? -1 : undefined}
+                      ref={inspectedPlan ? inspectedCard : undefined}>
                       <div className={styles.cardHead}>
                         <strong className={styles.cardTitle}>{plan.title}</strong>
                         <span className={statusPillClass(plan.status)}>

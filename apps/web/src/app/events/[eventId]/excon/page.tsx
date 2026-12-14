@@ -701,7 +701,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         snapshot.upcomingBroadcasts.map((item) => (
                           <Link
                             key={item.id}
-                            href={base + '/broadcast'}
+                            href={base + '/broadcast?inspectPlan=' + encodeURIComponent(item.id)}
                             className={styles.feedRow}
                           >
                             <div className={styles.feedMain}>
