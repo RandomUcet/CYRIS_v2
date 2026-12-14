@@ -19,7 +19,7 @@ export function rosterStatus(member: RosterMember): RosterStatus {
 }
 
 function normalize(value: string): string {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').trim();
 }
 
 type RoleLabel = (role: RosterMember['roles'][number]) => string;
@@ -37,12 +37,13 @@ export function rosterRoleLabels(
   };
 }
 
-export function filterRoster<T extends RosterMember>(members: readonly T[], query: string, status: RosterStatusFilter, team: string, labelRole: RoleLabel = role => role.name): T[] {
+export function filterRoster<T extends RosterMember>(members: readonly T[], query: string, status: RosterStatusFilter, team: string, labelRole: RoleLabel = role => role.name, roleName = ''): T[] {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   return members.filter(member => {
     if (status !== 'ALL' && rosterStatus(member) !== status) return false;
     if (team === 'NONE' ? member.units.length !== 0 : team !== 'ALL' && !member.units.some(unit => unit.id === team)) return false;
-    if(!terms.length)return true;
+    if (roleName && !member.roles.some(role => labelRole(role) === roleName)) return false;
+    if (!terms.length) return true;
     const text = normalize([member.user?.displayName, member.user?.email, ...member.units.map(unit => unit.name), ...member.roles.flatMap(role => [role.name, labelRole(role)])].join(' '));
     return terms.every(term => text.includes(term));
   });

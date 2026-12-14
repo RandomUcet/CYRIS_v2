@@ -15,9 +15,10 @@ export interface RecordTabsProps {
   activeTab: string;
   onChange: (tabId: string) => void;
   rightSlot?: React.ReactNode;
+  ariaLabel?: string;
 }
 
-export function RecordTabs({ tabs, activeTab, onChange, rightSlot }: RecordTabsProps) {
+export function RecordTabs({ tabs, activeTab, onChange, rightSlot, ariaLabel }: RecordTabsProps) {
   const {locale}=usePreferences();
   return (
     <div className="record-tabs-shell"
@@ -30,7 +31,7 @@ export function RecordTabs({ tabs, activeTab, onChange, rightSlot }: RecordTabsP
         padding: '0 16px',
       }}
     >
-      <div className="record-tabs" role="group" aria-label={locale==='cs'?'Části záznamu':'Record sections'} style={{ padding: 0, borderBottom: 'none' }}>
+      <div className="record-tabs" role="group" aria-label={ariaLabel ?? (locale==='cs'?'Části záznamu':'Record sections')} style={{ padding: 0, borderBottom: 'none' }}>
         {tabs.map((tab) => (
           <button
             key={tab.id}
