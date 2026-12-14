@@ -125,9 +125,15 @@ try {
     }
 
     await requestButton(manager, primaryTitle).click();
-    await changeRequest(manager, 'assign', () => manager.getByRole('combobox', {
-      name: 'Přiřadit žádost členovi podpory',
-    }).selectOption(fixture.alternate));
+    const assignee = manager.getByRole('combobox', { name: 'Přiřadit žádost členovi podpory' });
+    await changeRequest(manager, 'assign', () => assignee.selectOption(''));
+    await manager.getByRole('button', { name: 'Nepřiřazené', exact: true }).click();
+    await requestButton(manager, primaryTitle).waitFor();
+    assert.equal(await requestButton(manager, closedTitle).count(), 0);
+    assert.equal(await requestButton(manager, otherTitle).count(), 0);
+    await changeRequest(manager, 'assign', () => assignee.selectOption(fixture.alternate));
+    await requestButton(manager, primaryTitle).waitFor({ state: 'hidden' });
+    await active(manager).click();
     await requestButton(manager, primaryTitle).filter({ hasText: 'Dana Hájková' }).waitFor();
 
     const teammate = await signIn(fixture.alternateEmail);
@@ -138,6 +144,7 @@ try {
 
     const participant = await signIn(fixture.requesterEmail);
     assert.equal(await assigned(participant).count(), 0);
+    assert.equal(await participant.getByRole('button', { name: 'Nepřiřazené', exact: true }).count(), 0);
     const counts = await participant.request.get(api + '?page=1&queue=ACTIVE');
     assert.equal(counts.status(), 200);
     assert.equal((await counts.json()).resolvedCount, 1, 'Only this participant’s resolved requests in this operation count');

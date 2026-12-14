@@ -26,6 +26,7 @@ export interface SupportCopy {
   allStatuses: string;
   activeRequests: string;
   assignedToMe: string;
+  unassignedQueue: string;
   categoryLabel: string;
   categoryFilterAria: string;
   allCategories: string;
@@ -96,6 +97,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Vše',
     activeRequests: 'Aktivní',
     assignedToMe: 'Přiřazené mně',
+    unassignedQueue: 'Nepřiřazené',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Filtrovat podle kategorie',
     allCategories: 'Všechny kategorie',
@@ -173,6 +175,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'All',
     activeRequests: 'Active',
     assignedToMe: 'Assigned to me',
+    unassignedQueue: 'Unassigned requests',
     categoryLabel: 'Category',
     categoryFilterAria: 'Filter by category',
     allCategories: 'All categories',
@@ -250,6 +253,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Alle',
     activeRequests: 'Aktiv',
     assignedToMe: 'Mir zugewiesen',
+    unassignedQueue: 'Nicht zugewiesene Anfragen',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Nach Kategorie filtern',
     allCategories: 'Alle Kategorien',
@@ -327,6 +331,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Wszystkie',
     activeRequests: 'Aktywne',
     assignedToMe: 'Przypisane do mnie',
+    unassignedQueue: 'Nieprzypisane zgłoszenia',
     categoryLabel: 'Kategoria',
     categoryFilterAria: 'Filtruj według kategorii',
     allCategories: 'Wszystkie kategorie',

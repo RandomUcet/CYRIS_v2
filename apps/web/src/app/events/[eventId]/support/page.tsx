@@ -17,7 +17,7 @@ import { getSupportCopy, resolveSupportLocale } from './support-copy';
 import styles from './support.module.css';
 
 type View = { kind: 'home' | 'faq' | 'create' } | { kind: 'thread'; id: string };
-type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'ALL' | SupportThread['status'];
+type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'UNASSIGNED' | 'ALL' | SupportThread['status'];
 type ReplyDraft = { body: string; edit: number };
 const emptyReply: ReplyDraft = { body: '', edit: 0 };
 const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: '', body: '' };
@@ -25,6 +25,7 @@ const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: ''
 function matchesFilter(thread: SupportThread, filter: Filter, userId: string): boolean {
   if (filter === 'ALL') return true;
   if (filter === 'ACTIVE') return thread.status !== 'RESOLVED';
+  if (filter === 'UNASSIGNED') return thread.status !== 'RESOLVED' && thread.assignedToUserId == null;
   if (filter === 'ASSIGNED_TO_ME') return thread.status !== 'RESOLVED' && thread.assignedToUserId === userId;
   return thread.status === filter;
 }
@@ -99,12 +100,12 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       if (pending) return;
       pending = true;
       try {
-        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' ? filter : undefined;
+        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED' ? filter : undefined;
         const response = await apiClient.listSupport(eventId, {
           page,
           threadId: selectedId,
           queue,
-          status: filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'ALL' ? undefined : filter,
+          status: filter === 'OPEN' || filter === 'ANSWERED' || filter === 'RESOLVED' ? filter : undefined,
           category: category === 'ALL' ? undefined : category,
           q: searchTerm || undefined,
         });
@@ -126,7 +127,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setView((current) => (current.kind === 'home' ? { kind: 'thread', id: firstWaiting.id } : current));
           }
         } else {
-          if (filter === 'ASSIGNED_TO_ME' && response.status === 403) {
+          if ((filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED') && response.status === 403) {
             setInbox(null);
             setView({ kind: 'home' });
             setPage(1);
@@ -200,7 +201,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
   const filters: Filter[] = canManage
-    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
+    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
   const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
   const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError;
@@ -391,6 +392,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       {value === 'ALL' ? copy.allStatuses
                         : value === 'ACTIVE' ? copy.activeRequests
                         : value === 'ASSIGNED_TO_ME' ? copy.assignedToMe
+                        : value === 'UNASSIGNED' ? copy.unassignedQueue
                         : copy.statuses[value]}
                       {value === 'RESOLVED' && resolvedCount > 0 && (
                         <span className={styles.resolvedCount}>{resolvedCount}</span>
