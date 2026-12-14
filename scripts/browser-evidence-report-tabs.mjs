@@ -178,6 +178,7 @@ async function checkResourceHistoryScreens(browser, base) {
    ctx=await browser.newContext({locale:'cs',viewport:{width:1440,height:900},serviceWorkers:'block'});
    await ctx.addCookies([{name:'cyris_session',value:'fixture-only',url:base}]);
    const writes=[];
+   let historyMode = 'entries';
    await ctx.route(base+'/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
    if(route.request().method()!=='GET'){writes.push(path);return route.abort();}
@@ -188,6 +189,10 @@ async function checkResourceHistoryScreens(browser, base) {
    if(path==='/api/events/'+event+'/registry/records/'+id+'/actions')return route.fulfill({json:{edit:false,link:false,timeline:true}});
    if(path==='/api/resources/'+id+'/relationships')return route.fulfill({json:[]});
    if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:stamp,holds:[]}});
+   if(path==='/api/resources/'+id+'/timeline' && historyMode !== 'entries'){
+    if(historyMode === 'empty') return route.fulfill({json:{items:[],total:0,nextCursor:null}});
+    return route.fulfill({status:historyMode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
+   }
    if(path==='/api/resources/'+id+'/timeline')return route.fulfill({json:{items:[{id,resourceId:id,eventId:event,title:'Zapsaná událost cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'},{id:other,eventId:other,title:'Jiné cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'}],total:2,nextCursor:null}});
    if(path==='/api/events/'+event+'/incidents/'+id)return route.fulfill({json:{id,eventId:event,title:'Ukázkový incident',incidentNumber:'INC-41',status:'REPORTED',priority:'HIGH',createdAt:stamp,updatedAt:stamp,relatedResources:[],relationships:[],linkedResources:[]}});
    if(path==='/api/events/'+event+'/lab/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'LAB-41',title:'Ukázkový rozbor',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[]}});
@@ -219,6 +224,27 @@ async function checkResourceHistoryScreens(browser, base) {
    await inspector.getByRole('button',{name:'Zavřít inspektor'}).click();
    await inspector.waitFor({state:'hidden'});
    assert.equal(await show.getAttribute('aria-expanded'),'false');
+   async function reopenTimeline(mode) {
+    historyMode = mode;
+    await page.goto(incident,{waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:/^Timeline/}).click();
+   }
+   await reopenTimeline('outage');
+   await page.getByText('Časovou osu incidentu se nepodařilo načíst.',{exact:true}).waitFor();
+   const retry = page.getByRole('button',{name:/zkusit znovu|opakovat|retry/i});
+   const empty = page.getByText('Časová osa incidentu je prázdná',{exact:true});
+   assert.equal(await empty.count(),0);
+   historyMode = 'entries';
+   await retry.press('Enter');
+   await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
+   assert.equal(page.url(),incident);
+   await reopenTimeline('denied');
+   await page.getByText('Časová osa incidentu není přístupná.',{exact:true}).waitFor();
+   assert.equal(await retry.count(),0);
+   assert.equal(await page.getByText('Zapsaná událost cvičení',{exact:true}).count(),0);
+   await reopenTimeline('empty');
+   await empty.waitFor();
+   console.log('Incident timeline: unavailable, retried in place, denied and confirmed empty are distinct.');
    assert.deepEqual(writes,[]);
    console.log('Incident inspector: desktop is open, mobile leaves the timeline clickable and details can be reopened.');
   }finally{await ctx?.close();}

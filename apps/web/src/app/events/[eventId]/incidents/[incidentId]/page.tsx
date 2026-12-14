@@ -13,6 +13,7 @@ import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/commo
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
+import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -43,8 +44,14 @@ export default function IncidentDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [incidentData, setIncidentData] = useState<any>(null);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timeline, setTimeline] = useState<
+    { kind: 'loading' | 'unavailable' | 'denied' } | { kind: 'ready'; items: ActivityEventItem[] }
+  >({ kind: 'loading' });
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
+  const retryTimeline = () => {
+    setTimeline({ kind: 'loading' });
+    setTimelineAttempt(attempt => attempt + 1);
+  };
   const [inspectorOverride, setInspectorOverride] = useState<boolean | null>(null);
   const [desktopInspector, setDesktopInspector] = useState(false);
   const inspectorOpen = inspectorOverride ?? desktopInspector;
@@ -101,20 +108,6 @@ export default function IncidentDetailPage() {
     }
   };
 
-  const fetchTimeline = async () => {
-    setTimelineLoading(true);
-    try {
-      const res = await apiClient.getResourceTimeline(incidentId);
-      if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data.items) ? res.data.items.filter(item => item.eventId === eventId) : []);
-      }
-    } catch (err) {
-      console.error('Failed to load incident timeline', err);
-    } finally {
-      setTimelineLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (eventId && incidentId) {
       fetchIncidentDetails();
@@ -122,10 +115,20 @@ export default function IncidentDetailPage() {
   }, [eventId, incidentId]);
 
   useEffect(() => {
-    if (incidentId && activeTab === 'timeline') {
-      fetchTimeline();
-    }
-  }, [incidentId, activeTab]);
+    setTimeline({ kind: 'loading' });
+    if (!eventId || !incidentId || activeTab !== 'timeline') return;
+    let active = true;
+    void apiClient.getResourceTimeline(incidentId).then(response => {
+      if (!active) return;
+      if ([401, 403, 404].includes(response.status ?? 0)) { setTimeline({ kind: 'denied' }); return; }
+      const parsed = TimelineResponseSchema.safeParse(response.data);
+      if (!response.ok || !parsed.success) { setTimeline({ kind: 'unavailable' }); return; }
+      const items = parsed.data.items.filter(item => item.eventId === eventId);
+      setTimeline(items.some(item => !Number.isFinite(Date.parse(item.occurredAt)))
+        ? { kind: 'unavailable' } : { kind: 'ready', items });
+    }).catch(() => { if (active) setTimeline({ kind: 'unavailable' }); });
+    return () => { active = false; };
+  }, [eventId, incidentId, activeTab, timelineAttempt]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,7 +266,7 @@ export default function IncidentDetailPage() {
         <RecordTabs
           tabs={[
             { id: 'overview', label: 'Triage Overview', icon: <AlertTriangle size={14} /> },
-            { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'timeline', label: 'Timeline', count: timeline.kind === 'ready' ? timeline.items.length : undefined, icon: <Clock size={14} /> },
             { id: 'relations', label: 'Affected Resources & Graph', count: relationships.length, icon: <Share2 size={14} /> },
           ]}
           activeTab={activeTab}
@@ -371,10 +374,16 @@ export default function IncidentDetailPage() {
                   Chronological event history for Incident{' '}
                   <strong style={{ color: 'var(--color-text-main)' }}>{incidentData.incidentNumber}</strong>.
                 </div>
-                {timelineLoading ? (
-                  <LoadingState message="Reconstructing incident timeline..." />
+                {timeline.kind === 'loading' ? (
+                  <LoadingState message={cs ? 'Načítám časovou osu incidentu…' : 'Loading the incident timeline…'} />
+                ) : timeline.kind === 'ready' ? (
+                  <TimelineView items={timeline.items}
+                    emptyTitle={cs ? 'Časová osa incidentu je prázdná' : 'No incident timeline events'}
+                    emptyDescription={cs ? 'Pro tento incident zatím nejsou zaznamenané dostupné události.' : 'There are no recorded events available for this incident.'} />
+                ) : timeline.kind === 'denied' ? (
+                  <ErrorState message={cs ? 'Časová osa incidentu není přístupná.' : 'The incident timeline is not accessible.'} />
                 ) : (
-                  <TimelineView items={timelineItems} />
+                  <ErrorState message={cs ? 'Časovou osu incidentu se nepodařilo načíst.' : 'Unable to load the incident timeline.'} onRetry={retryTimeline} />
                 )}
               </div>
             )}
