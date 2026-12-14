@@ -58,6 +58,11 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
     await retry.click();
     await briefing.waitFor();
     await uncertain.waitFor({state: 'hidden'});
+    const pending = page.getByRole('button', {name: 'Čeká na potvrzení (1)', exact: true});
+    await pending.click();
+    await query.fill('smeny   brf-51 predani');
+    await briefing.waitFor();
+    assert.equal(await pending.getAttribute('aria-pressed'), 'true');
     mode = 'outage';
     await refresh.click();
     await cached.waitFor();
@@ -72,8 +77,10 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
     await noMatches.waitFor();
     assert.equal(await query.inputValue(), 'jiny kod');
     await uncertain.waitFor({state: 'hidden'});
-    await query.fill('');
+    await page.getByRole('button', {name: 'Vymazat hledání', exact: true}).click();
     await briefing.waitFor();
+    assert.equal(await query.inputValue(), '');
+    assert.equal(await pending.getAttribute('aria-pressed'), 'true');
     assert.equal(await ack.isEnabled(), true);
     mode = 'denied';
     await refresh.click();

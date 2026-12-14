@@ -22,6 +22,11 @@ type ReceiptKind = 'read' | 'acknowledge';
 
 type BriefingFilter = 'all' | 'unread' | 'ack_pending' | 'acknowledged';
 
+function normalizeBriefingSearch(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').replace(/ß/g, 'ss');
+}
+
+
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
   const t = resourceType.toLowerCase();
   if (t === 'evidence') return `/events/${eventId}/evidence/${resourceId}`;
@@ -204,13 +209,14 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   ).length;
   const ackDoneCount = [...rawNew, ...rawEarlier].filter(isAcknowledged).length;
 
-  const needle = query.trim().toLowerCase();
+  const searchTerms = normalizeBriefingSearch(query).trim().split(/\s+/).filter(Boolean);
   const matches = (b: ParticipantBriefing, isNew: boolean) => {
     if (filter === 'unread' && !isNew) return false;
     if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !isAcknowledged(b))) return false;
     if (filter === 'acknowledged' && !isAcknowledged(b)) return false;
-    if (!needle) return true;
-    return `${b.injectNumber} ${b.title} ${b.content ?? ''}`.toLowerCase().includes(needle);
+    if (!searchTerms.length) return true;
+    const searchable = normalizeBriefingSearch(`${b.injectNumber} ${b.title} ${b.content ?? ''}`);
+    return searchTerms.every(term => searchable.includes(term));
   };
 
   const newBriefings = rawNew.filter((b) => matches(b, true));
@@ -385,10 +391,12 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           <EmptyState
             title={tr('Žádné odpovídající briefingy', 'No matching briefings', 'Keine passenden Briefings', 'Brak pasujących odpraw')}
             description={tr('Zkuste upravit filtr nebo hledaný výraz.', 'Try adjusting the filter or search query.', 'Passen Sie Filter oder Suchbegriff an.', 'Zmień filtr lub wyszukiwaną frazę.')}
-            actionLabel={tr('Zrušit filtr', 'Clear filter', 'Filter zurücksetzen', 'Wyczyść filtr')}
+            actionLabel={searchTerms.length
+              ? tr('Vymazat hledání', 'Clear search', 'Suche löschen', 'Wyczyść wyszukiwanie')
+              : tr('Zrušit filtr', 'Clear filter', 'Filter zurücksetzen', 'Wyczyść filtr')}
             onAction={() => {
-              setFilter('all');
-              setQuery('');
+              if (searchTerms.length) setQuery('');
+              else setFilter('all');
             }}
           />
         ) : (
