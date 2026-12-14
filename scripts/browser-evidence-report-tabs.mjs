@@ -168,4 +168,58 @@ export async function checkEvidenceReportTabs(browser, base) {
     assert.deepEqual(errors, []);
     console.log('Evidence browser check passed: navigable lab deep link and print target, scoped fallback, history at 390 px.');
   } finally { await context.close(); }
+  await checkResourceHistoryScreens(browser, base);
+}
+
+async function checkResourceHistoryScreens(browser, base) {
+  const event='ad577a03-3fe0-47ac-9276-3af97f662f21',id='ad577a03-3fe0-47ac-9276-3af97f662f23',user='ad577a03-3fe0-47ac-9276-3af97f662f22',other='ad577a03-3fe0-47ac-9276-3af97f662f24',stamp='2026-12-14T08:41:00Z';
+  let ctx;
+  try {
+   ctx=await browser.newContext({locale:'cs',viewport:{width:1440,height:900},serviceWorkers:'block'});
+   await ctx.addCookies([{name:'cyris_session',value:'fixture-only',url:base}]);
+   const writes=[];
+   await ctx.route(base+'/api/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(route.request().method()!=='GET'){writes.push(path);return route.abort();}
+   if(path==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'participant@example.invalid',displayName:'Test'},memberships:[{eventId:event,status:'ACTIVE',permissions:['incident.read','lab.read','forensics.read','timeline.read','event.read'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
+   if(path==='/api/events')return route.fulfill({json:[{id:event,name:'Ukázkové cvičení',status:'ACTIVE',startsAt:stamp}]});
+   if(path==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
+   if(path==='/api/events/'+event+'/registry/persons/'+id)return route.fulfill({json:{id,eventId:event,entityNumber:'PER-41',firstName:'Test',lastName:'Záznam',createdAt:stamp,updatedAt:stamp}});
+   if(path==='/api/events/'+event+'/registry/records/'+id+'/actions')return route.fulfill({json:{edit:false,link:false,timeline:true}});
+   if(path==='/api/resources/'+id+'/relationships')return route.fulfill({json:[]});
+   if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:stamp,holds:[]}});
+   if(path==='/api/resources/'+id+'/timeline')return route.fulfill({json:{items:[{id,resourceId:id,eventId:event,title:'Zapsaná událost cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'},{id:other,eventId:other,title:'Jiné cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'}],total:2,nextCursor:null}});
+   if(path==='/api/events/'+event+'/incidents/'+id)return route.fulfill({json:{id,eventId:event,title:'Ukázkový incident',incidentNumber:'INC-41',status:'REPORTED',priority:'HIGH',createdAt:stamp,updatedAt:stamp,relatedResources:[],relationships:[],linkedResources:[]}});
+   if(path==='/api/events/'+event+'/lab/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'LAB-41',title:'Ukázkový rozbor',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[]}});
+   if(path==='/api/events/'+event+'/forensics/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'FOR-41',priority:'NORMAL',requestedAt:stamp,title:'Ukázková analýza',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[],findings:[],indicators:[],acquisitions:[],documents:[]}});
+   return route.fulfill({status:404,json:{message:'Only isolated fixture data'}});
+   });
+   const page=await ctx.newPage();page.setDefaultTimeout(7500);
+
+   for(const [section,label] of [['incidents',/^Timeline/],['lab',/Historie událostí|^Timeline/],['forensics',/^Timeline/],['registry/persons',/^Aktivita/]]){
+    await page.goto(base+'/events/'+event+'/'+section+'/'+id,{waitUntil:'domcontentloaded',timeout:45000});
+    await page.getByRole('button',{name:label}).first().press('Enter',{timeout:20000});
+    await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Jiné cvičení',{exact:true}).count(),0);
+    console.log(section+': same-operation history entry rendered; other operation omitted.');
+   }
+   const inspector=page.getByRole('complementary',{name:'Detail incidentu',exact:true});
+   const incident=base+'/events/'+event+'/incidents/'+id;
+   await page.goto(incident,{waitUntil:'domcontentloaded'});
+   await inspector.waitFor();
+   await page.setViewportSize({width:390,height:844});
+   const show=page.getByRole('button',{name:'Zobrazit detail',exact:true});
+   await show.waitFor();
+   await inspector.waitFor({state:'hidden'});
+   await page.getByRole('button',{name:/^Timeline/}).click();
+   await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
+   await show.click();
+   await inspector.waitFor();
+   assert.equal(await page.getByRole('button',{name:'Skrýt detail',exact:true}).getAttribute('aria-expanded'),'true');
+   await inspector.getByRole('button',{name:'Zavřít inspektor'}).click();
+   await inspector.waitFor({state:'hidden'});
+   assert.equal(await show.getAttribute('aria-expanded'),'false');
+   assert.deepEqual(writes,[]);
+   console.log('Incident inspector: desktop is open, mobile leaves the timeline clickable and details can be reopened.');
+  }finally{await ctx?.close();}
 }

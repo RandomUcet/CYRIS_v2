@@ -45,7 +45,16 @@ export default function IncidentDetailPage() {
   const [incidentData, setIncidentData] = useState<any>(null);
   const [timelineItems, setTimelineItems] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOverride, setInspectorOverride] = useState<boolean | null>(null);
+  const [desktopInspector, setDesktopInspector] = useState(false);
+  const inspectorOpen = inspectorOverride ?? desktopInspector;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)');
+    const update = () => setDesktopInspector(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   // Edit Modal
   const [showEditModal, setShowEditModal] = useState(false);
@@ -227,12 +236,14 @@ export default function IncidentDetailPage() {
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
-                onClick={() => setInspectorOpen(!inspectorOpen)}
+                type="button"
+                aria-expanded={inspectorOpen}
+                onClick={() => setInspectorOverride(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {inspectorOpen ? (cs ? 'Skrýt detail' : 'Hide details') : (cs ? 'Zobrazit detail' : 'Show details')}
               </button>
               {canUpdate && (
                 <button
@@ -413,7 +424,7 @@ export default function IncidentDetailPage() {
           <RecordInspector
             title={cs ? 'Detail incidentu' : 'Incident Triage Inspector'}
             isOpen={inspectorOpen}
-            onClose={() => setInspectorOpen(false)}
+            onClose={() => setInspectorOverride(false)}
             rows={[
               { label: cs ? 'Číslo incidentu' : 'Incident Number', value: incidentData.incidentNumber || '—', copyable: Boolean(incidentData.incidentNumber) },
               { label: cs ? 'Stav' : 'Current Status', value: <StatusBadge status={incidentData.status} /> },
