@@ -183,6 +183,7 @@ services:
       SMTP_TEST_RECIPIENT: ${SMTP_TEST_RECIPIENT:-}
       CYRIS_MASTER_KEY: ${CYRIS_MASTER_KEY}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      CYRIS_ALLOWED_ORIGINS: ${CYRIS_ALLOWED_ORIGINS:-}
       CYRIS_VERSION: ${CYRIS_VERSION:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:4000/health || exit 1"]
