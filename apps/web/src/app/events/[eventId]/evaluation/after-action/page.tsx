@@ -246,34 +246,18 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
             </div>
           ) : (
             aar.recentObservations.map((obs) => (
-              <div
-                key={obs.id}
-                style={{
-                  padding: '12px 16px',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '12px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ color: 'var(--color-text-dim)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
-                    {formatTime(obs.observedAt)}
-                  </span>
-                  {obs.targetUnitName && (
-                    <span style={{ padding: '2px 6px', borderRadius: '3px', backgroundColor: 'var(--color-bg-panel)', border: '1px solid var(--color-border-subtle)', fontSize: '10px' }}>
-                      {obs.targetUnitName}
-                    </span>
-                  )}
-                  <div className={styles.observationText}>
-                    <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
-                    {obs.relatedResourceTitle && <span className={styles.observationRecord}>
-                      {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
-                    </span>}
-                  </div>
+              <div key={obs.id} className={styles.observationRow}>
+                <div className={styles.observationMeta}>
+                  <time dateTime={obs.observedAt}>{formatTime(obs.observedAt)}</time>
+                  {obs.targetUnitName && <span className={styles.observationUnit}>{obs.targetUnitName}</span>}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className={styles.observationText}>
+                  <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
+                  {obs.relatedResourceTitle && <span className={styles.observationRecord}>
+                    {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
+                  </span>}
+                </div>
+                <div className={styles.observationMarks}>
                   {obs.score !== null && obs.score !== undefined && (
                     <span style={{ color: 'var(--color-accent-ops)', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
                       {tr('Body','Score','Punkte','Punkty')}: {obs.score}
