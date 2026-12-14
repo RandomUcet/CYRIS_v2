@@ -53,7 +53,9 @@ function PickerWorkspace({
   const [resolving,setResolving]=useState(false);
   const [resolveError,setResolveError]=useState(false);
   const [resultQuery,setResultQuery]=useState('');
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchFailure, setSearchFailure] = useState<{ query: string; message: string; retryable: boolean } | null>(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const currentSearchFailure = !disabled && searchFailure?.query === query.trim() ? searchFailure : null;
 
   useEffect(()=>{
     setResolveError(false);
@@ -88,29 +90,37 @@ function PickerWorkspace({
   },[eventId,types,value,selected?.canonicalId]);
 
   useEffect(()=>{
-    setResults([]);setResultQuery('');setSearchError(null);
+    setResults([]);setResultQuery('');setSearchFailure(null);
     if(disabled||value||query.trim().length<2){setLoading(false);return;}
     setLoading(true);
     const controller=new AbortController();
+    const searchQuery = query.trim();
+    const failSearch = (message?: string, status?: number) => {
+      setSearchFailure({
+        query: searchQuery,
+        message: message || t('picker.searchError'),
+        retryable: !status || status === 408 || status === 429 || status >= 500,
+      });
+    };
     const timer=window.setTimeout(async()=>{
       try{
         if(eventId && registryTypes){
           const response=await apiClient.searchRegistryRecords(eventId, query.trim(), controller.signal,registryTypes);
           if(controller.signal.aborted)return;
           setResults(response.ok&&response.data?response.data.filter(item=>item.eventId===eventId&&registryTypes.split(',').includes(item.entityType)).map(canonicalItem):[]);
-          if(!response.ok)setSearchError(response.error||t('picker.searchError'));
+          if(!response.ok)failSearch(response.error,response.status);
         }else{
           const response=await apiClient.search(query.trim(),{eventId,types,limit:8,signal:controller.signal});
           if(controller.signal.aborted)return;
           setResults(response.ok?(response.data?.results??[]).filter(item=>(!eventId||item.eventId===eventId)&&(!types||types.split(',').includes(item.type))):[]);
-          if(!response.ok)setSearchError(response.error||t('picker.searchError'));
+          if(!response.ok)failSearch(response.error,response.status);
         }
         setResultQuery(query.trim());
-      }catch{if(!controller.signal.aborted)setSearchError(t('picker.searchError'));}
+      }catch{if(!controller.signal.aborted)failSearch();}
       finally{if(!controller.signal.aborted)setLoading(false);}
     },220);
     return()=>{controller.abort();window.clearTimeout(timer);};
-  },[eventId,query,types,value,disabled,t]);
+  },[eventId,query,types,value,disabled,t,searchAttempt]);
 
   const visibleResults=resultQuery===query.trim()?results:[];
   const visibleSelection=selected?.canonicalId===value?selected:null;
@@ -206,8 +216,21 @@ function PickerWorkspace({
               onFocus={() => setOpen(true)} onBlur={close} onKeyDown={handleKeyDown}
             />
           </div>
-          {open && searchError && <p role="alert" className="resource-picker__error">{searchError}</p>}
-          {open && !searchError && (
+          {currentSearchFailure && (
+            <div className="resource-picker__error">
+              <p role="alert">{currentSearchFailure.message}</p>
+              {currentSearchFailure.retryable && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                  setSearchFailure(null);
+                  setLoading(true);
+                  setOpen(true);
+                  inputRef.current?.focus();
+                  setSearchAttempt(attempt => attempt + 1);
+                }}>{t('state.retry')}</button>
+              )}
+            </div>
+          )}
+          {open && !currentSearchFailure && (
             <div role="status" className="resource-picker__status">
               {loading ? t('picker.searching') : query.trim().length >= 2 && resultQuery === query.trim() && !visibleResults.length
                 ? t('picker.noResults') : ''}
