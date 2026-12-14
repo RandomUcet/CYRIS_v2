@@ -139,7 +139,16 @@ export default function CommunicationsPage() {
       try {
         const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
         if (!isCurrent()) return;
-        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)) {
+        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)
+            && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
+          const lastPage = Math.max(1, Math.ceil(res.data.total / PAGE_SIZE));
+          if (targetPage > lastPage) {
+            // Another user or tab can archive results while this page is open.
+            // Fetch the last available page without changing the folder or query.
+            setFolderLoad({ key, state: 'pending' });
+            setPage(lastPage);
+            return;
+          }
           setThreads(res.data.items);
           setUnreadCount(res.data.unreadCount);
           setFolderCounts(res.data.folderCounts);
