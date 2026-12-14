@@ -131,6 +131,8 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
     }
   };
 
+  const criterionSummaries = new Map(aar?.criterionSummaries?.map(summary => [summary.criterionId, summary] as const));
+  const resultLabels = observationCopy[locale].results;
   const reportSections = aar && (
     <div className={styles.reportBody}>
       {/* Executive Synthesis Summary */}
@@ -201,10 +203,42 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', paddingTop: '4px' }}>
                 <span>{tr('Kritéria','Criteria','Kriterien','Kryteria')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.criteria.length}</strong></span>
+                {aar.criterionSummaries && obj.criteria.length > 0 && (
+                  <span>{tr('Kritéria se záznamy','Criteria with records','Kriterien mit Einträgen','Kryteria z zapisami')}: <strong>{obj.criteria.filter(c => criterionSummaries.has(c.id)).length} / {obj.criteria.length}</strong></span>
+                )}
                 {obj.targetUnitName && (
                   <span>{tr('Tým','Assigned unit','Team','Zespół')}: <strong style={{ color: 'var(--color-text-main)' }}>{obj.targetUnitName}</strong></span>
                 )}
               </div>
+              {obj.criteria.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {obj.criteria.map(criterion => {
+                    const summary = criterionSummaries.get(criterion.id);
+                    const outcomes = summary ? [
+                      [resultLabels.EXCEEDED, summary.exceeded],
+                      [resultLabels.MET, summary.met],
+                      [resultLabels.PARTIALLY_MET, summary.partiallyMet],
+                      [resultLabels.NOT_MET, summary.notMet],
+                      [resultLabels.UNOBSERVED, summary.unobserved],
+                    ] as const : [];
+                    return <section key={criterion.id} style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-sm)', padding: '10px', overflowWrap: 'anywhere' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 600 }}>{criterion.description}</div>
+                      {criterion.maximumScore != null && <small>{tr('Maximum bodů','Maximum score','Maximalpunktzahl','Maksymalna liczba punktów')}: {criterion.maximumScore}</small>}
+                      {aar.criterionSummaries && (summary ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px', fontSize: '12px' }}>
+                          <span>{tr('Pozorování','Observations','Beobachtungen','Obserwacje')}: {summary.observationsCount} · {tr('Bodováno','Scored','Bewertet','Ocenione')}: {summary.scoresRecorded}</span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px' }}>
+                            {outcomes.filter(([, count]) => count > 0).map(([label, count]) => <span key={label}>{label}: <strong>{count}</strong></span>)}
+                          </div>
+                          {summary.observationsCount > outcomes.reduce((total, [, count]) => total + count, 0) && (
+                            <span>{tr('Bez výsledku','No result','Ohne Ergebnis','Bez wyniku')}: {summary.observationsCount - outcomes.reduce((total, [, count]) => total + count, 0)}</span>
+                          )}
+                        </div>
+                      ) : <p style={{ margin: '6px 0 0', fontSize: '12px' }}>{tr('Bez zaznamenaných pozorování','No recorded observations','Keine erfassten Beobachtungen','Brak zapisanych obserwacji')}</p>)}
+                    </section>;
+                  })}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -253,6 +287,8 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
                 </div>
                 <div className={styles.observationText}>
                   <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{obs.note}</span>
+                  {obs.criterionDescription && <span className={styles.observationRecord}>{obs.criterionDescription}</span>}
+                  {obs.result && <span className={styles.observationRecord}>{resultLabels[obs.result]}</span>}
                   {obs.relatedResourceTitle && <span className={styles.observationRecord}>
                     {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
                   </span>}
