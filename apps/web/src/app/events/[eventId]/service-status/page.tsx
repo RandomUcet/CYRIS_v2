@@ -16,6 +16,7 @@ const SERVICE_COPY: Record<
     breadcrumbSection: string;
     breadcrumbPage: string;
     loadError: string;
+    denied: string;
     lastKnown: string;
     staleHint: string;
     restrictedTitle: string;
@@ -31,6 +32,7 @@ const SERVICE_COPY: Record<
     breadcrumbSection: 'Podpora',
     breadcrumbPage: 'Stav služeb',
     loadError: 'Aktuální stav služeb se nepodařilo načíst.',
+    denied: 'Stav služeb pro tuto operaci nemáte oprávnění zobrazit.',
     lastKnown: 'Poslední známý stav (neověřeno)',
     staleHint: 'Zobrazená data nemusí být aktuální — poslední pokus o obnovení selhal.',
     restrictedTitle: 'Služby s omezenou dostupností',
@@ -45,6 +47,7 @@ const SERVICE_COPY: Record<
     breadcrumbSection: 'Support',
     breadcrumbPage: 'Service status',
     loadError: 'The current service status could not be loaded.',
+    denied: 'You do not have access to service status for this operation.',
     lastKnown: 'Last known status (unverified)',
     staleHint: 'Displayed status may be stale because the latest refresh failed.',
     restrictedTitle: 'Services with limited availability',
@@ -59,6 +62,7 @@ const SERVICE_COPY: Record<
     breadcrumbSection: 'Support',
     breadcrumbPage: 'Dienststatus',
     loadError: 'Der aktuelle Dienststatus konnte nicht geladen werden.',
+    denied: 'Sie haben keinen Zugriff auf den Dienststatus für diesen Einsatz.',
     lastKnown: 'Zuletzt bekannter Status (nicht bestätigt)',
     staleHint: 'Die angezeigten Daten sind möglicherweise veraltet, da die letzte Aktualisierung fehlgeschlagen ist.',
     restrictedTitle: 'Eingeschränkt verfügbare Dienste',
@@ -73,6 +77,7 @@ const SERVICE_COPY: Record<
     breadcrumbSection: 'Wsparcie',
     breadcrumbPage: 'Status usług',
     loadError: 'Nie udało się pobrać aktualnego statusu usług.',
+    denied: 'Nie masz dostępu do statusu usług dla tej operacji.',
     lastKnown: 'Ostatni znany stan (niezweryfikowany)',
     staleHint: 'Wyświetlane dane mogą być nieaktualne — ostatnie odświeżenie nie powiodło się.',
     restrictedTitle: 'Usługi z ograniczoną dostępnością',
@@ -88,7 +93,7 @@ const SERVICE_COPY: Record<
 export default function ServiceStatusPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { locale, t, formatTime } = usePreferences();
-  const { data, error, refresh } = useServiceStatus();
+  const { data, error, denied, refresh } = useServiceStatus();
   const cs = locale === 'cs';
   const copy = SERVICE_COPY[locale] ?? SERVICE_COPY.en!;
 
@@ -104,7 +109,7 @@ export default function ServiceStatusPage() {
       }
     >
       <div className={styles.page}>
-        {error && <ErrorState message={copy.loadError} onRetry={refresh} />}
+        {error && <ErrorState message={denied ? copy.denied : copy.loadError} onRetry={denied ? undefined : refresh} />}
         {!data && !error && <LoadingState />}
         {data && (
           <section className={styles.panel} aria-live="polite">

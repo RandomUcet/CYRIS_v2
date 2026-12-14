@@ -58,6 +58,7 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
   );
   const [search, setSearch] = useState('');
   const [triageFilter, setTriageFilter] = useState('');
+  const searchInput = React.useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const view = searchParams.get('view');
@@ -193,6 +194,9 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
     [encounters, search, triageFilter, activeTab],
   );
 
+  const filtersExcludeRows = filteredEncounters.length === 0 && Boolean(search.trim() || triageFilter)
+    && filterMedicalRunSheet(encounters, {view: activeTab}).length > 0;
+
   const triageCounts = useMemo(() => {
     const counts: Record<string, number> = { IMMEDIATE: 0, DELAYED: 0, MINOR: 0, EXPECTANT: 0, UNKNOWN: 0 };
     for (const enc of encounters) {
@@ -325,6 +329,7 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
               <Search size={13} className={medStyles.searchIcon} aria-hidden="true" />
               <input
                 type="search"
+                ref={searchInput}
                 aria-label={copy.searchAria}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -383,7 +388,17 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
         ) : error ? (
           <ErrorState message={error} onRetry={fetchEncounters} />
         ) : filteredEncounters.length === 0 ? (
-          <EmptyState title={t('empty.medical')} description={t('empty.medical.desc')} />
+          filtersExcludeRows ? <EmptyState
+            title={locale === 'cs' ? 'Žádné odpovídající zdravotnické záznamy'
+              : locale === 'de' ? 'Keine passenden Sanitätsakten'
+              : locale === 'pl' ? 'Brak pasujących kart medycznych' : 'No matching medical records'}
+            description={locale === 'cs' ? 'Upravte hledání nebo filtr třídění.'
+              : locale === 'de' ? 'Passen Sie die Suche oder den Triagefilter an.'
+              : locale === 'pl' ? 'Zmień wyszukiwanie lub filtr triażu.' : 'Adjust the search or triage filter.'}
+            actionLabel={locale === 'cs' ? 'Zrušit filtry' : locale === 'de' ? 'Filter zurücksetzen'
+              : locale === 'pl' ? 'Wyczyść filtry' : 'Clear filters'}
+            onAction={() => {setSearch(''); setTriageFilter(''); searchInput.current?.focus();}}
+          /> : <EmptyState title={t('empty.medical')} description={t('empty.medical.desc')} />
         ) : (
           <div className={medStyles.tableContainer} role="region" aria-label={copy.tableRegionAria} tabIndex={0}>
             <table className={medStyles.table}>
