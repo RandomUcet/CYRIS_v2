@@ -8,6 +8,9 @@ import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useEvent } from '@/contexts/EventContext';
+import { useServiceReadOnly } from '@/hooks/useServiceStatus';
+import { canReleaseNow, term } from '../scenario/control/run-sheet';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { arePayloadsStructurallyEqual, startScopedPoller, type ScopedPoller } from '@/lib/runtime-polling';
 import { RefreshCw, ExternalLink, Printer, Plus, X } from 'lucide-react';
@@ -17,6 +20,7 @@ import type {
   CreateScenarioInjectInput,
   ParticipantBriefingsListResponse,
   ParticipantBriefing,
+  ScenarioInjectResponse,
 } from '@cyris/contracts';
 import styles from './Briefings.module.css';
 
@@ -48,6 +52,14 @@ const EMPTY_BRIEFING_DRAFT: BriefingDraft = {
   scheduledAt: '',
 };
 
+// The organizer queue handles messages without additional scenario effects.
+function isSimpleDispatch(inject: ScenarioInjectResponse) {
+  return Boolean(inject.participantTitle && inject.participantContent) &&
+    ['MANUAL', 'SCHEDULED_TIME'].includes(inject.triggerType) &&
+    inject.dependencies.length === 0 && inject.conditions.length === 0 && inject.actions.length === 0 &&
+    inject.targets.length > 0;
+}
+
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
   const t = resourceType.toLowerCase();
   if (t === 'evidence') return `/events/${eventId}/evidence/${resourceId}`;
@@ -61,17 +73,24 @@ function resourceHref(eventId: string, resourceType: string, resourceId: string)
 export default function BriefingsPage() {
   const params = useParams();
   const eventId = params.eventId as string;
-  const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id]);
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
   return <ScopedBriefings key={scope} eventId={eventId} />;
 }
 
 function ScopedBriefings({ eventId }: { eventId: string }) {
   const { locale, t, formatTime } = usePreferences();
-  const { viewAs, hasPermission } = useAuth();
-  const readOnly = Boolean(viewAs);
-  const canCreateBriefing = !readOnly && hasPermission('scenario.manage', eventId);
-  const canPublishBriefing = !readOnly && hasPermission('scenario.release', eventId);
+  const { currentUser, viewAs, hasPermission, previewInvalid } = useAuth();
+  const { currentEvent } = useEvent();
+  const scenarioReadOnly = useServiceReadOnly('scenario');
+  const readOnly = Boolean(viewAs) || previewInvalid;
+  const event = currentEvent?.id === eventId ? currentEvent : null;
+  const writable = !readOnly && !scenarioReadOnly && event?.status !== 'CLOSED' && event?.status !== 'ARCHIVED';
+  const canReadDispatches = !readOnly && hasPermission('scenario.read', eventId);
+  const canCreateBriefing = writable && hasPermission('scenario.manage', eventId);
+  const canPublishBriefing = writable && hasPermission('scenario.release', eventId);
   const tr = useCallback(
     (c: string, e: string, d: string, p: string) =>
       locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e,
@@ -96,9 +115,45 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   const [createStatus, setCreateStatus] = useState<string | null>(null);
   const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
   const [draft, setDraft] = useState<BriefingDraft>(EMPTY_BRIEFING_DRAFT);
+  const [dispatches, setDispatches] = useState<ScenarioInjectResponse[] | null>(null);
+  const [dispatchError, setDispatchError] = useState('');
+  const [dispatchLoading, setDispatchLoading] = useState(false);
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+  const [showDispatchHistory, setShowDispatchHistory] = useState(false);
+  const dispatchRequest = useRef(0);
+  const dispatchLock = useRef(false);
+  const loadDispatches = useCallback(async () => {
+    const request = ++dispatchRequest.current;
+    if (!canReadDispatches) {
+      setDispatches(null);
+      setDispatchError('');
+      setDispatchLoading(false);
+      return;
+    }
+    setDispatchLoading(true);
+    setDispatchError('');
+    try {
+      const result = await apiClient.listScenarioInjects(eventId);
+      if (request !== dispatchRequest.current) return;
+      if (!result.ok || !Array.isArray(result.data)) throw new Error('Dispatch list unavailable');
+      setDispatches(result.data.filter(inject => inject.eventId === eventId && isSimpleDispatch(inject)));
+    } catch {
+      if (request === dispatchRequest.current) {
+        setDispatches(null);
+        setDispatchError(trRef.current('Frontu zpráv se nepodařilo načíst.', 'Could not load the message queue.', 'Nachrichtenwarteschlange konnte nicht geladen werden.', 'Nie udało się wczytać kolejki wiadomości.'));
+      }
+    } finally {
+      if (request === dispatchRequest.current) setDispatchLoading(false);
+    }
+  }, [eventId, canReadDispatches]);
+
+  useEffect(() => {
+    void loadDispatches();
+    return () => { dispatchRequest.current++; };
+  }, [loadDispatches]);
 
   const { hasRestoredDraft, clearDraft } = useUnsavedDraft<BriefingDraft>({
-    storageKey: `briefing-create:${eventId}`,
+    storageKey: canCreateBriefing && currentUser?.user.id ? `briefing-create:${eventId}:${currentUser.user.id}` : '',
     value: draft,
     isDirty: Boolean(draft.title.trim() || draft.content.trim()),
     onRestore: (saved) => {
@@ -245,8 +300,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
       return;
     }
 
-    const effectiveMode: DeliveryMode =
-      !canPublishBriefing && draft.deliveryMode === 'IMMEDIATE' ? 'QUEUE' : draft.deliveryMode;
+    const effectiveMode: DeliveryMode = !canPublishBriefing ? 'QUEUE' : draft.deliveryMode;
     let scheduledIso: string | undefined;
     if (effectiveMode === 'SCHEDULED') {
       const parsedMs = Date.parse(draft.scheduledAt);
@@ -303,21 +357,24 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         return;
       }
 
+      // Creation has committed. Do not retain a create draft or create a
+      // second inject if the subsequent release request fails or is ambiguous.
+      clearDraft();
+      setDraft(EMPTY_BRIEFING_DRAFT);
+      setCreateOpen(false);
       if (effectiveMode === 'IMMEDIATE') {
-        const released = await apiClient.releaseScenarioInject(eventId, created.data.id);
+        const released = await apiClient.releaseScenarioInject(eventId, created.data.id).catch(() => null);
         if (!mountedRef.current) return;
-        clearDraft();
-        setDraft(EMPTY_BRIEFING_DRAFT);
-        setCreateOpen(false);
-        if (!released.ok) {
+        if (!released?.ok) {
           setActionError(
             tr(
-              `Briefing ${created.data.injectNumber} byl připraven, ale rozeslání selhalo: ${released.error || ''}`,
-              `Briefing ${created.data.injectNumber} was saved, but release failed: ${released.error || ''}`,
-              `Briefing ${created.data.injectNumber} wurde vorbereitet, aber die Freigabe schlug fehl: ${released.error || ''}`,
-              `Odprawa ${created.data.injectNumber} została zapisana, ale wysyłka nie powiodła się: ${released.error || ''}`
+              `Briefing ${created.data.injectNumber} byl připraven, ale rozeslání selhalo: ${released?.error || ''}`,
+              `Briefing ${created.data.injectNumber} was saved, but release failed: ${released?.error || ''}`,
+              `Briefing ${created.data.injectNumber} wurde vorbereitet, aber die Freigabe schlug fehl: ${released?.error || ''}`,
+              `Odprawa ${created.data.injectNumber} została zapisana, ale wysyłka nie powiodła się: ${released?.error || ''}`
             ).trim()
           );
+          await Promise.all([loadBriefings(true), loadDispatches()]);
           return;
         }
         setCreateStatus(
@@ -329,9 +386,6 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           )
         );
       } else if (effectiveMode === 'SCHEDULED') {
-        clearDraft();
-        setDraft(EMPTY_BRIEFING_DRAFT);
-        setCreateOpen(false);
         setCreateStatus(
           tr(
             `Briefing ${created.data.injectNumber} byl naplánován k automatickému doručení (${formatTime(scheduledIso!)}).`,
@@ -341,9 +395,6 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           )
         );
       } else {
-        clearDraft();
-        setDraft(EMPTY_BRIEFING_DRAFT);
-        setCreateOpen(false);
         setCreateStatus(
           tr(
             `Briefing ${created.data.injectNumber} byl připraven k rozeslání ve scénáři.`,
@@ -353,7 +404,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           )
         );
       }
-      await loadBriefings(true);
+      await Promise.all([loadBriefings(true), loadDispatches()]);
     } catch {
       if (mountedRef.current) {
         setCreateError(
@@ -397,6 +448,50 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
     }
   };
 
+  const runDispatchAction = async (item: ScenarioInjectResponse, kind: 'release' | 'cancel') => {
+    if (!canReadDispatches || dispatchLoading || dispatchLock.current || item.designReadOnly ||
+        (kind === 'release' ? !canPublishBriefing : !canCreateBriefing)) return;
+    const prompt = kind === 'release'
+      ? tr('Doručit zprávu vybraným příjemcům?', 'Deliver the message to the selected audience?', 'Nachricht an die ausgewählten Empfänger zustellen?', 'Dostarczyć wiadomość wybranym odbiorcom?')
+      : tr('Zrušit dosud nedoručenou zprávu?', 'Cancel this undelivered message?', 'Noch nicht zugestellte Nachricht abbrechen?', 'Anulować niedostarczoną wiadomość?');
+    if (!window.confirm(item.injectNumber + ' — ' + item.title + '\n' + prompt)) return;
+    dispatchLock.current = true;
+    setDispatchBusy(true);
+    setActionError(null);
+    try {
+      const fresh = await apiClient.getScenarioInject(eventId, item.id);
+      if (!mountedRef.current) return;
+      const inject = fresh.data;
+      if (!fresh.ok || !inject || inject.eventId !== eventId || !isSimpleDispatch(inject) || inject.designReadOnly ||
+          inject.updatedAt !== item.updatedAt || ['RELEASED', 'CANCELLED'].includes(inject.status) ||
+          (kind === 'release' && !canReleaseNow(inject))) {
+        throw new Error('Dispatch changed');
+      }
+      const result = kind === 'release'
+        ? await apiClient.releaseScenarioInject(eventId, inject.id)
+        : await apiClient.cancelScenarioInject(eventId, inject.id);
+      if (!result.ok) throw new Error('Dispatch action failed');
+      if (mountedRef.current) setCreateStatus(inject.injectNumber + ' · ' +
+        (kind === 'release'
+          ? tr('Doručeno', 'Delivered', 'Zugestellt', 'Dostarczono')
+          : tr('Zrušeno', 'Cancelled', 'Abgebrochen', 'Anulowano')));
+    } catch {
+      if (mountedRef.current) setActionError(tr(
+        'Akci nelze potvrdit. Zkontrolujte aktuální stav před dalším pokusem.',
+        'Could not confirm the action. Check the current status before retrying.',
+        'Aktion konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch den aktuellen Status.',
+        'Nie udało się potwierdzić akcji. Przed ponowną próbą sprawdź aktualny stan.'));
+    } finally {
+      if (mountedRef.current) {
+        await Promise.all([loadDispatches(), loadBriefings(true)]);
+        if (mountedRef.current) setDispatchBusy(false);
+      }
+      dispatchLock.current = false;
+    }
+  };
+
+  const visibleDispatches = (dispatches ?? []).filter(item =>
+    showDispatchHistory || !['RELEASED', 'CANCELLED'].includes(item.status));
   const listedNew = briefingsData?.newBriefings ?? [];
   const rawNew = listedNew.filter(b => !confirmedReceipts.has(b.deliveryId));
   const rawEarlier = [
@@ -460,7 +555,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           </Link>
           <button
             type="button"
-            onClick={() => void loadBriefings()}
+            onClick={() => void Promise.all([loadBriefings(), loadDispatches()])}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -501,6 +596,63 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
               {tr('Zkusit znovu', 'Retry', 'Erneut versuchen', 'Spróbuj ponownie')}
             </button>
           </div>
+        )}
+
+        {canReadDispatches && (
+          <section className={styles.card} aria-label={tr('Fronta zpráv režie', 'Controller message queue', 'Nachrichtenwarteschlange der Leitung', 'Kolejka wiadomości kierownictwa')}>
+            <div className={styles.cardTop}>
+              <h2 className={styles.cardTitle}>{tr('Fronta zpráv režie', 'Controller message queue', 'Nachrichtenwarteschlange der Leitung', 'Kolejka wiadomości kierownictwa')}</h2>
+              <div className={styles.cardActions}>
+                <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={showDispatchHistory} onChange={e => setShowDispatchHistory(e.target.checked)} />
+                  {tr('Včetně historie', 'Include history', 'Mit Verlauf', 'Z historią')}
+                </label>
+                <Link className="btn btn-secondary" href={`/events/${eventId}/scenario/control`}>
+                  {tr('Řízení scénáře', 'Scenario control', 'Szenariosteuerung', 'Sterowanie scenariuszem')}
+                </Link>
+                <button type="button" className="btn btn-secondary" disabled={dispatchLoading || dispatchBusy}
+                  onClick={() => void loadDispatches()}><RefreshCw size={13} /> {t('action.refresh')}</button>
+              </div>
+            </div>
+            <p className={styles.cardBody}>{tr(
+              'Jednoduché scénářové zprávy bez dalších akcí. Složitější vstupy upravujte v řízení scénáře.',
+              'Simple scenario messages without additional effects. Manage complex injects in Scenario Control.',
+              'Einfache Szenarionachrichten ohne zusätzliche Aktionen. Komplexe Einspielungen werden in der Szenariosteuerung verwaltet.',
+              'Proste wiadomości scenariusza bez dodatkowych akcji. Złożone zdarzenia obsługuj w sterowaniu scenariuszem.')}</p>
+            {dispatchLoading ? <p role="status">{tr('Načítám…', 'Loading…', 'Wird geladen…', 'Wczytywanie…')}</p> : dispatchError ? (
+              <div role="alert" className={styles.alertBox}>{dispatchError}</div>
+            ) : visibleDispatches.length === 0 ? (
+              <p className={styles.cardBody}>{tr('Žádné zprávy v tomto pohledu.', 'No messages in this view.', 'Keine Nachrichten in dieser Ansicht.', 'Brak wiadomości w tym widoku.')}</p>
+            ) : visibleDispatches.map(item => {
+              const terminal = ['RELEASED', 'CANCELLED'].includes(item.status);
+              const audience = item.targets.map(target => target.targetType === 'EVENT'
+                ? term('EVENT', (c, e) => tr(c, e, e, e), locale)
+                : target.targetType === 'UNIT'
+                  ? target.unitName || term('UNIT', (c, e) => tr(c, e, e, e), locale)
+                  : target.userFullName || term('USER', (c, e) => tr(c, e, e, e), locale)).join(', ');
+              return <div key={item.id} className={styles.resources}>
+                <div className={styles.cardTop}>
+                  <div className={styles.metaRow}>
+                    <RecordIdentifier id={item.injectNumber} prefix="" />
+                    <strong style={{ overflowWrap: 'anywhere' }}>{item.participantTitle || item.title}</strong>
+                    <span className={styles.time}>{term(item.status, (c, e) => tr(c, e, e, e), locale)}</span>
+                  </div>
+                  <div className={styles.cardActions}>
+                    {!terminal && !item.designReadOnly && canPublishBriefing && canReleaseNow(item) && (
+                      <button type="button" className="btn btn-primary" disabled={dispatchBusy}
+                        onClick={() => void runDispatchAction(item, 'release')}>{tr('Doručit', 'Deliver', 'Zustellen', 'Dostarcz')}</button>
+                    )}
+                    {!terminal && !item.designReadOnly && canCreateBriefing && (
+                      <button type="button" className="btn btn-secondary" disabled={dispatchBusy}
+                        onClick={() => void runDispatchAction(item, 'cancel')}>{tr('Zrušit', 'Cancel', 'Abbrechen', 'Anuluj')}</button>
+                    )}
+                  </div>
+                </div>
+                <div className={styles.time}>{audience}{item.scheduledAt ? ' · ' + tr('Scénářový čas', 'Scenario time', 'Szenariozeit', 'Czas scenariusza') + ': ' + formatTime(item.scheduledAt) : ''}</div>
+                <details><summary style={{ fontSize: 12, cursor: 'pointer' }}>{tr('Obsah zprávy', 'Message content', 'Nachrichteninhalt', 'Treść wiadomości')}</summary><p className={styles.cardBody}>{item.participantContent}</p></details>
+              </div>;
+            })}
+          </section>
         )}
 
         {allCount > 0 && (
@@ -649,7 +801,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           </>
         )}
       </div>
-      {createOpen && (
+      {createOpen && canCreateBriefing && (
         <div
           className="dialog-overlay"
           onClick={(e) => {
@@ -823,7 +975,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                       <select
                         id="briefing-delivery-mode"
                         disabled={creating}
-                        value={!canPublishBriefing && draft.deliveryMode === 'IMMEDIATE' ? 'QUEUE' : draft.deliveryMode}
+                        value={!canPublishBriefing ? 'QUEUE' : draft.deliveryMode}
                         onChange={(e) =>
                           setDraft((prev) => ({
                             ...prev,
@@ -836,15 +988,15 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                             {tr('Doručit ihned', 'Deliver immediately', 'Sofort zustellen', 'Dostarcz natychmiast')}
                           </option>
                         )}
-                        <option value="SCHEDULED">
+                        {canPublishBriefing && <option value="SCHEDULED">
                           {tr('Naplánovat podle času scénáře', 'Schedule at scenario time', 'Zur Szenariozeit planen', 'Zaplanuj w czasie scenariusza')}
-                        </option>
+                        </option>}
                         <option value="QUEUE">
                           {tr('Uložit do fronty scénáře', 'Queue in Scenario Studio', 'Im Szenario-Studio einreihen', 'Zapisz w scenariuszu')}
                         </option>
                       </select>
                     </div>
-                    {draft.deliveryMode === 'SCHEDULED' && (
+                    {canPublishBriefing && draft.deliveryMode === 'SCHEDULED' && (
                       <div>
                         <label className="field-label" htmlFor="briefing-scheduled-at">
                           {tr('Čas doručení', 'Scheduled time', 'Geplante Zeit', 'Zaplanowany czas')}
@@ -878,7 +1030,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                     ? tr('Odesílám…', 'Sending…', 'Wird gesendet…', 'Wysyłanie…')
                     : draft.deliveryMode === 'IMMEDIATE' && canPublishBriefing
                       ? tr('Vytvořit a doručit', 'Create & deliver', 'Erstellen & zustellen', 'Utwórz i dostarcz')
-                      : draft.deliveryMode === 'SCHEDULED'
+                      : canPublishBriefing && draft.deliveryMode === 'SCHEDULED'
                         ? tr('Naplánovat briefing', 'Schedule briefing', 'Briefing planen', 'Zaplanuj odprawę')
                         : tr('Uložit do fronty scénáře', 'Queue in Scenario Studio', 'Im Szenario-Studio einreihen', 'Zapisz w scenariuszu')}
                 </button>
