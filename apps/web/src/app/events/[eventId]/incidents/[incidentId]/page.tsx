@@ -16,6 +16,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import {
   AlertTriangle,
   Briefcase,
@@ -96,7 +97,7 @@ export default function IncidentDetailPage() {
     try {
       const res = await apiClient.getResourceTimeline(incidentId);
       if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
+        setTimelineItems(Array.isArray(res.data.items) ? res.data.items.filter(item => item.eventId === eventId) : []);
       }
     } catch (err) {
       console.error('Failed to load incident timeline', err);
@@ -610,10 +611,10 @@ export default function IncidentDetailPage() {
                     style={{ width: '100%' }}
                     disabled={addingRel}
                   >
-                    <option value="AFFECTS">{cs ? 'Ovlivňuje' : 'Affects'}</option>
-                    <option value="TARGETS">{cs ? 'Cílí na' : 'Targets'}</option>
-                    <option value="ORIGINATED_FROM">{cs ? 'Pochází z' : 'Originated from'}</option>
-                    <option value="RELATED_TO">{cs ? 'Souvisí s' : 'Related to'}</option>
+                    <option value="AFFECTS">{relationshipTypeLabel(locale, 'AFFECTS')}</option>
+                    <option value="TARGETS">{relationshipTypeLabel(locale, 'TARGETS')}</option>
+                    <option value="ORIGINATED_FROM">{relationshipTypeLabel(locale, 'ORIGINATED_FROM')}</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
                   </select>
                 </div>
 
