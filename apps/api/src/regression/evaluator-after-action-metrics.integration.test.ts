@@ -95,6 +95,12 @@ test('AAR totals all observations and counts only authorized task records across
     assert.deepEqual(report.taskCompletion, { completed: 2, eligible: 4, cancelled: 251 });
     assert.equal(report.recentObservations.length, 25);
     assert.equal(report.recentObservations[0]?.note, 'Observation 129');
+    const pageTwo = await evaluation.listObservations(eventId, { page: 2, limit: 50 }, analyst);
+    const pageThree = await evaluation.listObservations(eventId, { page: 3, limit: 50 }, analyst);
+    assert.equal(pageTwo.length, 50);
+    assert.equal(pageTwo[0]?.note, 'Observation 79');
+    assert.equal(pageThree.length, 30);
+    assert.equal(pageThree[0]?.note, 'Observation 29');
     assert.equal(report.recentObservations[0]?.targetUnitId, null);
     assert.equal(report.recentObservations[0]?.targetUnitName, undefined);
 

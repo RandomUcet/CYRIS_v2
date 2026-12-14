@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
@@ -26,6 +26,7 @@ import {
   EvaluationObservationRecordTypes,
   type EvaluationObservationRecordType,
   type EvaluationObjectiveItem,
+  type EvaluationCriterionItem,
   type EvaluationObservationItem,
 } from '@cyris/contracts';
 import { observationCopy } from './observation-copy';
@@ -48,10 +49,17 @@ const observationRecordLabels: Record<EvaluationObservationRecordType, string> =
 type ObservationResult = NonNullable<EvaluationObservationItem['result']>;
 
 export default function EvaluationPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
+  return <EvaluationWorkspace key={scope} eventId={eventId} />;
+}
+
+function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const tr = (label: string) => workspaceLabel(locale, label);
@@ -62,11 +70,15 @@ export default function EvaluationPage() {
 
   const [objectives, setObjectives] = useState<EvaluationObjectiveItem[]>([]);
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
+  const [observationPage, setObservationPage] = useState(1);
+  const pageSize = 50;
+  const latestLoad = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
+  const [selectedCriterionId, setSelectedCriterionId] = useState('');
   const [relatedRecordId, setRelatedRecordId] = useState('');
   const [relatedRecordType, setRelatedRecordType] = useState<EvaluationObservationRecordType>('evidence');
   const [note, setNote] = useState('');
@@ -83,46 +95,79 @@ export default function EvaluationPage() {
   const [newObjDesc, setNewObjDesc] = useState('');
   const [newObjWeight, setNewObjWeight] = useState('1.0');
   const [submittingObj, setSubmittingObj] = useState(false);
+  const [objectiveError, setObjectiveError] = useState('');
+  const [lockError, setLockError] = useState('');
   useDialogAccessibility(showAddObjModal, () => { if (!submittingObj) setShowAddObjModal(false); });
 
   const [locking, setLocking] = useState(false);
+  const local = (cs: string, en: string, de: string, pl: string) => locale === 'cs' ? cs : locale === 'de' ? de : locale === 'pl' ? pl : en;
+  const [criterionObjectiveId, setCriterionObjectiveId] = useState('');
+  const [criterionDescription, setCriterionDescription] = useState('');
+  const [criterionType, setCriterionType] = useState<EvaluationCriterionItem['measurementType']>('SCORE');
+  const [criterionMaximum, setCriterionMaximum] = useState('');
+  const [criterionSaving, setCriterionSaving] = useState(false);
+  const [criterionError, setCriterionError] = useState('');
+  const criterionObjective = objectives.find(o => o.id === criterionObjectiveId);
+  const selectedObjective = objectives.find(o => o.id === selectedObjectiveId);
+  const selectedCriterion = selectedObjective?.criteria.find(c => c.id === selectedCriterionId);
+  const evaluationClosed = objectives.some(o => o.status === 'LOCKED' || o.status === 'PUBLISHED');
+  const measurementLabels: Record<EvaluationCriterionItem['measurementType'], string> = {
+    OBSERVATION: local('Pozorování', 'Observation', 'Beobachtung', 'Obserwacja'),
+    BOOLEAN: local('Ano / ne', 'Yes / no', 'Ja / nein', 'Tak / nie'),
+    SCALE: local('Stupnice', 'Scale', 'Skala', 'Skala'),
+    SCORE: local('Body', 'Score', 'Punkte', 'Punkty'),
+  };
+  const criterionLabel = local('Kritérium', 'Criterion', 'Kriterium', 'Kryterium');
+  const maximumLabel = local('Maximum bodů', 'Maximum score', 'Maximalpunktzahl', 'Maksymalna liczba punktów');
+  const addCriterionLabel = local('Přidat kritérium', 'Add criterion', 'Kriterium hinzufügen', 'Dodaj kryterium');
+  const scoreLimit = selectedCriterion?.maximumScore ?? 100;
+  useDialogAccessibility(Boolean(criterionObjective), () => {
+    if (!criterionSaving) setCriterionObjectiveId('');
+  });
 
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId);
   const canObserve = !viewAs && !previewInvalid && hasPermission('evaluation.observe', eventId);
 
-  const fetchData = async () => {
+  const fetchData = async (page = observationPage) => {
+    const loadId = ++latestLoad.current;
     setLoading(true);
     setError(null);
     try {
       const [objsRes, obsRes] = await Promise.all([
         apiClient.listEvaluationObjectives(eventId),
-        apiClient.listEvaluationObservations(eventId),
+        apiClient.listEvaluationObservations(eventId, { page, limit: pageSize }),
       ]);
-
-      if (objsRes.ok && objsRes.data) {
-        setObjectives(objsRes.data);
+      if (loadId !== latestLoad.current) return;
+      if (!objsRes.ok || !objsRes.data || !obsRes.ok || !obsRes.data) {
+        throw new Error(objsRes.error || obsRes.error || local('Vyhodnocení se nepodařilo načíst.', 'Could not load evaluation.', 'Auswertung konnte nicht geladen werden.', 'Nie udało się wczytać oceny.'));
       }
-      if (obsRes.ok && obsRes.data) {
-        setObservations(obsRes.data);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to load evaluation data');
+      setObjectives(objsRes.data);
+      setObservations(obsRes.data);
+      setObservationPage(page);
+    } catch (err) {
+      if (loadId === latestLoad.current) setError(err instanceof Error ? err.message : copy.saveError);
     } finally {
-      setLoading(false);
+      if (loadId === latestLoad.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (eventId) {
-      setRelatedRecordId('');
-      fetchData();
-    }
+    void fetchData(1);
+    return () => { latestLoad.current++; };
   }, [eventId]);
 
   const handleFastObservationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canObserve || savingObservation) return;
+    if (!canObserve || savingObservation || evaluationClosed) return;
+    if ((selectedObjectiveId && !selectedObjective) || (selectedCriterionId && !selectedCriterion)) {
+      setSaveError(copy.saveError);
+      return;
+    }
+    if (score !== '' && (!Number.isInteger(score) || score < 0 || score > scoreLimit)) {
+      setSaveError(local('Zadejte platný počet bodů.', 'Enter a valid score.', 'Geben Sie eine gültige Punktzahl ein.', 'Wpisz prawidłową liczbę punktów.'));
+      return;
+    }
     if (!note.trim()) {
       setSaveError(copy.missingNote);
       return;
@@ -134,8 +179,9 @@ export default function EvaluationPage() {
     try {
       const res = await apiClient.createEvaluationObservation(eventId, {
         objectiveId: selectedObjectiveId || undefined,
+        criterionId: selectedCriterion?.id,
         relatedResourceId: relatedRecordId || undefined,
-        observationType: 'NOTE',
+        observationType: selectedCriterion ? 'CRITERION_EVALUATION' : 'NOTE',
         note: note.trim(),
         result: result || undefined,
         score: score !== '' ? Number(score) : undefined,
@@ -147,7 +193,8 @@ export default function EvaluationPage() {
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, 50));
+        if (observationPage === 1) setObservations(current => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, pageSize));
+        await fetchData(1);
       } else {
         setSaveError(res.status === 404 && relatedRecordId ? copy.recordUnavailable : copy.saveError);
       }
@@ -158,38 +205,85 @@ export default function EvaluationPage() {
     }
   };
 
+  const openCriterion = (objectiveId: string) => {
+    setCriterionDescription('');
+    setCriterionType('SCORE');
+    setCriterionMaximum('');
+    setCriterionError('');
+    setCriterionObjectiveId(objectiveId);
+  };
+
+  const handleCreateCriterion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManage || previewInvalid || evaluationClosed || !criterionObjective || criterionSaving) return;
+    const description = criterionDescription.trim();
+    const maximum = criterionMaximum === '' ? undefined : Number(criterionMaximum);
+    if (!description || (maximum !== undefined && (!Number.isInteger(maximum) || maximum < 1 || maximum > 2147483647))) {
+      setCriterionError(local('Zkontrolujte popis a maximální počet bodů.', 'Check the description and maximum score.', 'Prüfen Sie Beschreibung und Maximalpunktzahl.', 'Sprawdź opis i maksymalną liczbę punktów.'));
+      return;
+    }
+    const objectiveId = criterionObjective.id;
+    setCriterionSaving(true);
+    setCriterionError('');
+    try {
+      const response = await apiClient.createEvaluationCriterion(eventId, objectiveId, {
+        description,
+        measurementType: criterionType,
+        maximumScore: maximum,
+        sequence: Math.max(-1, ...criterionObjective.criteria.map(c => c.sequence)) + 1,
+      });
+      if (!response.ok || !response.data) throw new Error('Criterion creation failed');
+      const saved = response.data;
+      setObjectives(current => current.map(o => o.id === objectiveId
+        ? { ...o, criteria: [...o.criteria.filter(c => c.id !== saved.id), saved].sort((a, b) => a.sequence - b.sequence) }
+        : o));
+      setCriterionObjectiveId('');
+    } catch {
+      setCriterionError(local('Kritérium se nepodařilo uložit.', 'Could not save the criterion.', 'Kriterium konnte nicht gespeichert werden.', 'Nie udało się zapisać kryterium.'));
+    } finally {
+      setCriterionSaving(false);
+    }
+  };
+
   const handleCreateObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newObjCode.trim() || !newObjTitle.trim()) return;
-
+    if (!canManage || evaluationClosed || submittingObj) return;
+    const weight = Number(newObjWeight);
+    if (!newObjCode.trim() || !newObjTitle.trim() || !newObjDesc.trim() || !Number.isInteger(weight) || weight < 1 || weight > 2147483647) {
+      setObjectiveError(local('Vyplňte kód, název, popis a kladnou celočíselnou váhu.', 'Enter a code, title, description and positive whole-number weight.', 'Geben Sie Code, Titel, Beschreibung und ein positives ganzzahliges Gewicht ein.', 'Wpisz kod, tytuł, opis i dodatnią wagę całkowitą.'));
+      return;
+    }
     setSubmittingObj(true);
+    setObjectiveError('');
     try {
       const res = await apiClient.createEvaluationObjective(eventId, {
-        code: newObjCode.trim(),
-        title: newObjTitle.trim(),
-        description: newObjDesc.trim(),
-        weight: Number(newObjWeight) || 1,
-        status: 'ACTIVE',
+        code: newObjCode.trim(), title: newObjTitle.trim(), description: newObjDesc.trim(), weight, status: 'ACTIVE',
       });
-
-      if (res.ok && res.data) {
-        setShowAddObjModal(false);
-        setNewObjCode('');
-        setNewObjTitle('');
-        setNewObjDesc('');
-        fetchData();
-      }
+      if (!res.ok || !res.data) throw new Error('Objective creation failed');
+      setShowAddObjModal(false);
+      setNewObjCode('');
+      setNewObjTitle('');
+      setNewObjDesc('');
+      setNewObjWeight('1');
+      await fetchData();
+    } catch {
+      setObjectiveError(local('Cíl se nepodařilo uložit.', 'Could not save the objective.', 'Ziel konnte nicht gespeichert werden.', 'Nie udało się zapisać celu.'));
     } finally {
       setSubmittingObj(false);
     }
   };
 
   const handleLockEvaluation = async () => {
-    if (!confirm('Lock evaluation? This prevents further edits to live observations.')) return;
+    if (!canLock || locking || evaluationClosed || loading || error || objectives.length === 0) return;
+    if (!confirm(local('Uzamknout vyhodnocení? Další úpravy nebudou možné.', 'Lock evaluation? Further edits will be disabled.', 'Auswertung sperren? Weitere Änderungen sind nicht möglich.', 'Zablokować ocenę? Dalsze zmiany nie będą możliwe.'))) return;
     setLocking(true);
+    setLockError('');
     try {
-      await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
-      fetchData();
+      const res = await apiClient.lockEvaluation(eventId, { reason: 'Exercise evaluation phase locked.' });
+      if (!res.ok) throw new Error('Lock failed');
+      await fetchData();
+    } catch {
+      setLockError(local('Vyhodnocení se nepodařilo uzamknout.', 'Could not lock evaluation.', 'Auswertung konnte nicht gesperrt werden.', 'Nie udało się zablokować oceny.'));
     } finally {
       setLocking(false);
     }
@@ -202,7 +296,7 @@ export default function EvaluationPage() {
       actions={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
-            onClick={fetchData}
+            onClick={() => void fetchData()}
             className="btn btn-secondary"
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
           >
@@ -219,7 +313,8 @@ export default function EvaluationPage() {
           </button>
           {canManage && (
             <button
-              onClick={() => setShowAddObjModal(true)}
+              onClick={() => { setObjectiveError(''); setShowAddObjModal(true); }}
+              disabled={evaluationClosed || loading || Boolean(error)}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -230,7 +325,7 @@ export default function EvaluationPage() {
           {canLock && (
             <button
               onClick={handleLockEvaluation}
-              disabled={locking}
+              disabled={locking || evaluationClosed || loading || Boolean(error) || objectives.length === 0}
               className="btn btn-ghost"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}
             >
@@ -242,6 +337,7 @@ export default function EvaluationPage() {
       }
     >
       <div style={{ padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1400px' }}>
+        {lockError && <p role="alert">{lockError}</p>}
         {/* Navigation Tabs */}
         <div
           style={{
@@ -269,7 +365,7 @@ export default function EvaluationPage() {
               }}
             >
               <Eye size={14} />
-              Live Observations & Field Notes ({observations.length})
+              {local('Průběžná pozorování', 'Live observations', 'Laufende Beobachtungen', 'Bieżące obserwacje')}
             </button>
             <button
               onClick={() => router.push(`/events/${eventId}/evaluation`)}
@@ -299,7 +395,7 @@ export default function EvaluationPage() {
         {loading ? (
           <LoadingState message={tr("Loading evaluation framework...")} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchData} />
+          <ErrorState message={error} onRetry={() => void fetchData()} />
         ) : activeTab === 'OBSERVATIONS' ? (
           <div className={canObserve ? styles.withAuthoring : undefined}>
             {/* Left Column: Observations Log */}
@@ -329,13 +425,13 @@ export default function EvaluationPage() {
               >
                 <span>{tr("Recorded Live Observations")}</span>
                 <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontWeight: 500 }}>
-                  {observations.length} total
+                  {local('Na stránce', 'On this page', 'Auf dieser Seite', 'Na tej stronie')}: {observations.length}
                 </span>
               </div>
 
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                  No evaluator observations recorded yet. Use the logger on the right to record field observations.
+                  {observationPage > 1 ? local('Na této stránce nejsou další pozorování.', 'No more observations on this page.', 'Keine weiteren Beobachtungen auf dieser Seite.', 'Brak dalszych obserwacji na tej stronie.') : local('Zatím nejsou zaznamenána žádná pozorování.', 'No observations recorded yet.', 'Noch keine Beobachtungen erfasst.', 'Nie zapisano jeszcze obserwacji.')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -400,6 +496,7 @@ export default function EvaluationPage() {
                         </div>
                       </div>
 
+                      {obs.criterionDescription && <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>{criterionLabel}: {obs.criterionDescription}</div>}
                       <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-main)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
                         {obs.note}
                       </p>
@@ -418,6 +515,13 @@ export default function EvaluationPage() {
                   })}
                 </div>
               )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '12px 16px' }}>
+                <button type="button" className="btn btn-secondary" disabled={observationPage === 1 || savingObservation}
+                  onClick={() => void fetchData(observationPage - 1)}>{local('Předchozí', 'Previous', 'Zurück', 'Poprzednia')}</button>
+                <span>{local('Strana', 'Page', 'Seite', 'Strona')} {observationPage}</span>
+                <button type="button" className="btn btn-secondary" disabled={observations.length < pageSize || savingObservation}
+                  onClick={() => void fetchData(observationPage + 1)}>{local('Další', 'Next', 'Weiter', 'Następna')}</button>
+              </div>
             </div>
 
             {/* Right Column: Fast Live Observation Form */}
@@ -459,7 +563,7 @@ export default function EvaluationPage() {
                     id={`${formId}-objective`}
                     disabled={savingObservation}
                     value={selectedObjectiveId}
-                    onChange={(e) => setSelectedObjectiveId(e.target.value)}
+                    onChange={(e) => { setSelectedObjectiveId(e.target.value); setSelectedCriterionId(''); setScore(''); }}
                     style={{
                       width: '100%',
                       padding: '6px 8px',
@@ -479,6 +583,20 @@ export default function EvaluationPage() {
                   </select>
                 </div>
 
+                {selectedObjective && selectedObjective.criteria.length > 0 && (
+                  <div>
+                    <label htmlFor={`${formId}-criterion`} className="field-label">{criterionLabel}</label>
+                    <select id={`${formId}-criterion`} className="field-input" value={selectedCriterionId}
+                      disabled={savingObservation || evaluationClosed}
+                      onChange={e => { setSelectedCriterionId(e.target.value); setScore(''); }}>
+                      <option value="">{copy.general}</option>
+                      {selectedObjective.criteria.map(c => (
+                        <option key={c.id} value={c.id}>{c.description} · {measurementLabels[c.measurementType]}</option>
+                      ))}
+                    </select>
+                    {selectedCriterion?.maximumScore != null && <small>{maximumLabel}: {scoreLimit}</small>}
+                  </div>
+                )}
                 <div>
                   <label htmlFor={`${formId}-record-type`} className="field-label">{copy.recordType}</label>
                   <select
@@ -565,7 +683,8 @@ export default function EvaluationPage() {
                       disabled={savingObservation}
                       type="number"
                       min="0"
-                      max="100"
+                      max={scoreLimit}
+                      step={1}
                       value={score}
                       onChange={(e) => setScore(e.target.value ? Number(e.target.value) : '')}
                       style={{
@@ -584,7 +703,7 @@ export default function EvaluationPage() {
 
                 <button
                   type="submit"
-                  disabled={savingObservation}
+                  disabled={savingObservation || evaluationClosed}
                   className="btn btn-primary"
                   style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '6px' }}
                 >
@@ -612,7 +731,7 @@ export default function EvaluationPage() {
                   <th style={{ padding: '10px 16px' }}>{tr("Title & Description")}</th>
                   <th style={{ padding: '10px 16px', width: '120px' }}>{tr("Category")}</th>
                   <th style={{ padding: '10px 16px', width: '90px' }}>{tr("Weight")}</th>
-                  <th style={{ padding: '10px 16px', width: '130px' }}>{tr("Criteria Count")}</th>
+                  <th style={{ padding: '10px 16px', minWidth: '180px' }}>{local('Kritéria', 'Criteria', 'Kriterien', 'Kryteria')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -641,7 +760,20 @@ export default function EvaluationPage() {
                         {obj.weight ?? 1.0}
                       </td>
                       <td style={{ padding: '12px 16px', color: 'var(--color-text-dim)' }}>
-                        {obj.criteria?.length || 0} criteria
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {obj.criteria.map(c => (
+                            <div key={c.id} style={{ overflowWrap: 'anywhere' }}>
+                              <div style={{ color: 'var(--color-text-main)' }}>{c.description}</div>
+                              <small>{measurementLabels[c.measurementType]}{c.maximumScore != null ? ` · ${maximumLabel}: ${c.maximumScore}` : ''}</small>
+                            </div>
+                          ))}
+                          {obj.criteria.length === 0 && <span>—</span>}
+                          {canManage && !previewInvalid && !evaluationClosed && (
+                            <button type="button" className="btn btn-secondary" onClick={() => openCriterion(obj.id)}>
+                              <Plus size={12} /> {addCriterionLabel}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -652,9 +784,40 @@ export default function EvaluationPage() {
         )}
       </div>
 
+      {criterionObjective && canManage && !previewInvalid && !evaluationClosed && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!criterionSaving) setCriterionObjectiveId(''); }}>
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={addCriterionLabel}
+            style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+            <h3>{addCriterionLabel}</h3>
+            <p>{criterionObjective.code} — {criterionObjective.title}</p>
+            <form onSubmit={handleCreateCriterion} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {criterionError && <p role="alert">{criterionError}</p>}
+              <label className="field-label" htmlFor={`${formId}-criterion-description`}>{criterionLabel}</label>
+              <textarea className="field-input" id={`${formId}-criterion-description`} required rows={3}
+                maxLength={2000} disabled={criterionSaving} value={criterionDescription}
+                onChange={e => setCriterionDescription(e.target.value)} />
+              <label className="field-label" htmlFor={`${formId}-criterion-type`}>{local('Způsob hodnocení', 'Measurement type', 'Messverfahren', 'Typ pomiaru')}</label>
+              <select className="field-input" id={`${formId}-criterion-type`} disabled={criterionSaving} value={criterionType}
+                onChange={e => { setCriterionType(e.target.value as EvaluationCriterionItem['measurementType']); setCriterionMaximum(''); }}>
+                {Object.entries(measurementLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              {(criterionType === 'SCORE' || criterionType === 'SCALE') && <>
+                <label className="field-label" htmlFor={`${formId}-criterion-maximum`}>{maximumLabel}</label>
+                <input className="field-input" id={`${formId}-criterion-maximum`} type="number" min={1} max={2147483647} step={1}
+                  disabled={criterionSaving} value={criterionMaximum} onChange={e => setCriterionMaximum(e.target.value)} />
+              </>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn btn-secondary" disabled={criterionSaving} onClick={() => setCriterionObjectiveId('')}>{tr('Cancel')}</button>
+                <button type="submit" className="btn btn-primary" disabled={criterionSaving}>{criterionSaving ? copy.saving : addCriterionLabel}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* New Objective Modal */}
-      {showAddObjModal && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setShowAddObjModal(false)}>
+      {showAddObjModal && canManage && !evaluationClosed && (
+        <div className="modal-backdrop" role="presentation" onClick={() => { if (!submittingObj) setShowAddObjModal(false); }}>
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-label="Add Evaluation Objective" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
               <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)' }}>
@@ -666,6 +829,7 @@ export default function EvaluationPage() {
             </div>
 
             <form onSubmit={handleCreateObjective} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {objectiveError && <p role="alert">{objectiveError}</p>}
               <div>
                 <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '4px' }}>
                   Objective Code *
@@ -673,6 +837,7 @@ export default function EvaluationPage() {
                 <input
                   type="text"
                   value={newObjCode}
+                  maxLength={64}
                   onChange={(e) => setNewObjCode(e.target.value)}
                   placeholder="e.g. OBJ-INC-01"
                   style={{
@@ -696,6 +861,7 @@ export default function EvaluationPage() {
                 <input
                   type="text"
                   value={newObjTitle}
+                  maxLength={255}
                   onChange={(e) => setNewObjTitle(e.target.value)}
                   placeholder="e.g. Timely Initial Incident Assessment"
                   style={{
@@ -717,6 +883,8 @@ export default function EvaluationPage() {
                 </label>
                 <textarea
                   value={newObjDesc}
+                  required
+                  maxLength={5000}
                   onChange={(e) => setNewObjDesc(e.target.value)}
                   rows={3}
                   placeholder="Details of performance expectations..."
@@ -738,9 +906,10 @@ export default function EvaluationPage() {
                 </label>
                 <input
                   type="number"
-                  step="0.1"
-                  min="0.1"
-                  max="10"
+                  step="1"
+                  min="1"
+                  max="2147483647"
+                  required
                   value={newObjWeight}
                   onChange={(e) => setNewObjWeight(e.target.value)}
                   style={{
