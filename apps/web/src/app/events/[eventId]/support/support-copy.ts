@@ -51,6 +51,8 @@ export interface SupportCopy {
   replyError: string;
   resolveError: string;
   assignError: string;
+  assignmentChanged: string;
+  claimRequest: string;
   assignedResponder: string;
   assignAria: string;
   unassigned: string;
@@ -122,6 +124,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Odpověď se nepodařilo odeslat. Zkontrolujte poslední zprávy a zkuste to znovu.',
     resolveError: 'Žádost se nepodařilo uzavřít. Zkontrolujte poslední zprávy a zkuste to znovu.',
     assignError: 'Přiřazení se nezdařilo.',
+    assignmentChanged: 'Žádost se mezitím změnila. Ověřte aktuální přiřazení, než to zkusíte znovu.',
+    claimRequest: 'Převzít žádost',
     assignedResponder: 'Přiřazeno podpoře',
     assignAria: 'Přiřadit žádost členovi podpory',
     unassigned: 'Nepřiřazeno',
@@ -200,6 +204,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'The reply could not be sent. Check the latest messages and try again.',
     resolveError: 'The request could not be resolved. Check the latest messages and try again.',
     assignError: 'Assignment failed.',
+    assignmentChanged: 'The request changed. Check its current assignment before trying again.',
+    claimRequest: 'Take this request',
     assignedResponder: 'Assigned responder',
     assignAria: 'Assign support request',
     unassigned: 'Unassigned',
@@ -278,6 +284,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Die Antwort konnte nicht gesendet werden. Prüfen Sie die letzten Nachrichten und versuchen Sie es erneut.',
     resolveError: 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.',
     assignError: 'Zuweisung fehlgeschlagen.',
+    assignmentChanged: 'Die Anfrage wurde geändert. Prüfen Sie die aktuelle Zuweisung vor einem neuen Versuch.',
+    claimRequest: 'Anfrage übernehmen',
     assignedResponder: 'Zugewiesener Bearbeiter',
     assignAria: 'Support-Anfrage zuweisen',
     unassigned: 'Nicht zugewiesen',
@@ -356,6 +364,8 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Nie udało się wysłać odpowiedzi. Sprawdź ostatnie wiadomości i spróbuj ponownie.',
     resolveError: 'Nie udało się zamknąć zgłoszenia. Spróbuj ponownie.',
     assignError: 'Przypisanie nie powiodło się.',
+    assignmentChanged: 'Zgłoszenie się zmieniło. Sprawdź bieżące przypisanie przed kolejną próbą.',
+    claimRequest: 'Przejmij zgłoszenie',
     assignedResponder: 'Przypisany operator',
     assignAria: 'Przypisz zgłoszenie wsparcia',
     unassigned: 'Nieprzypisane',

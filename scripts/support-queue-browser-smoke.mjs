@@ -131,8 +131,16 @@ try {
     await requestButton(manager, primaryTitle).waitFor();
     assert.equal(await requestButton(manager, closedTitle).count(), 0);
     assert.equal(await requestButton(manager, otherTitle).count(), 0);
-    await changeRequest(manager, 'assign', () => assignee.selectOption(fixture.alternate));
+    const claim = manager.getByRole('button', { name: 'Převzít žádost', exact: true });
+    const conversation = manager.getByRole('region', { name: 'Podpora', exact: true });
+    const draft = conversation.getByRole('textbox', { name: 'Odpověď účastníkovi' });
+    await draft.fill('Rozepsaná odpověď během převzetí');
+    await changeRequest(manager, 'assign', () => claim.click());
     await requestButton(manager, primaryTitle).waitFor({ state: 'hidden' });
+    await claim.waitFor({ state: 'hidden' });
+    await conversation.getByRole('heading', { name: primaryTitle, exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), 'Rozepsaná odpověď během převzetí');
+    await changeRequest(manager, 'assign', () => assignee.selectOption(fixture.alternate));
     await active(manager).click();
     await requestButton(manager, primaryTitle).filter({ hasText: 'Dana Hájková' }).waitFor();
 

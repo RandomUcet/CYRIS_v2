@@ -73,6 +73,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
   const queueSearchField = useRef<HTMLInputElement>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
+  const assignmentInFlight = useRef(false);
+  const assignmentRefresh = useRef<object | null>(null);
+  const [checkingAssignment, setCheckingAssignment] = useState(false);
 
   const queueKey = JSON.stringify([page, filter, category, searchTerm]);
   const threadKey = JSON.stringify([queueKey, selectedId]);
@@ -99,6 +102,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     async function load() {
       if (pending) return;
       pending = true;
+      const checking = assignmentRefresh.current;
       try {
         const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED' ? filter : undefined;
         const response = await apiClient.listSupport(eventId, {
@@ -147,6 +151,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         }
       } finally {
         pending = false;
+        if (active && checking && checking === assignmentRefresh.current) {
+          assignmentRefresh.current = null;
+          setCheckingAssignment(false);
+        }
       }
     }
     void load();
@@ -204,7 +212,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     ? ['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
   const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
-  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError;
+  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError && !checkingAssignment;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
 
@@ -288,7 +296,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     }
   }
   async function assignThread(assigneeId: string | null) {
-    if (!thread || !canManage || !canWrite || saving || assigneeState !== 'ready') return;
+    if (!thread || !canManage || !canWrite || saving || assignmentInFlight.current
+        || assigneeState !== 'ready' || thread.status === 'RESOLVED') return;
+    assignmentInFlight.current = true;
     setSaving(true);
     setActionError(null);
     try {
@@ -296,10 +306,17 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         assignedToUserId: assigneeId,
         expectedRevision: thread.revision,
       });
-      if (!result.ok) throw new Error();
+      if (result.status === 409) {
+        setActionError({ target: thread.id, message: copy.assignmentChanged });
+      } else if (!result.ok) {
+        setActionError({ target: thread.id, message: copy.assignError });
+      }
     } catch {
       setActionError({ target: thread.id, message: copy.assignError });
     } finally {
+      assignmentInFlight.current = false;
+      assignmentRefresh.current = {};
+      setCheckingAssignment(true);
       setSaving(false);
       refresh();
     }
@@ -611,6 +628,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                     )}
                     {!thread.assignedToUserId && <small>{copy.autoRoutedNote}</small>}
                   </label>
+                )}
+                {canRespond && !thread.assignedToUserId && thread.status !== 'RESOLVED'
+                    && assignees.some(member => member.id === userId) && (
+                  <button type="button" className="btn btn-primary" disabled={!canWrite || saving || assigneeState !== 'ready'}
+                    onClick={() => void assignThread(userId)}>
+                    {copy.claimRequest}
+                  </button>
                 )}
                 <div className="helpdesk-messages">
                   {thread.messages.map((message, index) => {
