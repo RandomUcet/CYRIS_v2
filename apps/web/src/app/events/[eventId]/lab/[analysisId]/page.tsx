@@ -136,7 +136,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     try {
       const res = await apiClient.getResourceTimeline(analysisId);
       if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
+        setTimelineItems(Array.isArray(res.data.items) ? res.data.items.filter(item => item.eventId === eventId) : []);
       }
     } catch (err) {
       console.error('Failed to load lab timeline', err);

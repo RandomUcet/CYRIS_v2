@@ -577,7 +577,7 @@ export class CyrisApiClient {
     return this.fetchJson<TimelineResponse>(`/events/${eventId}/timeline${q}`, signal);
   }
   async getResourceTimeline(resourceId: string) {
-    return this.fetchJson<any>(`/resources/${resourceId}/timeline`);
+    return this.fetchJson<TimelineResponse>(`/resources/${resourceId}/timeline`);
   }
   async getCaseTimeline(caseId: string) {
     return this.fetchJson<any>(`/cases/${caseId}/timeline`);
