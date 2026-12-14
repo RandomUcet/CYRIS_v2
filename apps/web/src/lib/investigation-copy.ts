@@ -872,6 +872,8 @@ export interface IncidentsCopy {
   titleRequired: string;
   createError: string;
   emptyFiltered: string;
+  listUnavailable: string;
+  listForbidden: string;
 }
 
 const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
@@ -883,7 +885,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Všechny stavy',
     priorityLabel: 'Priorita',
     allPriorities: 'Všechny priority',
-    statuses: { REPORTED: 'Nahlášeno', TRIAGED: 'Vyhodnoceno', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
+    listUnavailable: 'Seznam incidentů se nepodařilo načíst.',
+    listForbidden: 'Seznam incidentů není přístupný.',
+    statuses: { NEW: 'Nový', ACTIVE: 'Aktivní', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
     priorities: { CRITICAL: 'Kritická', HIGH: 'Vysoká', MEDIUM: 'Střední', LOW: 'Nízká' },
     colIdentifier: 'Identifikátor',
     colTitleImpact: 'Název a dopad incidentu',
@@ -913,7 +917,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'All statuses',
     priorityLabel: 'Priority',
     allPriorities: 'All priorities',
-    statuses: { REPORTED: 'Reported', TRIAGED: 'Triaged', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
+    listUnavailable: 'The incident list could not be loaded.',
+    listForbidden: 'The incident list is not accessible.',
+    statuses: { NEW: 'New', ACTIVE: 'Active', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
     priorities: { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' },
     colIdentifier: 'Identifier',
     colTitleImpact: 'Incident title & impact',
@@ -943,7 +949,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Alle Status',
     priorityLabel: 'Priorität',
     allPriorities: 'Alle Prioritäten',
-    statuses: { REPORTED: 'Gemeldet', TRIAGED: 'Bewertet', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
+    listUnavailable: 'Die Vorfallliste konnte nicht geladen werden.',
+    listForbidden: 'Die Vorfallliste ist nicht zugänglich.',
+    statuses: { NEW: 'Neu', ACTIVE: 'Aktiv', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
     priorities: { CRITICAL: 'Kritisch', HIGH: 'Hoch', MEDIUM: 'Mittel', LOW: 'Niedrig' },
     colIdentifier: 'Kennung',
     colTitleImpact: 'Vorfall & Auswirkung',
@@ -973,7 +981,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Wszystkie statusy',
     priorityLabel: 'Priorytet',
     allPriorities: 'Wszystkie priorytety',
-    statuses: { REPORTED: 'Zgłoszony', TRIAGED: 'Oceniony', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
+    listUnavailable: 'Nie udało się wczytać listy incydentów.',
+    listForbidden: 'Lista incydentów jest niedostępna.',
+    statuses: { NEW: 'Nowy', ACTIVE: 'Aktywny', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
     priorities: { CRITICAL: 'Krytyczny', HIGH: 'Wysoki', MEDIUM: 'Średni', LOW: 'Niski' },
     colIdentifier: 'Identyfikator',
     colTitleImpact: 'Tytuł i wpływ incydentu',

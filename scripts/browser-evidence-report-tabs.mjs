@@ -178,7 +178,9 @@ async function checkResourceHistoryScreens(browser, base) {
    ctx=await browser.newContext({locale:'cs',viewport:{width:1440,height:900},serviceWorkers:'block'});
    await ctx.addCookies([{name:'cyris_session',value:'fixture-only',url:base}]);
    const writes=[];
-   let historyMode = 'entries';
+   let historyMode = 'entries', incidentListMode = 'ready';
+   const firstIncident={id,eventId:event,title:'Výpadek přehledu',description:'Předání měření na severu',incidentNumber:'INC-41',status:'NEW',priority:'HIGH',visibility:'EVENT',createdAt:stamp,updatedAt:stamp};
+   const secondIncident={...firstIncident,id:other,title:'Obnova přehledu',description:'Předání měření na jihu',incidentNumber:'INC-42',status:'ACTIVE'};
    await ctx.route(base+'/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
    if(route.request().method()!=='GET'){writes.push(path);return route.abort();}
@@ -194,6 +196,10 @@ async function checkResourceHistoryScreens(browser, base) {
     return route.fulfill({status:historyMode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
    }
    if(path==='/api/resources/'+id+'/timeline')return route.fulfill({json:{items:[{id,resourceId:id,eventId:event,title:'Zapsaná událost cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'},{id:other,eventId:other,title:'Jiné cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'}],total:2,nextCursor:null}});
+   if(path==='/api/events/'+event+'/incidents'){
+    if(incidentListMode !== 'ready')return route.fulfill({status:incidentListMode==='outage'?503:403,json:{message:'Only isolated fixture data'}});
+    return route.fulfill({json:[firstIncident,secondIncident]});
+   }
    if(path==='/api/events/'+event+'/incidents/'+id)return route.fulfill({json:{id,eventId:event,title:'Ukázkový incident',incidentNumber:'INC-41',status:'REPORTED',priority:'HIGH',createdAt:stamp,updatedAt:stamp,relatedResources:[],relationships:[],linkedResources:[]}});
    if(path==='/api/events/'+event+'/lab/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'LAB-41',title:'Ukázkový rozbor',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[]}});
    if(path==='/api/events/'+event+'/forensics/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'FOR-41',priority:'NORMAL',requestedAt:stamp,title:'Ukázková analýza',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[],findings:[],indicators:[],acquisitions:[],documents:[]}});
@@ -245,7 +251,41 @@ async function checkResourceHistoryScreens(browser, base) {
    await reopenTimeline('empty');
    await empty.waitFor();
    console.log('Incident timeline: unavailable, retried in place, denied and confirmed empty are distinct.');
+   await page.goto(base+'/events/'+event+'/incidents?status=REPORTED&priority=HIGH',{waitUntil:'domcontentloaded'});
+   const state=page.getByRole('combobox',{name:'Stav',exact:true});
+   const priority=page.getByRole('combobox',{name:'Priorita',exact:true});
+   const query=page.getByRole('textbox',{name:/Hledat identifikátor, název nebo souhrn incidentu/});
+   const first=page.getByRole('row',{name:/Výpadek přehledu/});
+   const second=page.getByRole('row',{name:/Obnova přehledu/});
+   await first.getByText('Předání měření na severu',{exact:true}).waitFor();
+   assert.equal(await state.inputValue(),'NEW');
+   assert.equal(await second.count(),0);
+   await query.fill('INC-41   mereni severu');
+   await first.waitFor();
+   await page.waitForURL(u=>u.searchParams.get('q')==='INC-41   mereni severu');
+   const refresh=page.getByRole('button',{name:'Obnovit',exact:true});
+   incidentListMode='outage';
+   await refresh.click();
+   await page.getByText('Seznam incidentů se nepodařilo načíst.',{exact:true}).waitFor();
+   assert.equal(await first.count(),0);
+   assert.equal(await page.getByRole('button',{name:/Všechny stavy \(2\)/}).count(),0);
+   incidentListMode='ready';
+   await retry.press('Enter');
+   await first.waitFor();
+   assert.equal(await query.inputValue(),'INC-41   mereni severu');
+   assert.equal(await state.inputValue(),'NEW');
+   assert.equal(await priority.inputValue(),'HIGH');
+   await query.fill('mereni');
+   await state.selectOption('ACTIVE');
+   await second.waitFor();
+   assert.equal(await first.count(),0);
+   incidentListMode='denied';
+   await refresh.click();
+   await page.getByText('Seznam incidentů není přístupný.',{exact:true}).waitFor();
+   assert.equal(await second.count(),0);
+   assert.equal(await retry.count(),0);
    assert.deepEqual(writes,[]);
+   console.log('Incident list renders saved descriptions, searches across code and description, and filters by canonical statuses.');
    console.log('Incident inspector: desktop is open, mobile leaves the timeline clickable and details can be reopened.');
   }finally{await ctx?.close();}
 }
