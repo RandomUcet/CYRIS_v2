@@ -223,6 +223,7 @@ export interface RelationshipsCopy {
   targetCol: string;
   actionsCol: string;
   openRecord: string;
+  linkFromSelected: string;
   inspect: string;
   exploreConnections: string;
   paginationAria: string;
@@ -304,6 +305,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cíl',
     actionsCol: 'Akce',
     openRecord: 'Otevřít záznam',
+    linkFromSelected: 'Propojit z vybraného',
     inspect: 'Detail',
     exploreConnections: 'Zaměřit okolí',
     paginationAria: 'Stránkování tabulky vazeb',
@@ -383,6 +385,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Target',
     actionsCol: 'Actions',
     openRecord: 'Open record',
+    linkFromSelected: 'Link from selected',
     inspect: 'Inspect',
     exploreConnections: 'Focus neighborhood',
     paginationAria: 'Relationship table pagination',
@@ -462,6 +465,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Ziel',
     actionsCol: 'Aktionen',
     openRecord: 'Datensatz öffnen',
+    linkFromSelected: 'Von Auswahl verknüpfen',
     inspect: 'Details',
     exploreConnections: 'Umfeld fokussieren',
     paginationAria: 'Seitennavigation der Tabelle',
@@ -541,6 +545,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cel',
     actionsCol: 'Akcje',
     openRecord: 'Otwórz rekord',
+    linkFromSelected: 'Połącz z wybranym',
     inspect: 'Szczegóły',
     exploreConnections: 'Skup otoczenie',
     paginationAria: 'Stronicowanie tabeli powiązań',

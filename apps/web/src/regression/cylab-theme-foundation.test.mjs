@@ -84,3 +84,53 @@ test('FilterBar tokens and WorkspaceNavigation legal-requests localization cover
   assert.ok(nav.includes('Beweis- und Gutachtenanfragen'));
   assert.ok(nav.includes('Wnioski o dowody i opinie'));
 });
+
+test('DEFCON cross-tab sync, ReadinessContext, and TeamWallboard use BroadcastChannel and 4-locale copy', () => {
+  const hook = read('../hooks/useDefconReadiness.ts');
+  assert.match(hook, /broadcastDefconUpdate/);
+  assert.match(hook, /BroadcastChannel/);
+  assert.match(hook, /cyris-defcon-sync/);
+
+  const defconPanel = read('../components/command/DefconPanel.tsx');
+  assert.match(defconPanel, /broadcastDefconUpdate\(eventId\)/);
+
+  const readiness = read('../contexts/ReadinessContext.tsx');
+  assert.ok(readiness.includes('Změna stupně pohotovosti'));
+  assert.ok(readiness.includes('Bereitschaftsstufe geändert'));
+  assert.ok(readiness.includes('Zmiana poziomu gotowości'));
+
+  const wallboard = read('../components/command/TeamWallboard.tsx');
+  assert.ok(wallboard.includes('DEFCON-Skala'));
+  assert.ok(wallboard.includes('Włącz alerty DEFCON'));
+  assert.match(wallboard, /defconLevelChanged\(previous\.current, state\)/);
+});
+
+test('Briefings organizer creation supports unit targeting, immediate release, and unsaved draft retention', () => {
+  const briefings = read('../app/events/[eventId]/briefings/page.tsx');
+  assert.match(briefings, /hasPermission\('scenario\.manage', eventId\)/);
+  assert.match(briefings, /hasPermission\('scenario\.release', eventId\)/);
+  assert.match(briefings, /createScenarioInject/);
+  assert.match(briefings, /releaseScenarioInject/);
+  assert.match(briefings, /useUnsavedDraft/);
+  assert.match(briefings, /useDialogAccessibility/);
+});
+
+test('Relationships workspace syncs filter context in URL params and pre-populates RelationshipComposer', () => {
+  const rel = read('../app/events/[eventId]/relationships/page.tsx');
+  assert.match(rel, /useSearchParams/);
+  assert.match(rel, /usePathname/);
+  assert.match(rel, /initialSource=\{composerSource\}/);
+  assert.match(rel, /linkFromSelected/);
+
+  const composer = read('../components/common/RelationshipComposer.tsx');
+  assert.match(composer, /initialSource\?: SearchResultItem \| null/);
+  assert.match(composer, /prevEventIdRef/);
+});
+
+test('Licence workspace and view-model replace raw .slice(0, 8) UUID fallbacks', () => {
+  const vm = read('../components/registry/licence-view-model.ts');
+  assert.ok(!vm.includes('.slice(0, 8)'));
+
+  const section = read('../components/registry/LicenceWorkspaceSection.tsx');
+  assert.ok(!section.includes('.slice(0, 8)'));
+});
