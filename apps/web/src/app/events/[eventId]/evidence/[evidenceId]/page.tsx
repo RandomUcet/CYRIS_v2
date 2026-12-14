@@ -292,6 +292,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 <Printer size={13} />
                 Print Label
               </button>
+              <Link className="btn btn-secondary" href={`/events/${eventId}/evidence/${evidenceId}/print`} target="_blank" rel="noopener noreferrer">
+                <Printer size={13} /> {locale === 'cs' ? 'Protokol důkazu' : locale === 'de' ? 'Beweismittelprotokoll' : locale === 'pl' ? 'Protokół dowodu' : 'Evidence report'}
+              </Link>
               {canTransfer && !pending && (
                 <button
                   onClick={() => setShowTransferModal(true)}
