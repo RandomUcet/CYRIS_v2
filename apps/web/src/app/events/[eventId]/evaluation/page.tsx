@@ -30,16 +30,10 @@ import {
   type EvaluationObservationItem,
 } from '@cyris/contracts';
 import { observationCopy } from './observation-copy';
+import { observationRecordHref } from './observation-record-href';
 import { objectiveCopy } from './objective-copy';
 import { lockCopy } from './lock-copy';
 import styles from './observations.module.css';
-
-const observationRecordRoutes: Record<EvaluationObservationRecordType, string> = {
-  evidence: 'evidence',
-  incident: 'incidents',
-  operational_task: 'tasks',
-  case: 'cases',
-};
 
 const observationRecordLabels: Record<EvaluationObservationRecordType, string> = {
   evidence: 'nav.evidence',
@@ -561,7 +555,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {visibleObservations.map((obs) => {
-                    const recordType = EvaluationObservationRecordTypes.find((type) => type === obs.relatedResourceType);
+                    const recordHref = observationRecordHref(eventId, obs.relatedResourceType, obs.relatedResourceId);
                     const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
                     return <div
                       key={obs.id}
@@ -630,8 +624,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                       {obs.relatedResourceId && recordLabel && (
                         <div className={styles.recordReference}>
                           <span>{copy.relatedRecord}</span>
-                          {recordType ? (
-                            <Link href={`/events/${eventId}/${observationRecordRoutes[recordType]}/${obs.relatedResourceId}`}>
+                          {recordHref ? (
+                            <Link href={recordHref}>
                               {recordLabel}
                             </Link>
                           ) : <span>{recordLabel}</span>}

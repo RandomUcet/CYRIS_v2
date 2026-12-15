@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { AfterActionReviewResponse } from '@cyris/contracts';
 import { evaluationObservationTypeLabel, observationCopy } from '../observation-copy';
+import { observationRecordHref } from '../observation-record-href';
 import { ReviewMetrics } from './review-metrics';
 import { reviewStatusLabel } from './review-status-copy';
 import styles from './review.module.css';
@@ -133,7 +135,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
 
   const criterionSummaries = new Map(aar?.criterionSummaries?.map(summary => [summary.criterionId, summary] as const));
   const resultLabels = observationCopy[locale].results;
-  const reportSections = aar && (
+  const reportSections = (print: boolean) => aar && (
     <div className={styles.reportBody}>
       {/* Executive Synthesis Summary */}
       <div
@@ -279,8 +281,10 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
               {tr('Zatím nejsou zaznamenána žádná pozorování.','No observations recorded yet.','Noch keine Beobachtungen erfasst.','Nie zapisano jeszcze obserwacji.')}
             </div>
           ) : (
-            aar.recentObservations.map((obs) => (
-              <div key={obs.id} className={styles.observationRow}>
+            aar.recentObservations.map((obs) => {
+              const recordHref = print ? null : observationRecordHref(eventId, obs.relatedResourceType, obs.relatedResourceId);
+              const recordLabel = [obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ');
+              return <div key={obs.id} className={styles.observationRow}>
                 <div className={styles.observationMeta}>
                   <time dateTime={obs.observedAt}>{formatTime(obs.observedAt)}</time>
                   {obs.targetUnitName && <span className={styles.observationUnit}>{obs.targetUnitName}</span>}
@@ -290,7 +294,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
                   {obs.criterionDescription && <span className={styles.observationRecord}>{obs.criterionDescription}</span>}
                   {obs.result && <span className={styles.observationRecord}>{resultLabels[obs.result]}</span>}
                   {obs.relatedResourceTitle && <span className={styles.observationRecord}>
-                    {observationCopy[locale].relatedRecord} · {[obs.relatedResourceIdentifier, obs.relatedResourceTitle].filter(Boolean).join(' · ')}
+                    {observationCopy[locale].relatedRecord} · {recordHref ? <Link href={recordHref}>{recordLabel}</Link> : recordLabel}
                   </span>}
                 </div>
                 <div className={styles.observationMarks}>
@@ -303,8 +307,8 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
                     {evaluationObservationTypeLabel(locale, obs.observationType)}
                   </span>
                 </div>
-              </div>
-            ))
+              </div>;
+            })
           )}
         </div>
       </div>
@@ -422,7 +426,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           <ErrorState message={error} onRetry={fetchAar} />
         ) : !aar ? (
           <EmptyState title={tr('Vyhodnocení není dostupné','Review unavailable','Auswertung nicht verfügbar','Ocena niedostępna')} description={tr('Zkuste obnovit data.','Try refreshing the data.','Daten erneut laden.','Spróbuj odświeżyć dane.')} />
-        ) : reportSections}
+        ) : reportSections(false)}
       </div>
 
       {confirmPublishOpen && publishReady && (
@@ -465,7 +469,7 @@ function AfterActionWorkspace({ eventId }: { eventId: string }) {
           institution="CYLAB"
           documentStatus={reviewStatusLabel(locale, aar.status)}
         >
-          {reportSections}
+          {reportSections(true)}
         </PrintSheet>
       </div>,
       document.body,
