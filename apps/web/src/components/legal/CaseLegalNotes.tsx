@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ExternalLink, FileText } from 'lucide-react';
 import { OfficialLegalUrlSchema, type LegalResearchNote } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
+import { legalCitationHref } from '@/lib/legal-citation-location';
 import styles from './CaseLegalNotes.module.css';
 
 const messages = {
@@ -14,28 +16,28 @@ const messages = {
     empty: 'K tomuto případu nejsou připojené žádné právní poznámky.',
     denied: 'K právním poznámkám pro tento případ nemáte přístup.',
     error: 'Poznámky se nepodařilo načíst.', retry: 'Načíst znovu', effective: 'Účinné od',
-    citation: 'Otevřít znění v e-Sbírce (nová karta)',
+    citation: 'Otevřít znění v e-Sbírce (nová karta)', internalCitation: 'Citované znění v CYRIS',
   },
   en: {
     title: 'Attached legal notes', asOf: 'Law as of', loading: 'Loading notes…',
     empty: 'No legal notes are attached to this case.',
     denied: 'You do not have access to legal notes for this case.',
     error: 'Unable to load the notes.', retry: 'Retry', effective: 'Effective from',
-    citation: 'Open text in e-Sbírka (new tab)',
+    citation: 'Open text in e-Sbírka (new tab)', internalCitation: 'Cited wording in CYRIS',
   },
   de: {
     title: 'Verknüpfte Rechtsnotizen', asOf: 'Rechtsstand am', loading: 'Notizen werden geladen…',
     empty: 'Mit diesem Fall sind keine Rechtsnotizen verknüpft.',
     denied: 'Sie haben keinen Zugriff auf die Rechtsnotizen dieses Falls.',
     error: 'Die Notizen konnten nicht geladen werden.', retry: 'Erneut laden', effective: 'Gültig ab',
-    citation: 'Fassung in e-Sbírka öffnen (neuer Tab)',
+    citation: 'Fassung in e-Sbírka öffnen (neuer Tab)', internalCitation: 'Zitierte Fassung in CYRIS',
   },
   pl: {
     title: 'Dołączone notatki prawne', asOf: 'Stan prawny na', loading: 'Ładowanie notatek…',
     empty: 'Do tej sprawy nie dołączono żadnych notatek prawnych.',
     denied: 'Nie masz dostępu do notatek prawnych tej sprawy.',
     error: 'Nie udało się wczytać notatek.', retry: 'Spróbuj ponownie', effective: 'Obowiązuje od',
-    citation: 'Otwórz tekst w e-Sbírka (nowa karta)',
+    citation: 'Otwórz tekst w e-Sbírka (nowa karta)', internalCitation: 'Cytowane brzmienie w CYRIS',
   },
 } as const;
 
@@ -135,6 +137,7 @@ function ScopedNotes({ eventId, targetType, targetId }: Props) {
                     {note.citations.map((citation, index) => {
                       const label = `${citation.provision} · ${citation.act} Sb.`;
                       const url = OfficialLegalUrlSchema.safeParse(citation.sourceUrl);
+                      const internalHref = legalCitationHref(eventId, citation, note.asOf);
                       return (
                         <li key={citation.sourceId + '/' + index}>
                           {url.success ? (
@@ -143,6 +146,11 @@ function ScopedNotes({ eventId, targetType, targetId }: Props) {
                               {label} <ExternalLink size={12} aria-hidden="true" />
                             </a>
                           ) : <span>{label}</span>}
+                          {internalHref && <div>
+                            <Link href={internalHref} prefetch={false} aria-label={`${label}: ${copy.internalCitation}`}>
+                              {copy.internalCitation}
+                            </Link>
+                          </div>}
                           <small>{copy.effective} <time dateTime={citation.effectiveFrom}>{citation.effectiveFrom}</time></small>
                         </li>
                       );
