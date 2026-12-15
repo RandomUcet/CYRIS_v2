@@ -247,11 +247,6 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       const id = response.data.id;
       setNewRequest(emptyRequest);
       setView((current) => (current.kind === 'create' ? { kind: 'thread', id } : current));
-      setPage(1);
-      setFilter('ACTIVE');
-      setCategory('ALL');
-      setSearchInput('');
-      setSearchTerm('');
       refresh();
     } catch {
       setActionError({ target: 'create', message: copy.createError });
