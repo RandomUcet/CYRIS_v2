@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TeamChecklistSnapshotSchema, TeamChecklistSubmissionSchema } from './checklists.js';
 import { ResourceVisibilitySchema } from './resources.js';
 
 export const LabAnalysisStatusSchema = z.enum([
@@ -111,13 +112,13 @@ export function createLabIntakeChecklistSnapshot(submission:LabIntakeChecklistSu
 export const ConfirmLabSampleReceiptSchema=z.object({
   evidenceId:z.string().uuid(),transferId:z.string().uuid(),
   condition:z.string().trim().min(1).max(2000),
-  // Optional for existing integrations; the new workspace requests all four answers.
-  checklist:LabIntakeChecklistSubmissionSchema.optional(),
+  // Optional for existing integrations; the new workspace requests all required answers.
+  checklist:z.union([LabIntakeChecklistSubmissionSchema,TeamChecklistSubmissionSchema]).optional(),
 }).strict();
 export type ConfirmLabSampleReceipt=z.infer<typeof ConfirmLabSampleReceiptSchema>;
 export const LabSampleReceiptSchema=z.object({
   transferId:z.string().uuid(),receivedAt:z.string(),condition:z.string(),
-  checklist:LabIntakeChecklistSnapshotSchema.optional(),
+  checklist:z.union([LabIntakeChecklistSnapshotSchema,TeamChecklistSnapshotSchema]).optional(),
 });
 export const LabAnalysisDetailSchema = LabAnalysisResponseSchema.extend({
   analystName: z.string().nullable(),

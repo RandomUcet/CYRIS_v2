@@ -13,7 +13,7 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
-import {EvidenceStatusSchema,evidenceChecklistItems,evidenceChecklistV1,type EvidenceStatus,type EvidenceChecklistSubmission,type PendingEvidenceCustody} from '@cyris/contracts';
+import {EvidenceStatusSchema,evidenceChecklistItems,evidenceChecklistV1,type EvidenceStatus,type EvidenceChecklistSubmission,type PendingEvidenceCustody,type ResolvedTeamChecklist} from '@cyris/contracts';
 import { FolderOpen, Plus, RefreshCw, X } from 'lucide-react';
 
 const evidenceTypes = {
@@ -66,6 +66,7 @@ function EvidenceList({ eventId }: { eventId: string }) {
   const cs=locale==='cs';
   const evCopy = getEvidenceDomainCopy(locale);
   const [checklist,setChecklist]=useState<Record<string,{state:EvidenceChecklistSubmission['answers'][number]['state'];note:string}>>({});
+  const [activeChecklist, setActiveChecklist] = useState<ResolvedTeamChecklist | null>(null);
 
   const [evidenceList, setEvidenceList] = useState<EvidenceItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -169,6 +170,35 @@ function EvidenceList({ eventId }: { eventId: string }) {
     }
   }, [requestedCaseId, canCreate]);
 
+  useEffect(() => {
+    if (!showCreateModal || !canCreate) {
+      return;
+    }
+    const controller = new AbortController();
+    void apiClient
+      .getActiveTeamChecklist(
+        eventId,
+        {
+          kind: 'EVIDENCE_COLLECTION',
+          evidenceType: formData.evidenceType,
+        },
+        controller.signal
+      )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.ok && res.data) {
+          const next = res.data;
+          setActiveChecklist(next);
+          const validIds = new Set(next.items.map((item) => item.id));
+          setChecklist((old) =>
+            Object.fromEntries(Object.entries(old).filter(([id]) => validIds.has(id)))
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [showCreateModal, canCreate, eventId, formData.evidenceType]);
+
   function retryCases() {
     setCaseLookup({ status: 'loading', cases: [] });
     setCaseRevision(value => value + 1);
@@ -201,17 +231,36 @@ function EvidenceList({ eventId }: { eventId: string }) {
       return;
     }
 
-    const items=evidenceChecklistItems(formData.evidenceType);
+    const items = activeChecklist?.items ?? evidenceChecklistItems(formData.evidenceType);
     if(items.some(item=>!checklist[item.id]||(checklist[item.id]?.state!=='DONE'&&!checklist[item.id]?.note.trim()))){setFormError(t('evidence.collection.required'));return;}
     submittingRef.current = true;
     setSubmitting(true);
     setFormError(null);
+    const checklistPayload =
+      activeChecklist?.source === 'TEMPLATE' && activeChecklist.templateId
+        ? {
+            version: activeChecklist.versionCode,
+            templateId: activeChecklist.templateId,
+            answers: items.map((item) => ({
+              id: item.id,
+              state: checklist[item.id]!.state,
+              ...(checklist[item.id]?.note.trim() ? { note: checklist[item.id]!.note.trim() } : {}),
+            })),
+          }
+        : {
+            version: evidenceChecklistV1.version,
+            answers: items.map((item) => ({
+              id: item.id,
+              state: checklist[item.id]!.state,
+              ...(checklist[item.id]?.note.trim() ? { note: checklist[item.id]!.note.trim() } : {}),
+            })),
+          };
     try {
       const res = await apiClient.createEvidence(eventId, {
         title: formData.title.trim(),
         description: formData.description.trim() || undefined,
         evidenceType: formData.evidenceType,
-        collectionChecklist:{version:evidenceChecklistV1.version,answers:items.map(item=>({id:item.id,...checklist[item.id]!}))},
+        collectionChecklist: checklistPayload,
         currentHolderType: 'USER',
         currentHolderId: currentUser?.user.id ?? '',
         caseId: formData.caseId.trim() || undefined,
@@ -506,7 +555,7 @@ function EvidenceList({ eventId }: { eventId: string }) {
                     </label>
                     <select
                       id="evidence-type" disabled={submitting} value={formData.evidenceType}
-                      onChange={(e) => {setFormData({ ...formData, evidenceType: e.target.value });setChecklist({});}}
+                      onChange={(e) => {setFormData({ ...formData, evidenceType: e.target.value });}}
                       className="select-field"
                       style={{ width: '100%' }}
                     >
@@ -571,15 +620,19 @@ function EvidenceList({ eventId }: { eventId: string }) {
                   />
                 </div>
                 <fieldset style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:12,marginBottom:16}}>
-                  <legend>{t('evidence.collection.title')} · v1</legend>
+                  <legend>
+                    {activeChecklist?.source === 'TEMPLATE'
+                      ? `${activeChecklist.title} · ${activeChecklist.versionCode}`
+                      : `${t('evidence.collection.title')} · v1`}
+                  </legend>
                   <p style={{fontSize:12,color:'var(--color-text-dim)'}}>{t('evidence.collection.help')}</p>
-                  {evidenceChecklistItems(formData.evidenceType).map(item=><div key={item.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--color-border-subtle)'}}>
-                    <label htmlFor={'collection-'+item.id}>{item[locale]}</label>
+                  {(activeChecklist?.items ?? evidenceChecklistItems(formData.evidenceType)).map(item=><div key={item.id} style={{display:'grid',gap:6,padding:'10px 0',borderBottom:'1px solid var(--color-border-subtle)'}}>
+                    <label htmlFor={'collection-'+item.id}>{item[locale] ?? item.en}</label>
                     <select id={'collection-'+item.id} className="select-field" required disabled={submitting} value={checklist[item.id]?.state??''} onChange={e=>{const state=e.target.value as EvidenceChecklistSubmission['answers'][number]['state'];setChecklist(old=>({...old,[item.id]:{state,note:old[item.id]?.note??''}}));}}>
                       <option value="" disabled>{t('lab.intake.select')}</option>
                       <option value="DONE">{t('lab.intake.done')}</option><option value="NOT_DONE">{t('lab.intake.notDone')}</option><option value="NOT_APPLICABLE">{t('lab.intake.na')}</option>
                     </select>
-                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={t('lab.intake.reason')+': '+item[locale]} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
+                    {checklist[item.id]?.state&&checklist[item.id]?.state!=='DONE'&&<input className="input-field" required maxLength={1000} aria-label={t('lab.intake.reason')+': '+(item[locale] ?? item.en)} value={checklist[item.id]?.note??''} disabled={submitting} onChange={e=>{const note=e.target.value;setChecklist(old=>({...old,[item.id]:{...old[item.id]!,note}}));}} />}
                   </div>)}
                 </fieldset>
                 </div>

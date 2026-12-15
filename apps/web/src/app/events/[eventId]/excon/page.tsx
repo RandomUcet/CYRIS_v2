@@ -492,6 +492,10 @@ function DashboardPage({ eventId }: { eventId: string }) {
               <ArrowRight size={13} aria-hidden="true" />
             </Link>
           )}
+          <Link href={base + '/excon/checklists'}>
+            {locale === 'cs' ? 'Kontrolní seznamy' : locale === 'de' ? 'Checklisten' : locale === 'pl' ? 'Listy kontrolne' : 'Team checklists'}
+            <ArrowRight size={13} aria-hidden="true" />
+          </Link>
           <Link href={base + '/support'}>
             {t('workspace.excon.support')}
             <ArrowRight size={13} aria-hidden="true" />

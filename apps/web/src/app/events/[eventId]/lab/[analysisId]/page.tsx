@@ -1,6 +1,6 @@
 'use client';
 
-import {labIntakeChecklistV1,LabIntakeChecklistSubmissionSchema,type LabIntakeAnswer,type LabAnalysisDetail} from '@cyris/contracts';
+import {labIntakeChecklistV1,LabIntakeChecklistSubmissionSchema,TeamChecklistSubmissionSchema,type LabIntakeAnswer,type LabAnalysisDetail,type ResolvedTeamChecklist} from '@cyris/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -79,9 +79,30 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   const [receiptNotes,setReceiptNotes]=useState<Record<string,string>>({});
   // Key the draft by dispatch, not evidence: a new dispatch must not reuse old answers.
   const [receiptChecks,setReceiptChecks]=useState<Record<string,Record<string,LabIntakeAnswer>>>({});
+  const [activeIntakeChecklist, setActiveIntakeChecklist] = useState<ResolvedTeamChecklist | null>(null);
   const receiptLock=useRef(false);
+  const activeIntakeSteps = activeIntakeChecklist?.items ?? labIntakeChecklistV1;
   function intakeSubmission(dispatchId:string){
-    return LabIntakeChecklistSubmissionSchema.safeParse({version:'lab-intake-v1',answers:Object.values(receiptChecks[dispatchId]??{})});
+    const byId = receiptChecks[dispatchId] ?? {};
+    if (activeIntakeChecklist?.source === 'TEMPLATE' && activeIntakeChecklist.templateId) {
+      if (
+        activeIntakeSteps.some(
+          (step) => !byId[step.id] || (byId[step.id]!.state !== 'DONE' && !byId[step.id]!.note?.trim())
+        )
+      ) {
+        return { success: false as const };
+      }
+      return TeamChecklistSubmissionSchema.safeParse({
+        version: activeIntakeChecklist.versionCode,
+        templateId: activeIntakeChecklist.templateId,
+        answers: activeIntakeSteps.map((step) => ({
+          id: step.id,
+          state: byId[step.id]!.state,
+          ...(byId[step.id]?.note?.trim() ? { note: byId[step.id]!.note!.trim() } : {}),
+        })),
+      });
+    }
+    return LabIntakeChecklistSubmissionSchema.safeParse({version:'lab-intake-v1',answers:Object.values(byId)});
   }
   function updateIntakeAnswer(dispatchId:string,id:string,patch:Partial<Pick<LabIntakeAnswer,'state'|'note'>>){
     setReceiptChecks(old=>({...old,[dispatchId]:{...old[dispatchId],[id]:{...old[dispatchId]?.[id],state:patch.state??old[dispatchId]?.[id]?.state??'NOT_DONE',note:patch.note??old[dispatchId]?.[id]?.note,id}}}));
@@ -170,6 +191,27 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     }).finally(()=>{if(active)setWorkersLoading(false);});
     return ()=>{active=false;};
   }, [eventId, selectedUnitId, workersRetry, cs]);
+
+  useEffect(() => {
+    if (!eventId || !analysisData?.id) return;
+    const controller = new AbortController();
+    void apiClient
+      .getActiveTeamChecklist(
+        eventId,
+        {
+          kind: 'LAB_INTAKE',
+          unitId: analysisData.assignedUnitId ?? undefined,
+        },
+        controller.signal
+      )
+      .then((res) => {
+        if (!controller.signal.aborted && res.ok && res.data) {
+          setActiveIntakeChecklist(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [eventId, analysisData?.id, analysisData?.assignedUnitId]);
 
   useEffect(() => {
     if (analysisId && activeTab === 'timeline') {
@@ -610,21 +652,25 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                   {item.canOpen===false?<div><strong>{item.evidenceNumber}</strong> · {item.title}<p style={{margin:'4px 0 0',fontSize:12}}>{copy.sample.identification}</p></div>:
                     <Link className="btn btn-secondary" href={`/events/${eventId}/evidence/${item.id}`}><FolderOpen size={15}/><strong>{item.evidenceNumber}</strong> {item.title} <ArrowRight size={12}/></Link>}
                   {item.receipt?<div role="status"><strong>{copy.sample.confirmed}</strong><p style={{fontSize:13}}><time dateTime={item.receipt.receivedAt}>{formatTime(item.receipt.receivedAt)}</time> · {item.receipt.condition}</p>
-                    {item.receipt.checklist&&<details><summary>{t('lab.intake.history')}</summary><p>{item.receipt.checklist.version}</p><ul>{item.receipt.checklist.answers.map(answer=><li key={answer.id}>{answer[locale]} · {answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' — '+answer.note:''}</li>)}</ul></details>}
+                    {item.receipt.checklist&&<details><summary>{t('lab.intake.history')}</summary><p>{'templateTitle' in item.receipt.checklist && item.receipt.checklist.templateTitle ? `${item.receipt.checklist.templateTitle} · ` : ''}{item.receipt.checklist.version}</p><ul>{item.receipt.checklist.answers.map(answer=><li key={answer.id}>{answer[locale] ?? answer.en} · {answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' — '+answer.note:''}</li>)}</ul></details>}
                   </div>:
                     item.status==='IN_TRANSIT'&&<p>{copy.sample.pending}</p>}
                   {!viewAs&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
                     <label htmlFor={'sample-condition-'+item.id}>{copy.sample.condition}</label>
                     <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} disabled={updating} value={receiptNotes[item.pendingReceiptTransferId]??''} onChange={event=>{const dispatchId=item.pendingReceiptTransferId;if(dispatchId)setReceiptNotes(old=>({...old,[dispatchId]:event.target.value}));}}/>
                     <fieldset disabled={updating} style={{display:'grid',gap:12,minWidth:0,padding:12,border:'1px solid var(--border-default)'}}>
-                      <legend>{t('lab.intake.title')}</legend>
+                      <legend>
+                        {activeIntakeChecklist?.source === 'TEMPLATE'
+                          ? `${activeIntakeChecklist.title} · ${activeIntakeChecklist.versionCode}`
+                          : t('lab.intake.title')}
+                      </legend>
                       <p style={{fontSize:13,margin:0}}>{t('lab.intake.help')}</p>
-                      {labIntakeChecklistV1.map(step=>{
+                      {activeIntakeSteps.map(step=>{
                         const dispatchId=item.pendingReceiptTransferId!;
                         const answer=receiptChecks[dispatchId]?.[step.id];
                         const fieldId='intake-'+dispatchId+'-'+step.id;
                         return <div key={step.id} style={{display:'grid',gap:6}}>
-                          <label htmlFor={fieldId}>{step[locale]}</label>
+                          <label htmlFor={fieldId}>{step[locale] ?? step.en}</label>
                           <select id={fieldId} className="input-field" value={answer?.state??''} onChange={event=>updateIntakeAnswer(dispatchId,step.id,{state:event.target.value as LabIntakeAnswer['state']})}>
                             <option value="" disabled>{t('lab.intake.select')}</option>
                             <option value="DONE">{t('lab.intake.done')}</option><option value="NOT_DONE">{t('lab.intake.notDone')}</option><option value="NOT_APPLICABLE">{t('lab.intake.na')}</option>

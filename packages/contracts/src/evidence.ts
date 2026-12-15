@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TeamChecklistSubmissionSchema } from './checklists.js';
 import { ResourceVisibilitySchema } from './resources.js';
 
 export const EvidenceStatusSchema = z.enum([
@@ -41,6 +42,7 @@ export const EvidenceChecklistSubmissionSchema=z.object({
 export type EvidenceChecklistSubmission=z.infer<typeof EvidenceChecklistSubmissionSchema>;
 export const EvidenceChecklistReceiptSchema=z.object({
   version:z.string(),recordedAt:z.string(),recordedBy:z.string().uuid(),
+  templateId:z.string().uuid().optional(),templateTitle:z.string().optional(),
   evidenceType:z.string(),answers:z.array(z.object({id:z.string(),cs:z.string(),en:z.string(),de:z.string().optional(),pl:z.string().optional(),state:z.enum(['DONE','NOT_DONE','NOT_APPLICABLE']),note:z.string().optional()})),
 });
 export type EvidenceChecklistReceipt=z.infer<typeof EvidenceChecklistReceiptSchema>;
@@ -67,7 +69,7 @@ export const CreateEvidenceRequestSchema = z.object({
   currentHolderType: CustodyHolderTypeSchema.default('USER'),
   currentHolderId: z.string().min(1),
   visibility: ResourceVisibilitySchema.default('EVENT'),
-  collectionChecklist:EvidenceChecklistSubmissionSchema.optional(),
+  collectionChecklist: z.union([EvidenceChecklistSubmissionSchema, TeamChecklistSubmissionSchema]).optional(),
 });
 
 export type CreateEvidenceRequest = z.infer<typeof CreateEvidenceRequestSchema>;

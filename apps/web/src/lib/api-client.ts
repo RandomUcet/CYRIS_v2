@@ -1898,6 +1898,54 @@ export class CyrisApiClient {
     return this.fetchJson<Array<{ id: string; name: string; category: string; displayName: string }>>('/auth/providers');
   }
 
+  async listTeamChecklists(
+    eventId: string,
+    kind?: import('@cyris/contracts').ChecklistKind
+  ): Promise<{ ok: boolean; data?: import('@cyris/contracts').TeamChecklistTemplateResponse[]; error?: string }> {
+    const qs = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+    return this.fetchJson<import('@cyris/contracts').TeamChecklistTemplateResponse[]>(
+      `/events/${eventId}/checklists${qs}`
+    );
+  }
+
+  async getActiveTeamChecklist(
+    eventId: string,
+    params: {
+      kind: import('@cyris/contracts').ChecklistKind;
+      evidenceType?: string;
+      unitId?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; data?: import('@cyris/contracts').ResolvedTeamChecklist; error?: string }> {
+    const query = new URLSearchParams({ kind: params.kind });
+    if (params.evidenceType) query.set('evidenceType', params.evidenceType);
+    if (params.unitId) query.set('unitId', params.unitId);
+    return this.fetchJson<import('@cyris/contracts').ResolvedTeamChecklist>(
+      `/events/${eventId}/checklists/active?${query.toString()}`,
+      signal
+    );
+  }
+
+  async publishTeamChecklist(
+    eventId: string,
+    payload: import('@cyris/contracts').PublishTeamChecklistTemplate
+  ): Promise<{ ok: boolean; data?: import('@cyris/contracts').TeamChecklistTemplateResponse; error?: string }> {
+    return this.postJson<import('@cyris/contracts').TeamChecklistTemplateResponse>(
+      `/events/${eventId}/checklists`,
+      payload
+    );
+  }
+
+  async deactivateTeamChecklist(
+    eventId: string,
+    templateId: string
+  ): Promise<{ ok: boolean; data?: { id: string; isActive: false }; error?: string }> {
+    return this.postJson<{ id: string; isActive: false }>(
+      `/events/${eventId}/checklists/${templateId}/deactivate`,
+      {}
+    );
+  }
+
   private async deleteJson<T>(path: string): Promise<{ ok: boolean; data?: T; error?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}${path}`, {

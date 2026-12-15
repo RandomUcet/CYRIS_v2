@@ -51,3 +51,4 @@ export * from './team-role-profiles.js';
 
 export * from './team-guides.js';
 export * from './communications.js';
+export * from './checklists.js';

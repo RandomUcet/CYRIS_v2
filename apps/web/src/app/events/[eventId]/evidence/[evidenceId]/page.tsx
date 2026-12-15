@@ -420,7 +420,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
                 <section style={{border:'1px solid var(--color-border-subtle)',borderRadius:6,padding:16}}>
                   <h3 style={{fontSize:15}}>{t('evidence.collection.receipt')}</h3>
-                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.version} · {formatTime(evidenceData.collectionChecklist.recordedAt)} · {t('evidence.collection.immutable')}</p>
+                  {evidenceData.collectionChecklist?<><p style={{fontSize:12,color:'var(--color-text-dim)'}}>{evidenceData.collectionChecklist.templateTitle ? `${evidenceData.collectionChecklist.templateTitle} · ` : ''}{evidenceData.collectionChecklist.version} · {formatTime(evidenceData.collectionChecklist.recordedAt)} · {t('evidence.collection.immutable')}</p>
                     {evidenceData.collectionChecklist.answers.map((answer:import('@cyris/contracts').EvidenceChecklistReceipt['answers'][number])=><div key={answer.id} style={{padding:'8px 0',borderTop:'1px solid var(--color-border-subtle)'}}>
                       <strong>{answer[locale]??answer.en}</strong><div style={{fontSize:13}}>{answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' · '+answer.note:''}</div>
                     </div>)}</>:<p style={{fontSize:13}}>{t('evidence.collection.missing')}</p>}

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { eq, desc, inArray, and, ne, sql, isNull, or, gt } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
@@ -9,6 +9,7 @@ import { ActivityService } from '../resources/activity.service.js';
 import { SearchIndexerService } from '../search/search-indexer.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
+import { ChecklistsService } from '../checklists/checklists.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,evidenceCustodyTransfers,evidenceCustodyDispatches,events,
@@ -62,7 +63,8 @@ export class LaboratoryService {
     private readonly activityService: ActivityService,
     private readonly searchIndexerService: SearchIndexerService,
     private readonly notificationsService: NotificationsService,
-    private readonly authorizationService: AuthorizationService
+    private readonly authorizationService: AuthorizationService,
+    @Optional() private readonly checklistsService?: ChecklistsService
   ) {}
 
   private get db() {
@@ -597,6 +599,15 @@ export class LaboratoryService {
             isNull(organizationalUnits.archivedAt),isNull(previewTeamAccounts.userId))).for('share',{of:[users,eventMemberships,organizationalUnits,membershipUnitAssignments]}).limit(1);
         if(!active)throw new ForbiddenException('Receiving analyst is no longer eligible');
         const now=new Date();
+        let checklistSnapshot:ReturnType<typeof createLabIntakeChecklistSnapshot>|Awaited<ReturnType<ChecklistsService['buildSubmissionSnapshot']>>|undefined;
+        if(data.checklist){
+          if('templateId' in data.checklist){
+            if(!this.checklistsService)throw new BadRequestException('Checklist template service unavailable');
+            checklistSnapshot=await this.checklistsService.buildSubmissionSnapshot(eventId,'LAB_INTAKE',data.checklist,user.id,now.toISOString());
+          }else{
+            checklistSnapshot=createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString());
+          }
+        }
         await tx.insert(evidenceCustodyTransfers).values({id:pending.id,evidenceId:data.evidenceId,occurredAt:now,
           transferredByUserId:user.id,fromHolderType:pending.fromHolderType,fromHolderId:pending.fromHolderId,
           toHolderType:pending.toHolderType,toHolderId:pending.toHolderId,reason:pending.reason,notes:pending.notes});
@@ -609,7 +620,7 @@ export class LaboratoryService {
           templateKey:'evidence.custody.resolved',templateParams:{status:'ACCEPTED'},sourceEventId:pending.id,
           actionUrl:`/events/${eventId}/evidence/${data.evidenceId}`,
         }).onConflictDoNothing();
-        const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition,...(data.checklist?{checklist:createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString())}:{})};
+        const receipt={transferId:pending.id,receivedAt:now.toISOString(),condition:data.condition,...(checklistSnapshot?{checklist:checklistSnapshot}:{})};
         await this.auditService.record({action:'evidence.custody.accepted',category:'evidence',eventId,resourceType:'evidence',
           resourceId:data.evidenceId,actorUserId:user.id,metadata:{dispatchId:pending.id,dispatchedByUserId:pending.dispatchedByUserId,
             fromHolderType:pending.fromHolderType,fromHolderId:pending.fromHolderId,toHolderType:pending.toHolderType,toHolderId:pending.toHolderId},txClient:tx});
@@ -635,7 +646,16 @@ export class LaboratoryService {
       if(old)throw new ConflictException('Dispatch already confirmed');
       if(sample.ev.status!=='IN_TRANSIT')throw new ConflictException('Sample is not in transit');
       const now=new Date();
-      const receipt={transferId:dispatch.id,receivedAt:now.toISOString(),condition:data.condition,...(data.checklist?{checklist:createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString())}:{})};
+      let checklistSnapshot:ReturnType<typeof createLabIntakeChecklistSnapshot>|Awaited<ReturnType<ChecklistsService['buildSubmissionSnapshot']>>|undefined;
+      if(data.checklist){
+        if('templateId' in data.checklist){
+          if(!this.checklistsService)throw new BadRequestException('Checklist template service unavailable');
+          checklistSnapshot=await this.checklistsService.buildSubmissionSnapshot(eventId,'LAB_INTAKE',data.checklist,user.id,now.toISOString());
+        }else{
+          checklistSnapshot=createLabIntakeChecklistSnapshot(data.checklist,user.id,now.toISOString());
+        }
+      }
+      const receipt={transferId:dispatch.id,receivedAt:now.toISOString(),condition:data.condition,...(checklistSnapshot?{checklist:checklistSnapshot}:{})};
       await tx.update(evidence).set({status:'SECURED',updatedAt:now}).where(eq(evidence.id,data.evidenceId));
       await this.auditService.record({action:'evidence.lab_received',category:'evidence',eventId,resourceType:'evidence',resourceId:data.evidenceId,
         actorUserId:user.id,metadata:{...receipt,analysisId,unitId:current.assignedUnitId},txClient:tx});

@@ -179,3 +179,24 @@ test('Briefings scheduled delivery, Communications UUID cleanup, and TriageBadge
   assert.ok(triage.includes('SOFORT'));
   assert.ok(triage.includes('NATYCHMIASTOWY'));
 });
+
+test('EXCON team checklists page, link, and runtime Evidence/Lab checklist wiring are complete', () => {
+  const editor = read('../app/events/[eventId]/excon/checklists/page.tsx');
+  assert.match(editor, /hasPermission\('scenario\.manage', eventId\)/);
+  assert.match(editor, /publishTeamChecklist/);
+  assert.match(editor, /deactivateTeamChecklist/);
+  assert.ok(editor.includes('Týmové kontrolní seznamy'));
+  assert.ok(editor.includes('Team-Checklisten'));
+  assert.ok(editor.includes('Listy kontrolne zespołów'));
+
+  const excon = read('../app/events/[eventId]/excon/page.tsx');
+  assert.match(excon, /base \+ '\/excon\/checklists'/);
+
+  const evidence = read('../app/events/[eventId]/evidence/page.tsx');
+  assert.match(evidence, /getActiveTeamChecklist/);
+  assert.match(evidence, /activeChecklist\.templateId/);
+
+  const labDetail = read('../app/events/[eventId]/lab/[analysisId]/page.tsx');
+  assert.match(labDetail, /getActiveTeamChecklist/);
+  assert.match(labDetail, /TeamChecklistSubmissionSchema/);
+});
