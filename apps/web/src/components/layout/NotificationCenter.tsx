@@ -6,10 +6,12 @@ import {useAuth} from '@/contexts/AuthContext';
 import {useEvent} from '@/contexts/EventContext';
 import {usePreferences} from '@/contexts/PreferencesContext';
 import {apiClient} from '@/lib/api-client';
-import type {NotificationItem,NotificationListResponse} from '@cyris/contracts';
+import {NotificationListResponseSchema,type NotificationItem,type NotificationListResponse} from '@cyris/contracts';
 import styles from './NotificationCenter.module.css';
 import {safeNotificationHref,notificationDetail,selectNotificationItems} from '@/lib/notification-navigation';
 import type {NotificationView} from '@/lib/notification-navigation';
+
+const emptyNotifications:NotificationListResponse={unreadCount:0,newItems:[],earlierItems:[]};
 
 export function NotificationCenter(){
   const {t,formatTime}=usePreferences();
@@ -31,10 +33,10 @@ export function NotificationCenter(){
   const titleId=useId();
   const panelId=useId();
   const [open,setOpen]=useState(false);
-  const [data,setData]=useState<NotificationListResponse>({unreadCount:0,newItems:[],earlierItems:[]});
+  const [data,setData]=useState<NotificationListResponse>(emptyNotifications);
   const [dataScope,setDataScope]=useState(scopeKey);
   const [loading,setLoading]=useState(true);
-  const [loadError,setLoadError]=useState(false);
+  const [loadError,setLoadError]=useState<'unavailable' | 'denied' | null>(null);
   const [actionError,setActionError]=useState(false);
   const [pending,setPending]=useState<string|null>(null);
   const [view,setView]=useState<NotificationView>('ALL');
@@ -55,16 +57,21 @@ export function NotificationCenter(){
     try{
       const res=await apiClient.getNotifications(eventId);
       if(request!==requestRef.current || currentEventRef.current!==eventId || scopeRef.current!==scopeKey)return;
-      if(!res.ok || !res.data)throw new Error(res.error || 'Notification retrieval failed');
-      setData({
-        unreadCount:typeof res.data.unreadCount==='number'?res.data.unreadCount:0,
-        newItems:Array.isArray(res.data.newItems)?res.data.newItems:[],
-        earlierItems:Array.isArray(res.data.earlierItems)?res.data.earlierItems:[],
-      });
+      if(res.status===401 || res.status===403 || res.status===404){
+        setData(emptyNotifications);
+        setLoadError('denied');
+        setActionError(false);
+        return;
+      }
+      const parsed=NotificationListResponseSchema.safeParse(res.data);
+      if(!res.ok || !parsed.success)throw new Error('Unverified notification response');
+      setData(parsed.data);
       setDataScope(scopeKey);
-      setLoadError(false);
+      setLoadError(null);
     }catch{
-      if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey)setLoadError(true);
+      if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey){
+        setLoadError(previous=>previous==='denied'?'denied':'unavailable');
+      }
     }finally{
       if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey)setLoading(false);
     }
@@ -77,10 +84,10 @@ export function NotificationCenter(){
   useEffect(()=>{
     activeRef.current=true;
     mutationRef.current=null;
-    setData({unreadCount:0,newItems:[],earlierItems:[]});
+    setData(emptyNotifications);
     setDataScope(scopeKey);
     setLoading(true);
-    setLoadError(false);
+    setLoadError(null);
     setActionError(false);
     setPending(null);
     setView('ALL');setQuery('');
@@ -110,9 +117,10 @@ export function NotificationCenter(){
 
   const isReadOnly=Boolean(viewAs);
   const busy=pending!==null;
+  const actionsUnavailable=busy||loading||Boolean(loadError);
 
   async function mutate(key:string,request:()=>Promise<{ok:boolean;error?:string}>){
-    if(busy||mutationRef.current||isReadOnly||!activeRef.current||scopeRef.current!==scopeKey)return;
+    if(actionsUnavailable||mutationRef.current||isReadOnly||!activeRef.current||scopeRef.current!==scopeKey)return;
     const token={};mutationRef.current=token;
     const current=()=>activeRef.current&&scopeRef.current===scopeKey&&mutationRef.current===token;
     setPending(key);setActionError(false);
@@ -180,11 +188,11 @@ export function NotificationCenter(){
         </div>
         {!isReadOnly&&<div className={styles.itemActions}>
           {isNew&&<button type="button" aria-label={t('action.markRead')}
-            title={t('action.markRead')} disabled={busy}
+            title={t('action.markRead')} disabled={actionsUnavailable}
             onClick={()=>void mutate(item.id,()=>apiClient.markNotificationRead(item.id))}>
             <Check size={15}/></button>}
           <button type="button" aria-label={t('action.dismiss')} title={t('action.dismiss')}
-            disabled={busy} onClick={()=>void mutate(item.id,()=>apiClient.dismissNotification(item.id))}>
+            disabled={actionsUnavailable} onClick={()=>void mutate(item.id,()=>apiClient.dismissNotification(item.id))}>
             <X size={15}/></button>
         </div>}
       </div>
@@ -196,7 +204,7 @@ export function NotificationCenter(){
     </li>;
   }
 
-  const visibleData=dataScope===scopeKey?data:{unreadCount:0,newItems:[],earlierItems:[]};
+  const visibleData=dataScope===scopeKey?data:emptyNotifications;
   const shownNew=selectNotificationItems(visibleData.newItems,view,query,itemTitle);
   const shownEarlier=selectNotificationItems(visibleData.earlierItems,view,query,itemTitle);
   const hasItems=visibleData.newItems.length>0||visibleData.earlierItems.length>0;
@@ -217,7 +225,7 @@ export function NotificationCenter(){
         <h2 id={titleId}>{t('notification.title')}</h2>
         <div className={styles.headerActions}>
           {visibleData.unreadCount>0&&!isReadOnly&&view==='ALL'&&!query.trim()&&<button type="button" className={styles.markAll}
-            disabled={busy||loading||loadError} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
+            disabled={actionsUnavailable} onClick={()=>void mutate('all',()=>apiClient.markAllNotificationsRead(selectedEvent?.id))}>
             <CheckCheck size={15} aria-hidden="true"/>
             <span>{t('action.markAllRead')}</span>
           </button>}
@@ -232,7 +240,7 @@ export function NotificationCenter(){
         </div>
       </header>
       {loadError&&<div role="alert" className={styles.error}>
-        {t('notification.loadError')}
+        {t(loadError==='denied'?'notification.accessUnavailable':'notification.loadError')}
         <button type="button" onClick={()=>void reload()}>{t('state.retry')}</button>
       </div>}
       {actionError&&<div role="alert" className={styles.error}>
@@ -250,7 +258,7 @@ export function NotificationCenter(){
           ] as const).map(([key,label])=><button key={key} type="button"
             className={styles.filterButton} aria-pressed={view===key}
             data-active={view===key} onClick={()=>setView(key)}>
-            {t(label)}{key==='UNREAD'&&visibleData.unreadCount>0?' ('+visibleData.unreadCount+')':''}
+            {t(label)}{key==='UNREAD'&&!loadError&&visibleData.unreadCount>0?' ('+visibleData.unreadCount+')':''}
           </button>)}
         </div>
         <input ref={searchRef} type="search" className={styles.search} value={query}
@@ -262,10 +270,10 @@ export function NotificationCenter(){
         {loading&&!hasItems
           ?<p className={styles.empty}>{t('state.loading')}</p>
           :!hasItems
-            ?<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
+            ?loadError==='denied'?null:<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
             :noMatches
               ?<div className={styles.empty}>
-                <p role="status">{t('notification.noMatches')}</p>
+                <p role="status">{loadError?t('notification.cachedNoMatches'):t('notification.noMatches')}</p>
                 <button type="button" className={styles.filterButton} onClick={()=>{
                   setView('ALL');setQuery('');searchRef.current?.focus();
                 }}>{t('notification.clearFilters')}</button>

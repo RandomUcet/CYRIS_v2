@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useEvidenceView } from '../evidence-view';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {EvidenceForensicRequests} from './EvidenceForensicRequests';
@@ -13,20 +14,25 @@ import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
+import { caseHrefFromEvidence } from '@/lib/case-list-location';
+import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts';
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
 import { EvidenceLabel } from '@/components/common/EvidenceLabel';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
+import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import {
   FolderOpen,
   ShieldCheck,
   Clock,
   Share2,
   Printer,
+  ArrowLeft,
   ArrowRightLeft,
   ArrowRight,
   Briefcase,
@@ -58,17 +64,45 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const { hasPermission, user,viewAs } = useAuth();
   const { currentEvent } = useEvent();
   const { formatTime, locale,t } = usePreferences();
+  const { returnView } = useEvidenceView();
+  const returnQuery = returnView?.evidenceId === evidenceId ? returnView.query : '';
+  const listPath = `/events/${eventId}/evidence${returnQuery ? `?${returnQuery}` : ''}`;
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'custody' | 'timeline' | 'relations' | 'lab' | 'forensics'>('overview');
+  const searchParams = useSearchParams();
+  const canSeeForensics = hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId);
+  const canSeeLab = hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId);
+  const validTabs = ['overview','custody','timeline','relations',...(canSeeForensics?['forensics']:[]),...(canSeeLab?['lab']:[])];
+  const paramTab = searchParams.get('tab');
+  const activeTab = paramTab && validTabs.includes(paramTab) ? paramTab : 'overview';
+  const selectTab = (tab: string) => {
+    if (!validTabs.includes(tab) || tab === activeTab) return;
+    const url = new URL(window.location.href);
+    if (tab === 'overview') url.searchParams.delete('tab');
+    else url.searchParams.set('tab',tab);
+    window.history.pushState(null,'',url.pathname+url.search+url.hash);
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [evidenceData, setEvidenceData] = useState<any>(null);
-  const [timelineItems, setTimelineItems] = useState<any[]>([]);
-  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timeline, setTimeline] = useState<
+    { kind: 'loading' | 'unavailable' | 'denied' } | { kind: 'ready'; items: ActivityEventItem[] }
+  >({ kind: 'loading' });
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
+  const timelineText = (c: string, e: string, d: string, p: string) =>
+    locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
   // Inspector & Modals
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOverride, setInspectorOpen] = useState<boolean | null>(null);
+  const [desktopInspector, setDesktopInspector] = useState(false);
+  const inspectorOpen = inspectorOverride ?? desktopInspector;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)');
+    const update = () => setDesktopInspector(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferData, setTransferData] = useState<{type:'USER'|'UNIT'|'STORAGE';id:string;reason:string}>({type:'USER',id:'',reason:''});
@@ -117,20 +151,6 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     }
   };
 
-  const fetchTimeline = async () => {
-    setTimelineLoading(true);
-    try {
-      const res = await apiClient.getResourceTimeline(evidenceId);
-      if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch (err) {
-      console.error('Failed to load evidence timeline', err);
-    } finally {
-      setTimelineLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (eventId && evidenceId) {
       fetchEvidenceDetails();
@@ -138,10 +158,24 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   }, [eventId, evidenceId]);
 
   useEffect(() => {
-    if (evidenceId && activeTab === 'timeline') {
-      fetchTimeline();
+    if (!evidenceId || activeTab !== 'timeline') {
+      setTimeline({ kind: 'loading' });
+      return;
     }
-  }, [evidenceId, activeTab]);
+    let active = true;
+    setTimeline({ kind: 'loading' });
+    void apiClient.getResourceTimeline(evidenceId).then(response => {
+      if (!active) return;
+      if ([401, 403, 404].includes(response.status ?? 0)) { setTimeline({ kind: 'denied' }); return; }
+      const parsed = TimelineResponseSchema.safeParse(response.data);
+      if (!response.ok || !parsed.success || parsed.data.items.some(item => item.eventId !== eventId || !Number.isFinite(Date.parse(item.occurredAt)))) {
+        setTimeline({ kind: 'unavailable' });
+        return;
+      }
+      setTimeline({ kind: 'ready', items: parsed.data.items });
+    }).catch(() => { if (active) setTimeline({ kind: 'unavailable' }); });
+    return () => { active = false; };
+  }, [eventId, evidenceId, activeTab, timelineAttempt]);
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,8 +252,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-          { label: 'Evidence', href: `/events/${eventId}/evidence` },
+          { label: 'Operations Support', href: listPath },
+          { label: 'Evidence', href: listPath },
           { label: 'Loading...' },
         ]}
       >
@@ -234,8 +268,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-          { label: 'Evidence', href: `/events/${eventId}/evidence` },
+          { label: 'Operations Support', href: listPath },
+          { label: 'Evidence', href: listPath },
           { label: 'Error' },
         ]}
       >
@@ -247,17 +281,20 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   }
 
   const evidence = evidenceData.evidence || evidenceData;
+  const evCopy = getEvidenceDomainCopy(locale);
+  const typeCode = evidence.evidenceType ?? evidence.type;
+  const typeLabel = typeCode ? evCopy.types[typeCode] ?? typeCode : '—';
   const custodyHistory = evidenceData.custodyHistory ?? evidenceData.custody ?? evidenceData.transfers ?? [];
   const pending:import('@cyris/contracts').PendingEvidenceCustody|null=evidence.pendingCustody??null;
-  const holderLabel=evidence.currentHolderName||(evidence.currentHolderType==='STORAGE'?(evidence.currentHolderId||'Storage'):'Unavailable holder');
+  const holderLabel=evidence.currentHolderName||(evidence.currentHolderType==='STORAGE'?(evidence.currentHolderId||'Storage'):evCopy.holderUnavailable);
   const linkedCase = evidenceData.case;
   const relationships = evidenceData.relationships || [];
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-        { label: 'Evidence', href: `/events/${eventId}/evidence` },
+        { label: 'Operations Support', href: listPath },
+        { label: 'Evidence', href: listPath },
         { label: evidence.evidenceNumber || evidence.id },
       ]}
     >
@@ -267,11 +304,16 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
           identifier={evidence.evidenceNumber || evidence.id}
           title={evidence.title}
           status={<StatusBadge status={evidence.status} />}
-          priority={<span className="badge badge-neutral">{evidence.type}</span>}
-          classification={<span className="badge badge-neutral">FORENSIC CUSTODY</span>}
+          priority={<span className="badge badge-neutral">{typeLabel}</span>}
+          classification={<span className="badge badge-neutral">{t('evidence.detail.custodyBadge')}</span>}
           lead={holderLabel}
+          leadLabel={t('evidence.detail.holder')}
           actions={
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <Link className="btn btn-secondary" href={listPath} scroll={false}>
+                <ArrowLeft size={14} aria-hidden />
+                {timelineText('Zpět do evidence', 'Back to evidence', 'Zurück zu Beweismitteln', 'Wróć do dowodów')}
+              </Link>
               {!viewAs&&hasPermission('lab.request', eventId) && (
                 <Link className="btn btn-secondary" href={`/events/${eventId}/lab?fromEvidence=${evidenceId}`}>
                   {locale === 'cs'
@@ -287,10 +329,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 onClick={() => setShowPrintModal(true)}
                 className="btn btn-secondary"
                 style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                title="Print physical evidence identification label"
               >
                 <Printer size={13} />
-                Print Label
+                {t('evidence.detail.openLabel')}
               </button>
               {canTransfer && !pending && (
                 <button
@@ -308,7 +349,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {t(inspectorOpen ? 'evidence.detail.hideInspector' : 'evidence.detail.inspect')}
               </button>
             </div>
           }
@@ -341,16 +382,17 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
         {/* Local Navigation Tabs */}
         <RecordTabs
+          ariaLabel={t('evidence.detail.sections')}
           tabs={[
-            { id: 'overview', label: 'Overview', icon: <FolderOpen size={14} /> },
-            { id: 'custody', label: 'Chain of Custody', count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
-            { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
-            { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
-            ...(hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId)?[{id:'forensics',label:locale==='cs'?'Digitální forenzní analýzy':'Digital forensic requests'}]:[]),
-            ...(hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId)?[{id:'lab',label:locale==='cs'?'Laboratorní rozbory':'Lab requests'}]:[]),
+            { id: 'overview', label: t('evidence.detail.overview'), icon: <FolderOpen size={14} /> },
+            { id: 'custody', label: t('evidence.detail.custody'), count: custodyHistory.length, icon: <ShieldCheck size={14} /> },
+            { id: 'timeline', label: t('evidence.detail.timeline'), count: timeline.kind === 'ready' ? timeline.items.length : undefined, icon: <Clock size={14} /> },
+            { id: 'relations', label: t('evidence.detail.relations'), count: relationships.length, icon: <Share2 size={14} /> },
+            ...(canSeeForensics?[{id:'forensics',label:t('evidence.detail.forensics')}]:[]),
+            ...(canSeeLab?[{id:'lab',label:t('evidence.detail.lab')}]:[]),
           ]}
           activeTab={activeTab}
-          onChange={(tab) => setActiveTab(tab as any)}
+          onChange={selectTab}
         />
 
         {/* Workbench Body */}
@@ -461,7 +503,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                       </div>
                     </div>
                     <Link
-                      href={`/events/${eventId}/cases/${linkedCase.id}`}
+                      href={caseHrefFromEvidence(eventId, linkedCase.id, searchParams)}
                       className="btn btn-secondary"
                       style={{ fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                     >
@@ -472,8 +514,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               </div>
             )}
 
-            {activeTab==='forensics'&&(hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId))&&<EvidenceForensicRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('forensics.request',eventId)}/>}
-            {activeTab==='lab'&&(hasPermission('lab.request',eventId)||hasPermission('lab.read',eventId))&&<EvidenceLabRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('lab.request',eventId)}/>}
+            {activeTab==='forensics'&&canSeeForensics&&<EvidenceForensicRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('forensics.request',eventId)}/>}
+            {activeTab==='lab'&&canSeeLab&&<EvidenceLabRequests eventId={eventId} evidenceId={evidenceId} cs={locale==='cs'} canRequest={!viewAs&&hasPermission('lab.request',eventId)}/>}
             {/* CHAIN OF CUSTODY TAB */}
             {activeTab === 'custody' && (
               <div>
@@ -522,8 +564,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   <div className="custody-stream" style={{ maxWidth: '800px' }}>
                     {custodyHistory.map((entry: any, index: number) => {
                       const timeStr = formatTime(entry.occurredAt);
-                      const fromStr = entry.fromHolderName??(entry.fromHolderType==='STORAGE'?entry.fromHolderId:'Unavailable holder');
-                      const toStr=entry.toHolderName??(entry.toHolderType==='STORAGE'?entry.toHolderId:'Unavailable holder');
+                      const fromStr = entry.fromHolderName??(entry.fromHolderType==='STORAGE'?entry.fromHolderId:evCopy.holderUnavailable);
+                      const toStr=entry.toHolderName??(entry.toHolderType==='STORAGE'?entry.toHolderId:evCopy.holderUnavailable);
                       const action=entry.fromHolderId==='SCENE_ORIGIN'?'SECURED':'TRANSFER';
 
                       return (
@@ -558,13 +600,27 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             {activeTab === 'timeline' && (
               <div>
                 <div style={{ marginBottom: '14px', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                  Operational and lifecycle activity log for Evidence{' '}
-                  <strong style={{ color: 'var(--color-text-main)' }}>{evidence.evidenceNumber}</strong>.
+                  {timelineText('Historie důkazu', 'Evidence activity history', 'Verlauf des Beweismittels', 'Historia dowodu')}{' '}
+                  <strong style={{ color: 'var(--color-text-main)' }}>{evidence.evidenceNumber}</strong>
                 </div>
-                {timelineLoading ? (
-                  <LoadingState message="Reconstructing evidence activity log..." />
+                {timeline.kind === 'loading' ? (
+                  <LoadingState message={timelineText('Načítám historii důkazu…', 'Loading evidence history…', 'Der Verlauf wird geladen…', 'Wczytywanie historii dowodu…')} />
+                ) : timeline.kind === 'ready' ? (
+                  <TimelineView items={timeline.items}
+                    emptyTitle={timelineText('Žádné události v historii důkazu', 'No evidence history events', 'Keine Ereignisse im Verlauf', 'Brak zdarzeń w historii dowodu')}
+                    emptyDescription={timelineText('U tohoto důkazu zatím nejsou zaznamenané dostupné události.', 'There are no recorded events available for this item.', 'Für dieses Beweismittel sind keine aufgezeichneten Ereignisse verfügbar.', 'Dla tego dowodu nie ma dostępnych zapisanych zdarzeń.')} />
                 ) : (
-                  <TimelineView items={timelineItems} />
+                  <div>
+                    <p role="alert">{timeline.kind === 'denied'
+                      ? timelineText('Historie důkazu není přístupná.', 'Evidence history is not accessible.', 'Der Verlauf ist nicht zugänglich.', 'Historia dowodu jest niedostępna.')
+                      : timelineText('Historii důkazu se nepodařilo načíst.', 'Unable to load evidence history.', 'Der Verlauf konnte nicht geladen werden.', 'Nie udało się wczytać historii dowodu.')}</p>
+                    {timeline.kind === 'unavailable' && (
+                      <button type="button" className="btn btn-secondary" onClick={() => {
+                        setTimeline({ kind: 'loading' });
+                        setTimelineAttempt(attempt => attempt + 1);
+                      }}>{timelineText('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}</button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -606,18 +662,18 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
 
           {/* Contextual Right Inspector */}
           <RecordInspector
-            title="Evidence Vault Inspector"
+            title={t('evidence.detail.inspector')}
             isOpen={inspectorOpen}
             onClose={() => setInspectorOpen(false)}
             rows={[
-              { label: 'Evidence Number', value: evidence.evidenceNumber || evidence.id, copyable: true },
+              { label: evCopy.colIdentifier, value: evidence.evidenceNumber || evidence.id, copyable: true },
               
-              { label: 'Category / Type', value: evidence.type },
-              { label: 'Custody Status', value: <StatusBadge status={evidence.status} /> },
+              { label: evCopy.typeLabel, value: typeLabel },
+              { label: evCopy.statusLabel, value: <StatusBadge status={evidence.status} /> },
               { label: 'Associated Case', value: linkedCase?.caseNumber || 'None' },
-              { label: 'Current Holder', value: holderLabel },
+              { label: t('evidence.detail.holder'), value: holderLabel },
               { label: 'Storage Location', value: evidence.currentHolderType==='STORAGE'?holderLabel:'—' },
-              { label: 'Secured At', value: formatTime(evidence.createdAt) },
+              { label: t('evidence.detail.securedAt'), value: evidence.securedAt ? <time dateTime={evidence.securedAt}>{formatTime(evidence.securedAt)}</time> : '—' },
             ]}
             actions={
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -627,7 +683,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   style={{ width: '100%', justifyContent: 'center' }}
                 >
                   <Printer size={13} style={{ marginRight: '6px' }} />
-                  Print Forensic Label
+                  {t('evidence.detail.openLabel')}
                 </button>
                 {canTransfer && !pending && (
                   <button
@@ -755,6 +811,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
             }}
           >
             <div
+              role="dialog" aria-modal="true" aria-label={t('evidence.detail.labelTitle')}
               style={{
                 width: '100%',
                 maxWidth: '460px',
@@ -776,11 +833,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Printer size={16} color="var(--color-accent-ops)" />
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    Forensic Physical Label
+                    {t('evidence.detail.labelTitle')}
                   </span>
                 </div>
                 <button
                   onClick={() => setShowPrintModal(false)}
+                  aria-label={t('evidence.detail.closeLabel')}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer' }}
                 >
                   <X size={16} />
@@ -790,11 +848,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
               {/* The SVG QR & Barcode Evidence Label */}
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
                 <EvidenceLabel
-                  evidenceNumber={evidence.evidenceNumber || 'E-0001'}
+                  evidenceNumber={evidence.evidenceNumber || evidence.id}
+                  evidenceType={typeLabel}
                   title={evidence.title}
                   eventName={currentEvent?.name || 'CZECH CYBERTRON 2027'}
                   caseNumber={linkedCase?.caseNumber}
-                  securedAt={evidence.createdAt}
+                  securedAt={evidence.securedAt}
                 />
               </div>
 
@@ -803,7 +862,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   onClick={() => setShowPrintModal(false)}
                   className="btn btn-secondary"
                 >
-                  Close
+                  {t('evidence.detail.closeLabel')}
                 </button>
                 <button
                   onClick={() => window.print()}
@@ -811,7 +870,7 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                 >
                   <Printer size={14} />
-                  Print Label Now
+                  {t('evidence.detail.printLabel')}
                 </button>
               </div>
             </div>
@@ -891,12 +950,12 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="ATTACHED_TO">ATTACHED_TO</option>
-                    <option value="EXTRACTED_FROM">EXTRACTED_FROM</option>
-                    <option value="USED_IN">USED_IN</option>
-                    <option value="FOUND_AT">FOUND_AT</option>
-                    <option value="BELONGS_TO">BELONGS_TO</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
+                    <option value="ATTACHED_TO">{relationshipTypeLabel(locale, 'ATTACHED_TO')}</option>
+                    <option value="EXTRACTED_FROM">{relationshipTypeLabel(locale, 'EXTRACTED_FROM')}</option>
+                    <option value="USED_IN">{relationshipTypeLabel(locale, 'USED_IN')}</option>
+                    <option value="FOUND_AT">{relationshipTypeLabel(locale, 'FOUND_AT')}</option>
+                    <option value="BELONGS_TO">{relationshipTypeLabel(locale, 'BELONGS_TO')}</option>
                   </select>
                 </div>
 

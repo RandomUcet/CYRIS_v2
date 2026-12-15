@@ -7,8 +7,11 @@ test('Court matter integrates requests and an authenticated print view',()=>{
   assert.ok(s.includes("'requests'"));
   assert.ok(s.includes('/print'));
   const print=readFileSync(new URL('../app/events/[eventId]/court/[courtCaseId]/print/page.tsx',import.meta.url),'utf8');
-  assert.ok(print.includes('getCourtCase(eventId,id)'));
-  assert.ok(print.includes('listCourtRequests(eventId,id)'));
+  assert.ok(print.includes('courtApi.getPrintableReport(eventId, id, controller.signal)'));
+  assert.ok(!print.includes('getCourtCase('));
+  assert.ok(!print.includes('listCourtRequests('));
+  assert.ok(print.includes('isCompleteCourtReport(data,eventId,id)'));
+  assert.ok(s.includes('isCompleteCourtReport(res.data,eventId,courtCaseId)'));
   assert.ok(print.includes('<PrintSheet'));
 });
 test('medical print view retrieves existing patient record only with authenticated API',()=>{

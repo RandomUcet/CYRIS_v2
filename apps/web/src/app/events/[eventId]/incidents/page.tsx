@@ -1,7 +1,7 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -13,39 +13,36 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getIncidentsCopy } from '@/lib/investigation-copy';
+import { useIncidentView } from './incident-view';
+import { IncidentPrioritySchema, IncidentResponseSchema, IncidentStatusSchema, type IncidentResponse } from '@cyris/contracts';
 import { AlertTriangle, Plus, RefreshCw, X, Share2 } from 'lucide-react';
 
-interface IncidentItem {
-  id: string;
-  incidentNumber: string;
-  title: string;
-  summary?: string;
-  status: 'REPORTED' | 'TRIAGED' | 'CONTAINED' | 'RESOLVED' | 'CLOSED';
-  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-  occurredAt?: string;
-  detectedAt?: string;
-  caseId?: string;
-  leadUserId?: string;
-  createdAt: string;
+function initialStatus(value: string | null) {
+  const parsed = IncidentStatusSchema.safeParse(value === 'REPORTED' ? 'NEW' : value === 'TRIAGED' ? 'ACTIVE' : value);
+  return parsed.success ? parsed.data : '';
 }
 
 export default function IncidentsListPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { rememberView } = useIncidentView();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, t, locale } = usePreferences();
   const copy = getIncidentsCopy(locale);
 
-  const [incidents, setIncidents] = useState<IncidentItem[]>([]);
+  const [incidents, setIncidents] = useState<IncidentResponse[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<'unavailable' | 'forbidden' | null>(null);
+  const request = useRef(0);
 
   // Filters
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
-  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+  const [statusFilter, setStatusFilter] = useState<string>(() => initialStatus(searchParams.get('status')));
+  const [priorityFilter, setPriorityFilter] = useState<string>(() => {
+    const parsed = IncidentPrioritySchema.safeParse(searchParams.get('priority'));
+    return parsed.success ? parsed.data : '';
+  });
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -77,28 +74,34 @@ export default function IncidentsListPage() {
 
   const canCreate = !viewAs && hasPermission('incident.create', eventId);
 
-  const fetchIncidents = async () => {
+  const fetchIncidents = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
     setError(null);
+    const fail = (status?: number) => {
+      setIncidents([]);
+      setError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'unavailable');
+    };
     try {
       const res = await apiClient.getIncidents(eventId);
-      if (res.ok && res.data) {
-        setIncidents(res.data);
+      if (request.current !== current) return;
+      const parsed = IncidentResponseSchema.array().safeParse(res.data);
+      if (res.ok && parsed.success && parsed.data.every(row => row.eventId === eventId)) {
+        setIncidents(parsed.data);
       } else {
-        setError(res.error || t('error.incidentsLoad'));
+        fail(res.status);
       }
-    } catch (err: any) {
-      setError(err.message || t('error.network'));
+    } catch {
+      if (request.current === current) fail();
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (eventId) {
-      fetchIncidents();
+      if (request.current === current) setLoading(false);
     }
   }, [eventId]);
+
+  useEffect(() => {
+    void fetchIncidents();
+    return () => { request.current++; };
+  }, [fetchIncidents]);
 
   const statusCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -107,18 +110,13 @@ export default function IncidentsListPage() {
   }, [incidents]);
 
   const filteredIncidents = useMemo(() => {
-    return incidents.filter((inc) => {
-      const q = search.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        inc.incidentNumber?.toLowerCase().includes(q) ||
-        inc.title?.toLowerCase().includes(q) ||
-        inc.summary?.toLowerCase().includes(q);
-
-      const matchStatus = !statusFilter || inc.status === statusFilter;
-      const matchPriority = !priorityFilter || inc.priority === priorityFilter;
-
-      return matchSearch && matchStatus && matchPriority;
+    const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').replace(/ß/g, 'ss');
+    const words = fold(search).trim().split(/\s+/).filter(Boolean);
+    return incidents.filter(incident => {
+      const text = fold([incident.incidentNumber, incident.title, incident.description].filter(Boolean).join(' '));
+      return (!statusFilter || incident.status === statusFilter)
+        && (!priorityFilter || incident.priority === priorityFilter)
+        && words.every(word => text.includes(word));
     });
   }, [incidents, search, statusFilter, priorityFilter]);
 
@@ -153,7 +151,7 @@ export default function IncidentsListPage() {
     }
   };
 
-  const columns: Column<IncidentItem>[] = [
+  const columns: Column<IncidentResponse>[] = [
     {
       header: copy.colIdentifier,
       accessor: (item) => <RecordIdentifier id={item.incidentNumber || '—'} prefix="" />,
@@ -165,7 +163,7 @@ export default function IncidentsListPage() {
       accessor: (item) => (
         <div>
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
-          {item.summary && (
+          {item.description && (
             <div
               style={{
                 fontSize: '11.5px',
@@ -176,7 +174,7 @@ export default function IncidentsListPage() {
                 maxWidth: '460px',
               }}
             >
-              {item.summary}
+              {item.description}
             </div>
           )}
         </div>
@@ -228,6 +226,7 @@ export default function IncidentsListPage() {
             <button
               type="button"
               onClick={fetchIncidents}
+              disabled={loading}
               className="btn btn-secondary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -248,7 +247,7 @@ export default function IncidentsListPage() {
           </div>
         </header>
 
-        {incidents.length > 0 && (
+        {!loading && !error && incidents.length > 0 && (
           <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
             <button
               type="button"
@@ -258,7 +257,7 @@ export default function IncidentsListPage() {
             >
               {copy.allStatuses} ({incidents.length})
             </button>
-            {(['REPORTED', 'TRIAGED', 'CONTAINED', 'RESOLVED', 'CLOSED'] as const)
+            {IncidentStatusSchema.options
               .filter((st) => (statusCounts[st] ?? 0) > 0 || statusFilter === st)
               .map((st) => (
                 <button
@@ -284,11 +283,7 @@ export default function IncidentsListPage() {
               value: statusFilter,
               options: [
                 { label: copy.allStatuses, value: '' },
-                { label: copy.statuses.REPORTED, value: 'REPORTED' },
-                { label: copy.statuses.TRIAGED, value: 'TRIAGED' },
-                { label: copy.statuses.CONTAINED, value: 'CONTAINED' },
-                { label: copy.statuses.RESOLVED, value: 'RESOLVED' },
-                { label: copy.statuses.CLOSED, value: 'CLOSED' },
+                ...IncidentStatusSchema.options.map(value => ({ label: copy.statuses[value], value })),
               ],
               onChange: setStatusFilter,
             },
@@ -310,13 +305,14 @@ export default function IncidentsListPage() {
             setStatusFilter('');
             setPriorityFilter('');
           }}
-          totalResults={filteredIncidents.length}
+          totalResults={!loading && !error ? filteredIncidents.length : undefined}
         />
 
         {loading ? (
           <LoadingState message={t('incidents.loading')} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchIncidents} />
+          <ErrorState message={error === 'forbidden' ? copy.listForbidden : copy.listUnavailable}
+            onRetry={error === 'unavailable' ? fetchIncidents : undefined} />
         ) : incidents.length === 0 ? (
           <EmptyState
             title={t('empty.incidents')}
@@ -337,7 +333,14 @@ export default function IncidentsListPage() {
               columns={columns}
               data={filteredIncidents}
               keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/incidents/${item.id}`)}
+              onRowClick={(item) => {
+                const query = new URLSearchParams();
+                if (search.trim()) query.set('q', search.trim());
+                if (statusFilter) query.set('status', statusFilter);
+                if (priorityFilter) query.set('priority', priorityFilter);
+                rememberView({ incidentId: item.id, query: query.toString() });
+                router.push(`/events/${eventId}/incidents/${item.id}`);
+              }}
               emptyMessage={copy.emptyFiltered}
               pageSize={50}
               pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}

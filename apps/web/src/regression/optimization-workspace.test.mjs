@@ -39,5 +39,7 @@ test('EXCON attention precedes quick actions and scope changes cancel old reques
  assert.ok(source.indexOf('className={styles.contextLinks}')<source.indexOf('{authLoading||loading&&!snapshot?'));
  assert.match(read('../components/layout/AppShell.tsx'),/<OperationControlNav \/>/);
  assert.match(source,/controllerRef\.current\?\.abort\(\)/);
- assert.match(source,/result\.data\?\.event\.id===eventId/);
+ assert.match(source,/ExconDashboardResponseSchema\.safeParse\(result\.data\)/);
+ assert.match(source,/parsed\?\.success && parsed\.data\.event\.id === eventId/);
+ assert.match(source,/setSnapshot\(parsed\.data\)/);
 });

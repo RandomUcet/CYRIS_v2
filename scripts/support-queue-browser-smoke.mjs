@@ -89,7 +89,12 @@ try {
   } else {
     assert.equal(await active(manager).getAttribute('aria-pressed'), 'true');
     assert.equal(await requestButton(manager, closedTitle).count(), 0);
-    assert.ok(timestamps.every(timestamp => [...timestamp.matchAll(/2026/g)].length === 1));
+    const days = await timeline(manager).getByRole('heading', { level: 3 }).allTextContents();
+    assert.deepEqual(days.map(label => label.replace(/\s/g, '')), ['06.12.2026']);
+    assert.deepEqual(timestamps, ['08:04:00', '08:15:00', '08:25:00']);
+    const fullLabels = await timeline(manager).locator('time').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+    assert.ok(fullLabels.every(label => /06\.\s*12\.\s*2026/.test(label ?? '')),
+      'Each message retains its full date in the timestamp label');
     assert.deepEqual(await timeline(manager).locator('time').evaluateAll(nodes => nodes.map(node => node.dateTime)),
       ['2026-12-06T07:04:00.000Z', '2026-12-06T07:15:00.000Z', '2026-12-06T07:25:00.000Z']);
     await capture(manager, 'after');
@@ -120,9 +125,23 @@ try {
     }
 
     await requestButton(manager, primaryTitle).click();
-    await changeRequest(manager, 'assign', () => manager.getByRole('combobox', {
-      name: 'Přiřadit žádost členovi podpory',
-    }).selectOption(fixture.alternate));
+    const assignee = manager.getByRole('combobox', { name: 'Přiřadit žádost členovi podpory' });
+    await changeRequest(manager, 'assign', () => assignee.selectOption(''));
+    await manager.getByRole('button', { name: 'Nepřiřazené', exact: true }).click();
+    await requestButton(manager, primaryTitle).waitFor();
+    assert.equal(await requestButton(manager, closedTitle).count(), 0);
+    assert.equal(await requestButton(manager, otherTitle).count(), 0);
+    const claim = manager.getByRole('button', { name: 'Převzít žádost', exact: true });
+    const conversation = manager.getByRole('region', { name: 'Podpora', exact: true });
+    const draft = conversation.getByRole('textbox', { name: 'Odpověď účastníkovi' });
+    await draft.fill('Rozepsaná odpověď během převzetí');
+    await changeRequest(manager, 'assign', () => claim.click());
+    await requestButton(manager, primaryTitle).waitFor({ state: 'hidden' });
+    await claim.waitFor({ state: 'hidden' });
+    await conversation.getByRole('heading', { name: primaryTitle, exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), 'Rozepsaná odpověď během převzetí');
+    await changeRequest(manager, 'assign', () => assignee.selectOption(fixture.alternate));
+    await active(manager).click();
     await requestButton(manager, primaryTitle).filter({ hasText: 'Dana Hájková' }).waitFor();
 
     const teammate = await signIn(fixture.alternateEmail);
@@ -133,6 +152,11 @@ try {
 
     const participant = await signIn(fixture.requesterEmail);
     assert.equal(await assigned(participant).count(), 0);
+    assert.equal(await participant.getByRole('button', { name: 'Nepřiřazené', exact: true }).count(), 0);
+    const counts = await participant.request.get(api + '?page=1&queue=ACTIVE');
+    assert.equal(counts.status(), 200);
+    assert.equal((await counts.json()).resolvedCount, 1, 'Only this participant’s resolved requests in this operation count');
+    await participant.getByRole('button', { name: 'Vyřešeno 1', exact: true }).waitFor();
     assert.equal(await requestButton(participant, otherTitle).count(), 0);
     const disallowed = await participant.request.get(api + '?page=1&queue=ASSIGNED_TO_ME');
     assert.equal(disallowed.status(), 403);
@@ -143,9 +167,33 @@ try {
     await capture(participant, 'participant-reply', [390]);
     await changeRequest(participant, 'resolve', () => participant.getByRole('button', { name: 'Označit jako vyřešené' }).click());
     await requestButton(participant, primaryTitle).waitFor({ state: 'hidden' });
-    await participant.getByRole('button', { name: 'Vyřešeno', exact: true }).click();
+    await participant.setViewportSize({ width: 390, height: 844 });
+    // Navigation has no active requests, but the requester still has an active
+    // task request. The empty state must describe the filter, not the entire queue.
+    await participant.reload();
+    const activeTask = requestButton(participant, 'Chybějící přehled úkolů');
+    await activeTask.waitFor();
+    const category = participant.getByRole('combobox', { name: 'Filtrovat podle kategorie' });
+    await category.selectOption('NAVIGATION');
+    const filteredEmpty = participant.getByText('Žádná žádost neodpovídá hledání nebo kategorii.', {
+      exact: true,
+    });
+    await filteredEmpty.waitFor();
+    await participant.getByRole('button', { name: 'Zrušit hledání a kategorii', exact: true }).click();
+    await activeTask.waitFor();
+    assert.equal(await category.inputValue(), 'ALL');
+    assert.equal(await active(participant).getAttribute('aria-pressed'), 'true');
+    await category.selectOption('NAVIGATION');
+    await filteredEmpty.waitFor();
+    const resolved = participant.getByRole('button', { name: 'Vyřešeno 2', exact: true });
+    await resolved.click();
     await requestButton(participant, primaryTitle).waitFor();
-    console.log('Four locales, active and assigned queues, reassignment, participant reply, closure and access boundaries passed.');
+    await requestButton(participant, closedTitle).waitFor();
+    assert.equal(await resolved.getAttribute('aria-pressed'), 'true');
+    assert.equal(await requestButton(participant, 'Uzavřený dotaz jiného žadatele').count(), 0);
+    assert.equal(await requestButton(participant, 'Uzavřený dotaz jiné operace').count(), 0);
+    await capture(participant, 'participant-resolved-queue', [390]);
+    console.log('PASS: support reassignment, participant reply, closure, resolved count and requester/operation boundaries in Chromium.');
   }
   assert.deepEqual(browserErrors, []);
 } finally {

@@ -29,6 +29,11 @@ export interface LegalLibraryCopy {
   searchButton: string;
   searching: string;
   noCatalogActs: string;
+  catalogLoading: string;
+  catalogLoadFailed: string;
+  catalogAccessUnavailable: string;
+  catalogRetry: string;
+  coverageUnknown: string;
   originBadgeOfficial: string;
   originBadgeCurated: string;
   provisionsCount: (n: number) => string;
@@ -42,6 +47,11 @@ export interface LegalLibraryCopy {
   noEndDate: string;
   repealedBadge: string;
   effectiveBadge: string;
+  futureBadge: string;
+  readerUnavailable: string;
+  readerDenied: string;
+  readerRetry: string;
+  readerChooseDate: string;
   historicalBadge: string;
   tocHeading: string;
   tocGeneralSection: string;
@@ -64,6 +74,7 @@ export interface LegalLibraryCopy {
   compareFromDate: string;
   compareToDate: string;
   compareRun: string;
+  compareError: string;
   compareUnchanged: string;
   compareChanged: string;
   compareMissingVersion: string;
@@ -155,6 +166,11 @@ const CS: LegalLibraryCopy = {
   searchButton: 'Hledat',
   searching: 'Vyhledávám…',
   noCatalogActs: 'Žádné předpisy neodpovídají filtru.',
+  catalogLoading: 'Načítám předpisy…',
+  catalogLoadFailed: 'Katalog předpisů se nepodařilo načíst.',
+  catalogAccessUnavailable: 'Katalog předpisů není dostupný.',
+  catalogRetry: 'Zkusit načíst předpisy znovu',
+  coverageUnknown: 'Stav korpusu neověřen',
   originBadgeOfficial: 'Oficiální korpus',
   originBadgeCurated: 'Podklad operace',
   provisionsCount: (n) => `${n} ust.`,
@@ -167,7 +183,12 @@ const CS: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Účinnost: ${f} – ${t ?? 'bez uvedeného konce'}`,
   noEndDate: 'bez uvedeného konce',
   repealedBadge: 'Zrušeno',
-  effectiveBadge: 'Účinné znění',
+  effectiveBadge: 'Účinné k vybranému datu',
+  futureBadge: 'K vybranému datu ještě neúčinné',
+  readerUnavailable: 'Znění předpisu se nepodařilo načíst.',
+  readerDenied: 'Znění předpisu není dostupné.',
+  readerRetry: 'Zkusit načíst znění znovu',
+  readerChooseDate: 'Vyberte rozhodné datum znění.',
   historicalBadge: 'Historické znění',
   tocHeading: 'Osnova předpisu (rychlý přechod)',
   tocGeneralSection: 'Ustanovení předpisu',
@@ -191,6 +212,7 @@ const CS: LegalLibraryCopy = {
   compareFromDate: 'Datum A (dřívější)',
   compareToDate: 'Datum B (novější)',
   compareRun: 'Porovnat znění',
+  compareError: 'Porovnání se nepodařilo načíst. Zkuste to znovu.',
   compareUnchanged: 'Znění k oběma datům je totožné (shodný SHA-256).',
   compareChanged: 'Zjištěny rozdíly mezi vybranými časovými verzemi.',
   compareMissingVersion: 'Pro toto datum není v uloženém korpusu účinná verze.',
@@ -282,6 +304,11 @@ const EN: LegalLibraryCopy = {
   searchButton: 'Search',
   searching: 'Searching…',
   noCatalogActs: 'No acts match the current filter.',
+  catalogLoading: 'Loading legislation…',
+  catalogLoadFailed: 'The legislation catalog could not be loaded.',
+  catalogAccessUnavailable: 'The legislation catalog is unavailable.',
+  catalogRetry: 'Retry loading legislation',
+  coverageUnknown: 'Corpus status not verified',
   originBadgeOfficial: 'Official corpus',
   originBadgeCurated: 'Operation excerpt',
   provisionsCount: (n) => `${n} prov.`,
@@ -294,7 +321,12 @@ const EN: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Effective: ${f} – ${t ?? 'open-ended'}`,
   noEndDate: 'open-ended',
   repealedBadge: 'Repealed',
-  effectiveBadge: 'Effective wording',
+  effectiveBadge: 'Effective on the selected date',
+  futureBadge: 'Not yet effective on the selected date',
+  readerUnavailable: 'Could not load the wording of this act.',
+  readerDenied: 'The wording of this act is not accessible.',
+  readerRetry: 'Retry loading wording',
+  readerChooseDate: 'Select the date of the wording.',
   historicalBadge: 'Historical wording',
   tocHeading: 'Act outline (quick jump)',
   tocGeneralSection: 'Provisions',
@@ -318,6 +350,7 @@ const EN: LegalLibraryCopy = {
   compareFromDate: 'Date A (earlier)',
   compareToDate: 'Date B (later)',
   compareRun: 'Compare wording',
+  compareError: 'The comparison could not be loaded. Try again.',
   compareUnchanged: 'Wording on both dates is identical (matching SHA-256).',
   compareChanged: 'Differences detected between the selected historical versions.',
   compareMissingVersion: 'No effective version stored for this date.',
@@ -409,6 +442,11 @@ const DE: LegalLibraryCopy = {
   searchButton: 'Suchen',
   searching: 'Suche läuft…',
   noCatalogActs: 'Keine Gesetze entsprechen dem Filter.',
+  catalogLoading: 'Rechtsvorschriften werden geladen…',
+  catalogLoadFailed: 'Der Rechtskatalog konnte nicht geladen werden.',
+  catalogAccessUnavailable: 'Der Rechtskatalog ist nicht verfügbar.',
+  catalogRetry: 'Rechtsvorschriften erneut laden',
+  coverageUnknown: 'Korpusstatus nicht überprüft',
   originBadgeOfficial: 'Amtlicher Korpus',
   originBadgeCurated: 'Einsatzunterlage',
   provisionsCount: (n) => `${n} Vorschr.`,
@@ -421,7 +459,12 @@ const DE: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Gültigkeit: ${f} – ${t ?? 'unbefristet'}`,
   noEndDate: 'unbefristet',
   repealedBadge: 'Aufgehoben',
-  effectiveBadge: 'Gültige Fassung',
+  effectiveBadge: 'Zum ausgewählten Datum gültig',
+  futureBadge: 'Zum ausgewählten Datum noch nicht gültig',
+  readerUnavailable: 'Die Fassung konnte nicht geladen werden.',
+  readerDenied: 'Die Fassung ist nicht zugänglich.',
+  readerRetry: 'Fassung erneut laden',
+  readerChooseDate: 'Wählen Sie das Stichtagsdatum.',
   historicalBadge: 'Historische Fassung',
   tocHeading: 'Gesetzesgliederung (Schnellsprung)',
   tocGeneralSection: 'Vorschriften',
@@ -445,6 +488,7 @@ const DE: LegalLibraryCopy = {
   compareFromDate: 'Datum A (früher)',
   compareToDate: 'Datum B (später)',
   compareRun: 'Fassungen vergleichen',
+  compareError: 'Der Vergleich konnte nicht geladen werden. Versuchen Sie es erneut.',
   compareUnchanged: 'Der Wortlaut ist zu beiden Stichtagen identisch (gleicher SHA-256).',
   compareChanged: 'Unterschiede zwischen den gewählten Fassungen erkannt.',
   compareMissingVersion: 'Keine gültige Fassung für diesen Stichtag gespeichert.',
@@ -536,6 +580,11 @@ const PL: LegalLibraryCopy = {
   searchButton: 'Szukaj',
   searching: 'Wyszukiwanie…',
   noCatalogActs: 'Brak aktów spełniających kryteria.',
+  catalogLoading: 'Wczytywanie aktów prawnych…',
+  catalogLoadFailed: 'Nie udało się wczytać katalogu aktów prawnych.',
+  catalogAccessUnavailable: 'Katalog aktów prawnych jest niedostępny.',
+  catalogRetry: 'Ponów wczytywanie aktów prawnych',
+  coverageUnknown: 'Nie zweryfikowano stanu korpusu',
   originBadgeOfficial: 'Oficjalny korpus',
   originBadgeCurated: 'Materiał operacji',
   provisionsCount: (n) => `${n} przep.`,
@@ -548,7 +597,12 @@ const PL: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Obowiązywanie: ${f} – ${t ?? 'bez daty końcowej'}`,
   noEndDate: 'bez daty końcowej',
   repealedBadge: 'Uchylony',
-  effectiveBadge: 'Obowiązujące brzmienie',
+  effectiveBadge: 'Obowiązuje w wybranym dniu',
+  futureBadge: 'Jeszcze nie obowiązuje w wybranym dniu',
+  readerUnavailable: 'Nie udało się wczytać brzmienia aktu.',
+  readerDenied: 'Brzmienie aktu nie jest dostępne.',
+  readerRetry: 'Wczytaj brzmienie ponownie',
+  readerChooseDate: 'Wybierz datę obowiązywania.',
   historicalBadge: 'Brzmienie historyczne',
   tocHeading: 'Spis treści aktu (szybki skok)',
   tocGeneralSection: 'Przepisy aktu',
@@ -572,6 +626,7 @@ const PL: LegalLibraryCopy = {
   compareFromDate: 'Data A (wcześniejsza)',
   compareToDate: 'Data B (późniejsza)',
   compareRun: 'Porównaj brzmienie',
+  compareError: 'Nie udało się wczytać porównania. Spróbuj ponownie.',
   compareUnchanged: 'Brzmienie w obu datach jest identyczne (ten sam SHA-256).',
   compareChanged: 'Wykryto różnice między wybranymi wersjami czasowymi.',
   compareMissingVersion: 'Brak zapisanej obowiązującej wersji dla tej daty.',

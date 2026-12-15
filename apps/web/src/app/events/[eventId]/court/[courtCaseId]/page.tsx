@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -15,8 +15,10 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Award,
+  ArrowLeft,
   Users,
   AlertTriangle,
   Folder,
@@ -49,6 +51,7 @@ import { courtApi } from '../court-api';
 import {
   buildCourtResourceHref,
   buildSanitizedCourtExport,
+  isCompleteCourtReport,
   formatHumanLabel,
   resolveCourtRoleProfile,
   type CourtDisclosureView,
@@ -75,6 +78,7 @@ export default function CourtCaseDetailPage() {
 
 function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCaseId: string }) {
   const searchParams = useSearchParams();
+  const requestId = searchParams.get('tab') === 'requests' ? searchParams.get('request') : null;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, formatDate, locale } = usePreferences();
   const tr = (key: CourtMessageKey) => ct(locale, key);
@@ -97,7 +101,11 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
 
   const [courtCase, setCourtCase] = useState<CourtCaseDetailDto | null>(null);
-  const [disclosures, setDisclosures] = useState<CourtDisclosureView[]>([]);
+  const [disclosureList, setDisclosureList] = useState<
+    { kind: 'loading' | 'unavailable' | 'denied' } | { kind: 'ready'; rows: CourtDisclosureView[] }
+  >({ kind: 'loading' });
+  const disclosureRequest = useRef(0);
+  const disclosures = disclosureList.kind === 'ready' ? disclosureList.rows : [];
   const [units, setUnits] = useState<UnitResponse[]>([]);
   const [memberships, setMemberships] = useState<MembershipResponse[]>([]);
 
@@ -221,21 +229,30 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
     canRespondRequest: hasPermission('court.request.respond', eventId),
   });
 
+  const fetchDisclosures = async () => {
+    const request = ++disclosureRequest.current;
+    setDisclosureList({ kind: 'loading' });
+    const result = await courtApi.listDisclosures(eventId, courtCaseId);
+    if (request !== disclosureRequest.current) return;
+    if (result.ok && Array.isArray(result.data)) {
+      setDisclosureList({ kind: 'ready', rows: result.data });
+    } else {
+      setDisclosureList({ kind: [401, 403, 404].includes(result.status ?? 0) ? 'denied' : 'unavailable' });
+    }
+  };
+
   const fetchCourtCaseDetails = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [caseRes, discRes] = await Promise.all([
+      const [caseRes] = await Promise.all([
         apiClient.getCourtCase(eventId, courtCaseId),
-        courtApi.listDisclosures(eventId, courtCaseId),
+        fetchDisclosures(),
       ]);
       if (caseRes.ok && caseRes.data) {
         setCourtCase(caseRes.data);
       } else {
         setError(caseRes.error || 'Failed to load court matter details');
-      }
-      if (discRes.ok && discRes.data) {
-        setDisclosures(discRes.data);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Network error');
@@ -289,8 +306,8 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
   const handleExportJson = async () => {
     setBannerError(null);
     const res = await courtApi.getPrintableReport(eventId, courtCaseId);
-    if (!res.ok || !res.data) {
-      setBannerError(res.error || 'Unable to export case summary');
+    if (!res.ok || !isCompleteCourtReport(res.data,eventId,courtCaseId)) {
+      setBannerError(tr([401,403,404].includes(res.status ?? 0) ? 'print.unavailable' : 'print.failed'));
       return;
     }
     const payload = buildSanitizedCourtExport(res.data);
@@ -620,7 +637,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
     { id: 'hearings', label: tr('tab.hearings'), count: courtCase.hearings?.length || 0, icon: <Clock size={14} /> },
     { id: 'filings', label: tr('tab.filings'), count: courtCase.filings?.length || 0, icon: <FileText size={14} /> },
     { id: 'decisions', label: tr('tab.decisions'), count: courtCase.decisions?.length || 0, icon: <Gavel size={14} /> },
-    { id: 'disclosures', label: tr('tab.disclosures'), count: disclosures.length, icon: <Lock size={14} /> },
+    { id: 'disclosures', label: tr('tab.disclosures'), count: disclosureList.kind === 'ready' ? disclosures.length : undefined, icon: <Lock size={14} /> },
     ...(canReadRequests ? [{ id: 'requests', label: tr('tab.requests'), icon: <FileText size={14} /> }] : []),
     { id: 'timeline', label: tr('tab.timeline'), icon: <Clock size={14} /> },
   ];
@@ -647,6 +664,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Link className="btn btn-secondary" href={`/events/${eventId}/court`}>
+                <ArrowLeft size={14} aria-hidden="true" /> {tr('docket.back')}
+              </Link>
               <Link
                 className="btn btn-secondary"
                 href={`/events/${eventId}/court/${courtCaseId}/print`}
@@ -762,7 +782,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
 
         <div style={{ marginTop: '16px' }}>
           {activeTab === 'requests' && canReadRequests && (
-            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} />
+            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} requestedId={requestId} />
           )}
 
           {/* OVERVIEW */}
@@ -825,6 +845,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                   </div>
                 </div>
               </div>
+              <CaseLegalNotes eventId={eventId} targetType="COURT_CASE" targetId={courtCaseId} />
             </div>
           )}
 
@@ -1231,7 +1252,13 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                 )}
               </div>
 
-              {disclosures.length > 0 ? (
+              {disclosureList.kind === 'loading' ? (
+                <LoadingState message={tr('disclosures.loading')} />
+              ) : disclosureList.kind === 'denied' ? (
+                <ErrorState message={tr('disclosures.denied')} />
+              ) : disclosureList.kind === 'unavailable' ? (
+                <ErrorState message={tr('disclosures.unavailable')} onRetry={() => void fetchDisclosures()} />
+              ) : disclosures.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {disclosures.map((d) => (
                     <div key={d.id} className="card" style={{ padding: '14px 16px' }}>

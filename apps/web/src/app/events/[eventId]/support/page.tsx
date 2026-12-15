@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Activity, BookOpen, CheckCircle2, Inbox, Plus, RefreshCw, Send } from 'lucide-react';
@@ -10,13 +10,14 @@ import { ErrorState, LoadingState } from '@/components/common/StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiClient } from '@/lib/api-client';
+import { formatOperationalTime } from '@/lib/i18n';
 import { SupportAssist } from './SupportAssist';
 import { SupportFaq } from './SupportFaq';
 import { getSupportCopy, resolveSupportLocale } from './support-copy';
 import styles from './support.module.css';
 
 type View = { kind: 'home' | 'faq' | 'create' } | { kind: 'thread'; id: string };
-type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'ALL' | SupportThread['status'];
+type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'UNASSIGNED' | 'ALL' | SupportThread['status'];
 type ReplyDraft = { body: string; edit: number };
 const emptyReply: ReplyDraft = { body: '', edit: 0 };
 const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: '', body: '' };
@@ -24,6 +25,7 @@ const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: ''
 function matchesFilter(thread: SupportThread, filter: Filter, userId: string): boolean {
   if (filter === 'ALL') return true;
   if (filter === 'ACTIVE') return thread.status !== 'RESOLVED';
+  if (filter === 'UNASSIGNED') return thread.status !== 'RESOLVED' && thread.assignedToUserId == null;
   if (filter === 'ASSIGNED_TO_ME') return thread.status !== 'RESOLVED' && thread.assignedToUserId === userId;
   return thread.status === filter;
 }
@@ -44,13 +46,15 @@ export default function SupportPage() {
 }
 
 function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: string; readOnly: boolean }) {
-  const { locale, formatTime } = usePreferences();
+  const { locale, timezone, formatTime, formatDate } = usePreferences();
   const loc = resolveSupportLocale(locale);
   const copy = getSupportCopy(loc);
   const assistLang: 'cs' | 'en' = loc === 'cs' ? 'cs' : 'en';
 
   const [inbox, setInbox] = useState<SupportInbox | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadedQueueKey, setLoadedQueueKey] = useState<string | null>(null);
+  const [settledThreadKey, setSettledThreadKey] = useState<string | null>(null);
+  const [failedQueueKey, setFailedQueueKey] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -67,17 +71,30 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [assignees, setAssignees] = useState<SupportAssignee[]>([]);
   const [assigneeState, setAssigneeState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
+  const queueSearchField = useRef<HTMLInputElement>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
+  const revisionWriteInFlight = useRef(false);
+  const revisionRefresh = useRef<object | null>(null);
+  const [checkingRevision, setCheckingRevision] = useState(false);
 
+  const queueKey = JSON.stringify([page, filter, category, searchTerm]);
+  const threadKey = JSON.stringify([queueKey, selectedId]);
+  const trimmedQueueSearch = searchInput.trim();
+  const nextSearchTerm = trimmedQueueSearch.length >= 2 ? trimmedQueueSearch : '';
+  const searchPending = searchTerm !== nextSearchTerm;
+  const queueCurrent = loadedQueueKey === queueKey && !searchPending;
+  const hasQueueRefinements = category !== 'ALL' || searchTerm !== '';
+  const loadError = failedQueueKey === queueKey;
   const refresh = () => setRefreshVersion((previous) => previous + 1);
 
   useEffect(() => {
+    if (!searchPending) return;
     const timer = window.setTimeout(() => {
       setPage(1);
-      setSearchTerm(searchInput.trim().length >= 2 ? searchInput.trim() : '');
+      setSearchTerm(nextSearchTerm);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [nextSearchTerm, searchPending]);
 
   useEffect(() => {
     let active = true;
@@ -85,24 +102,27 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     async function load() {
       if (pending) return;
       pending = true;
+      const checking = revisionRefresh.current;
       try {
-        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' ? filter : undefined;
+        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED' ? filter : undefined;
         const response = await apiClient.listSupport(eventId, {
           page,
           threadId: selectedId,
           queue,
-          status: filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'ALL' ? undefined : filter,
+          status: filter === 'OPEN' || filter === 'ANSWERED' || filter === 'RESOLVED' ? filter : undefined,
           category: category === 'ALL' ? undefined : category,
           q: searchTerm || undefined,
         });
         if (!active) return;
+        setSettledThreadKey(threadKey);
         if (response.ok && response.data) {
           const data = response.data;
           if (data.total !== undefined && data.pageSize && page > 1 && (page - 1) * data.pageSize >= data.total) {
             setPage(Math.max(1, Math.ceil(data.total / data.pageSize)));
           }
           setInbox(data);
-          setLoadError(false);
+          setLoadedQueueKey(queueKey);
+          setFailedQueueKey(null);
           setAccessDenied(false);
           setLastLoadedAt(new Date().toISOString());
           const firstWaiting =
@@ -111,23 +131,30 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setView((current) => (current.kind === 'home' ? { kind: 'thread', id: firstWaiting.id } : current));
           }
         } else {
-          if (filter === 'ASSIGNED_TO_ME' && response.status === 403) {
+          if ((filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED') && response.status === 403) {
             setInbox(null);
             setView({ kind: 'home' });
             setPage(1);
             setFilter('ACTIVE');
             return;
           }
-          setLoadError(true);
+          setFailedQueueKey(queueKey);
           if ([401, 403, 404].includes(response.status ?? 0)) {
             setAccessDenied(true);
             setInbox(null);
           }
         }
       } catch {
-        if (active) setLoadError(true);
+        if (active) {
+          setSettledThreadKey(threadKey);
+          setFailedQueueKey(queueKey);
+        }
       } finally {
         pending = false;
+        if (active && checking && checking === revisionRefresh.current) {
+          revisionRefresh.current = null;
+          setCheckingRevision(false);
+        }
       }
     }
     void load();
@@ -141,7 +168,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', visibleLoad);
     };
-  }, [eventId, page, filter, category, searchTerm, selectedId, refreshVersion]);
+  }, [eventId, page, filter, category, searchTerm, queueKey, threadKey, selectedId, refreshVersion]);
 
   useEffect(() => {
     setAssignees([]);
@@ -175,14 +202,17 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       .map((thread) => thread.id + ':' + thread.revision)
       .sort()
       .join(',');
-  const visible = threads.filter((thread) => matchesFilter(thread, filter, userId));
+  const visible = queueCurrent ? threads.filter((thread) => matchesFilter(thread, filter, userId)) : [];
   const thread = selectedId && inbox?.selectedThread?.id === selectedId ? inbox.selectedThread : undefined;
+  const waitingForSelected = Boolean(selectedId && !thread);
+  const selectedReadFailed = waitingForSelected && settledThreadKey === threadKey && loadError;
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
   const filters: Filter[] = canManage
-    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
+    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
-  const canWrite = Boolean(inbox) && !readOnly && !accessDenied && !loadError;
+  const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
+  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError && !checkingRevision;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
 
@@ -195,6 +225,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     setFilter(next);
     if (view.kind !== 'thread' || !thread || matchesFilter(thread, next, userId)) return;
     navigate({ kind: 'home' });
+  }
+  function clearQueueRefinements() {
+    setPage(1);
+    setCategory('ALL');
+    setSearchInput('');
+    setSearchTerm('');
+    queueSearchField.current?.focus();
   }
   function changeReply(id: string, body: string) {
     setDrafts((previous) => ({ ...previous, [id]: { body, edit: (previous[id]?.edit ?? 0) + 1 } }));
@@ -210,11 +247,6 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       const id = response.data.id;
       setNewRequest(emptyRequest);
       setView((current) => (current.kind === 'create' ? { kind: 'thread', id } : current));
-      setPage(1);
-      setFilter('ACTIVE');
-      setCategory('ALL');
-      setSearchInput('');
-      setSearchTerm('');
       refresh();
     } catch {
       setActionError({ target: 'create', message: copy.createError });
@@ -222,9 +254,17 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       setSaving(false);
     }
   }
+  function refreshAfterRevisionWrite() {
+    revisionRefresh.current = {};
+    setCheckingRevision(true);
+    revisionWriteInFlight.current = false;
+    setSaving(false);
+    refresh();
+  }
   async function send(event: FormEvent) {
     event.preventDefault();
-    if (!thread || !canWrite || saving || !reply.body.trim() || reply.body.length > 4000) return;
+    if (!thread || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current || !reply.body.trim() || reply.body.length > 4000) return;
+    revisionWriteInFlight.current = true;
     const id = thread.id;
     setSaving(true);
     setActionError(null);
@@ -233,6 +273,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         body: reply.body,
         expectedRevision: thread.revision,
       });
+      if (response.status === 409) {
+        setActionError({ target: id, message: copy.conversationChanged });
+        return;
+      }
       if (!response.ok) throw new Error();
       setDrafts((previous) =>
         previous[id]?.edit === reply.edit ? { ...previous, [id]: emptyReply } : previous
@@ -240,26 +284,31 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     } catch {
       setActionError({ target: id, message: copy.replyError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   async function resolve() {
-    if (!thread || !canWrite || saving) return;
+    if (!thread || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current) return;
+    revisionWriteInFlight.current = true;
     setSaving(true);
     setActionError(null);
     try {
       const response = await apiClient.resolveSupport(eventId, thread.id, thread.revision);
+      if (response.status === 409) {
+        setActionError({ target: thread.id, message: copy.conversationChanged });
+        return;
+      }
       if (!response.ok) throw new Error();
     } catch {
       setActionError({ target: thread.id, message: copy.resolveError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   async function assignThread(assigneeId: string | null) {
-    if (!thread || !canManage || !canWrite || saving || assigneeState !== 'ready') return;
+    if (!thread || !canManage || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current
+        || assigneeState !== 'ready' || thread.status === 'RESOLVED') return;
+    revisionWriteInFlight.current = true;
     setSaving(true);
     setActionError(null);
     try {
@@ -267,12 +316,15 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         assignedToUserId: assigneeId,
         expectedRevision: thread.revision,
       });
-      if (!result.ok) throw new Error();
+      if (result.status === 409) {
+        setActionError({ target: thread.id, message: copy.assignmentChanged });
+      } else if (!result.ok) {
+        setActionError({ target: thread.id, message: copy.assignError });
+      }
     } catch {
       setActionError({ target: thread.id, message: copy.assignError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   const contact = () => navigate({ kind: 'create' });
@@ -337,7 +389,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
           </div>
         </div>
         {readOnly && <p className={styles.note}>{copy.readOnlyPreview}</p>}
-        {loadError && (
+        {loadError && !searchPending && !selectedReadFailed && (
           <ErrorState
             message={accessDenied ? copy.accessDenied : copy.refreshFailed}
             onRetry={refresh}
@@ -363,7 +415,11 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       {value === 'ALL' ? copy.allStatuses
                         : value === 'ACTIVE' ? copy.activeRequests
                         : value === 'ASSIGNED_TO_ME' ? copy.assignedToMe
+                        : value === 'UNASSIGNED' ? copy.unassignedQueue
                         : copy.statuses[value]}
+                      {value === 'RESOLVED' && resolvedCount > 0 && (
+                        <span className={styles.resolvedCount}>{resolvedCount}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -389,6 +445,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   <label>
                     {copy.searchLabel}
                     <input
+                      ref={queueSearchField}
                       type="search"
                       value={searchInput}
                       maxLength={80}
@@ -422,9 +479,23 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       </span>
                     </button>
                   ))}
-                  {!visible.length && <p className="service-empty">{copy.noRequests}</p>}
+                  {!queueCurrent && (searchPending || !loadError) && <LoadingState />}
+                  {queueCurrent && !loadError && !visible.length && (
+                    hasQueueRefinements ? (
+                      <div className="service-empty">
+                        <p>{copy.noFilteredRequests}</p>
+                        <button type="button" className="btn btn-secondary" onClick={clearQueueRefinements}>
+                          {copy.clearQueueRefinements}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="service-empty">
+                        {filter === 'ACTIVE' && resolvedCount > 0 ? copy.noActiveWithResolved : copy.noRequests}
+                      </p>
+                    )
+                  )}
                 </div>
-                {Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
+                {queueCurrent && Boolean(inbox.pageSize && (inbox.total ?? 0) > inbox.pageSize) && (
                   <nav className={styles.pages} aria-label={copy.pagesAria}>
                     <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                       {copy.prev}
@@ -564,31 +635,41 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                     {!thread.assignedToUserId && <small>{copy.autoRoutedNote}</small>}
                   </label>
                 )}
+                {canRespond && !thread.assignedToUserId && thread.status !== 'RESOLVED'
+                    && assignees.some(member => member.id === userId) && (
+                  <button type="button" className="btn btn-primary" disabled={!canWrite || saving || assigneeState !== 'ready'}
+                    onClick={() => void assignThread(userId)}>
+                    {copy.claimRequest}
+                  </button>
+                )}
                 <div className="helpdesk-messages">
-                  {thread.messages.map((message) => (
-                    <article
-                      key={message.id}
-                      className={
-                        'helpdesk-message ' + (message.authorKind === 'EXCON' ? 'excon' : 'participant')
-                      }
-                    >
-                      <div>
-                        <strong>
-                          {message.authorKind === 'EXCON'
-                            ? canManage
-                              ? 'EXCON'
-                              : copy.supportTeam
-                            : thread.requesterName}
-                        </strong>
-                        <small>
-                          <time dateTime={message.createdAt}>
-                            {formatTime(message.createdAt)}
-                          </time>
-                        </small>
-                      </div>
-                      <p>{message.body}</p>
-                    </article>
-                  ))}
+                  {thread.messages.map((message, index) => {
+                    const day = formatDate(message.createdAt);
+                    const previous = thread.messages[index - 1];
+                    const newDay = !previous || formatDate(previous.createdAt) !== day;
+                    return (
+                      <Fragment key={message.id}>
+                        {newDay && <h3 className={styles.messageDay}>{day}</h3>}
+                        <article className={'helpdesk-message ' + (message.authorKind === 'EXCON' ? 'excon' : 'participant')}>
+                          <div>
+                            <strong>
+                              {message.authorKind === 'EXCON'
+                                ? canManage ? 'EXCON' : copy.supportTeam
+                                : thread.requesterName}
+                            </strong>
+                            <small>
+                              <time dateTime={message.createdAt} title={formatTime(message.createdAt)} aria-label={formatTime(message.createdAt)}>
+                                {formatOperationalTime(message.createdAt, timezone, locale, {
+                                  year: undefined, month: undefined, day: undefined,
+                                })}
+                              </time>
+                            </small>
+                          </div>
+                          <p>{message.body}</p>
+                        </article>
+                      </Fragment>
+                    );
+                  })}
                 </div>
                 {actionError?.target === thread.id && (
                   <p role="alert" className={styles.feedback}>
@@ -655,6 +736,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                   </form>
                 )}
               </>
+            ) : waitingForSelected ? (
+              settledThreadKey !== threadKey ? (
+                <LoadingState message={copy.loadingConversation} />
+              ) : selectedReadFailed ? (
+                <ErrorState message={accessDenied ? copy.accessDenied : copy.conversationReadFailed} onRetry={refresh} />
+              ) : (
+                <p className="helpdesk-empty" role="status">{copy.conversationUnavailable}</p>
+              )
             ) : (
               <div className="helpdesk-empty">
                 <Inbox size={30} aria-hidden="true" />

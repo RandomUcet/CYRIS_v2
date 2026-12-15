@@ -18,10 +18,23 @@ import type {
   OutboundReconciliationResolution,
 } from '@cyris/contracts';
 import { getCommunicationsCopy } from './communications-copy';
+import { CommunicationAttachmentPicker } from './attachment-picker';
 import styles from './communications.module.css';
 
 export default function CommunicationsPage() {
   const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find((membership) => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
+  return <CommunicationsWorkspace key={scope} eventId={eventId} />;
+}
+
+function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   const { viewAs } = useAuth();
   const { locale } = usePreferences();
   const copy = useMemo(() => getCommunicationsCopy(locale), [locale]);
@@ -45,12 +58,23 @@ export default function CommunicationsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [threadDetail, setThreadDetail] = useState<CommunicationThreadDetail | null>(null);
+  const [threadLoad, setThreadLoad] = useState<{ id: string; state: 'loading' | 'retrying' | 'retry' | 'unavailable' } | null>(null);
+  const focusAfterRetry = useRef<string | null>(null);
+  const selectedLoad = threadLoad?.id === selectedThreadId ? threadLoad.state : null;
   const [composing, setComposing] = useState(false);
 
   // Inline draft editing state
-  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
-  const [editDraftSubject, setEditDraftSubject] = useState('');
-  const [editDraftBody, setEditDraftBody] = useState('');
+  const [draftEdits, setDraftEdits] = useState<Record<string, { subject: string; body: string }>>({});
+  const changeDraftEdit = (key: string, value: { subject?: string; body?: string }) => {
+    setDraftEdits((edits) => ({ ...edits, [key]: { ...(edits[key] ?? { subject: '', body: '' }), ...value } }));
+  };
+  const clearDraftEdit = (key: string) => {
+    setDraftEdits((edits) => {
+      const next = { ...edits };
+      delete next[key];
+      return next;
+    });
+  };
 
   // Compose state
   const [composeRecipients, setComposeRecipients] = useState<CommunicationRecipientRef[]>([]);
@@ -62,6 +86,8 @@ export default function CommunicationsPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   // Reply state
+  const composeLinkPicker = useRef<HTMLSelectElement>(null);
+  const replyLinkPicker = useRef<HTMLSelectElement>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, { body: string; links: string[] }>>({});
   const replyKey = JSON.stringify([eventId, selectedThreadId]);
   const { body: replyBody, links: replyLinks } = replyDrafts[replyKey] ?? { body: '', links: [] };
@@ -107,21 +133,54 @@ export default function CommunicationsPage() {
       : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   const folderRequest = useRef(0);
-  const currentFolder = useRef('');
-  currentFolder.current = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const currentFolder = useRef(folderKey);
+  currentFolder.current = folderKey;
+  const [folderLoad, setFolderLoad] = useState<{ key: string; state: 'pending' | 'ready' | 'failed' | 'unavailable' } | null>(null);
+  const folderState = folderLoad?.key === folderKey ? folderLoad.state : 'pending';
   const loadFolder = useCallback(
     async (folder: CommunicationFolder, q: string, targetPage: number) => {
       const key = JSON.stringify([eventId, folder, q, targetPage]);
       if (key !== currentFolder.current) return;
       const request = ++folderRequest.current;
-      const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
-      if (!aliveRef.current || request !== folderRequest.current || key !== currentFolder.current) return;
-      if (res.ok && res.data) {
-        setThreads(res.data.items);
-        setUnreadCount(res.data.unreadCount);
-        setFolderCounts(res.data.folderCounts);
-        setTotalThreads(res.data.total);
-        setHasMoreThreads(res.data.hasMore);
+      setFolderLoad(current => current?.key === key && current.state === 'ready' ? current : { key, state: 'pending' });
+      const isCurrent = () => aliveRef.current && request === folderRequest.current && key === currentFolder.current;
+      const fail = (status?: number) => {
+        if (!isCurrent()) return;
+        const unavailable = status === 401 || status === 403 || status === 404;
+        setFolderLoad({ key, state: unavailable ? 'unavailable' : 'failed' });
+        setThreads([]);
+        setTotalThreads(0);
+        setHasMoreThreads(false);
+        if (unavailable) {
+          setUnreadCount(0);
+          setFolderCounts({ inbox: 0, unread: 0, sent: 0, drafts: 0, archived: 0 });
+        }
+      };
+      try {
+        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
+        if (!isCurrent()) return;
+        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)
+            && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
+          const lastPage = Math.max(1, Math.ceil(res.data.total / PAGE_SIZE));
+          if (targetPage > lastPage) {
+            // Another user or tab can archive results while this page is open.
+            // Fetch the last available page without changing the folder or query.
+            setFolderLoad({ key, state: 'pending' });
+            setPage(lastPage);
+            return;
+          }
+          setThreads(res.data.items);
+          setUnreadCount(res.data.unreadCount);
+          setFolderCounts(res.data.folderCounts);
+          setTotalThreads(res.data.total);
+          setHasMoreThreads(res.data.hasMore);
+          setFolderLoad({ key, state: 'ready' });
+        } else {
+          fail(res.status);
+        }
+      } catch {
+        fail();
       }
     },
     [eventId],
@@ -147,23 +206,27 @@ export default function CommunicationsPage() {
   const threadRequest = useRef(0);
   const threadEvent = useRef(eventId);
   threadEvent.current = eventId;
-  const openThread = async (threadId: string) => {
+  const openThread = async (threadId: string, retry = false) => {
     if (busy) return;
     const request = ++threadRequest.current;
     setComposing(false);
-    setEditingDraftId(null);
     setSelectedThreadId(threadId);
     setThreadDetail(null);
+    setThreadLoad({ id: threadId, state: retry ? 'retrying' : 'loading' });
+    focusAfterRetry.current = retry ? threadId : null;
     setErrorMsg('');
     const res = await apiClient.getCommunicationThread(eventId, threadId);
     if (!aliveRef.current || request !== threadRequest.current || threadEvent.current !== eventId) return;
     if (res.ok && res.data?.threadId === threadId) {
+      setThreadLoad(null);
       setThreadDetail(res.data);
       if (activeView !== 'OUTBOUND_EMAIL') {
         void loadFolder(activeView, searchQuery, page);
       }
     } else {
-      setErrorMsg(res.error || copy.genericError);
+      focusAfterRetry.current = null;
+      const transient = !res.ok && (res.status == null || res.status === 408 || res.status === 429 || res.status >= 500);
+      setThreadLoad({ id: threadId, state: transient ? 'retry' : 'unavailable' });
     }
   };
 
@@ -185,6 +248,7 @@ export default function CommunicationsPage() {
 
   const resourceLabel = (id: string): string =>
     directory?.attachableResources.find((r) => r.id === id)?.label ?? id.slice(0, 8);
+  const removeLinkLabel = (id: string) => copy.removeLinkLabel.replace('{record}', () => resourceLabel(id));
 
   const submitCompose = async (saveAsDraft: boolean) => {
     if (readOnlyPreview || busy || composeRecipients.length === 0 || composeSubject.trim().length < 2 || !composeBody.trim()) {
@@ -220,19 +284,20 @@ export default function CommunicationsPage() {
     }
   };
 
-  const handleSaveDraftEdit = async (messageId: string) => {
-    if (readOnlyPreview || busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()) return;
+  const handleSaveDraftEdit = async (messageId: string, editKey: string) => {
+    const edit = draftEdits[editKey];
+    if (readOnlyPreview || busy || !edit || edit.subject.trim().length < 2 || !edit.body.trim()) return;
     setBusy(true);
     setErrorMsg('');
     const res = await apiClient.updateInternalDraft(eventId, messageId, {
-      subject: editDraftSubject.trim(),
-      body: editDraftBody.trim(),
+      subject: edit.subject.trim(),
+      body: edit.body.trim(),
     });
     if (!aliveRef.current) return;
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
-      setEditingDraftId(null);
+      clearDraftEdit(editKey);
       setStatusMsg(copy.draftSavedStatus);
       if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     } else {
@@ -249,7 +314,6 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
-      setEditingDraftId(null);
       setStatusMsg(copy.messageSentStatus);
       setActiveView('SENT');
       setPage(1);
@@ -267,7 +331,6 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok) {
       setThreadDetail(null);
-      setEditingDraftId(null);
       setSelectedThreadId(null);
       void loadFolder('DRAFTS', searchQuery, page);
     }
@@ -445,6 +508,8 @@ export default function CommunicationsPage() {
               disabled={busy}
               onClick={() => {
                 threadRequest.current++;
+                focusAfterRetry.current = null;
+                setThreadLoad(null);
                 setComposing(true);
                 setSelectedThreadId(null);
                 setThreadDetail(null);
@@ -782,7 +847,18 @@ export default function CommunicationsPage() {
                 />
               </label>
               <div className={styles.threadList}>
-                {threads.length === 0 ? (
+                {folderState === 'pending' ? (
+                  <p className={styles.infoBox} role="status">{copy.folderLoading}</p>
+                ) : folderState === 'failed' || folderState === 'unavailable' ? (
+                  <div className={styles.infoBox}>
+                    <p role="alert">{folderState === 'failed' ? copy.folderLoadFailed : copy.folderUnavailable}</p>
+                    {folderState === 'failed' && activeView !== 'OUTBOUND_EMAIL' && (
+                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page)}>
+                        {copy.folderRetry}
+                      </button>
+                    )}
+                  </div>
+                ) : threads.length === 0 ? (
                   <p className={styles.infoBox}>{copy.emptyFolder}</p>
                 ) : (
                   threads.map((t) => (
@@ -809,7 +885,7 @@ export default function CommunicationsPage() {
                   ))
                 )}
               </div>
-              {totalThreads > PAGE_SIZE && (
+              {folderState === 'ready' && totalThreads > PAGE_SIZE && (
                 <div className={styles.rowBetween} style={{ marginTop: '0.5rem' }}>
                   <button
                     type="button"
@@ -911,24 +987,11 @@ export default function CommunicationsPage() {
                     />
                   </label>
                   {directory && directory.attachableResources.length > 0 && (
-                    <label className={styles.field}>
-                      {copy.linkedRecordsLabel}
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          if (id) setComposeLinks((prev) => (prev.includes(id) ? prev : [...prev, id]));
-                          e.target.value = '';
-                        }}
-                      >
-                        <option value="">{copy.addLinkPlaceholder}</option>
-                        {directory.attachableResources.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            [{r.resourceType}] {r.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <CommunicationAttachmentPicker
+                      resources={directory.attachableResources} selected={composeLinks} copy={copy}
+                      selectRef={composeLinkPicker} disabled={busy}
+                      onSelect={id => setComposeLinks(prev => prev.includes(id) ? prev : [...prev, id])}
+                    />
                   )}
                   {composeLinks.length > 0 && (
                     <div className={styles.chipRow}>
@@ -937,7 +1000,11 @@ export default function CommunicationsPage() {
                           <span>{resourceLabel(id)}</span>
                           <button
                             type="button"
-                            onClick={() => setComposeLinks((prev) => prev.filter((x) => x !== id))}
+                            aria-label={removeLinkLabel(id)}
+                            onClick={() => {
+                              setComposeLinks((prev) => prev.filter((x) => x !== id));
+                              composeLinkPicker.current?.focus();
+                            }}
                           >
                             ×
                           </button>
@@ -972,11 +1039,34 @@ export default function CommunicationsPage() {
                   </div>
                 </>
               ) : !threadDetail || threadDetail.threadId !== selectedThreadId ? (
-                <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
+                selectedLoad === 'retry' || selectedLoad === 'retrying' ? (
+                  <div className={styles.infoBox}>
+                    <p role={selectedLoad === 'retrying' ? 'status' : 'alert'}>{selectedLoad === 'retrying' ? copy.threadLoading : copy.threadRetryMessage}</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      aria-disabled={selectedLoad === 'retrying'}
+                      onClick={() => {
+                        if (selectedThreadId && selectedLoad === 'retry') void openThread(selectedThreadId, true);
+                      }}
+                    >
+                      {copy.threadRetry}
+                    </button>
+                  </div>
+                ) : selectedLoad === 'loading' ? (
+                  <p className={styles.infoBox} role="status">{copy.threadLoading}</p>
+                ) : selectedLoad === 'unavailable' ? (
+                  <p className={styles.infoBox} role="alert">{copy.threadUnavailable}</p>
+                ) : <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
               ) : (
                 <>
                   <div className={styles.rowBetween}>
-                    <h2 className={styles.subject}>{threadDetail.subject}</h2>
+                    <h2 className={styles.subject} tabIndex={-1} ref={(heading) => {
+                      if (heading && focusAfterRetry.current === threadDetail.threadId) {
+                        focusAfterRetry.current = null;
+                        heading.focus();
+                      }
+                    }}>{threadDetail.subject}</h2>
                     {!readOnlyPreview && (
                       <button
                         type="button"
@@ -1015,16 +1105,19 @@ export default function CommunicationsPage() {
                           )}
                         </div>
                       )}
-                      {m.status === 'DRAFT' && !readOnlyPreview && (
-                        editingDraftId === m.id ? (
+                      {m.status === 'DRAFT' && !readOnlyPreview && (() => {
+                        const editKey = JSON.stringify([threadDetail.threadId, m.id]);
+                        const edit = draftEdits[editKey];
+                        return edit ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                             <label className={styles.field}>
                               {copy.subjectLabel}
                               <input
                                 type="text"
                                 maxLength={200}
-                                value={editDraftSubject}
-                                onChange={(e) => setEditDraftSubject(e.target.value)}
+                                disabled={busy}
+                                value={edit.subject}
+                                onChange={(e) => changeDraftEdit(editKey, { subject: e.target.value })}
                               />
                             </label>
                             <label className={styles.field}>
@@ -1032,23 +1125,25 @@ export default function CommunicationsPage() {
                               <textarea
                                 rows={4}
                                 maxLength={12000}
-                                value={editDraftBody}
-                                onChange={(e) => setEditDraftBody(e.target.value)}
+                                disabled={busy}
+                                value={edit.body}
+                                onChange={(e) => changeDraftEdit(editKey, { body: e.target.value })}
                               />
                             </label>
                             <div className={styles.actionRow}>
                               <button
                                 type="button"
                                 className="btn btn-primary"
-                                disabled={busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()}
-                                onClick={() => void handleSaveDraftEdit(m.id)}
+                                disabled={busy || edit.subject.trim().length < 2 || !edit.body.trim()}
+                                onClick={() => void handleSaveDraftEdit(m.id, editKey)}
                               >
                                 {copy.draftSaveChangesButton}
                               </button>
                               <button
                                 type="button"
                                 className={styles.smallBtn}
-                                onClick={() => setEditingDraftId(null)}
+                                disabled={busy}
+                                onClick={() => clearDraftEdit(editKey)}
                               >
                                 {copy.cancelButton}
                               </button>
@@ -1068,11 +1163,7 @@ export default function CommunicationsPage() {
                               type="button"
                               className={styles.smallBtn}
                               disabled={busy}
-                              onClick={() => {
-                                setEditingDraftId(m.id);
-                                setEditDraftSubject(m.subject);
-                                setEditDraftBody(m.body);
-                              }}
+                              onClick={() => changeDraftEdit(editKey, { subject: m.subject, body: m.body })}
                             >
                               {copy.draftEditButton}
                             </button>
@@ -1085,8 +1176,8 @@ export default function CommunicationsPage() {
                               {copy.deleteDraftButton}
                             </button>
                           </div>
-                        )
-                      )}
+                        );
+                      })()}
                     </article>
                   ))}
 
@@ -1106,23 +1197,11 @@ export default function CommunicationsPage() {
                         />
                       </label>
                       {directory && directory.attachableResources.length > 0 && (
-                        <label className={styles.field}>
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              if (id) updateReply((draft) => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] });
-                              e.target.value = '';
-                            }}
-                          >
-                            <option value="">{copy.addLinkPlaceholder}</option>
-                            {directory.attachableResources.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                [{r.resourceType}] {r.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <CommunicationAttachmentPicker key={replyKey}
+                          resources={directory.attachableResources} selected={replyLinks} copy={copy}
+                          selectRef={replyLinkPicker} disabled={busy}
+                          onSelect={id => updateReply(draft => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] })}
+                        />
                       )}
                       {replyLinks.length > 0 && (
                         <div className={styles.chipRow}>
@@ -1131,7 +1210,11 @@ export default function CommunicationsPage() {
                               <span>{resourceLabel(id)}</span>
                               <button
                                 type="button"
-                                onClick={() => updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }))}
+                                aria-label={removeLinkLabel(id)}
+                                onClick={() => {
+                                  updateReply((draft) => ({ ...draft, links: draft.links.filter((x) => x !== id) }));
+                                  replyLinkPicker.current?.focus();
+                                }}
                               >
                                 ×
                               </button>

@@ -100,7 +100,7 @@ export class EvaluationService {
       .where(
         and(
           eq(evaluationObjectives.eventId, eventId),
-          eq(evaluationObjectives.status, 'LOCKED')
+          inArray(evaluationObjectives.status, ['LOCKED', 'PUBLISHED'])
         )
       )
       .limit(1);
@@ -229,7 +229,10 @@ export class EvaluationService {
       .limit(1);
 
     if (!objective) {
-      throw new NotFoundException(`Objective '${objectiveId}' not found in event '${eventId}'`);
+      throw new NotFoundException('Evaluation objective is unavailable.');
+    }
+    if (objective.status === 'LOCKED' || objective.status === 'PUBLISHED') {
+      throw new BadRequestException('Evaluation objective is closed.');
     }
 
     const critId = generateId();
@@ -284,6 +287,7 @@ export class EvaluationService {
       throw new BadRequestException('Evaluation for this event is LOCKED. New observations are prohibited.');
     }
 
+    await this.validateObservationCriterion(eventId, dto.objectiveId, dto.criterionId, dto.score);
     if (dto.relatedResourceId) {
       const readable = await this.getReadableObservationRecords(eventId, user, [dto.relatedResourceId]);
       if (!readable.has(dto.relatedResourceId)) {
@@ -335,6 +339,28 @@ export class EvaluationService {
     return this.getObservation(eventId, obsId, user);
   }
 
+  private async validateObservationCriterion(eventId: string, objectiveId?: string, criterionId?: string, score?: number) {
+    if (!objectiveId) {
+      if (criterionId) throw new BadRequestException('Select an objective before selecting a criterion.');
+      return;
+    }
+    const [objective] = await this.db.select({ id: evaluationObjectives.id, status: evaluationObjectives.status })
+      .from(evaluationObjectives)
+      .where(and(eq(evaluationObjectives.id, objectiveId), eq(evaluationObjectives.eventId, eventId)))
+      .limit(1);
+    if (!objective) throw new NotFoundException('Evaluation objective is unavailable.');
+    if (objective.status === 'LOCKED' || objective.status === 'PUBLISHED') throw new BadRequestException('Evaluation objective is closed.');
+    if (!criterionId) return;
+    const [criterion] = await this.db.select({ maximumScore: evaluationCriteria.maximumScore })
+      .from(evaluationCriteria)
+      .where(and(eq(evaluationCriteria.id, criterionId), eq(evaluationCriteria.objectiveId, objectiveId)))
+      .limit(1);
+    if (!criterion) throw new NotFoundException('Evaluation criterion is unavailable.');
+    if (score !== undefined && (score < 0 || (criterion.maximumScore != null && score > criterion.maximumScore))) {
+      throw new BadRequestException('Score is outside the criterion range.');
+    }
+  }
+
   /**
    * Updates an existing observation note or score.
    */
@@ -360,6 +386,9 @@ export class EvaluationService {
       throw new NotFoundException(`Observation '${observationId}' not found in event '${eventId}'`);
     }
 
+    if (dto.score !== undefined && existing.criterionId) {
+      await this.validateObservationCriterion(eventId, existing.objectiveId ?? undefined, existing.criterionId, dto.score ?? undefined);
+    }
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (dto.note !== undefined) updates.note = dto.note;
     if (dto.score !== undefined) updates.score = dto.score;
@@ -463,7 +492,7 @@ export class EvaluationService {
   ): Promise<AfterActionReviewResponse> {
     await this.assertEvaluationPermission(user, eventId, Permissions.EVALUATION_READ);
 
-    const [objectives, recentObservations, groups, taskCompletion] = await Promise.all([
+    const [objectives, recentObservations, groups, taskCompletion, criterionSummaries] = await Promise.all([
       this.listObjectives(eventId, {}, user),
       this.listObservations(eventId, { page: 1, limit: 25 }, user),
       this.db.select({
@@ -481,6 +510,26 @@ export class EvaluationService {
         .groupBy(organizationalUnits.id, organizationalUnits.name)
         .orderBy(organizationalUnits.name, organizationalUnits.id),
       this.getTaskCompletion(eventId, user),
+      this.db.select({
+        criterionId: evaluationCriteria.id,
+        observationsCount: sql<number>`count(*)::integer`,
+        scoresRecorded: sql<number>`count(${evaluationObservations.score})::integer`,
+        met: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'MET'))::integer`,
+        exceeded: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'EXCEEDED'))::integer`,
+        partiallyMet: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'PARTIALLY_MET'))::integer`,
+        notMet: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'NOT_MET'))::integer`,
+        unobserved: sql<number>`(count(*) filter (where ${evaluationObservations.result} = 'UNOBSERVED'))::integer`,
+      }).from(evaluationObservations)
+        .innerJoin(evaluationObjectives, and(
+          eq(evaluationObservations.objectiveId, evaluationObjectives.id),
+          eq(evaluationObjectives.eventId, evaluationObservations.eventId),
+        ))
+        .innerJoin(evaluationCriteria, and(
+          eq(evaluationObservations.criterionId, evaluationCriteria.id),
+          eq(evaluationCriteria.objectiveId, evaluationObjectives.id),
+        ))
+        .where(eq(evaluationObservations.eventId, eventId))
+        .groupBy(evaluationCriteria.id),
     ]);
     const unitSummaries = groups.flatMap(({ unitId, unitName, ...counts }) =>
       unitId && unitName !== null ? [{ unitId, unitName, ...counts }] : []);
@@ -497,6 +546,7 @@ export class EvaluationService {
       taskCompletion,
       unitSummaries,
       objectives,
+      criterionSummaries,
       recentObservations,
       generatedAt: new Date().toISOString(),
     };
@@ -759,6 +809,9 @@ export class EvaluationService {
     if (filters.objectiveId) {
       whereConditions.push(eq(evaluationObservations.objectiveId, filters.objectiveId));
     }
+    if (filters.criterionId) {
+      whereConditions.push(eq(evaluationObservations.criterionId, filters.criterionId));
+    }
     if (filters.targetUnitId) {
       whereConditions.push(eq(evaluationObservations.targetUnitId, filters.targetUnitId));
     }
@@ -789,7 +842,8 @@ export class EvaluationService {
       .leftJoin(scenarioInjects, eq(evaluationObservations.scenarioInjectId, scenarioInjects.id))
       .where(and(...whereConditions))
       .orderBy(desc(evaluationObservations.observedAt), desc(evaluationObservations.id))
-      .limit(filters.limit || 50);
+      .limit(filters.limit || 50)
+      .offset(((filters.page || 1) - 1) * (filters.limit || 50));
 
     const records = await this.getReadableObservationRecords(eventId, user, rows.map(({ obs }) => obs.relatedResourceId));
 

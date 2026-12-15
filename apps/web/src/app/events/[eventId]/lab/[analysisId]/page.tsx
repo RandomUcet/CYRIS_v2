@@ -2,8 +2,10 @@
 
 import {labIntakeChecklistV1,LabIntakeChecklistSubmissionSchema,type LabIntakeAnswer,type LabAnalysisDetail} from '@cyris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { AppShell } from '@/components/layout/AppShell';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
@@ -48,6 +50,8 @@ export default function LabAnalysisDetailPage() {
 function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale, t } = usePreferences();
+  const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
+  const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const copy = labDetailCopy[locale];
 
   const [activeTab, setActiveTab] = useState<'workflow' | 'evidence' | 'timeline'>('workflow');
@@ -136,7 +140,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     try {
       const res = await apiClient.getResourceTimeline(analysisId);
       if (res.ok && res.data) {
-        setTimelineItems(Array.isArray(res.data) ? res.data : []);
+        setTimelineItems(Array.isArray(res.data.items) ? res.data.items.filter(item => item.eventId === eventId) : []);
       }
     } catch (err) {
       console.error('Failed to load lab timeline', err);
@@ -366,6 +370,11 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
           leadLabel={copy.record.analyst}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {/* Use a document navigation for dirty drafts so the existing unload guard applies. */}
+              {workReturnHref && (labDraftDirty
+                ? <a className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</a>
+                : <Link className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</Link>
+              )}
               {analysisData.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/lab/'+analysisId+'/print'}
                 target="_blank" rel="noopener noreferrer">{copy.print}</Link>}
               <button
@@ -603,18 +612,18 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
             {activeTab === 'evidence' && (
               <div>
                 <div style={{ marginBottom: '14px', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                  Target physical or digital item submitted for this laboratory protocol.
+                  {copy.sample.intro}
                 </div>
                 {receiptError&&<p role="alert">{receiptError}</p>}
                 {evidenceItems.length?evidenceItems.map(item=><section key={item.id} style={{padding:12,border:'1px solid var(--border-default)',marginBottom:8,display:'grid',gap:8}}>
-                  {item.canOpen===false?<div><strong>{item.evidenceNumber}</strong> · {item.title}<p style={{margin:'4px 0 0',fontSize:12}}>{cs?'Identifikace předaného vzorku; detail evidence vyžaduje samostatné oprávnění.':'Submitted sample identification; full evidence requires separate permission.'}</p></div>:
+                  {item.canOpen===false?<div><strong>{item.evidenceNumber}</strong> · {item.title}<p style={{margin:'4px 0 0',fontSize:12}}>{copy.sample.identification}</p></div>:
                     <Link className="btn btn-secondary" href={`/events/${eventId}/evidence/${item.id}`}><FolderOpen size={15}/><strong>{item.evidenceNumber}</strong> {item.title} <ArrowRight size={12}/></Link>}
-                  {item.receipt?<div role="status"><strong>{cs?'Fyzické převzetí potvrzeno':'Physical receipt confirmed'}</strong><p style={{fontSize:13}}>{formatTime(item.receipt.receivedAt)} · {item.receipt.condition}</p>
+                  {item.receipt?<div role="status"><strong>{copy.sample.confirmed}</strong><p style={{fontSize:13}}><time dateTime={item.receipt.receivedAt}>{formatTime(item.receipt.receivedAt)}</time> · {item.receipt.condition}</p>
                     {item.receipt.checklist&&<details><summary>{t('lab.intake.history')}</summary><p>{item.receipt.checklist.version}</p><ul>{item.receipt.checklist.answers.map(answer=><li key={answer.id}>{answer[locale]} · {answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' — '+answer.note:''}</li>)}</ul></details>}
                   </div>:
-                    item.status==='IN_TRANSIT'&&<p>{cs?'Fyzické převzetí zatím nepotvrzeno.':'Physical receipt not confirmed.'}</p>}
+                    item.status==='IN_TRANSIT'&&<p>{copy.sample.pending}</p>}
                   {!viewAs&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
-                    <label htmlFor={'sample-condition-'+item.id}>{cs?'Skutečný stav přijatého vzorku':'Observed condition of received sample'}</label>
+                    <label htmlFor={'sample-condition-'+item.id}>{copy.sample.condition}</label>
                     <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} disabled={updating} value={receiptNotes[item.pendingReceiptTransferId]??''} onChange={event=>{const dispatchId=item.pendingReceiptTransferId;if(dispatchId)setReceiptNotes(old=>({...old,[dispatchId]:event.target.value}));}}/>
                     <fieldset disabled={updating} style={{display:'grid',gap:12,minWidth:0,padding:12,border:'1px solid var(--border-default)'}}>
                       <legend>{t('lab.intake.title')}</legend>
@@ -633,9 +642,9 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                         </div>;
                       })}
                     </fieldset>
-                    <button className="btn btn-primary" type="button" disabled={updating||!receiptNotes[item.pendingReceiptTransferId]?.trim()||!intakeSubmission(item.pendingReceiptTransferId).success} onClick={()=>void confirmReceipt(item)}>{cs?'Potvrdit fyzické převzetí':'Confirm physical receipt'}</button>
+                    <button className="btn btn-primary" type="button" disabled={updating||!receiptNotes[item.pendingReceiptTransferId]?.trim()||!intakeSubmission(item.pendingReceiptTransferId).success} onClick={()=>void confirmReceipt(item)}>{copy.sample.confirm}</button>
                   </div>}
-                </section>):<EmptyState title={cs?'Žádné dostupné vzorky':'No accessible evidence'}/>}
+                </section>):<EmptyState title={copy.sample.empty}/>}
 
               </div>
             )}

@@ -139,6 +139,16 @@
   border-inline-start: 3px solid var(--accent-primary);
 }
 
+.card[data-linked='true'] {
+  border-color: var(--accent-primary);
+}
+
+.linkedNote {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .cardTop {
   display: flex;
   align-items: center;

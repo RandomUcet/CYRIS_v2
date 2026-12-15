@@ -1,7 +1,7 @@
 import {z} from 'zod';
 export const SupportCategorySchema=z.enum(['NAVIGATION','TASK','TECHNICAL','OTHER']);
 export const SupportStatusSchema=z.enum(['OPEN','ANSWERED','RESOLVED']);
-export const SupportQueueSchema = z.enum(['ACTIVE', 'ASSIGNED_TO_ME']);
+export const SupportQueueSchema = z.enum(['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED']);
 export const CreateSupportRequestSchema=z.object({category:SupportCategorySchema,subject:z.string().trim().min(3).max(160),body:z.string().trim().min(1).max(4000)});
 export type CreateSupportRequest=z.infer<typeof CreateSupportRequestSchema>;
 export const SupportAssigneeSchema = z.object({ id: z.string().uuid(), displayName: z.string(), activeLoad: z.number().int().nonnegative() });
@@ -25,7 +25,8 @@ export type SupportInboxQuery = z.infer<typeof SupportInboxQuerySchema>;
 export const SupportInboxSchema = z.object({
   canManage: z.boolean(), threads: z.array(SupportThreadSchema),
   page: z.number().int().optional(), pageSize: z.number().int().optional(), total: z.number().int().optional(),
-  waiting: z.number().int().optional(), queueRevision: z.string().optional(),
+  waiting: z.number().int().optional(), resolvedCount: z.number().int().nonnegative().optional(),
+  queueRevision: z.string().optional(),
   selectedThread: SupportThreadSchema.nullable().optional(),
 });
 export type SupportThread=z.infer<typeof SupportThreadSchema>;

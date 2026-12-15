@@ -14,7 +14,7 @@ const API_BASE =
 async function courtRequest<T>(
   path: string,
   init?: RequestInit
-): Promise<{ ok: boolean; data?: T; error?: string }> {
+): Promise<{ ok: boolean; status?: number; data?: T; error?: string }> {
   try {
     const headers = new Headers(init?.headers);
     let preview = null;
@@ -44,7 +44,7 @@ async function courtRequest<T>(
           : Array.isArray(body?.message)
           ? body.message.join(', ')
           : `HTTP ${res.status}`;
-      return { ok: false, error: message };
+      return { ok: false, status: res.status, error: message };
     }
     return { ok: true, data: body as T };
   } catch (err) {
@@ -114,9 +114,10 @@ export const courtApi = {
       }
     );
   },
-  getPrintableReport(eventId: string, courtCaseId: string) {
+  getPrintableReport(eventId: string, courtCaseId: string, signal?: AbortSignal) {
     return courtRequest<CourtPrintableReportView>(
-      `/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(courtCaseId)}/report`
+      `/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(courtCaseId)}/report`,
+      { signal }
     );
   },
 };

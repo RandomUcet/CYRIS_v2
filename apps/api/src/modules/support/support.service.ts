@@ -86,7 +86,7 @@ export class SupportService {
 
   async list(eventId: string, user: AuthenticatedUser, query: SupportInboxQuery = {}): Promise<SupportInbox> {
     const canManage = await this.access(eventId, user);
-    if (query.queue === 'ASSIGNED_TO_ME' && !canManage) {
+    if ((query.queue === 'ASSIGNED_TO_ME' || query.queue === 'UNASSIGNED') && !canManage) {
       throw new ForbiddenException('Assigned queue is available to support managers');
     }
     const audience = and(eq(supportRequests.eventId, eventId), canManage ? undefined : eq(supportRequests.requesterId, user.id));
@@ -100,6 +100,7 @@ export class SupportService {
     const queueFilter = and(
       query.queue ? ne(supportRequests.status, 'RESOLVED') : undefined,
       query.queue === 'ASSIGNED_TO_ME' ? eq(supportRequests.assignedToUserId, user.id) : undefined,
+      query.queue === 'UNASSIGNED' ? isNull(supportRequests.assignedToUserId) : undefined,
     );
     const filter = and(scopedAudience, queueFilter, query.status ? eq(supportRequests.status, query.status) : undefined);
     const order = canManage ? [
@@ -151,6 +152,7 @@ export class SupportService {
     const open = totals.find(item => item.status === 'OPEN');
     return {
       ...result, page, pageSize, waiting: open?.count ?? 0, queueRevision: (open?.latest ?? '') + '/' + (open?.count ?? 0),
+      ...(canManage ? {} : { resolvedCount: totals.find(item => item.status === 'RESOLVED')?.count ?? 0 }),
       total: totals.reduce((sum, item) => sum + (!query.status || item.status === query.status ? item.queueCount : 0), 0),
       selectedThread: selectedRows[0] ? serialize(selectedRows[0]) : null,
     };

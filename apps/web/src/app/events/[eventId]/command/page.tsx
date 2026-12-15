@@ -22,19 +22,27 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import type { OperationalPictureResponse } from '@cyris/contracts';
+import { DocumentItemSchema, OperationalPictureResponseSchema, type OperationalPictureResponse } from '@cyris/contracts';
 import { DefconPanel } from '@/components/command/DefconPanel';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { formatActivityType, getCommandCopy } from './command-copy';
 import styles from './CommandWorkspace.module.css';
 
+const SavedReportIdentity = DocumentItemSchema.pick({ id: true, eventId: true });
 const COMMAND_LIST_LIMIT = 20;
 const COMMAND_ACTIVITY_LIMIT = 25;
 
 export default function CommandPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs, loading } = useAuth();
+  if (loading) return <AppShell><LoadingState /></AppShell>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
+  return <CommandWorkspace key={scope} eventId={eventId} />;
+}
+
+function CommandWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
-  const eventId = params.eventId as string;
   const { hasPermission, isPlatformAdmin, viewAs } = useAuth();
   const readOnly = useServiceReadOnly('command');
   const { formatTime, locale } = usePreferences();
@@ -45,6 +53,7 @@ export default function CommandPage() {
   const [data, setData] = useState<OperationalPictureResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const pictureRequest = useRef<AbortController | null>(null);
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [showAllIncidents, setShowAllIncidents] = useState(false);
   const [showAllTasks, setShowAllTasks] = useState(false);
@@ -54,38 +63,68 @@ export default function CommandPage() {
   const [sitrepTitle, setSitrepTitle] = useState('');
   const [sitrepSummary, setSitrepSummary] = useState('');
   const [submittingSitrep, setSubmittingSitrep] = useState(false);
-  useDialogAccessibility(showSitrepModal, () => {
-    if (!submittingSitrep) setShowSitrepModal(false);
-  });
-  const [sitrepResult, setSitrepResult] = useState<string | null>(null);
+  const [sitrepResult, setSitrepResult] = useState<{ label: string; href: string | null } | null>(null);
+  const reportLink = useRef<HTMLAnchorElement>(null);
+  const reportClose = useRef<HTMLButtonElement>(null);
+  const closeSitrep = () => {
+    if (submittingSitrep) return;
+    setShowSitrepModal(false);
+    if (sitrepResult) {
+      setSitrepResult(null);
+      setSitrepTitle('');
+      setSitrepSummary('');
+    }
+  };
+  useDialogAccessibility(showSitrepModal, closeSitrep);
+  useEffect(() => {
+    if (sitrepResult) (reportLink.current ?? reportClose.current)?.focus();
+  }, [sitrepResult]);
   const [sitrepError, setSitrepError] = useState<string | null>(null);
 
   const fetchOperationalPicture = useCallback(async () => {
+    pictureRequest.current?.abort();
+    const request = new AbortController();
+    pictureRequest.current = request;
     setLoading(true);
     setError(null);
+    const clearPicture = () => {
+      setData(null);
+      setLastLoadedAt(null);
+    };
     try {
-      const res = await apiClient.getOperationalPicture(eventId);
-      if (res.ok && res.data) {
-        setData(res.data);
-        setLastLoadedAt(new Date().toISOString());
+      const res = await apiClient.getOperationalPicture(eventId, request.signal);
+      if (request.signal.aborted) return;
+      const parsed = OperationalPictureResponseSchema.safeParse(res.data);
+      if (res.ok && parsed.success && parsed.data.eventId === eventId &&
+        (!parsed.data.medicalSummary || parsed.data.medicalSummary.eventId === eventId) &&
+        Number.isFinite(Date.parse(parsed.data.generatedAt))) {
+        setData(parsed.data);
+        setLastLoadedAt(parsed.data.generatedAt);
       } else {
-        setError(res.error || copyRef.current.loadError);
+        if (res.status === 401 || res.status === 403 || res.status === 404 ||
+          (parsed.success && (parsed.data.eventId !== eventId ||
+            (parsed.data.medicalSummary && parsed.data.medicalSummary.eventId !== eventId)))) {
+          clearPicture();
+        }
+        setError(copyRef.current.loadError);
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : copyRef.current.networkError);
+    } catch {
+      if (!request.signal.aborted) setError(copyRef.current.networkError);
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, [eventId]);
 
   useEffect(() => {
-    if (eventId) {
-      void fetchOperationalPicture();
-    }
+    if (eventId) void fetchOperationalPicture();
+    return () => pictureRequest.current?.abort();
   }, [eventId, fetchOperationalPicture]);
 
+  const pictureReady = !loading && !error && data !== null;
+  const canDraftSitrep = !readOnly && !viewAs;
   const handleCreateSitrep = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pictureReady || !data || !canDraftSitrep || submittingSitrep || sitrepResult) return;
     if (!sitrepTitle.trim()) {
       setSitrepError(copy.sitrepTitleRequired);
       return;
@@ -96,20 +135,19 @@ export default function CommandPage() {
       const res = await apiClient.createSitrep(eventId, {
         title: sitrepTitle.trim(),
         summary: sitrepSummary.trim() || copy.heading,
-        incidentIds: data?.criticalIncidents.map((i) => i.id) ?? [],
-        taskIds: data?.priorityTasks.map((t) => t.id) ?? [],
-        includeMedicalSummary: true,
+        incidentIds: data.criticalIncidents.map((i) => i.id),
+        taskIds: data.priorityTasks.map((t) => t.id),
+        includeMedicalSummary: data.medicalSummary !== null,
         visibility: 'EVENT',
       });
 
       if (res.ok && res.data) {
-        setSitrepResult(copy.sitrepCreated(res.data.documentNumber || res.data.title));
-        setTimeout(() => {
-          setShowSitrepModal(false);
-          setSitrepResult(null);
-          setSitrepTitle('');
-          setSitrepSummary('');
-        }, 1500);
+        const document = SavedReportIdentity.safeParse(res.data);
+        setSitrepResult({
+          label: copy.sitrepCreated(res.data.documentNumber || res.data.title || sitrepTitle),
+          href: document.success && document.data.eventId === eventId
+            ? `/events/${eventId}/documents?document=${encodeURIComponent(document.data.id)}` : null,
+        });
       } else {
         setSitrepError(res.error || copy.sitrepFailed);
       }
@@ -142,7 +180,7 @@ export default function CommandPage() {
             <div className={styles.actions}>
               {lastLoadedAt && (
                 <span className={styles.freshMeta}>
-                  {copy.updatedLabel}: {formatTime(lastLoadedAt)}
+                  {error ? copy.lastVerified : copy.updatedLabel}: {formatTime(lastLoadedAt)}
                 </span>
               )}
               {canManageScenario && (
@@ -171,10 +209,11 @@ export default function CommandPage() {
               </button>
               <button
                 type="button"
-                disabled={readOnly}
+                disabled={!canDraftSitrep || !pictureReady}
                 onClick={() => {
-                  setSitrepTitle(`SITREP — ${formatTime(new Date())}`);
+                  if (!sitrepTitle) setSitrepTitle(`SITREP — ${formatTime(new Date())}`);
                   setShowSitrepModal(true);
+                  void fetchOperationalPicture();
                 }}
                 className="btn btn-primary"
               >
@@ -217,7 +256,7 @@ export default function CommandPage() {
           <>
             {error && (
               <div role="alert" className={styles.modalAlert}>
-                {error}
+                {copy.stalePicture}
               </div>
             )}
 
@@ -454,7 +493,7 @@ export default function CommandPage() {
         )}
       </div>
 
-      {!readOnly && showSitrepModal && (
+      {canDraftSitrep && showSitrepModal && (
         <div className="dialog-overlay dialog-overlay-top" role="presentation">
           <form
             onSubmit={handleCreateSitrep}
@@ -471,7 +510,7 @@ export default function CommandPage() {
               <button
                 type="button"
                 aria-label={copy.close}
-                onClick={() => setShowSitrepModal(false)}
+                onClick={closeSitrep} disabled={submittingSitrep}
                 className="btn btn-secondary"
               >
                 <X size={15} />
@@ -486,11 +525,11 @@ export default function CommandPage() {
 
             {sitrepResult && (
               <div role="status" className={styles.modalSuccess}>
-                {sitrepResult}
+                {sitrepResult.label}
               </div>
             )}
 
-            <div className="dialog-body form-dialog-body">
+            {!sitrepResult && <div className="dialog-body form-dialog-body">
               <div className={styles.field}>
                 <label htmlFor="sitrep-title-input">{copy.sitrepTitleLabel} *</label>
                 <input
@@ -513,28 +552,43 @@ export default function CommandPage() {
                 />
               </div>
 
-              <div className={styles.snapshotMeta}>
-                <strong>{copy.sitrepAutoIncluded}</strong>
-                <span>• {copy.sitrepIncidentsLine(data?.criticalIncidents.length || 0)}</span>
-                <span>• {copy.sitrepTasksLine(data?.priorityTasks.length || 0)}</span>
-                <span>
-                  • {copy.sitrepMedicalLine(data?.medicalSummary?.activeCasualties || 0)}
-                </span>
-                <span>• {copy.sitrepArchiveLine}</span>
-              </div>
-            </div>
+              {pictureReady && data ? (
+                <div className={styles.snapshotMeta}>
+                  <strong>{copy.sitrepAutoIncluded}</strong>
+                  <span>• {copy.sitrepIncidentsLine(data.criticalIncidents.length)}</span>
+                  <span>• {copy.sitrepTasksLine(data.priorityTasks.length)}</span>
+                  <span>• {data.medicalSummary ? copy.sitrepMedicalLine(data.medicalSummary.activeCasualties) : copy.medicalNotIncluded}</span>
+                  <span>• {copy.sitrepArchiveLine}</span>
+                  <button type="button" className="btn btn-secondary" disabled={submittingSitrep || Boolean(sitrepResult)}
+                    onClick={() => void fetchOperationalPicture()}>{copy.refreshPicture}</button>
+                </div>
+              ) : (
+                <div className={styles.snapshotMeta} aria-live="polite">
+                  <span>{loading ? copy.loading : copy.sitrepRequiresPicture}</span>
+                  {!loading && <button type="button" className="btn btn-secondary"
+                    onClick={() => void fetchOperationalPicture()}>{copy.refreshPicture}</button>}
+                </div>
+              )}
+            </div>}
 
             <div className="dialog-footer">
+              {sitrepResult ? (
+                <>
+                  <button type="button" ref={reportClose} onClick={closeSitrep} className="btn btn-secondary">{copy.close}</button>
+                  {sitrepResult.href && <Link ref={reportLink} className="btn btn-primary" href={sitrepResult.href} onClick={closeSitrep}>{copy.openSavedReport}</Link>}
+                </>
+              ) : <>
               <button
                 type="button"
-                onClick={() => setShowSitrepModal(false)}
+                onClick={closeSitrep} disabled={submittingSitrep}
                 className="btn btn-secondary"
               >
                 {copy.cancel}
               </button>
-              <button type="submit" disabled={submittingSitrep} className="btn btn-primary">
+              <button type="submit" disabled={!pictureReady || submittingSitrep} className="btn btn-primary">
                 {submittingSitrep ? copy.publishing : copy.generateArchive}
               </button>
+              </>}
             </div>
           </form>
         </div>

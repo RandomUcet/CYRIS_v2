@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import type { ExconDashboardResponse } from '@cyris/contracts';
+import { ExconDashboardResponseSchema, type ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { exconAttention, exconInfrastructureStatus, snapshotFreshness, type ExconInfrastructureStatus } from '@/lib/excon-workspace';
 import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
@@ -35,7 +35,7 @@ import styles from './ExconConsole.module.css';
 
 type Dashboard = ExconDashboardResponse;
 type FeedTab = 'injects' | 'scheduled' | 'recent';
-type InfraState = 'checking' | ExconInfrastructureStatus;
+type InfraState = 'checking' | 'stale' | ExconInfrastructureStatus;
 
 const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent'];
 
@@ -92,7 +92,8 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [showDefcon, setShowDefcon] = useState(false);
   const [activeTab, setActiveTab] = useState<FeedTab>('injects');
-  const [infraState, setInfraState] = useState<InfraState>('checking');
+  const [infra, setInfra] = useState<{ status: ExconInfrastructureStatus; checkedAt: number } | null>(null);
+  const infraRequest = useRef<AbortController | null>(null);
 
   const clockReadOnly = useServiceReadOnly('scenario');
   const clockMutation = useRef(false);
@@ -133,11 +134,16 @@ function DashboardPage({ eventId }: { eventId: string }) {
   };
 
   const checkInfra = useCallback(async () => {
-    if (authLoading || !allowed || !isPlatformAdmin || viewAs) return;
+    if (authLoading || !allowed || !isPlatformAdmin || viewAs || infraRequest.current) return;
+    const controller = new AbortController();
+    infraRequest.current = controller;
     try {
-      setInfraState(exconInfrastructureStatus(await apiClient.getReadiness()));
-    } catch {
-      setInfraState('unavailable');
+      const result = await apiClient.getReadiness(controller.signal);
+      if (!controller.signal.aborted) {
+        setInfra({ status: exconInfrastructureStatus(result), checkedAt: Date.now() });
+      }
+    } finally {
+      if (infraRequest.current === controller) infraRequest.current = null;
     }
   }, [authLoading, allowed, isPlatformAdmin, viewAs]);
 
@@ -151,19 +157,21 @@ function DashboardPage({ eventId }: { eventId: string }) {
     try {
       const result = await apiClient.getExconDashboard(eventId, controller.signal);
       if (generation.current !== request) return;
-      if (result.ok && result.data?.event.id===eventId) {
-        setSnapshot(result.data);
+      const parsed = result.ok ? ExconDashboardResponseSchema.safeParse(result.data) : null;
+      if (parsed?.success && parsed.data.event.id === eventId) {
+        setSnapshot(parsed.data);
         setNow(Date.now());
         setError('');
       } else {
-        if (result.status === 401 || result.status === 403 || result.status === 404 || result.ok) {
+        const responseEventId = result.ok ? result.data?.event?.id : null;
+        if ([401, 403, 404].includes(result.status ?? 0) || (responseEventId && responseEventId !== eventId)) {
           setSnapshot(null);
         }
-        setError(result.error || copyRef.current.loadError);
+        setError(copyRef.current.loadError);
       }
-    } catch (err) {
+    } catch {
       if (!controller.signal.aborted && generation.current === request) {
-        setError(err instanceof Error ? err.message : copyRef.current.connectionError);
+        setError(copyRef.current.connectionError);
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -182,7 +190,6 @@ function DashboardPage({ eventId }: { eventId: string }) {
     setRefreshing(false);
     if (!authLoading && allowed) {
       void refresh();
-      void checkInfra();
     }
     return () => {
       generation.current++;
@@ -190,12 +197,24 @@ function DashboardPage({ eventId }: { eventId: string }) {
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, [refresh, checkInfra, authLoading, allowed]);
+  }, [refresh, authLoading, allowed]);
+
+  useEffect(() => {
+    setInfra(null);
+    void checkInfra();
+    return () => {
+      infraRequest.current?.abort();
+      infraRequest.current = null;
+    };
+  }, [checkInfra]);
 
   useEffect(() => {
     if (authLoading || !allowed || !autoRefresh) return;
     const poll = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) {
+        void refresh();
+        void checkInfra();
+      }
     };
     const timer = window.setInterval(poll, 20000);
     document.addEventListener('visibilitychange', poll);
@@ -203,7 +222,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [refresh, authLoading, allowed, autoRefresh]);
+  }, [refresh, checkInfra, authLoading, allowed, autoRefresh]);
 
   useEffect(() => {
     const changed = () => {
@@ -289,6 +308,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
     }
   }
 
+  const infraState: InfraState = !infra ? 'checking' : now - infra.checkedAt > 60000 ? 'stale' : infra.status;
   const infraStatusText =
     infraState === 'operational'
       ? copy.infraOperational
@@ -296,7 +316,9 @@ function DashboardPage({ eventId }: { eventId: string }) {
         ? copy.infraDegraded
         : infraState === 'unavailable'
           ? copy.infraUnavailable
-          : copy.infraChecking;
+          : infraState === 'stale'
+            ? copy.infraStale
+            : copy.infraChecking;
 
   return (
     <AppShell
@@ -313,7 +335,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
               <span className={styles.scopePill}>{copy.exerciseScopeTag}</span>
             </div>
             <p className={styles.subtitle}>
-              <span>{snapshot ? snapshot.event.name : copy.loadingOperation}</span>
+              <span>{snapshot ? snapshot.event.name : error ? '' : copy.loadingOperation}</span>
               {snapshot && <span>· {t('status.' + snapshot.event.status.toLowerCase())}</span>}
             </p>
           </div>
@@ -633,7 +655,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         snapshot.upcomingInjects.map((item) => (
                           <Link
                             key={item.id}
-                            href={base + '/scenario/control'}
+                            href={base + '/scenario/control#scenario-inject-' + encodeURIComponent(item.id)}
                             className={styles.feedRow}
                           >
                             <div className={styles.feedMain}>
@@ -681,7 +703,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         snapshot.upcomingBroadcasts.map((item) => (
                           <Link
                             key={item.id}
-                            href={base + '/broadcast'}
+                            href={base + '/broadcast?inspectPlan=' + encodeURIComponent(item.id)}
                             className={styles.feedRow}
                           >
                             <div className={styles.feedMain}>

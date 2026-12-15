@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { apiClient } from '@/lib/api-client';
+import Link from 'next/link';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { PrintField, PrintSection, PrintSheet } from '@/components/print/PrintSheet';
 import { ct } from '../../court-i18n';
@@ -9,6 +10,7 @@ import { courtApi } from '../../court-api';
 import {
   buildSanitizedCourtExport,
   formatHumanLabel,
+  isCompleteCourtReport,
   type CourtPrintableReportView,
 } from '../../court-workspace-model';
 
@@ -16,54 +18,34 @@ export default function PrintableCourtMatter() {
   const p = useParams();
   const eventId = p.eventId as string;
   const id = p.courtCaseId as string;
-  return <CourtPrintRecord key={eventId + ':' + id} eventId={eventId} id={id} />;
+  const { currentUser, viewAs, loading } = useAuth();
+  const { locale } = usePreferences();
+  if (loading) return <p role="status">{ct(locale,'docket.loading')}</p>;
+  const permissions = currentUser?.memberships.find(m => m.eventId === eventId)?.permissions;
+  const scope = JSON.stringify([eventId,id,currentUser?.user.id,permissions,currentUser?.platformPermissions,viewAs?.id]);
+  return <CourtPrintRecord key={scope} eventId={eventId} id={id} />;
 }
 
 function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
   const { locale, formatTime } = usePreferences();
   const tr = (key: Parameters<typeof ct>[1]) => ct(locale, key);
-  const [report, setReport] = useState<CourtPrintableReportView | null>(null);
-  const [error, setError] = useState('');
+  const [result, setResult] = useState<CourtPrintableReportView | 'denied' | 'failed' | null>(null);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    void courtApi
-      .getPrintableReport(eventId, id)
-      .then(async (res) => {
-        if (!active) return;
-        if (res.ok && res.data) {
-          setReport(res.data);
-          return;
-        }
-        // Fallback to direct authorized detail + requests if report endpoint unavailable
-        const [matter, requested] = await Promise.all([
-          apiClient.getCourtCase(eventId,id),
-          apiClient.listCourtRequests(eventId,id),
-        ]);
-        if (!active) return;
-        if (!matter.ok || !matter.data) {
-          throw new Error(res.error || matter.error || 'Insufficient permissions for this court case');
-        }
-        setReport({
-          simulationOnly: true,
-          generatedAt: new Date().toISOString(),
-          generatedBy: 'Authorized Participant',
-          redactionNotice: tr('print.simulationBanner'),
-          courtCase: matter.data,
-          requestsIncluded: Boolean(requested.ok && requested.data),
-          requests: (requested.ok && requested.data ? requested.data : []) as CourtPrintableReportView['requests'],
-          disclosures: [],
-          auditHistory: [],
-        });
-      })
-      .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : 'Unable to load court case report');
-      });
-    return () => {
-      active = false;
-    };
-  }, [eventId, id]);
+    const controller = new AbortController();
+    void courtApi.getPrintableReport(eventId, id, controller.signal).then(({ok,status,data}) => {
+      if (controller.signal.aborted) return;
+      if (status === 401 || status === 403 || status === 404) {
+        setResult('denied');
+      } else {
+        setResult(ok && isCompleteCourtReport(data,eventId,id) ? data : 'failed');
+      }
+    }).catch(() => { if (!controller.signal.aborted) setResult('failed'); });
+    return () => controller.abort();
+  }, [eventId, id, attempt]);
 
+  const report = typeof result === 'object' ? result : null;
   const handleDownloadJson = () => {
     if (!report) return;
     const payload = buildSanitizedCourtExport(report);
@@ -76,8 +58,19 @@ function CourtPrintRecord({ eventId, id }: { eventId: string; id: string }) {
     URL.revokeObjectURL(url);
   };
 
-  if (error) return <p role="alert">Nelze zobrazit tiskový náhled: {error}</p>;
-  if (!report) return <p>{tr('docket.loading')}</p>;
+  if (result === null) return <p role="status">{tr('docket.loading')}</p>;
+  if (!report) return (
+    <main style={{padding:24}}>
+      <p role="alert">{tr(result === 'denied' ? 'print.unavailable' : 'print.failed')}</p>
+      <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:16}}>
+        {result === 'failed' && <button type="button" className="btn btn-primary" onClick={() => {
+          setResult(null);
+          retry(n => n + 1);
+        }}>{tr('print.retry')}</button>}
+        <Link className="btn btn-secondary" href={`/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(id)}`}>{tr('print.back')}</Link>
+      </div>
+    </main>
+  );
 
   const caseFile = report.courtCase;
   const at = (date: string | null | undefined) => (date ? formatTime(date) : '—');

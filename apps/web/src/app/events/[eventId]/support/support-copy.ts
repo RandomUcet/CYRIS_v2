@@ -26,12 +26,16 @@ export interface SupportCopy {
   allStatuses: string;
   activeRequests: string;
   assignedToMe: string;
+  unassignedQueue: string;
   categoryLabel: string;
   categoryFilterAria: string;
   allCategories: string;
   searchLabel: string;
   searchPlaceholder: string;
   noRequests: string;
+  noFilteredRequests: string;
+  clearQueueRefinements: string;
+  noActiveWithResolved: string;
   pagesAria: string;
   prev: string;
   next: string;
@@ -47,6 +51,9 @@ export interface SupportCopy {
   replyError: string;
   resolveError: string;
   assignError: string;
+  assignmentChanged: string;
+  conversationChanged: string;
+  claimRequest: string;
   assignedResponder: string;
   assignAria: string;
   unassigned: string;
@@ -61,6 +68,9 @@ export interface SupportCopy {
   sendReply: string;
   sendFollowUp: string;
   markResolved: string;
+  loadingConversation: string;
+  conversationReadFailed: string;
+  conversationUnavailable: string;
   selectRequest: string;
   openConversation: string;
   faqTitle: string;
@@ -90,12 +100,16 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Vše',
     activeRequests: 'Aktivní',
     assignedToMe: 'Přiřazené mně',
+    unassignedQueue: 'Nepřiřazené',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Filtrovat podle kategorie',
     allCategories: 'Všechny kategorie',
     searchLabel: 'Hledat v žádostech',
     searchPlaceholder: 'Předmět žádosti (alespoň 2 znaky)',
     noRequests: 'Žádné žádosti v tomto pohledu.',
+    noFilteredRequests: 'Žádná žádost neodpovídá hledání nebo kategorii.',
+    clearQueueRefinements: 'Zrušit hledání a kategorii',
+    noActiveWithResolved: 'Žádné aktivní žádosti. Uzavřené najdete pod filtrem „Vyřešeno“.',
     pagesAria: 'Strany žádostí',
     prev: 'Předchozí',
     next: 'Další',
@@ -111,6 +125,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Odpověď se nepodařilo odeslat. Zkontrolujte poslední zprávy a zkuste to znovu.',
     resolveError: 'Žádost se nepodařilo uzavřít. Zkontrolujte poslední zprávy a zkuste to znovu.',
     assignError: 'Přiřazení se nezdařilo.',
+    assignmentChanged: 'Žádost se mezitím změnila. Ověřte aktuální přiřazení, než to zkusíte znovu.',
+    conversationChanged: 'Žádost se mezitím změnila. Před dalším pokusem zkontrolujte aktuální konverzaci.',
+    claimRequest: 'Převzít žádost',
     assignedResponder: 'Přiřazeno podpoře',
     assignAria: 'Přiřadit žádost členovi podpory',
     unassigned: 'Nepřiřazeno',
@@ -125,6 +142,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Odeslat odpověď',
     sendFollowUp: 'Odeslat doplnění',
     markResolved: 'Označit jako vyřešené',
+    loadingConversation: 'Načítá se konverzace…',
+    conversationReadFailed: 'Vybranou konverzaci se nepodařilo načíst.',
+    conversationUnavailable: 'Vybraná konverzace není dostupná.',
     selectRequest: 'Vyberte žádost',
     openConversation: 'Otevřete konverzaci ze seznamu žádostí.',
     faqTitle: 'Časté dotazy',
@@ -161,12 +181,16 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'All',
     activeRequests: 'Active',
     assignedToMe: 'Assigned to me',
+    unassignedQueue: 'Unassigned requests',
     categoryLabel: 'Category',
     categoryFilterAria: 'Filter by category',
     allCategories: 'All categories',
     searchLabel: 'Search requests',
     searchPlaceholder: 'Subject (at least 2 characters)',
     noRequests: 'No requests in this view.',
+    noFilteredRequests: 'No requests match the search or category.',
+    clearQueueRefinements: 'Clear search and category',
+    noActiveWithResolved: 'No active requests. Switch to “Resolved” to see closed requests.',
     pagesAria: 'Request pages',
     prev: 'Previous',
     next: 'Next',
@@ -182,6 +206,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'The reply could not be sent. Check the latest messages and try again.',
     resolveError: 'The request could not be resolved. Check the latest messages and try again.',
     assignError: 'Assignment failed.',
+    assignmentChanged: 'The request changed. Check its current assignment before trying again.',
+    conversationChanged: 'The request changed. Review the current conversation before trying again.',
+    claimRequest: 'Take this request',
     assignedResponder: 'Assigned responder',
     assignAria: 'Assign support request',
     unassigned: 'Unassigned',
@@ -196,6 +223,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Send reply',
     sendFollowUp: 'Send follow-up',
     markResolved: 'Mark as resolved',
+    loadingConversation: 'Loading the conversation…',
+    conversationReadFailed: 'The selected conversation could not be loaded.',
+    conversationUnavailable: 'The selected conversation is unavailable.',
     selectRequest: 'Select a request',
     openConversation: 'Open a conversation from the request list.',
     faqTitle: 'Frequently asked questions',
@@ -232,12 +262,16 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Alle',
     activeRequests: 'Aktiv',
     assignedToMe: 'Mir zugewiesen',
+    unassignedQueue: 'Nicht zugewiesene Anfragen',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Nach Kategorie filtern',
     allCategories: 'Alle Kategorien',
     searchLabel: 'Anfragen durchsuchen',
     searchPlaceholder: 'Betreff (mindestens 2 Zeichen)',
     noRequests: 'Keine Anfragen in dieser Ansicht.',
+    noFilteredRequests: 'Keine Anfragen passen zur Suche oder Kategorie.',
+    clearQueueRefinements: 'Suche und Kategorie zurücksetzen',
+    noActiveWithResolved: 'Keine aktiven Anfragen. Abgeschlossene Anfragen finden Sie unter „Gelöst“.',
     pagesAria: 'Seiten der Anfragen',
     prev: 'Zurück',
     next: 'Weiter',
@@ -253,6 +287,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Die Antwort konnte nicht gesendet werden. Prüfen Sie die letzten Nachrichten und versuchen Sie es erneut.',
     resolveError: 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.',
     assignError: 'Zuweisung fehlgeschlagen.',
+    assignmentChanged: 'Die Anfrage wurde geändert. Prüfen Sie die aktuelle Zuweisung vor einem neuen Versuch.',
+    conversationChanged: 'Die Anfrage wurde geändert. Prüfen Sie vor einem neuen Versuch den aktuellen Gesprächsverlauf.',
+    claimRequest: 'Anfrage übernehmen',
     assignedResponder: 'Zugewiesener Bearbeiter',
     assignAria: 'Support-Anfrage zuweisen',
     unassigned: 'Nicht zugewiesen',
@@ -267,6 +304,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Antwort senden',
     sendFollowUp: 'Ergänzung senden',
     markResolved: 'Als gelöst markieren',
+    loadingConversation: 'Unterhaltung wird geladen…',
+    conversationReadFailed: 'Die ausgewählte Unterhaltung konnte nicht geladen werden.',
+    conversationUnavailable: 'Die ausgewählte Unterhaltung ist nicht verfügbar.',
     selectRequest: 'Anfrage auswählen',
     openConversation: 'Öffnen Sie eine Unterhaltung aus der Liste.',
     faqTitle: 'Häufige Fragen',
@@ -303,12 +343,16 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Wszystkie',
     activeRequests: 'Aktywne',
     assignedToMe: 'Przypisane do mnie',
+    unassignedQueue: 'Nieprzypisane zgłoszenia',
     categoryLabel: 'Kategoria',
     categoryFilterAria: 'Filtruj według kategorii',
     allCategories: 'Wszystkie kategorie',
     searchLabel: 'Szukaj w zgłoszeniach',
     searchPlaceholder: 'Temat zgłoszenia (min. 2 znaki)',
     noRequests: 'Brak zgłoszeń w tym widoku.',
+    noFilteredRequests: 'Żadne zgłoszenie nie pasuje do wyszukiwania lub kategorii.',
+    clearQueueRefinements: 'Wyczyść wyszukiwanie i kategorię',
+    noActiveWithResolved: 'Brak aktywnych zgłoszeń. Zamknięte znajdziesz pod filtrem „Rozwiązane“.',
     pagesAria: 'Strony zgłoszeń',
     prev: 'Poprzednia',
     next: 'Następna',
@@ -324,6 +368,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Nie udało się wysłać odpowiedzi. Sprawdź ostatnie wiadomości i spróbuj ponownie.',
     resolveError: 'Nie udało się zamknąć zgłoszenia. Spróbuj ponownie.',
     assignError: 'Przypisanie nie powiodło się.',
+    assignmentChanged: 'Zgłoszenie się zmieniło. Sprawdź bieżące przypisanie przed kolejną próbą.',
+    conversationChanged: 'Zgłoszenie się zmieniło. Przed kolejną próbą sprawdź aktualną rozmowę.',
+    claimRequest: 'Przejmij zgłoszenie',
     assignedResponder: 'Przypisany operator',
     assignAria: 'Przypisz zgłoszenie wsparcia',
     unassigned: 'Nieprzypisane',
@@ -338,6 +385,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     sendReply: 'Wyślij odpowiedź',
     sendFollowUp: 'Wyślij uzupełnienie',
     markResolved: 'Oznacz jako rozwiązane',
+    loadingConversation: 'Wczytywanie rozmowy…',
+    conversationReadFailed: 'Nie udało się wczytać wybranej rozmowy.',
+    conversationUnavailable: 'Wybrana rozmowa jest niedostępna.',
     selectRequest: 'Wybierz zgłoszenie',
     openConversation: 'Otwórz rozmowę z listy zgłoszeń.',
     faqTitle: 'Częste pytania',
