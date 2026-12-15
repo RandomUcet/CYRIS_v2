@@ -13,7 +13,7 @@ import { apiClient } from '@/lib/api-client';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
+import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, parseTaskQueuePage, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
 import { isTaskOverdue } from '@/lib/task-deadline';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
@@ -157,9 +157,9 @@ export default function TasksPage() {
     document.addEventListener('visibilitychange', update);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
   }, []);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => parseTaskQueuePage(searchParams.get('page')));
   const taskLink = (taskId: string) => {
-    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter, deadline: overdueOnly ? 'overdue' : null });
+    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter, deadline: overdueOnly ? 'overdue' : null, page: String(safeTaskPage) });
     if (query.size) query.set('from', 'task-queue');
     return `/events/${eventId}/tasks/${taskId}` + (query.size ? '?' + query.toString() : '');
   };
@@ -170,9 +170,14 @@ export default function TasksPage() {
     searchField.current?.focus();
   };
 
+  const queueFilterKey = JSON.stringify([quickFilter, search, priorityFilter, overdueOnly]);
+  const lastQueueFilterKey = useRef(queueFilterKey);
   useEffect(() => {
-    setPage(1);
-  }, [quickFilter, search, priorityFilter, overdueOnly]);
+    if (lastQueueFilterKey.current !== queueFilterKey) {
+      lastQueueFilterKey.current = queueFilterKey;
+      setPage(1);
+    }
+  }, [queueFilterKey]);
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -184,12 +189,14 @@ export default function TasksPage() {
     else next.delete('priority');
     if (overdueOnly) next.set('deadline', 'overdue');
     else next.delete('deadline');
+    if (page > 1) next.set('page', String(page));
+    else next.delete('page');
     const nextQuery = next.toString();
     const currQuery = searchParams.toString();
     if (nextQuery !== currQuery) {
       router.replace(nextQuery ? `/events/${eventId}/tasks?${nextQuery}` : `/events/${eventId}/tasks`, { scroll: false });
     }
-  }, [quickFilter, search, priorityFilter, overdueOnly, eventId, router, searchParams]);
+  }, [quickFilter, search, priorityFilter, overdueOnly, page, eventId, router, searchParams]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);

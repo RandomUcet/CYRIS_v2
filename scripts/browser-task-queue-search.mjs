@@ -35,6 +35,8 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: listItems }); }
       if (url.pathname === '/api' + path + '/' + task.id) return route.fulfill({ json: { ...task, availableActions: [] } });
+      const pagedTask = pageFixtures.find(item => url.pathname === '/api' + path + '/' + item.id);
+      if (pagedTask) return route.fulfill({json:{...pagedTask, availableActions:[]}});
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       if (url.pathname.endsWith('/units') || url.pathname.endsWith('/memberships')) return route.fulfill({ json: [] });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
@@ -121,7 +123,21 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     await paging.getByText('2 / 3',{exact:true}).waitFor();
     await next.click();
     await paging.getByText('3 / 3',{exact:true}).waitFor();
+    const laterTask=main.getByRole('link',{name:'Stránkování 101',exact:true});
+    await laterTask.click();
+    await main.getByRole('heading',{name:'Stránkování 101',exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('page'),'3');
+    await back.click();
+    await paging.getByText('3 / 3',{exact:true}).waitFor();
+    await laterTask.waitFor();
+    assert.equal(await search.inputValue(),'strankovani');
+    await laterTask.click();
+    await main.getByRole('heading',{name:'Stránkování 101',exact:true}).waitFor();
     listItems = pageFixtures.slice(0,52);
+    await back.click();
+    await paging.getByText('2 / 2',{exact:true}).waitFor();
+    await page.waitForURL(u=>u.searchParams.get('page')==='2');
+    assert.equal(await search.inputValue(),'strankovani');
     await refresh.click();
     await paging.getByText('2 / 2',{exact:true}).waitFor();
     await previous.click();
