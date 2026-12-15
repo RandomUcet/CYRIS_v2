@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {NotificationListResponseSchema} from '../../../../packages/contracts/src/notifications.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('event list labels are localized and lifecycle labels derive from status',()=>{
  const s=read('app/admin/events/page.tsx');
@@ -18,6 +19,18 @@ test('notification panel identifies scope and bounded results, avoids false empt
  assert.equal((s.match(/disabled=\{actionsUnavailable\}/g)??[]).length,3);
  assert.match(s,/loadError\?t\('notification.cachedNoMatches'\):t\('notification.noMatches'\)/);
  assert.match(s,/notification.unknownStatus/);
+});
+test('notification panel verifies the response before replacing its list',()=>{
+ const source=read('components/layout/NotificationCenter.tsx');
+ assert.match(source,/const parsed=NotificationListResponseSchema\.safeParse\(res\.data\)/);
+ assert.match(source,/if\(!res\.ok \|\| !parsed\.success\)throw/);
+ assert.match(source,/setData\(parsed\.data\)/);
+ const valid={unreadCount:0,newItems:[],earlierItems:[]};
+ assert.deepEqual(NotificationListResponseSchema.parse(valid),valid);
+ assert.equal(NotificationListResponseSchema.safeParse({unreadCount:0}).success,false);
+ assert.equal(NotificationListResponseSchema.safeParse({...valid,newItems:{}}).success,false);
+ assert.equal(NotificationListResponseSchema.safeParse({...valid,earlierItems:[{title:'Incomplete fixture'}]}).success,false);
+ assert.equal(NotificationListResponseSchema.safeParse({...valid,unreadCount:-1}).success,false);
 });
 test('new keys are present in all four catalogs',()=>{
  const dict=read('lib/i18n.ts');
