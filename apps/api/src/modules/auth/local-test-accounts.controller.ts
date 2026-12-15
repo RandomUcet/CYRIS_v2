@@ -28,7 +28,7 @@ export class LocalTestAccountsController{
  @RequirePermission(Permissions.PLATFORM_MANAGE)
  async list(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() actor:AuthenticatedUser){
   await this.auth.assertAuthorized({user:actor,permission:Permissions.PLATFORM_MANAGE});
-  const rows=await this.db.client.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt}).from(users).innerJoin(eventMemberships,eq(eventMemberships.userId,users.id)).where(and(eq(eventMemberships.eventId,eventId),isNotNull(users.testExpiresAt))).orderBy(desc(users.createdAt)).limit(100);
+  const rows=await this.db.client.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt}).from(users).innerJoin(eventMemberships,eq(eventMemberships.userId,users.id)).where(and(eq(eventMemberships.eventId,eventId),isNotNull(users.testExpiresAt))).orderBy(desc(users.createdAt));
   return rows.map(dto);
  }
  @Post()

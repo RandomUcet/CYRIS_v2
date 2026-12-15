@@ -7,6 +7,7 @@ import type { MembershipResponse, RoleResponse } from '@cyris/contracts';
 import { LdapTeamAssignments } from '@/components/admin/LdapTeamAssignments';
 import { PlatformAdministrators } from '@/components/admin/PlatformAdministrators';
 import { LocalTestAccounts } from '@/components/admin/LocalTestAccounts';
+import { AdminAccountsManager } from '@/components/admin/AdminAccountsManager';
 import { TeamPreviewAccess } from '@/components/admin/TeamPreviewAccess';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, type Column } from '@/components/common/DataTable';
@@ -31,16 +32,16 @@ export default function AdminUsersPage() {
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
-  const [tab, setTab] = useState<'participants' | 'ldap' | 'admins'>('participants');
+  const [tab, setTab] = useState<'participants' | 'accounts' | 'ldap' | 'admins'>('participants');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
     if (!isPlatformAdmin) {
       setTab('participants');
       return;
     }
-    if (requested === 'participants' || requested === 'ldap' || requested === 'admins') setTab(requested);
+    if (requested === 'participants' || requested === 'accounts' || requested === 'ldap' || requested === 'admins') setTab(requested);
   }, [isPlatformAdmin]);
-  function switchTab(next: 'participants' | 'ldap' | 'admins') {
+  function switchTab(next: 'participants' | 'accounts' | 'ldap' | 'admins') {
     setTab(next);
     const url = new URL(window.location.href);
     url.searchParams.set('tab',next);
@@ -514,6 +515,11 @@ export default function AdminUsersPage() {
             {t('workspace.access.participants')}
           </button>
           {isPlatformAdmin && (
+            <button type="button" aria-pressed={tab==='accounts'} data-active={tab==='accounts'} onClick={()=>switchTab('accounts')}>
+              {copy.accountsTab}
+            </button>
+          )}
+          {isPlatformAdmin && (
             <button type="button" aria-pressed={tab==='ldap'} data-active={tab==='ldap'} onClick={()=>switchTab('ldap')}>
               {t('workspace.access.directory')}
             </button>
@@ -524,6 +530,7 @@ export default function AdminUsersPage() {
             </button>
           )}
         </div>
+        {tab !== 'accounts' && (
         <div className="roster-toolbar">
           <label className="roster-event-label">
             {copy.operationLabel}
@@ -601,6 +608,14 @@ export default function AdminUsersPage() {
             </>
           )}
         </div>
+        )}
+        {isPlatformAdmin && tab === 'accounts' && currentUser && (
+          <AdminAccountsManager
+            actorId={currentUser.user.id}
+            events={events}
+            onChanged={() => setRevision((value) => value + 1)}
+          />
+        )}
         {isPlatformAdmin && tab==='ldap' && !currentEvent && (
           <p role="status" className="roster-caption">
             {copy.ldapGlobalHint}

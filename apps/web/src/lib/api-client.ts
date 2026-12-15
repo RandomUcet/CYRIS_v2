@@ -1,5 +1,5 @@
 import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult,MaintenanceAction} from '@cyris/contracts';
-import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated} from '@cyris/contracts';
+import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated,AdminAccountListQuery,AdminAccountListResponse,CreateAdminLocalAccount,AdminAccountCredentialResponse,UpdateAdminAccount,AdminAccountSummary,AssignAdminAccountMembership} from '@cyris/contracts';
 import type {ExerciseTeamSetupInput,ExerciseInjectSetupInput} from '@cyris/contracts';
 import type {ExercisePhaseSetupInput} from '@cyris/contracts';
 import type {ExerciseObserverHistory} from '@cyris/contracts';
@@ -214,6 +214,31 @@ export class CyrisApiClient {
   listLocalTestAccounts(eventId:string,signal?:AbortSignal){return this.fetchJson<LocalTestAccount[]>('/events/'+encodeURIComponent(eventId)+'/local-test-accounts',signal);}
   createLocalTestAccount(eventId:string,input:CreateLocalTestAccount){return this.postJson<LocalTestAccountCreated>('/events/'+encodeURIComponent(eventId)+'/local-test-accounts',input);}
   disableLocalTestAccount(eventId:string,userId:string){return this.postJson<LocalTestAccount>('/events/'+encodeURIComponent(eventId)+'/local-test-accounts/'+encodeURIComponent(userId)+'/disable',{});}
+  listAdminAccounts(query: Partial<AdminAccountListQuery> = {}, signal?: AbortSignal) {
+    const params = new URLSearchParams();
+    if (query.q) params.set('q', query.q);
+    if (query.status && query.status !== 'ALL') params.set('status', query.status);
+    if (query.source && query.source !== 'ALL') params.set('source', query.source);
+    if (query.validity && query.validity !== 'ALL') params.set('validity', query.validity);
+    if (query.page) params.set('page', String(query.page));
+    if (query.pageSize) params.set('pageSize', String(query.pageSize));
+    return this.fetchJson<AdminAccountListResponse>(`/admin/accounts${params.size ? '?' + params : ''}`, signal);
+  }
+  createAdminLocalAccount(input: CreateAdminLocalAccount) {
+    return this.postJson<AdminAccountCredentialResponse>('/admin/accounts', input);
+  }
+  updateAdminAccount(userId: string, input: UpdateAdminAccount) {
+    return this.patchJson<AdminAccountSummary>(`/admin/accounts/${encodeURIComponent(userId)}`, input);
+  }
+  resetAdminAccountPassword(userId: string) {
+    return this.postJson<AdminAccountCredentialResponse>(`/admin/accounts/${encodeURIComponent(userId)}/reset-password`, {});
+  }
+  revokeAdminAccountSessions(userId: string) {
+    return this.postJson<{ ok: boolean }>(`/admin/accounts/${encodeURIComponent(userId)}/revoke-sessions`, {});
+  }
+  assignAdminAccountMembership(userId: string, input: AssignAdminAccountMembership) {
+    return this.postJson<AdminAccountSummary>(`/admin/accounts/${encodeURIComponent(userId)}/memberships`, input);
+  }
   getPreviewAccess() { return this.fetchJson<{ enabled: boolean }>('/auth/team-preview'); }
   setPreviewAccess(enabled: boolean) { return this.patchJson<{ enabled: boolean }>('/auth/team-preview', { enabled }); }
   getTeamDisplays(eventId: string) { return this.fetchJson<Array<{ id: string; name: string; slug: string }>>(

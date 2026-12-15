@@ -88,6 +88,7 @@ export interface AdminUsersCopy {
   previewReason: string;
   cancel: string;
   startPreview: string;
+  accountsTab: string;
 }
 
 const COPY: Record<AdminLocale, AdminUsersCopy> = {
@@ -179,6 +180,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Důvod náhledu',
     cancel: 'Zrušit',
     startPreview: 'Spustit náhled',
+    accountsTab: 'Lokální a platformní účty',
   },
   en: {
     pageTitle: 'Users & access',
@@ -268,6 +270,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Reason for preview',
     cancel: 'Cancel',
     startPreview: 'Start preview',
+    accountsTab: 'Local & platform accounts',
   },
   de: {
     pageTitle: 'Benutzer & Zugriffe',
@@ -357,6 +360,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Grund für die Vorschau',
     cancel: 'Abbrechen',
     startPreview: 'Vorschau starten',
+    accountsTab: 'Lokale & Plattformkonten',
   },
   pl: {
     pageTitle: 'Użytkownicy i dostępy',
@@ -446,6 +450,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Powód podglądu',
     cancel: 'Anuluj',
     startPreview: 'Uruchom podgląd',
+    accountsTab: 'Konta lokalne i platformowe',
   },
 };
 
