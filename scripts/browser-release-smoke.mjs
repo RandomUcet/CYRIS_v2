@@ -1350,9 +1350,20 @@ try{
   const labSupervisor=await login(fixture.labLeadEmail);
   await labSupervisor.page.waitForURL(/\/events\/.+\/my-work/);
   await labSupervisor.page.goto(labDetail);
-  await labSupervisor.page.getByRole('button',{name:'Approve & Certify Report'}).click();
-  await labSupervisor.page.getByRole('button',{name:'Approve & Certify Report'}).waitFor({state:'hidden'});
+  const approvalPage=labSupervisor.page;
+  const approve=approvalPage.getByRole('button',{name:'Approve & Certify Report',exact:true});
+  await approve.waitFor();
+  assert.equal((await readLab(labSupervisor.context)).status,'COMPLETED');
+  await approve.focus();
+  const [approvalResponse]=await Promise.all([
+    approvalPage.waitForResponse(response=>response.url()===labEndpoint&&response.request().method()==='PATCH')
+      .catch(error=>{throw new Error('No response to the supervisor’s laboratory approval action',{cause:error});}),
+    approve.press('Enter'),
+  ]);
+  assert.deepEqual(approvalResponse.request().postDataJSON(),{status:'APPROVED'});
+  assert.equal(approvalResponse.status(),200,'The supervisor’s approval must be accepted by the laboratory API');
   assert.equal((await readLab(labSupervisor.context)).status,'APPROVED');
+  await approve.waitFor({state:'hidden'});
   await labSupervisor.context.close();
   const labResult=await readLab(requester.context);
   assert.equal(labResult.reportAvailable,true);assert.equal(labResult.conclusion,labConclusion);
