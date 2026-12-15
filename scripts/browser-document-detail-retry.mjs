@@ -13,6 +13,7 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
   });
   const a = makeDocument('34', 'Testovací zpráva');
   const b = makeDocument('35', 'Druhý dokument');
+  const uploaded = makeDocument('36', 'Nový podklad mimo filtr');
   const path = '/api/events/' + event + '/documents';
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width, height: 844 } });
   try {
@@ -21,15 +22,20 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0, detailReads = 0;
-    let listStatus = 200;
+    let listStatus = 200, uploadedReads = 0;
+    const uploads = [];
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', async route => {
       const url = new URL(route.request().url());
+      if (route.request().method() === 'POST' && url.pathname === path + '/upload') {
+        uploads.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: uploaded });
+      }
       if (route.request().method() !== 'GET') {
         errors.push('Unexpected request in the synthetic document fixture');
         return route.abort();
       }
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['document.read'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
+      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { id: user, email: 'isolated@example.invalid', displayName: 'Fixture participant' }, memberships: [{ eventId: event, status: 'ACTIVE', permissions: ['document.read', 'document.create'], roleNames: [], unitIds: [] }], platformPermissions: [] } });
       if (url.pathname === '/api/events') return route.fulfill({ json: [operation] });
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api/notifications') return route.fulfill({ json: { unreadCount: 0, newItems: [], earlierItems: [] } });
@@ -44,6 +50,10 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
         detailReads++;
         if (detailReads === 1) return route.fulfill({ status: 503, json: { message: 'Synthetic temporary failure' } });
         return route.fulfill({ json: a });
+      }
+      if (url.pathname === path + '/' + uploaded.id) {
+        if (++uploadedReads === 1) return route.fulfill({ status: 503, json: { message: 'Fixture detail outage' } });
+        return route.fulfill({ json: uploaded });
       }
       if (url.pathname === path + '/' + b.id) {
         return route.fulfill({ status: 403, json: { message: 'Synthetic denial' } });
@@ -110,6 +120,29 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     await refresh.click();
     await second.waitFor();
     assert.equal(await search.inputValue(), 'druhy');
+    await page.getByRole('button', { name: 'Nahrát soubor', exact: true }).click();
+    const uploader = page.getByRole('dialog', { name: 'Nahrát dokument', exact: true });
+    await uploader.locator('input[type=file]').setInputFiles({
+      name: 'fixture-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic document'),
+    });
+    await uploader.getByRole('button', { name: 'Nahrát soubor', exact: true }).click();
+    const openUploaded = page.getByRole('button', { name: 'Otevřít nahraný dokument', exact: true });
+    await openUploaded.waitFor();
+    assert.equal(await openUploaded.evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.getByText(uploaded.title, { exact: true }).count(), 0, 'Catalog does not match the new document');
+    assert.equal(await search.inputValue(), 'druhy');
+    await openUploaded.press('Enter');
+    await notice.waitFor();
+    await retry.press('Enter');
+    const uploadedDetail = page.getByRole('dialog', { name: uploaded.title, exact: true });
+    await uploadedDetail.waitFor();
+    await page.keyboard.press('Escape');
+    await uploadedDetail.waitFor({ state: 'hidden' });
+    assert.equal(await openUploaded.evaluate(el => el === document.activeElement), true);
+    assert.equal(await search.inputValue(), 'druhy');
+    assert.equal(uploadedReads, 2);
+    assert.equal(uploads.length, 1, 'A detail retry must not upload again');
+    assert.equal(uploads[0].filename, 'fixture-upload.txt');
     await page.goto(base+path.slice(4)+'?document='+b.id,{waitUntil:'domcontentloaded'});
     await notice.waitFor();
     assert.equal(await retry.count(),0,'A linked document still requires access; denial is not retryable');
