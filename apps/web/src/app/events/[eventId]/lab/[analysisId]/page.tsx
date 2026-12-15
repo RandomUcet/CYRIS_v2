@@ -16,6 +16,7 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { labDetailCopy } from './lab-detail-copy';
 import styles from './lab-detail.module.css';
 import {
@@ -41,12 +42,12 @@ const STAGES = [
 
 export default function LabAnalysisDetailPage() {
   const {eventId,analysisId}=useParams<{eventId:string;analysisId:string}>();
-  const {currentUser,viewAs,loading}=useAuth();
+  const {currentUser,viewAs,loading,previewInvalid}=useAuth();
   if(loading)return <AppShell><LoadingState/></AppShell>;
-  return <LabDetailWorkspace key={JSON.stringify([eventId,analysisId,currentUser?.user.id,viewAs?.id,currentUser?.memberships.find(m=>m.eventId===eventId)?.permissions])} eventId={eventId} analysisId={analysisId}/>;
+  return <LabDetailWorkspace key={JSON.stringify([eventId,analysisId,currentUser?.user.id,viewAs?.id,previewInvalid,currentUser?.memberships.find(m=>m.eventId===eventId)?.permissions,currentUser?.platformPermissions])} eventId={eventId} analysisId={analysisId}/>;
 }
 function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
-  const { hasPermission, viewAs } = useAuth();
+  const { hasPermission, viewAs, currentUser, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
   const copy = labDetailCopy[locale];
 
@@ -82,6 +83,25 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   const [activeIntakeChecklist, setActiveIntakeChecklist] = useState<ResolvedTeamChecklist | null>(null);
   const receiptLock=useRef(false);
   const activeIntakeSteps = activeIntakeChecklist?.items ?? labIntakeChecklistV1;
+  const intakeDraftDirty = Object.keys(receiptNotes).length > 0 || Object.keys(receiptChecks).length > 0;
+  const { hasRestoredDraft: intakeRestored } = useUnsavedDraft<{ notes: typeof receiptNotes; checks: typeof receiptChecks }>({
+    storageKey: !viewAs && !previewInvalid && currentUser?.user.id ? `lab-intake:${eventId}:${analysisId}:${currentUser.user.id}` : '',
+    value: { notes: receiptNotes, checks: receiptChecks },
+    isDirty: !viewAs && !previewInvalid && intakeDraftDirty,
+    onRestore: saved => {
+      if (saved.notes && typeof saved.notes === 'object' && !Array.isArray(saved.notes)) setReceiptNotes(saved.notes);
+      if (saved.checks && typeof saved.checks === 'object' && !Array.isArray(saved.checks)) setReceiptChecks(saved.checks);
+    },
+  });
+  // A new dispatch cannot inherit the draft of a previously resolved dispatch.
+  useEffect(() => {
+    if (!analysisData) return;
+    const pending = new Set(analysisData.evidenceItems.map(item => item.pendingReceiptTransferId).filter(Boolean));
+    setReceiptNotes(old => Object.keys(old).some(id => !pending.has(id))
+      ? Object.fromEntries(Object.entries(old).filter(([id]) => pending.has(id))) : old);
+    setReceiptChecks(old => Object.keys(old).some(id => !pending.has(id))
+      ? Object.fromEntries(Object.entries(old).filter(([id]) => pending.has(id))) : old);
+  }, [analysisData]);
   function intakeSubmission(dispatchId:string){
     const byId = receiptChecks[dispatchId] ?? {};
     if (activeIntakeChecklist?.source === 'TEMPLATE' && activeIntakeChecklist.templateId) {
@@ -247,7 +267,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   async function confirmReceipt(item:LabAnalysisDetail['evidenceItems'][number]){
     const dispatchId=item.pendingReceiptTransferId;
     const condition=dispatchId?receiptNotes[dispatchId]?.trim():undefined;
-    if(!condition||!dispatchId||updating||viewAs||receiptLock.current)return;
+    if(!condition||!dispatchId||updating||viewAs||previewInvalid||receiptLock.current)return;
     const checklist=intakeSubmission(dispatchId);
     if(!checklist.success)return;
     receiptLock.current=true;
@@ -655,14 +675,18 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     {item.receipt.checklist&&<details><summary>{t('lab.intake.history')}</summary><p>{'templateTitle' in item.receipt.checklist && item.receipt.checklist.templateTitle ? `${item.receipt.checklist.templateTitle} · ` : ''}{item.receipt.checklist.version}</p><ul>{item.receipt.checklist.answers.map(answer=><li key={answer.id}>{answer[locale] ?? answer.en} · {answer.state==='DONE'?t('lab.intake.done'):answer.state==='NOT_DONE'?t('lab.intake.notDone'):t('lab.intake.na')}{answer.note?' — '+answer.note:''}</li>)}</ul></details>}
                   </div>:
                     item.status==='IN_TRANSIT'&&<p>{copy.sample.pending}</p>}
-                  {!viewAs&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
+                  {!viewAs&&!previewInvalid&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
+                    {intakeRestored && (receiptNotes[item.pendingReceiptTransferId] || receiptChecks[item.pendingReceiptTransferId]) && <p role="status" style={{fontSize:12,margin:0}}>{locale==='cs'?'Rozepsané převzetí bylo obnoveno.':locale==='de'?'Der Annahmeentwurf wurde wiederhergestellt.':locale==='pl'?'Przywrócono szkic odbioru.':'Your intake draft was restored.'}</p>}
                     <label htmlFor={'sample-condition-'+item.id}>{copy.sample.condition}</label>
                     <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} disabled={updating} value={receiptNotes[item.pendingReceiptTransferId]??''} onChange={event=>{const dispatchId=item.pendingReceiptTransferId;if(dispatchId)setReceiptNotes(old=>({...old,[dispatchId]:event.target.value}));}}/>
                     <fieldset disabled={updating} style={{display:'grid',gap:12,minWidth:0,padding:12,border:'1px solid var(--border-default)'}}>
                       <legend>
                         {activeIntakeChecklist?.source === 'TEMPLATE'
                           ? `${activeIntakeChecklist.title} · ${activeIntakeChecklist.versionCode}`
-                          : t('lab.intake.title')}
+                          : t('lab.intake.title')} · {activeIntakeSteps.filter(step => {
+                        const answer = receiptChecks[item.pendingReceiptTransferId!]?.[step.id];
+                        return answer && (answer.state === 'DONE' || answer.note?.trim());
+                      }).length}/{activeIntakeSteps.length}
                       </legend>
                       <p style={{fontSize:13,margin:0}}>{t('lab.intake.help')}</p>
                       {activeIntakeSteps.map(step=>{
