@@ -176,6 +176,12 @@
   color: var(--text-secondary);
 }
 
+.overdue {
+  display: block;
+  color: var(--status-warning, #b45309);
+  font-weight: 650;
+}
+
 .muted {
   color: var(--text-muted);
 }

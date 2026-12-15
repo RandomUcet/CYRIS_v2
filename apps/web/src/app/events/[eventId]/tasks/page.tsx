@@ -14,6 +14,7 @@ import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
+import { isTaskOverdue } from '@/lib/task-deadline';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
 import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
@@ -33,6 +34,8 @@ const TASK_COPY: Record<
     close: string;
     modalAria: string;
     clearFilters: string;
+    overdue: string;
+    overdueOnly: string;
     noResults: string;
     medicalLabel: string;
     paginationAria: string;
@@ -51,6 +54,8 @@ const TASK_COPY: Record<
     close: 'Zavřít',
     modalAria: 'Vytvořit operační úkol',
     clearFilters: 'Vymazat filtry',
+    overdue: 'Po termínu',
+    overdueOnly: 'Jen po termínu',
     noResults: 'Žádný úkol neodpovídá filtrům',
     medicalLabel: 'Zdravotnický',
     paginationAria: 'Stránkování úkolů',
@@ -68,6 +73,8 @@ const TASK_COPY: Record<
     close: 'Close',
     modalAria: 'Create Operational Task',
     clearFilters: 'Clear filters',
+    overdue: 'Overdue',
+    overdueOnly: 'Overdue only',
     noResults: 'No task matches the filters',
     medicalLabel: 'Medical',
     paginationAria: 'Tasks pagination',
@@ -85,6 +92,8 @@ const TASK_COPY: Record<
     close: 'Schließen',
     modalAria: 'Operative Aufgabe erstellen',
     clearFilters: 'Filter zurücksetzen',
+    overdue: 'Überfällig',
+    overdueOnly: 'Nur überfällige',
     noResults: 'Keine Aufgabe entspricht den Filtern',
     medicalLabel: 'Medizinisch',
     paginationAria: 'Aufgaben-Seitennavigation',
@@ -102,6 +111,8 @@ const TASK_COPY: Record<
     close: 'Zamknij',
     modalAria: 'Utwórz zadanie operacyjne',
     clearFilters: 'Wyczyść filtry',
+    overdue: 'Po terminie',
+    overdueOnly: 'Tylko po terminie',
     noResults: 'Żadne zadanie nie pasuje do filtrów',
     medicalLabel: 'Medyczny',
     paginationAria: 'Stronicowanie zadań',
@@ -137,22 +148,31 @@ export default function TasksPage() {
   const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>(initialTab);
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+  const [overdueOnly, setOverdueOnly] = useState(() => searchParams.get('deadline') === 'overdue');
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const update = () => { if (!document.hidden) setNow(Date.now()); };
+    update();
+    const timer = window.setInterval(update, 30000);
+    document.addEventListener('visibilitychange', update);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
+  }, []);
   const [page, setPage] = useState(1);
   const taskLink = (taskId: string) => {
-    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter });
+    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter, deadline: overdueOnly ? 'overdue' : null });
     if (query.size) query.set('from', 'task-queue');
     return `/events/${eventId}/tasks/${taskId}` + (query.size ? '?' + query.toString() : '');
   };
   const searchField = useRef<HTMLInputElement>(null);
-  const hasFilters = Boolean(search.trim() || priorityFilter || quickFilter !== 'ALL');
+  const hasFilters = Boolean(search.trim() || priorityFilter || overdueOnly || quickFilter !== 'ALL');
   const clearFilters = () => {
-    setSearch(''); setPriorityFilter(''); setQuickFilter('ALL'); setPage(1);
+    setSearch(''); setPriorityFilter(''); setOverdueOnly(false); setQuickFilter('ALL'); setPage(1);
     searchField.current?.focus();
   };
 
   useEffect(() => {
     setPage(1);
-  }, [quickFilter, search, priorityFilter]);
+  }, [quickFilter, search, priorityFilter, overdueOnly]);
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -162,12 +182,14 @@ export default function TasksPage() {
     else next.delete('q');
     if (priorityFilter) next.set('priority', priorityFilter);
     else next.delete('priority');
+    if (overdueOnly) next.set('deadline', 'overdue');
+    else next.delete('deadline');
     const nextQuery = next.toString();
     const currQuery = searchParams.toString();
     if (nextQuery !== currQuery) {
       router.replace(nextQuery ? `/events/${eventId}/tasks?${nextQuery}` : `/events/${eventId}/tasks`, { scroll: false });
     }
-  }, [quickFilter, search, priorityFilter, eventId, router, searchParams]);
+  }, [quickFilter, search, priorityFilter, overdueOnly, eventId, router, searchParams]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -247,6 +269,7 @@ export default function TasksPage() {
       }
 
       if (priorityFilter && item.priority !== priorityFilter) return false;
+      if (overdueOnly && (now === null || !isTaskOverdue(item, now))) return false;
 
       if (quickFilter === 'MINE') {
         return item.assignedUserId === user?.user?.id;
@@ -274,7 +297,7 @@ export default function TasksPage() {
 
       return true;
     });
-  }, [tasks, search, priorityFilter, quickFilter, user, units, eventId]);
+  }, [tasks, search, priorityFilter, overdueOnly, now, quickFilter, user, units, eventId]);
 
   const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / TASKS_PAGE_SIZE));
   const safeTaskPage = Math.min(page, totalTaskPages);
@@ -323,6 +346,13 @@ export default function TasksPage() {
       setCreateSubmitting(false);
     }
   };
+
+  const deadlineLabel = (item: OperationalTaskItem) => item.dueAt ? (
+    <>
+      <time dateTime={item.dueAt}>{formatTime(item.dueAt)}</time>
+      {now !== null && isTaskOverdue(item, now) && <span className={styles.overdue}>{tc.overdue}</span>}
+    </>
+  ) : '—';
 
   return (
     <AppShell
@@ -420,12 +450,16 @@ export default function TasksPage() {
               <option value="CRITICAL">{tr('Critical')}</option>
               <option value="URGENT">{tr('Urgent')}</option>
             </select>
+            <button type="button" className={`${styles.tab} ${styles.tabBlocked}`}
+              aria-pressed={overdueOnly} onClick={() => setOverdueOnly(value => !value)}>
+              {tc.overdueOnly}
+            </button>
             {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{tc.clearFilters}</button>}
           </div>
         </div>
 
         {/* Content Area */}
-        {loading ? (
+        {loading || (overdueOnly && now === null) ? (
           <LoadingState message={t('tasks.loading')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchTasks} />
@@ -455,7 +489,7 @@ export default function TasksPage() {
                     {item.assignedUnitName && <div><dt>{tr('Assigned Unit')}</dt><dd>{item.assignedUnitName}</dd></div>}
                     {item.assignedUserDisplayName && <div><dt>{tr('Assigned User')}</dt><dd>{item.assignedUserDisplayName}</dd></div>}
                     {item.owningUnitName && <div><dt>{tr('Owning Unit')}</dt><dd>{item.owningUnitName}</dd></div>}
-                    {item.dueAt && <div><dt>{tr('Due')}</dt><dd>{formatTime(item.dueAt)}</dd></div>}
+                    {item.dueAt && <div><dt>{tr('Due')}</dt><dd>{deadlineLabel(item)}</dd></div>}
                   </dl>
                 </li>
               ))}
@@ -515,7 +549,7 @@ export default function TasksPage() {
                         <td className={styles.monoMeta}>
                           {item.owningUnitName || <span className={styles.muted}>—</span>}
                         </td>
-                        <td className={styles.monoMeta}>{item.dueAt ? formatTime(item.dueAt) : '—'}</td>
+                        <td className={styles.monoMeta}>{deadlineLabel(item)}</td>
                       </tr>
                     );
                   })}
