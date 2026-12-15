@@ -13,6 +13,7 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getIncidentsCopy } from '@/lib/investigation-copy';
+import { useIncidentView } from './incident-view';
 import { IncidentPrioritySchema, IncidentResponseSchema, IncidentStatusSchema, type IncidentResponse } from '@cyris/contracts';
 import { AlertTriangle, Plus, RefreshCw, X, Share2 } from 'lucide-react';
 
@@ -23,14 +24,7 @@ function initialStatus(value: string | null) {
 
 export default function IncidentsListPage() {
   const { eventId } = useParams<{ eventId: string }>();
-  const { currentUser, viewAs } = useAuth();
-  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
-    currentUser?.memberships.find(membership => membership.eventId === eventId),
-    currentUser?.platformPermissions]);
-  return <IncidentListWorkspace key={scope} eventId={eventId} />;
-}
-
-function IncidentListWorkspace({ eventId }: { eventId: string }) {
+  const { rememberView } = useIncidentView();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { hasPermission, viewAs } = useAuth();
@@ -339,7 +333,14 @@ function IncidentListWorkspace({ eventId }: { eventId: string }) {
               columns={columns}
               data={filteredIncidents}
               keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/incidents/${item.id}`)}
+              onRowClick={(item) => {
+                const query = new URLSearchParams();
+                if (search.trim()) query.set('q', search.trim());
+                if (statusFilter) query.set('status', statusFilter);
+                if (priorityFilter) query.set('priority', priorityFilter);
+                rememberView({ incidentId: item.id, query: query.toString() });
+                router.push(`/events/${eventId}/incidents/${item.id}`);
+              }}
               emptyMessage={copy.emptyFiltered}
               pageSize={50}
               pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}

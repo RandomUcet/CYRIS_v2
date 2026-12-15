@@ -17,6 +17,7 @@ import { TimelineResponseSchema, type ActivityEventItem } from '@cyris/contracts
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { useIncidentView } from '../incident-view';
 import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import {
   AlertTriangle,
@@ -25,6 +26,7 @@ import {
   Share2,
   Layers,
   ArrowRight,
+  ArrowLeft,
   Edit2,
   X,
   Plus,
@@ -33,11 +35,21 @@ import {
 export default function IncidentDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { formatTime, locale } = usePreferences();
+  const { formatTime, locale, t } = usePreferences();
   const cs = locale === 'cs';
   const eventId = params.eventId as string;
   const incidentId = params.incidentId as string;
   const { hasPermission, viewAs } = useAuth();
+  const { returnView } = useIncidentView();
+  const returnQuery = returnView?.incidentId === incidentId ? returnView.query : '';
+  const listPath = `/events/${eventId}/incidents${returnQuery ? `?${returnQuery}` : ''}`;
+  const returnLink = (
+    <Link href={listPath} className="btn btn-ghost" style={{ alignSelf: 'flex-start', margin: '8px 12px' }}>
+      <ArrowLeft size={14} aria-hidden="true" />
+      {t('incidents.backToList')}
+    </Link>
+  );
+
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -188,10 +200,11 @@ export default function IncidentDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Incidents', href: `/events/${eventId}/incidents` },
+          { label: 'Incidents', href: listPath },
           { label: 'Loading...' },
         ]}
       >
+        {returnLink}
         <div style={{ padding: '40px' }}>
           <LoadingState message="Accessing incident record..." />
         </div>
@@ -204,10 +217,11 @@ export default function IncidentDetailPage() {
       <AppShell
         breadcrumbs={[
           { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Incidents', href: `/events/${eventId}/incidents` },
+          { label: 'Incidents', href: listPath },
           { label: 'Error' },
         ]}
       >
+        {returnLink}
         <div style={{ padding: '40px' }}>
           <ErrorState message={error || 'Incident not found'} onRetry={fetchIncidentDetails} />
         </div>
@@ -222,11 +236,12 @@ export default function IncidentDetailPage() {
     <AppShell
       breadcrumbs={[
         { label: 'Operations', href: `/events/${eventId}/overview` },
-        { label: 'Incidents', href: `/events/${eventId}/incidents` },
+        { label: 'Incidents', href: listPath },
         { label: incidentData.incidentNumber || incidentData.id },
       ]}
     >
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        {returnLink}
         {/* Header */}
         <RecordHeader
           identifier={incidentData.incidentNumber || incidentData.id}
