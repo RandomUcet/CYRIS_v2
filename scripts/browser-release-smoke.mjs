@@ -32,6 +32,7 @@ import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
 import {checkTaskQueueSearch} from './browser-task-queue-search.mjs';
 import {checkSupportFilterState} from './browser-support-filter-state.mjs';
 import {checkExconInfrastructure} from './browser-excon-infrastructure.mjs';
+import {checkCommandReportReadiness} from './browser-command-report-readiness.mjs';
 import {checkLegalRequestFilters} from './browser-legal-request-filters.mjs';
 import {checkExconInjectLink} from './browser-excon-inject-link.mjs';
 import {checkDocumentDetailRetry} from './browser-document-detail-retry.mjs';
@@ -89,6 +90,7 @@ try{
   await checkLegalRequestFilters(browser,base);
   await checkSupportFilterState(browser,base);
   await checkExconInfrastructure(browser,base);
+  await checkCommandReportReadiness(browser,base);
   await checkExconInjectLink(browser,base);
   await checkDocumentDetailRetry(browser,base);
   await checkTimelinePagination(browser,base);
