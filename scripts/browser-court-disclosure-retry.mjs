@@ -8,8 +8,13 @@ export async function checkCourtDisclosureRetry(browser, base) {
   const stamp = '2026-12-10T12:15:00Z';
   const courtCase = {id,eventId:event,courtCaseNumber:'COURT-71',title:'Ukázkový soudní spis',
     status:'ACTIVE',openedAt:stamp,parties:[],charges:[],exhibits:[],hearings:[],filings:[],decisions:[]};
-  const item = {id:'grant-01',targetIdentifier:'EV-71',targetTitle:'Předávací protokol',
-    targetHref:'/events/'+event+'/evidence/synthetic',principalLabel:'Ukázkový tým',reason:'Doložení předání',
+  const docPath = '/events/'+event+'/documents';
+  const docId = '0edc0b10-2a56-45a1-8678-7d93c1e3be39';
+  const doc = {id:docId,eventId:event,documentNumber:'DOC-71',title:'Předávací protokol',
+    originalFilename:'fixture.pdf',documentType:'REPORT',status:'FINAL',visibility:'EVENT',
+    byteSize:1024,sha256:'0'.repeat(64),textExtractionStatus:'NO_TEXT',createdAt:stamp,versions:[]};
+  const item = {id:'grant-01',targetIdentifier:doc.documentNumber,targetTitle:doc.title,
+    targetHref:docPath+'?document='+docId,principalLabel:'Ukázkový tým',reason:'Doložení předání',
     actorDisplayName:'Zkušební uživatel',actorRoles:[],disclosedAt:stamp,status:'ACTIVE',active:true,canRevoke:false};
   const ctx = await browser.newContext({serviceWorkers:'block',locale:'cs-CZ',viewport:{width:390,height:844}});
   let mode = 'outage', detailReads = 0, docketStatus = 200, docketTotal = 21;
@@ -33,7 +38,7 @@ export async function checkCourtDisclosureRetry(browser, base) {
       }
       if (url.pathname === '/api/auth/me') return route.fulfill({json:{
         user:{id:user,email:'court@example.invalid',displayName:'Zkušební člen soudu'},
-        memberships:[{eventId:event,status:'ACTIVE',permissions:['court.read','court.request.read'],roleNames:[],unitIds:[]}],
+        memberships:[{eventId:event,status:'ACTIVE',permissions:['court.read','court.request.read','document.read'],roleNames:[],unitIds:[]}],
         platformPermissions:[],
       }});
       if (url.pathname === '/api/events') return route.fulfill({json:[{id:event,name:'Ukázková operace',status:'ACTIVE',startsAt:stamp}]});
@@ -52,6 +57,10 @@ export async function checkCourtDisclosureRetry(browser, base) {
         if (requestMode === 'denied') return route.fulfill({status:403,json:{message:'Only isolated fixture data'}});
         return route.fulfill({json:requestMode === 'missing' ? [first,{...target,eventId:user}] : [first,target]});
       }
+      if (url.pathname === '/api'+docPath) {
+        return route.fulfill({json:{items:[{...doc,id:oldId,documentNumber:'DOC-42'}],total:21,page:1,limit:20}});
+      }
+      if (url.pathname === '/api'+docPath+'/'+docId) return route.fulfill({json:doc});
       if (url.pathname === '/api'+path+'/disclosures') {
         if (mode === 'outage' || mode === 'denied') return route.fulfill({status:mode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
         return route.fulfill({json:mode === 'empty' ? [] : [item]});
@@ -98,6 +107,13 @@ export async function checkCourtDisclosureRetry(browser, base) {
     await shown.waitFor();
     assert.equal(detailReads,readsBeforeRetry);
     assert.equal(page.url(),base+path);
+
+    await page.getByRole('link',{name:'Otevřít záznam',exact:true}).click();
+    await page.waitForURL(base+item.targetHref);
+    const documentDetail = page.getByRole('dialog',{name:doc.title,exact:true});
+    await documentDetail.waitFor();
+    assert.equal(await documentDetail.getByText(doc.documentNumber,{exact:true}).count(),1);
+    console.log('Court disclosure opens the exact linked document even when the first catalogue page contains another record with the same title.');
 
     await open('empty');
     await empty.waitFor();

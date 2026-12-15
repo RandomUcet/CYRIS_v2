@@ -1260,6 +1260,11 @@ test(
           },
           prosecutor
         );
+        const documentHref = `/events/${eventA}/documents?document=${docIndepGrant}`;
+        assert.equal(dIndep.targetHref, documentHref);
+        const listedDocument = (await courtController.listDisclosures(eventA, courtCaseId, defence))
+          .find((record) => record.id === dIndep.id);
+        assert.equal(listedDocument?.targetHref, documentHref);
         await courtController.revokeDisclosure(
           eventA,
           courtCaseId,
