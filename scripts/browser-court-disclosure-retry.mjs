@@ -18,6 +18,11 @@ export async function checkCourtDisclosureRetry(browser, base) {
   const oldPath=path.slice(0,-id.length)+oldId;
   const oldCase={...courtCase,id:oldId,title:'Předání měření',courtCaseNumber:'COURT-42',originatingCaseNumber:'CASE-71'};
   const writes = [];
+  let requestMode = 'entries';
+  const requestId = '0edc0b10-2a56-45a1-8678-7d93c1e3be35', secondId = '0edc0b10-2a56-45a1-8678-7d93c1e3be36';
+  const target = {id:requestId,eventId:event,courtCaseId:id,subject:'Podklady k předání',details:'Druhá žádost, již vyřízená',status:'FULFILLED',kind:'DOCUMENT',createdAt:stamp,history:[],revision:1,canOpenCase:true,canRespond:false};
+  const first = {...target,id:secondId,status:'OPEN',details:'První dosud otevřená žádost'};
+
   try {
     await ctx.addCookies([{name:'cyris_session',value:'synthetic-court-disclosures',url:base}]);
     await ctx.route(base+'/api/**', route => {
@@ -28,7 +33,7 @@ export async function checkCourtDisclosureRetry(browser, base) {
       }
       if (url.pathname === '/api/auth/me') return route.fulfill({json:{
         user:{id:user,email:'court@example.invalid',displayName:'Zkušební člen soudu'},
-        memberships:[{eventId:event,status:'ACTIVE',permissions:['court.read'],roleNames:[],unitIds:[]}],
+        memberships:[{eventId:event,status:'ACTIVE',permissions:['court.read','court.request.read'],roleNames:[],unitIds:[]}],
         platformPermissions:[],
       }});
       if (url.pathname === '/api/events') return route.fulfill({json:[{id:event,name:'Ukázková operace',status:'ACTIVE',startsAt:stamp}]});
@@ -42,6 +47,11 @@ export async function checkCourtDisclosureRetry(browser, base) {
       }
       if (url.pathname === '/api'+path) { detailReads++; return route.fulfill({json:courtCase}); }
       if (url.pathname === '/api'+oldPath) return route.fulfill({json:oldCase});
+      if (url.pathname === '/api/events/'+event+'/legal-requests') return route.fulfill({json:[first,target]});
+      if (url.pathname === '/api'+path+'/requests') {
+        if (requestMode === 'denied') return route.fulfill({status:403,json:{message:'Only isolated fixture data'}});
+        return route.fulfill({json:requestMode === 'missing' ? [first,{...target,eventId:user}] : [first,target]});
+      }
       if (url.pathname === '/api'+path+'/disclosures') {
         if (mode === 'outage' || mode === 'denied') return route.fulfill({status:mode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
         return route.fulfill({json:mode === 'empty' ? [] : [item]});
@@ -58,6 +68,27 @@ export async function checkCourtDisclosureRetry(browser, base) {
       await page.goto(base+path,{waitUntil:'domcontentloaded',timeout:55000});
       await page.getByRole('button',{name:/^Řízené zpřístupnění/}).click();
     }
+    const inbox = base+'/events/'+event+'/legal-requests';
+    await page.goto(inbox,{waitUntil:'domcontentloaded'});
+    await page.getByRole('article').filter({hasText:target.details})
+      .getByRole('link',{name:'Otevřít žádost v soudním spisu',exact:true}).click();
+    await page.waitForURL(base+path+'?tab=requests&request='+requestId);
+    const panel = page.getByRole('region',{name:'Žádosti o důkazy, zprávy a posudky',exact:true});
+    const exactRow = panel.getByRole('article',{name:target.subject,exact:true});
+    const missing = panel.getByText('Žádost z odkazu není v tomto spise dostupná.',{exact:true});
+    await exactRow.getByText('Žádost otevřená z přehledu',{exact:true}).waitFor();
+    assert.equal(await panel.getByRole('article').first().getByText(target.details,{exact:true}).count(),1);
+    await page.waitForFunction(text => document.activeElement?.textContent?.includes(text),target.details);
+    requestMode='missing';
+    await panel.getByRole('button',{name:'Obnovit spisy',exact:true}).click();
+    await missing.waitFor();
+    assert.equal(await exactRow.count(),0,'A row not in the case/operation must not match');
+    requestMode='denied';
+    await panel.getByRole('button',{name:'Obnovit spisy',exact:true}).click();
+    await panel.getByRole('alert').getByText('Žádosti v tomto spise se nepodařilo načíst.',{exact:true}).waitFor();
+    assert.equal(await missing.count(),0,'A rejected response cannot establish that the request is absent');
+    assert.equal(await panel.getByRole('article').count(),0);
+    console.log('Legal inbox opens and focuses the exact permitted request, even with repeated subjects.');
     await open('outage');
     await page.getByText('Záznamy o zpřístupnění se nepodařilo načíst.',{exact:true}).waitFor();
     assert.equal(await empty.count(),0);

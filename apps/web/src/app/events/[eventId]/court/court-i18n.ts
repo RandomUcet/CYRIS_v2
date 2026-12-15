@@ -275,6 +275,9 @@ export const COURT_MESSAGES = {
   'resourceType.forensic_analysis': { cs: 'Schválená forenzní zpráva', en: 'Approved forensic report', de: 'Freigegebener Forensikbericht', pl: 'Zatwierdzony raport kryminalistyczny' },
 
   // Requests panel
+  'requests.openedFromInbox': { cs: 'Žádost otevřená z přehledu', en: 'Request opened from the inbox', de: 'Anfrage aus der Übersicht', pl: 'Wniosek otwarty z listy' },
+  'requests.linkUnavailable': { cs: 'Žádost z odkazu není v tomto spise dostupná.', en: 'The linked request is not available in this case.', de: 'Die verlinkte Anfrage ist in dieser Akte nicht verfügbar.', pl: 'Wniosek z odnośnika nie jest dostępny w tej sprawie.' },
+  'requests.loadFailed': { cs: 'Žádosti v tomto spise se nepodařilo načíst.', en: 'Unable to load requests in this case.', de: 'Die Anfragen in dieser Akte konnten nicht geladen werden.', pl: 'Nie udało się wczytać wniosków w tej sprawie.' },
   'requests.title': { cs: 'Žádosti o důkazy, zprávy a posudky', en: 'Evidence, reports & expert requests', de: 'Anfragen zu Beweisen & Gutachten', pl: 'Wnioski o dowody, raporty i opinie' },
   'requests.subtitle': {
     cs: 'Formální komunikace mezi státním zástupcem, obhajobou, soudem a odbornými týmy. Schválený výstup se doručuje zpět žadateli.',

@@ -263,7 +263,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           <RequestDeliveryHistory eventId={eventId} request={req}/>
           {!viewAs&&req.canRespond&&<AssignedReply key={req.id} eventId={eventId} request={req} onSaved={reload} stale={!canEdit}/>}
           {canEdit&&req.canOpenCase!==false&&<Link className="btn btn-secondary" style={{justifySelf:'start'}}
-            href={'/events/'+eventId+'/court/'+req.courtCaseId+'?tab=requests'}>
+            href={'/events/'+eventId+'/court/'+req.courtCaseId+'?'+new URLSearchParams({tab:'requests',request:req.id}).toString()}>
             {tr4('Otevřít žádost v soudním spisu','Open in judicial case','In der Gerichtsakte öffnen','Otwórz w sprawie sądowej')}
           </Link>}
         </article>)}</div>}

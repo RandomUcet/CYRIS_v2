@@ -77,6 +77,7 @@ export default function CourtCaseDetailPage() {
 
 function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCaseId: string }) {
   const searchParams = useSearchParams();
+  const requestId = searchParams.get('tab') === 'requests' ? searchParams.get('request') : null;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, formatDate, locale } = usePreferences();
   const tr = (key: CourtMessageKey) => ct(locale, key);
@@ -780,7 +781,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
 
         <div style={{ marginTop: '16px' }}>
           {activeTab === 'requests' && canReadRequests && (
-            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} />
+            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} requestedId={requestId} />
           )}
 
           {/* OVERVIEW */}
