@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
@@ -55,6 +57,8 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const router=useRouter();
   const {viewAs}=useAuth();
   const { formatTime, locale } = usePreferences();
+  const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
+  const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const cs=locale==='cs';
   const tr=(cz:string,en:string,de=en,pl=en)=>cs?cz:locale==='de'?de:locale==='pl'?pl:en;
 
@@ -428,6 +432,11 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {/* Use a document navigation for dirty drafts so the existing unload guard applies. */}
+              {workReturnHref && (reportDirty
+                ? <a className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</a>
+                : <Link className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</Link>
+              )}
               {analysis.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/forensics/'+analysisId+'/print'}
                 target="_blank" rel="noopener noreferrer">{tr('Vytisknout forenzní zprávu','Print forensic report','Forensikbericht drucken','Drukuj raport kryminalistyczny')}</Link>}
               {analysis.status === 'REQUESTED' && canAccept && (
