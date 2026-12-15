@@ -217,6 +217,7 @@ export type PublishEvaluationRequest = z.infer<typeof PublishEvaluationRequestSc
 export const EvaluationQueryFiltersSchema = z.object({
   eventId: z.string().uuid().optional(),
   objectiveId: z.string().uuid().optional(),
+  criterionId: z.string().uuid().optional(),
   targetUnitId: z.string().uuid().optional(),
   scenarioInjectId: z.string().uuid().optional(),
   observerUserId: z.string().uuid().optional(),

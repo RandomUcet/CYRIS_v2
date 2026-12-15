@@ -75,15 +75,22 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [observations, setObservations] = useState<EvaluationObservationItem[]>([]);
   const [observationPage, setObservationPage] = useState(1);
   const requestedObservationPage = useRef(1);
+  const requestedObservationScope = useRef('');
   const pagerFocus = useRef(false);
   const observationPager = useRef<HTMLElement>(null);
   const [observationResult, setObservationResult] = useState<ObservationResult | ''>('');
   const [observationSearch, setObservationSearch] = useState('');
   const observationSearchInput = useRef<HTMLInputElement>(null);
+  const objectiveFilterInput = useRef<HTMLSelectElement>(null);
+  const criterionFilterInput = useRef<HTMLSelectElement>(null);
+  const scopeFilterFocus = useRef<'objective' | 'criterion' | 'search' | null>(null);
   const observationParams = useSearchParams();
-  const objectiveFilter = objectives.find(item => item.id === observationParams.get('objective'));
+  const requestedObjective = activeTab === 'OBSERVATIONS' ? observationParams.get('objective') : null;
+  const requestedCriterion = requestedObjective ? observationParams.get('criterion') : null;
+  const observationScope = JSON.stringify([requestedObjective, requestedCriterion]);
+  const objectiveFilter = objectives.find(item => item.id === requestedObjective);
   const objectiveCriteria = objectiveFilter?.criteria ?? [];
-  const criterionFilter = objectiveCriteria.find(item => item.id === observationParams.get('criterion'));
+  const criterionFilter = objectiveCriteria.find(item => item.id === requestedCriterion);
   const observationsPath = `/events/${eventId}/evaluation/observations`;
   const observationScopeHref = (objectiveId = '', criterionId = '') => {
     const params = new URLSearchParams();
@@ -107,14 +114,25 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const resetObservationFilters = () => {
     setObservationSearch('');
     setObservationResult('');
+    if (requestedObjective) scopeFilterFocus.current = 'search';
     setObservationScope();
     observationSearchInput.current?.focus();
   };
   const limitedObservations = observations.length >= OBSERVATION_WINDOW;
-  const [loading, setLoading] = useState(true);
+  const [fetching, setLoading] = useState(true);
+  const [loadedObservationScope, setLoadedObservationScope] = useState('');
+  const loading = fetching || loadedObservationScope !== observationScope;
   const [loadError, setLoadError] = useState<'unavailable' | 'forbidden' | null>(null);
   const loadRequest = useRef<AbortController | null>(null);
   const ready = !loading && !loadError;
+
+  useEffect(() => {
+    if (!ready || !scopeFilterFocus.current) return;
+    const target = scopeFilterFocus.current === 'criterion' ? criterionFilterInput.current
+      : scopeFilterFocus.current === 'objective' ? objectiveFilterInput.current : observationSearchInput.current;
+    scopeFilterFocus.current = null;
+    (target ?? observationSearchInput.current)?.focus();
+  }, [ready]);
 
   // Fast Live Observation Form State
   const [selectedObjectiveId, setSelectedObjectiveId] = useState('');
@@ -127,9 +145,9 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [scoreInvalid, setScoreInvalid] = useState(false);
   const scoreField = useRef<HTMLInputElement>(null);
   const [savingObservation, setSavingObservation] = useState(false);
-  const [savedObservationId, setSavedObservationId] = useState<string | null>(null);
-  const savedObservation = observations.find(item => item.id === savedObservationId);
-  const savedOutsideFilter = !!(savedObservation && !visibleObservations.includes(savedObservation));
+  const [savedObservation, setSavedObservation] = useState<EvaluationObservationItem | null>(null);
+  const savedObservationId = savedObservation?.id;
+  const savedOutsideFilter = Boolean(savedObservationId && !visibleObservations.some(item => item.id === savedObservationId));
   const savedObservationRow = useRef<HTMLDivElement>(null);
   const focusSavedObservation = useRef(false);
 
@@ -137,7 +155,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     if (!focusSavedObservation.current || !savedObservationRow.current) return;
     focusSavedObservation.current = false;
     savedObservationRow.current.focus();
-  }, [observationResult, observationSearch, objectiveFilter?.id, criterionFilter?.id]);
+  }, [observationResult, observationSearch, observationScope, observations, loading]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modal: Add Objective
@@ -199,7 +217,8 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   useDialogAccessibility(showAddObjModal && canAddObjective, () => { if (!submittingObj) setShowAddObjModal(false); });
 
 
-  const fetchData = useCallback(async (page = requestedObservationPage.current) => {
+  const fetchData = useCallback(async (page = requestedObservationScope.current === observationScope ? requestedObservationPage.current : 1) => {
+    requestedObservationScope.current = observationScope;
     requestedObservationPage.current = page;
     loadRequest.current?.abort();
     const controller = new AbortController();
@@ -212,19 +231,31 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       setLoadError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'unavailable');
     };
     try {
-      const [objsRes, obsRes] = await Promise.all([
-        apiClient.listEvaluationObjectives(eventId, undefined, controller.signal),
-        apiClient.listEvaluationObservations(eventId, { limit: OBSERVATION_WINDOW, page }, controller.signal),
-      ]);
+      const objectivesRequest = apiClient.listEvaluationObjectives(eventId, undefined, controller.signal);
+      const unfilteredRequest = requestedObjective ? null :
+        apiClient.listEvaluationObservations(eventId, { limit: OBSERVATION_WINDOW, page }, controller.signal);
+      const objsRes = await objectivesRequest;
       if (controller.signal.aborted) return;
-      if (!objsRes.ok || !Array.isArray(objsRes.data) || !obsRes.ok || !Array.isArray(obsRes.data)) {
-        const denied = [objsRes.status, obsRes.status].find(status => status === 401 || status === 403 || status === 404);
-        fail(denied);
+      if (!objsRes.ok || !Array.isArray(objsRes.data)) {
+        fail(objsRes.status);
         return;
       }
       const nextObjectives = objsRes.data;
+      const selected = nextObjectives.find(item => item.id === requestedObjective);
+      const criterion = selected?.criteria.find(item => item.id === requestedCriterion);
+      const obsRes = await (unfilteredRequest ?? apiClient.listEvaluationObservations(eventId, {
+        limit: OBSERVATION_WINDOW, page,
+        ...(selected && { objectiveId: selected.id }),
+        ...(criterion && { criterionId: criterion.id }),
+      }, controller.signal));
+      if (controller.signal.aborted) return;
+      if (!obsRes.ok || !Array.isArray(obsRes.data)) {
+        fail(obsRes.status);
+        return;
+      }
       setObjectives(nextObjectives);
-      setObservations(obsRes.data);
+      setObservations(obsRes.data.filter(item => item.eventId === eventId &&
+        (!selected || item.objectiveId === selected.id) && (!criterion || item.criterionId === criterion.id)));
       setObservationPage(page);
       setSelectedObjectiveId(current => nextObjectives.some(objective => objective.id === current) ? current : '');
       return nextObjectives;
@@ -232,9 +263,12 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     } catch {
       if (!controller.signal.aborted) fail();
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoadedObservationScope(observationScope);
+        setLoading(false);
+      }
     }
-  }, [eventId]);
+  }, [eventId, observationScope, requestedObjective, requestedCriterion]);
 
   useEffect(() => {
     void fetchData();
@@ -272,7 +306,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     }
 
     setSavingObservation(true);
-    setSavedObservationId(null);
+    setSavedObservation(null);
     setSaveError(null);
     try {
       const res = await apiClient.createEvaluationObservation(eventId, {
@@ -287,13 +321,13 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
 
       if (res.ok && res.data) {
         const saved = res.data;
-        setSavedObservationId(saved.id);
+        setSavedObservation(saved);
         setNote('');
         setRelatedRecordId('');
         setScore('');
-        if (observationPage === 1) {
+        if (observationPage === 1 && matchesScope(saved)) {
           setObservations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)].slice(0, OBSERVATION_WINDOW));
-        } else {
+        } else if (observationPage > 1) {
           await fetchData(1);
         }
       } else {
@@ -538,7 +572,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 </span>
               </div>
 
-              {observations.length > 0 && (
+              {(observations.length > 0 || objectiveFilter) && (
                 <div className={styles.logFilters}>
                   <label>
                     <span>{copy.searchObservations}</span>
@@ -555,21 +589,26 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                   </label>
                   {objectives.length > 0 && <label>
                     <span>{local('Filtrovat podle cíle', 'Filter by objective', 'Nach Ziel filtern', 'Filtruj według celu')}</span>
-                    <select className="field-input" value={objectiveFilter?.id ?? ''}
-                      onChange={event => setObservationScope(event.target.value)}>
+                    <select className="field-input" value={objectiveFilter?.id ?? ''} ref={objectiveFilterInput}
+                      onChange={event => { scopeFilterFocus.current = 'objective'; setObservationScope(event.target.value); }}>
                       <option value="">{local('Všechny cíle', 'All objectives', 'Alle Ziele', 'Wszystkie cele')}</option>
                       {objectives.map(item => <option key={item.id} value={item.id}>{item.code} — {item.title}</option>)}
                     </select>
                   </label>}
                   {objectiveCriteria.length > 0 && <label>
                     <span>{local('Filtrovat podle kritéria', 'Filter by criterion', 'Nach Kriterium filtern', 'Filtruj według kryterium')}</span>
-                    <select className="field-input" value={criterionFilter?.id ?? ''}
-                      onChange={event => setObservationScope(objectiveFilter?.id, event.target.value)}>
+                    <select className="field-input" value={criterionFilter?.id ?? ''} ref={criterionFilterInput}
+                      onChange={event => { scopeFilterFocus.current = 'criterion'; setObservationScope(objectiveFilter?.id, event.target.value); }}>
                       <option value="">{local('Všechna kritéria', 'All criteria', 'Alle Kriterien', 'Wszystkie kryteria')}</option>
                       {objectiveCriteria.map(item => <option key={item.id} value={item.id}>{item.description}</option>)}
                     </select>
                   </label>}
-                  {(limitedObservations || observationPage > 1) && <p>{local(
+                  {(limitedObservations || observationPage > 1) && <p>{objectiveFilter ? local(
+                    'Cíl a kritérium platí pro všechny stránky. Text a hodnocení jen pro aktuální stránku.',
+                    'Objective and criterion apply across pages. Text and result apply to this page.',
+                    'Ziel und Kriterium gelten für alle Seiten. Text und Ergebnis gelten für diese Seite.',
+                    'Cel i kryterium dotyczą wszystkich stron. Tekst i wynik dotyczą tej strony.',
+                  ) : local(
                     'Hledání a filtry platí pro tuto stránku.',
                     'Search and filters apply to this page.',
                     'Suche und Filter gelten für diese Seite.',
@@ -579,7 +618,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
               )}
               {observations.length === 0 ? (
                 <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                  {observationPage > 1 ? local('Na této stránce nejsou další pozorování.', 'No more observations on this page.', 'Keine weiteren Beobachtungen auf dieser Seite.', 'Brak dalszych obserwacji na tej stronie.') : canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
+                  {objectiveFilter && observationPage === 1 ? copy.noSearchMatch : observationPage > 1 ? local('Na této stránce nejsou další pozorování.', 'No more observations on this page.', 'Keine weiteren Beobachtungen auf dieser Seite.', 'Brak dalszych obserwacji na tej stronie.') : canAddObservation ? copy.emptyWithAuthoring : copy.emptyReadOnly}
                 </div>
               ) : visibleObservations.length === 0 ? (
                 <div className={styles.logNoMatch}>
