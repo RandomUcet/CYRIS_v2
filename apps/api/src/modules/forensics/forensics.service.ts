@@ -3,12 +3,14 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Optional,
   Logger,ConflictException,
 } from '@nestjs/common';
 import { eq, and, desc, isNull, or, gt, sql, inArray, asc } from 'drizzle-orm';
 import {selectLowestWorkloadCandidate} from '../laboratory/laboratory-assignment.js';
 import {canTransitionForensic,canEditForensicReport,canReassignForensic} from './forensic-lifecycle.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
+import { ChecklistsService } from '../checklists/checklists.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from '../resources/activity.service.js';
@@ -31,6 +33,10 @@ import {
   type ResourceVisibilityValue,
 } from '@cyris/db';
 import { Permissions, generateId, normalizeSearchText } from '@cyris/shared';
+import {
+  buildBuiltinForensicIntakeSnapshot,
+  type ForensicIntakeChecklistSnapshot,
+} from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import type {
   ForensicAnalysisItem,
@@ -58,6 +64,7 @@ export class ForensicsService {
     private readonly resourceAccessService: ResourceAccessService,
     private readonly identifierAllocator: IdentifierAllocatorService,
     private readonly authorizationService:AuthorizationService,
+    @Optional() private readonly checklistsService?: ChecklistsService,
   ) {}
 
   private get db() {
@@ -328,6 +335,38 @@ export class ForensicsService {
       }
       if((dto.status==='COMPLETED'||dto.status==='APPROVED')&&!(dto.conclusion??existing.conclusion)?.trim())throw new BadRequestException('A conclusion is required');
       const now=new Date(Math.max(Date.now(),existing.updatedAt.getTime()+1)),update:Partial<typeof forensicAnalyses.$inferInsert>={status:dto.status,updatedAt:now};
+      let recordedIntakeSnapshot: ForensicIntakeChecklistSnapshot | null = null;
+      if (dto.intakeChecklist !== undefined) {
+        if (dto.status !== 'ACCEPTED' && dto.status !== 'IN_PROGRESS') {
+          throw new BadRequestException('Forensic intake checklist can only be recorded when accepting or starting analysis');
+        }
+        if (existing.intakeChecklistSnapshot != null) {
+          throw new BadRequestException('Forensic intake checklist already recorded');
+        }
+        if ('templateId' in dto.intakeChecklist) {
+          if (!this.checklistsService) {
+            throw new BadRequestException('Checklist service unavailable');
+          }
+          recordedIntakeSnapshot = await this.checklistsService.buildSubmissionSnapshot(
+            existing.eventId,
+            'FORENSIC_INTAKE',
+            dto.intakeChecklist,
+            user.id,
+            now.toISOString(),
+          );
+        } else {
+          const builtinSnapshot = buildBuiltinForensicIntakeSnapshot({
+            submission: dto.intakeChecklist,
+            recordedBy: user.id,
+            recordedAt: now.toISOString(),
+          });
+          if (!builtinSnapshot) {
+            throw new BadRequestException('All built-in forensic intake checklist items must be answered with exception notes where incomplete');
+          }
+          recordedIntakeSnapshot = builtinSnapshot;
+        }
+        update.intakeChecklistSnapshot = recordedIntakeSnapshot;
+      }
       if(dto.status==='ACCEPTED'){
         update.acceptedAt=now;
         if(!existing.assignedToUserId){
@@ -343,7 +382,7 @@ export class ForensicsService {
       for(const key of ['methodology','findings','conclusion'] as const)if(dto[key]!==undefined)update[key]=dto[key];
       const [row]=await tx.update(forensicAnalyses).set(update).where(eq(forensicAnalyses.id,analysisId)).returning();
       const [resource]=await tx.select({visibility:resources.visibility}).from(resources).where(eq(resources.id,analysisId)).limit(1);
-      await this.auditService.record({action:'forensics.'+dto.status.toLowerCase(),category:'forensics',eventId:existing.eventId,resourceType:'forensic_analysis',resourceId:analysisId,actorUserId:user.id,metadata:{analysisNumber:existing.analysisNumber,previousStatus:existing.status,newStatus:dto.status,notes:dto.notes},txClient:tx});
+      await this.auditService.record({action:'forensics.'+dto.status.toLowerCase(),category:'forensics',eventId:existing.eventId,resourceType:'forensic_analysis',resourceId:analysisId,actorUserId:user.id,metadata:{analysisNumber:existing.analysisNumber,previousStatus:existing.status,newStatus:dto.status,notes:dto.notes,...(recordedIntakeSnapshot?{intakeChecklist:recordedIntakeSnapshot}:{})},txClient:tx});
       await this.activityService.recordActivity({eventId:existing.eventId,resourceId:analysisId,activityType:'forensics.'+dto.status.toLowerCase(),actorUserId:user.id,title:'Forensic analysis '+existing.analysisNumber+': '+dto.status,visibility:resource?.visibility as ResourceVisibilityValue},tx);
       await this.notifyRequester(tx,row!);
       await tx.insert(outboxEvents).values({id:generateId(),eventType:'search.upsert',status:OutboxStatus.PENDING,payload:{type:'forensic_analysis',id:analysisId}});
@@ -811,6 +850,10 @@ export class ForensicsService {
       })),
       evidenceLinks: visibleEvidence,
       deviceLinks: visibleDevices,
+      intakeChecklistSnapshot:
+        canSeeReport || accept
+          ? ((row.intakeChecklistSnapshot as ForensicIntakeChecklistSnapshot | null) ?? null)
+          : null,
     };
   }
 

@@ -14,7 +14,7 @@ test('canonical availability requires platform admin and excludes participant pr
 });
 test('clock mutations use scoped existing endpoint, confirmation and freshness guard',()=>{
  const s=read('app/events/[eventId]/excon/page.tsx');
- for(const term of ['clockMutation.current','freshness===\'fresh\'','!clockReadOnly','window.confirm','apiClient.updateScenarioClock(eventId,{action})',"['CLOSED','ARCHIVED']"])assert.ok(s.includes(term),term);
+ for(const term of ['clockMutation.current','freshness===\'fresh\'','!clockReadOnly','clockConfirmAction','apiClient.updateScenarioClock(eventId,{action})',"['CLOSED','ARCHIVED']"])assert.ok(s.includes(term),term);
 });
 test('generation summary is scope-filtered and never reports stale data as current',()=>{
  const s=read('components/excon/ExconGenerationJobs.tsx');

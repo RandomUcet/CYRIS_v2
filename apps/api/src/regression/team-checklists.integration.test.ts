@@ -26,6 +26,7 @@ import type { AuthenticatedUser } from '../modules/auth/session.service.js';
 import { ChecklistsService } from '../modules/checklists/checklists.service.js';
 import type { DatabaseService } from '../modules/database/database.service.js';
 import { EvidenceService } from '../modules/evidence/evidence.service.js';
+import { ForensicsService } from '../modules/forensics/forensics.service.js';
 import { ActivityService } from '../modules/resources/activity.service.js';
 import { IdentifierAllocatorService } from '../modules/resources/identifier-allocator.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
@@ -60,6 +61,16 @@ test(
       audit,
       activity,
       searchIndexer,
+      auth,
+      checklists
+    );
+    const forensicsSvc = new ForensicsService(
+      database,
+      audit,
+      activity,
+      resourcesSvc,
+      access,
+      allocator,
       auth,
       checklists
     );
@@ -328,7 +339,105 @@ test(
       });
       assert.equal(fallbackToGlobal.templateId, globalDefault.id);
 
-      // 7. Verify retention classification covers team_checklist_templates cleanly.
+      // 7. FORENSIC_INTAKE checklist publish, execution on accept, immutability & history.
+      await enroll(
+        bpsUser,
+        [
+          Permissions.FORENSICS_REQUEST,
+          Permissions.FORENSICS_ACCEPT,
+          Permissions.FORENSICS_WORK,
+          Permissions.FORENSICS_READ,
+          Permissions.EVIDENCE_READ,
+        ],
+        bpsUnitId
+      );
+      const forensicTemplate = await checklists.publishTemplate(
+        eventId,
+        PublishTeamChecklistTemplateSchema.parse({
+          unitId: bpsUnitId,
+          checklistKind: 'FORENSIC_INTAKE',
+          evidenceScope: 'ALL',
+          title: 'Cyber Intake Protocol',
+          items: [
+            { id: 'for-wb', cs: 'Blokátor zápisu aktivní', en: 'Write blocker verified' },
+            { id: 'for-hash', cs: 'Hash ověřen', en: 'Image hash verified' },
+          ],
+        }),
+        exconUser
+      );
+      assert.equal(forensicTemplate.versionCode, 'forensic-intake-v1');
+      const resolvedForensic = await checklists.getActiveChecklist(eventId, bpsUser, {
+        kind: 'FORENSIC_INTAKE',
+        unitId: bpsUnitId,
+      });
+      assert.equal(resolvedForensic.source, 'TEMPLATE');
+      assert.equal(resolvedForensic.templateId, forensicTemplate.id);
+
+      const createdForensic = await forensicsSvc.createAnalysis(
+        eventId,
+        {
+          analysisType: 'DISK_IMAGE',
+          priority: 'HIGH',
+          purpose: 'Verify forensic image intake checklist persistence',
+          assignedUnitId: bpsUnitId,
+          visibility: 'EVENT',
+        },
+        bpsUser
+      );
+      const acceptedForensic = await forensicsSvc.updateStatus(
+        createdForensic.id,
+        {
+          status: 'ACCEPTED',
+          intakeChecklist: {
+            version: forensicTemplate.versionCode,
+            templateId: forensicTemplate.id,
+            answers: [
+              { id: 'for-wb', state: 'DONE' },
+              { id: 'for-hash', state: 'NOT_DONE', note: 'Dual verification pending' },
+            ],
+          },
+        },
+        bpsUser
+      );
+      assert.equal(acceptedForensic.intakeChecklistSnapshot?.templateId, forensicTemplate.id);
+      assert.equal(acceptedForensic.intakeChecklistSnapshot?.answers[1]?.note, 'Dual verification pending');
+
+      await assert.rejects(
+        () =>
+          forensicsSvc.updateStatus(
+            createdForensic.id,
+            {
+              status: 'IN_PROGRESS',
+              intakeChecklist: {
+                version: forensicTemplate.versionCode,
+                templateId: forensicTemplate.id,
+                answers: [
+                  { id: 'for-wb', state: 'DONE' },
+                  { id: 'for-hash', state: 'DONE' },
+                ],
+              },
+            },
+            bpsUser
+          ),
+        BadRequestException
+      );
+
+      const templatesAfterForensic = await checklists.listTemplates(
+        eventId,
+        exconUser,
+        'FORENSIC_INTAKE'
+      );
+      assert.equal(templatesAfterForensic[0]?.executionCount, 1);
+
+      const forensicExecutions = await checklists.listExecutions(eventId, exconUser, {
+        kind: 'FORENSIC_INTAKE',
+        limit: 50,
+      });
+      assert.equal(forensicExecutions.length, 1);
+      assert.equal(forensicExecutions[0]?.analysisId, createdForensic.id);
+      assert.equal(forensicExecutions[0]?.exceptions[0]?.note, 'Dual verification pending');
+
+      // 8. Verify retention classification covers team_checklist_templates cleanly.
       const schemaMeta = await db.transaction((tx) =>
         inspectRelationalRetention(tx, eventId)
       );

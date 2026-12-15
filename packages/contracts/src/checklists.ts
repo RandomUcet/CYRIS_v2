@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ChecklistKindSchema = z.enum(['EVIDENCE_COLLECTION', 'LAB_INTAKE']);
+export const ChecklistKindSchema = z.enum(['EVIDENCE_COLLECTION', 'LAB_INTAKE', 'FORENSIC_INTAKE']);
 export type ChecklistKind = z.infer<typeof ChecklistKindSchema>;
 
 export const ChecklistEvidenceScopeSchema = z.enum(['ALL', 'PHYSICAL', 'DIGITAL']);
@@ -217,5 +217,88 @@ export function buildTeamChecklistSnapshot(
     recordedBy,
     ...(evidenceType ? { evidenceType } : {}),
     answers: snapshotAnswers,
+  };
+}
+
+export const forensicIntakeChecklistV1: readonly ChecklistItemDefinition[] = [
+  {
+    id: 'write-blocker',
+    cs: 'Zajištěn blokátor zápisu / read-only akvizice média',
+    en: 'Write-blocker or read-only acquisition path verified',
+    de: 'Schreibschutz bzw. schreibgeschützte Sicherung geprüft',
+    pl: 'Zweryfikowano bloker zapisu / odczyt tylko do odczytu',
+  },
+  {
+    id: 'seal-and-label',
+    cs: 'Kontrola neporušenosti pečetě, označení nosiče a řetězce držení',
+    en: 'Verified tamper seal, media label, and chain of custody',
+    de: 'Siegel, Datenträgerkennzeichnung und Beweismittelkette geprüft',
+    pl: 'Sprawdzono plombę, oznaczenie nośnika i łańcuch dowodowy',
+  },
+  {
+    id: 'hash-baseline',
+    cs: 'Výpočet a zaznamenání výchozího kryptografického hashe (SHA-256)',
+    en: 'Baseline cryptographic hash (SHA-256) computed and recorded',
+    de: 'Ausgangs-Hashwert (SHA-256) berechnet und dokumentiert',
+    pl: 'Obliczono i zapisano bazowy skrót kryptograficzny (SHA-256)',
+  },
+  {
+    id: 'sandbox-isolation',
+    cs: 'Připraveno izolované forenzní pracovní prostředí bez síťového úniku',
+    en: 'Isolated forensic workstation without network leakage prepared',
+    de: 'Isolierte forensische Arbeitsumgebung ohne Netzwerkabfluss bereitgestellt',
+    pl: 'Przygotowano izolowane środowisko kryminalistyczne bez wycieku sieciowego',
+  },
+];
+
+export const BuiltinForensicIntakeChecklistSubmissionSchema = z
+  .object({
+    version: z.literal('forensic-intake-v1'),
+    answers: z.array(ChecklistAnswerSubmissionSchema).length(forensicIntakeChecklistV1.length),
+  })
+  .strict();
+export type BuiltinForensicIntakeChecklistSubmission = z.infer<
+  typeof BuiltinForensicIntakeChecklistSubmissionSchema
+>;
+
+export interface ForensicIntakeChecklistSnapshot {
+  version: string;
+  templateId: string | null;
+  templateTitle: string;
+  recordedAt: string;
+  recordedBy: string;
+  answers: Array<z.infer<typeof TeamChecklistSnapshotAnswerSchema>>;
+}
+
+export function buildBuiltinForensicIntakeSnapshot(input: {
+  submission: BuiltinForensicIntakeChecklistSubmission;
+  recordedBy: string;
+  recordedAt: string;
+}): ForensicIntakeChecklistSnapshot | null {
+  const byId = new Map(input.submission.answers.map((answer) => [answer.id, answer]));
+  if (byId.size !== forensicIntakeChecklistV1.length) return null;
+  const answers: Array<z.infer<typeof TeamChecklistSnapshotAnswerSchema>> = [];
+  for (const item of forensicIntakeChecklistV1) {
+    const answer = byId.get(item.id);
+    if (!answer) return null;
+    const note = answer.note?.trim() ?? '';
+    if (answer.state !== 'DONE' && !note) return null;
+    answers.push({
+      id: item.id,
+      cs: item.cs,
+      en: item.en,
+      ...(item.de ? { de: item.de } : {}),
+      ...(item.pl ? { pl: item.pl } : {}),
+      state: answer.state,
+      ...(note ? { note } : {}),
+    });
+  }
+  return {
+    version: 'forensic-intake-v1',
+    templateId: null,
+    templateTitle: 'Digital Forensics Intake',
+    recordedAt: input.recordedAt,
+    recordedBy: input.recordedBy,
+    answers,
   };
 }

@@ -99,6 +99,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const clockMutation = useRef(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [clockError, setClockError] = useState('');
+  const [clockConfirmAction, setClockConfirmAction] = useState<'PAUSE' | 'RESUME' | null>(null);
   const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
 
   const [now, setNow] = useState(() => Date.now());
@@ -266,16 +267,14 @@ function DashboardPage({ eventId }: { eventId: string }) {
     !refreshing &&
     !clockBusy;
 
-  async function toggleClock() {
+  async function toggleClock(confirmedAction?: 'PAUSE' | 'RESUME') {
     if (!canChangeClock || !snapshot?.scenarioClock || clockMutation.current) return;
     const action = snapshot.scenarioClock.paused ? 'RESUME' : 'PAUSE';
-    if (
-      !window.confirm(
-        action === 'PAUSE' ? copy.clockPauseConfirm : copy.clockResumeConfirm
-      )
-    ) {
+    if (confirmedAction !== action) {
+      setClockConfirmAction(action);
       return;
     }
+    setClockConfirmAction(null);
     clockMutation.current = true;
     setClockBusy(true);
     setClockError('');
@@ -504,6 +503,29 @@ function DashboardPage({ eventId }: { eventId: string }) {
           </Link>
         </div>
 
+        {clockConfirmAction && canChangeClock && (
+          <div role="region" aria-label={t(clockConfirmAction === 'PAUSE' ? 'control.clockPause' : 'control.clockResume')} className={styles.alertBanner} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, justifyContent: 'space-between' }}>
+            <span>{clockConfirmAction === 'PAUSE' ? copy.clockPauseConfirm : copy.clockResumeConfirm}</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={clockBusy}
+                onClick={() => void toggleClock(clockConfirmAction)}
+              >
+                {t(clockConfirmAction === 'PAUSE' ? 'control.clockPause' : 'control.clockResume')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={clockBusy}
+                onClick={() => setClockConfirmAction(null)}
+              >
+                {locale === 'cs' ? 'Zrušit' : locale === 'de' ? 'Abbrechen' : locale === 'pl' ? 'Anuluj' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
         {clockError && (
           <p role="alert" className={styles.alertBanner}>
             {clockError}

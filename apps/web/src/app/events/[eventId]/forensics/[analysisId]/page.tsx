@@ -38,13 +38,17 @@ import {
   Shield,
   Download,
 } from 'lucide-react';
-import type {
-  ForensicAnalysisDetailDto,
-  ForensicFindingDto,
-  ForensicAcquisitionDto,
-  TechnicalIndicatorDto,
-  ForensicFindingType,
-  VerificationState,
+import {
+  BuiltinForensicIntakeChecklistSubmissionSchema,
+  TeamChecklistSubmissionSchema,
+  type ChecklistAnswerState,
+  type ForensicAnalysisDetailDto,
+  type ForensicFindingDto,
+  type ForensicAcquisitionDto,
+  type ResolvedTeamChecklist,
+  type TechnicalIndicatorDto,
+  type ForensicFindingType,
+  type VerificationState,
 } from '@cyris/contracts';
 
 export default function ForensicAnalysisDetailPage() {
@@ -56,7 +60,7 @@ export default function ForensicAnalysisDetailPage() {
 function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
   const router=useRouter();
   const {viewAs}=useAuth();
-  const { formatTime, locale } = usePreferences();
+  const { formatTime, locale, t } = usePreferences();
   const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
   const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const cs=locale==='cs';
@@ -94,6 +98,10 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const [handoffCandidates,setHandoffCandidates]=useState<Array<{id:string;displayName:string}>>([]);
   const [handoffTarget,setHandoffTarget]=useState('');
   const [handoffReason,setHandoffReason]=useState('');
+
+  const [activeIntakeChecklist, setActiveIntakeChecklist] = useState<ResolvedTeamChecklist | null>(null);
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, { state: ChecklistAnswerState; note: string }>>({});
+  const [intakeLoading, setIntakeLoading] = useState(false);
 
   // Modal: Add Finding
   const [showFindingModal, setShowFindingModal] = useState(false);
@@ -226,6 +234,43 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   }, [eventId, analysisId]);
 
   useEffect(() => {
+    if (
+      !analysis ||
+      analysis.intakeChecklistSnapshot ||
+      !['REQUESTED', 'ACCEPTED'].includes(analysis.status) ||
+      (!canAccept && !canWork)
+    ) {
+      setActiveIntakeChecklist(null);
+      return;
+    }
+    const controller = new AbortController();
+    setIntakeLoading(true);
+    void apiClient
+      .getActiveTeamChecklist(
+        eventId,
+        {
+          kind: 'FORENSIC_INTAKE',
+          evidenceType: 'DIGITAL',
+          ...(analysis.assignedUnitId ? { unitId: analysis.assignedUnitId } : {}),
+        },
+        controller.signal
+      )
+      .then((res) => {
+        if (!controller.signal.aborted && res.ok && res.data) {
+          setActiveIntakeChecklist(res.data);
+          setIntakeAnswers({});
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setActiveIntakeChecklist(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIntakeLoading(false);
+      });
+    return () => controller.abort();
+  }, [eventId, analysis?.id, analysis?.status, analysis?.assignedUnitId, Boolean(analysis?.intakeChecklistSnapshot), canAccept, canWork]);
+
+  useEffect(() => {
     if (analysisId && activeTab === 'timeline') {
       fetchTimeline();
     } else if (analysisId && activeTab === 'relations') {
@@ -233,7 +278,57 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     }
   }, [analysisId, activeTab]);
 
-  const handleUpdateStatus = async (status: string) => {
+  const buildIntakePayload = () => {
+    if (!activeIntakeChecklist || analysis?.intakeChecklistSnapshot) return { payload: undefined };
+    const touched = Object.keys(intakeAnswers).length > 0;
+    if (!touched) return { payload: undefined };
+    const steps = activeIntakeChecklist.items;
+    if (
+      steps.some(
+        (step) =>
+          !intakeAnswers[step.id]?.state ||
+          (intakeAnswers[step.id]!.state !== 'DONE' && !intakeAnswers[step.id]!.note.trim())
+      )
+    ) {
+      return {
+        error: tr(
+          'Dokončete všechny kroky kontrolního seznamu a doplňte důvod u nesplněných položek.',
+          'Complete all intake checklist steps and provide notes for incomplete items.',
+          'Schließen Sie alle Punkte der Aufnahmeliste ab und begründen Sie Abweichungen.',
+          'Uzupełnij wszystkie punkty listy kontrolnej i podaj uzasadnienie dla wyjątków.'
+        ),
+      };
+    }
+    const answers = steps.map((step) => ({
+      id: step.id,
+      state: intakeAnswers[step.id]!.state,
+      ...(intakeAnswers[step.id]?.note.trim() ? { note: intakeAnswers[step.id]!.note.trim() } : {}),
+    }));
+    const parsed =
+      activeIntakeChecklist.source === 'TEMPLATE' && activeIntakeChecklist.templateId
+        ? TeamChecklistSubmissionSchema.safeParse({
+            version: activeIntakeChecklist.versionCode,
+            templateId: activeIntakeChecklist.templateId,
+            answers,
+          })
+        : BuiltinForensicIntakeChecklistSubmissionSchema.safeParse({
+            version: 'forensic-intake-v1',
+            answers,
+          });
+    if (!parsed.success) {
+      return {
+        error: tr(
+          'Vyplněný kontrolní seznam není platný.',
+          'Intake checklist submission is invalid.',
+          'Die Eingaben zur Checkliste sind ungültig.',
+          'Wypełniona lista kontrolna jest nieprawidłowa.'
+        ),
+      };
+    }
+    return { payload: parsed.data };
+  };
+
+  const handleUpdateStatus = async (status: string, requireChecklist = false) => {
     if(mutationBusy)return;
     if(status==='COMPLETED'&&!conclusion.trim()){
       if (activeTab === 'overview') conclusionInput.current?.focus();
@@ -241,15 +336,36 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
       fail(tr('Před dokončením vyplňte závěr protokolu.','Enter the report conclusion before completing.','Geben Sie vor dem Abschluss die Schlussfolgerung ein.','Przed zakończeniem wpisz wnioski do protokołu.'));
       return;
     }
+    const intakeCheck = buildIntakePayload();
+    if (intakeCheck.error) {
+      if (activeTab !== 'overview') setActiveTab('overview');
+      fail(intakeCheck.error);
+      return;
+    }
+    if (requireChecklist && !intakeCheck.payload) {
+      fail(
+        tr(
+          'Vyberte stav všech kroků kontrolního seznamu před odesláním.',
+          'Select a status for all intake checklist items before submitting.',
+          'Bitte bewerten Sie alle Checklistenschritte vor dem Absenden.',
+          'Wypełnij wszystkie kroki listy kontrolnej przed wysłaniem.'
+        )
+      );
+      return;
+    }
     setActionMessage(null);setActionLoading(true);
     try {
       const res = await apiClient.updateForensicStatus(eventId, analysisId, {
         status: status as any,
         ...(status==='COMPLETED'&&canWork?{methodology,findings:findingsText,conclusion}:{}),
+        ...(intakeCheck.payload && (status === 'ACCEPTED' || status === 'IN_PROGRESS')
+          ? { intakeChecklist: intakeCheck.payload }
+          : {}),
       });
       if (res.ok && res.data) {
         setAnalysis(res.data);
-        setActionMessage({kind:'success',message:tr('Stav analýzy byl změněn.','Analysis status updated.')});
+        setIntakeAnswers({});
+        setActionMessage({kind:'success',message:tr('Stav analýzy byl změněn.','Analysis status updated.','Analysestatus aktualisiert.','Zaktualizowano stan analizy.')});
       } else {
         fail(res.error || tr('Změna stavu se nezdařila.','Transition failed.'));
       }
@@ -591,6 +707,145 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                     </div>
                   </form>
                 </div>
+
+                {analysis.intakeChecklistSnapshot ? (
+                  <div className="card" style={{ padding: '20px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                      <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', margin: 0 }}>
+                        {tr('Záznam vstupní forenzní kontroly', 'Recorded Forensic Intake Checklist', 'Erfasste forensische Aufnahmeliste', 'Zapisana lista przyjęcia kryminalistycznego')}
+                      </h3>
+                      <span className="badge badge-neutral">
+                        {analysis.intakeChecklistSnapshot.templateTitle} · {analysis.intakeChecklistSnapshot.version}
+                      </span>
+                    </div>
+                    <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--color-text-dim)' }}>
+                      {tr('Zapsáno:', 'Recorded:', 'Erfasst:', 'Zapisano:')} {formatTime(analysis.intakeChecklistSnapshot.recordedAt)}
+                    </p>
+                    <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+                      {analysis.intakeChecklistSnapshot.answers.map((ans) => (
+                        <li
+                          key={ans.id}
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: 4,
+                            border: '1px solid var(--color-border-subtle)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontSize: 13, fontWeight: 500 }}>
+                              {(ans as Record<string, string | undefined>)[locale] ?? ans.en ?? ans.cs}
+                            </div>
+                            {ans.note && (
+                              <div style={{ fontSize: 12, color: 'var(--color-text-dim)', marginTop: 2 }}>
+                                {ans.note}
+                              </div>
+                            )}
+                          </div>
+                          <span className={`badge ${ans.state === 'DONE' ? 'badge-success' : 'badge-warning'}`}>
+                            {ans.state === 'DONE'
+                              ? t('lab.intake.done')
+                              : ans.state === 'NOT_APPLICABLE'
+                                ? t('lab.intake.na')
+                                : t('lab.intake.notDone')}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  (canAccept || canWork) &&
+                  ['REQUESTED', 'ACCEPTED'].includes(analysis.status) &&
+                  (intakeLoading || activeIntakeChecklist) && (
+                    <div className="card" style={{ padding: '20px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                        <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', margin: 0 }}>
+                          {activeIntakeChecklist?.source === 'TEMPLATE'
+                            ? `${activeIntakeChecklist.title} · ${activeIntakeChecklist.versionCode}`
+                            : tr('Vstupní kontrolní seznam forenzního pracoviště · v1', 'Forensic Intake Checklist · v1', 'Forensik-Aufnahme-Checkliste · v1', 'Lista kontrolna przyjęcia kryminalistycznego · v1')}
+                        </h3>
+                      </div>
+                      {intakeLoading || !activeIntakeChecklist ? (
+                        <p role="status" style={{ fontSize: 13 }}>{tr('Načítám kontrolní seznam…', 'Loading checklist…', 'Checkliste wird geladen…', 'Wczytywanie listy kontrolnej…')}</p>
+                      ) : (
+                        <div style={{ display: 'grid', gap: 10 }}>
+                          {activeIntakeChecklist.items.map((item) => {
+                            const ans = intakeAnswers[item.id];
+                            return (
+                              <div key={item.id} style={{ display: 'grid', gap: 6, padding: '8px 0', borderBottom: '1px solid var(--color-border-subtle)' }}>
+                                <label htmlFor={`forensic-intake-${item.id}`} style={{ fontSize: 13, fontWeight: 500 }}>
+                                  {(item as Record<string, string | undefined>)[locale] ?? item.en}
+                                </label>
+                                <select
+                                  id={`forensic-intake-${item.id}`}
+                                  className="select-field"
+                                  disabled={mutationBusy}
+                                  value={ans?.state ?? ''}
+                                  onChange={(e) => {
+                                    const state = e.target.value as ChecklistAnswerState;
+                                    setIntakeAnswers((old) => ({
+                                      ...old,
+                                      [item.id]: { state, note: old[item.id]?.note ?? '' },
+                                    }));
+                                  }}
+                                >
+                                  <option value="" disabled>{t('lab.intake.select')}</option>
+                                  <option value="DONE">{t('lab.intake.done')}</option>
+                                  <option value="NOT_DONE">{t('lab.intake.notDone')}</option>
+                                  <option value="NOT_APPLICABLE">{t('lab.intake.na')}</option>
+                                </select>
+                                {ans?.state && ans.state !== 'DONE' && (
+                                  <input
+                                    className="input-field"
+                                    required
+                                    maxLength={1000}
+                                    aria-label={`${t('lab.intake.reason')}: ${(item as Record<string, string | undefined>)[locale] ?? item.en}`}
+                                    placeholder={t('lab.intake.reason')}
+                                    value={ans.note}
+                                    disabled={mutationBusy}
+                                    onChange={(e) => {
+                                      const note = e.target.value;
+                                      setIntakeAnswers((old) => ({
+                                        ...old,
+                                        [item.id]: { state: old[item.id]!.state, note },
+                                      }));
+                                    }}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                            {analysis.status === 'REQUESTED' && canAccept && (
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={mutationBusy}
+                                onClick={() => void handleUpdateStatus('ACCEPTED', true)}
+                              >
+                                {tr('Potvrdit kontrolu a převzít žádanku', 'Record Checklist & Accept', 'Checkliste erfassen & übernehmen', 'Zapisz listę i przyjmij zlecenie')}
+                              </button>
+                            )}
+                            {analysis.status === 'ACCEPTED' && canWork && (
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={mutationBusy}
+                                onClick={() => void handleUpdateStatus('IN_PROGRESS', true)}
+                              >
+                                {tr('Potvrdit kontrolu a zahájit analýzu', 'Record Checklist & Start Examination', 'Checkliste erfassen & Untersuchung starten', 'Zapisz listę i rozpocznij analizę')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
               </div>
 
               {/* Sidebar Inspector */}

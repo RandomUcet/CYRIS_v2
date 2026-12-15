@@ -99,6 +99,7 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
 
   // Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [confirmDiscardDraft, setConfirmDiscardDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   useDialogAccessibility(showCreateModal, () => { if (!submitting) setShowCreateModal(false); });
@@ -674,10 +675,24 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
                 </fieldset>
                 </div>
                 <div className="dialog-footer" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' }}>
-                  {draftDirty && <button type="button" className="btn btn-secondary" disabled={submitting}
-                    onClick={() => {
-                      if (window.confirm(tr('Zahodit rozepsanou registraci?', 'Discard the registration draft?', 'Registrierungsentwurf verwerfen?', 'Odrzucić szkic rejestracji?'))) resetDraft();
-                    }}>{tr('Zahodit koncept', 'Discard draft', 'Entwurf verwerfen', 'Odrzuć szkic')}</button>}
+                  {draftDirty && (confirmDiscardDraft ? (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: 12 }}>{tr('Zahodit koncept?', 'Discard draft?', 'Entwurf verwerfen?', 'Odrzucić szkic?')}</span>
+                      <button type="button" className="btn btn-secondary" disabled={submitting}
+                        onClick={() => { setConfirmDiscardDraft(false); resetDraft(); }}>
+                        {tr('Ano, zahodit', 'Confirm discard', 'Verwerfen', 'Potwierdź')}
+                      </button>
+                      <button type="button" className="btn btn-ghost" disabled={submitting}
+                        onClick={() => setConfirmDiscardDraft(false)}>
+                        {evCopy.registration.cancel}
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn-secondary" disabled={submitting}
+                      onClick={() => setConfirmDiscardDraft(true)}>
+                      {tr('Zahodit koncept', 'Discard draft', 'Entwurf verwerfen', 'Odrzuć szkic')}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}

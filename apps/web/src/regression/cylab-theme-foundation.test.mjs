@@ -205,4 +205,13 @@ test('EXCON team checklists page, link, and runtime Evidence/Lab checklist wirin
   assert.match(labDetail, /getActiveTeamChecklist/);
   assert.match(labDetail, /TeamChecklistSubmissionSchema/);
   assert.match(labDetail, /activeIntakeSteps/);
+
+  assert.match(editor, /FORENSIC_INTAKE/);
+  const forensicDetail = read('../app/events/[eventId]/forensics/[analysisId]/page.tsx');
+  assert.match(forensicDetail, /getActiveTeamChecklist/);
+  assert.match(forensicDetail, /FORENSIC_INTAKE/);
+  assert.match(forensicDetail, /intakeChecklistSnapshot/);
+
+  const adminUsers = read('../app/admin/users/page.tsx');
+  assert.match(adminUsers, /AdminAccountsManager/);
 });

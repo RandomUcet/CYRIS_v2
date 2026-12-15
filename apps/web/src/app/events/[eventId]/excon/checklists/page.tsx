@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   evidenceChecklistItems,
+  forensicIntakeChecklistV1,
   labIntakeChecklistV1,
   type ChecklistEvidenceScope,
   type ChecklistItemDefinition,
@@ -42,6 +43,7 @@ interface ChecklistsCopy {
   kindLabel: string;
   kindEvidence: string;
   kindLab: string;
+  kindForensic: string;
   unitLabel: string;
   allTeamsOption: string;
   scopeLabel: string;
@@ -104,6 +106,7 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     kindLabel: 'Typ kontrolního seznamu',
     kindEvidence: 'Sběr a registrace důkazů',
     kindLab: 'Příjem vzorků v laboratoři',
+    kindForensic: 'Příjem digitální forenzní analýzy',
     unitLabel: 'Cílový tým / jednotka',
     allTeamsOption: 'Výchozí pro celé cvičení (všechny týmy)',
     scopeLabel: 'Rozsah typu důkazu',
@@ -164,6 +167,7 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     kindLabel: 'Checklist Kind',
     kindEvidence: 'Evidence collection & registration',
     kindLab: 'Laboratory sample intake',
+    kindForensic: 'Digital forensics intake',
     unitLabel: 'Target Team / Unit',
     allTeamsOption: 'Exercise default (all teams)',
     scopeLabel: 'Evidence Scope',
@@ -224,6 +228,7 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     kindLabel: 'Checklistentyp',
     kindEvidence: 'Beweisaufnahme & Registrierung',
     kindLab: 'Laborprobenannahme',
+    kindForensic: 'Aufnahme digitale Forensik',
     unitLabel: 'Zielteam / Einheit',
     allTeamsOption: 'Übungsstandard (alle Teams)',
     scopeLabel: 'Beweistyp-Bereich',
@@ -284,6 +289,7 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     kindLabel: 'Typ listy kontrolnej',
     kindEvidence: 'Zabezpieczenie i rejestracja dowodów',
     kindLab: 'Przyjęcie próbek w laboratorium',
+    kindForensic: 'Przyjęcie analizy kryminalistycznej',
     unitLabel: 'Zespół docelowy / jednostka',
     allTeamsOption: 'Domyślna dla ćwiczenia (wszystkie zespoły)',
     scopeLabel: 'Zakres typu dowodu',
@@ -338,6 +344,9 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
 function starterItems(kind: ChecklistKind, scope: ChecklistEvidenceScope): ChecklistItemDefinition[] {
   if (kind === 'LAB_INTAKE') {
     return labIntakeChecklistV1.map((item) => ({ ...item }));
+  }
+  if (kind === 'FORENSIC_INTAKE') {
+    return forensicIntakeChecklistV1.map((item) => ({ ...item }));
   }
   return evidenceChecklistItems(scope === 'DIGITAL' ? 'DIGITAL' : 'PHYSICAL').map((item) => ({
     ...item,
@@ -631,11 +640,12 @@ export default function ExconChecklistsPage() {
                   onChange={(e) => {
                     const nextKind = e.target.value as ChecklistKind;
                     setChecklistKind(nextKind);
-                    if (nextKind === 'LAB_INTAKE') setEvidenceScope('ALL');
+                    if (nextKind !== 'EVIDENCE_COLLECTION') setEvidenceScope('ALL');
                   }}
                 >
                   <option value="EVIDENCE_COLLECTION">{copy.kindEvidence}</option>
                   <option value="LAB_INTAKE">{copy.kindLab}</option>
+                  <option value="FORENSIC_INTAKE">{copy.kindForensic}</option>
                 </select>
               </div>
 
@@ -854,8 +864,8 @@ export default function ExconChecklistsPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{copy.historyHeading}</h2>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {(['ALL', 'EVIDENCE_COLLECTION', 'LAB_INTAKE'] as const).map((val) => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(['ALL', 'EVIDENCE_COLLECTION', 'LAB_INTAKE', 'FORENSIC_INTAKE'] as const).map((val) => (
                   <button
                     key={val}
                     type="button"
@@ -866,7 +876,9 @@ export default function ExconChecklistsPage() {
                       ? copy.filterAll
                       : val === 'EVIDENCE_COLLECTION'
                         ? copy.kindEvidence
-                        : copy.kindLab}
+                        : val === 'LAB_INTAKE'
+                          ? copy.kindLab
+                          : copy.kindForensic}
                   </button>
                 ))}
               </div>
@@ -895,7 +907,7 @@ export default function ExconChecklistsPage() {
                         <td style={{ padding: '10px 6px' }}>
                           <div style={{ fontWeight: 600 }}>{tpl.title}</div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                            {tpl.versionCode} · {tpl.checklistKind === 'LAB_INTAKE' ? copy.kindLab : copy.kindEvidence}
+                            {tpl.versionCode} · {tpl.checklistKind === 'LAB_INTAKE' ? copy.kindLab : tpl.checklistKind === 'FORENSIC_INTAKE' ? copy.kindForensic : copy.kindEvidence}
                           </div>
                         </td>
                         <td style={{ padding: '10px 6px' }}>
@@ -1015,23 +1027,35 @@ export default function ExconChecklistsPage() {
                       const targetHref =
                         exec.checklistKind === 'LAB_INTAKE' && exec.analysisId
                           ? `/events/${eventId}/lab/${exec.analysisId}`
-                          : exec.resourceId
-                            ? `/events/${eventId}/evidence/${exec.resourceId}`
-                            : null;
+                          : exec.checklistKind === 'FORENSIC_INTAKE' && exec.analysisId
+                            ? `/events/${eventId}/forensics/${exec.analysisId}`
+                            : exec.resourceId
+                              ? `/events/${eventId}/evidence/${exec.resourceId}`
+                              : null;
+                      const kindText =
+                        exec.checklistKind === 'LAB_INTAKE'
+                          ? copy.kindLab
+                          : exec.checklistKind === 'FORENSIC_INTAKE'
+                            ? copy.kindForensic
+                            : copy.kindEvidence;
+                      const linkText =
+                        exec.checklistKind === 'LAB_INTAKE' && exec.analysisNumber
+                          ? `${exec.analysisNumber} (${exec.resourceNumber || 'Sample'})`
+                          : exec.checklistKind === 'FORENSIC_INTAKE' && exec.analysisNumber
+                            ? `${exec.analysisNumber}${exec.resourceTitle ? ` · ${exec.resourceTitle}` : ''}`
+                            : `${exec.resourceNumber || 'Evidence'} · ${exec.resourceTitle || ''}`;
                       return (
                         <tr key={exec.auditEventId} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                           <td style={{ padding: '10px 6px' }}>
                             {targetHref ? (
                               <Link href={targetHref} style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>
-                                {exec.checklistKind === 'LAB_INTAKE' && exec.analysisNumber
-                                  ? `${exec.analysisNumber} (${exec.resourceNumber || 'Sample'})`
-                                  : `${exec.resourceNumber || 'Evidence'} · ${exec.resourceTitle || ''}`}
+                                {linkText}
                               </Link>
                             ) : (
                               <span style={{ fontWeight: 600 }}>{exec.resourceNumber || '—'}</span>
                             )}
                             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                              {exec.checklistKind === 'LAB_INTAKE' ? copy.kindLab : copy.kindEvidence}
+                              {kindText}
                             </div>
                           </td>
                           <td style={{ padding: '10px 6px' }}>

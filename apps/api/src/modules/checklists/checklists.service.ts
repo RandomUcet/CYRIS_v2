@@ -15,6 +15,7 @@ import {
   eventMemberships,
   events,
   evidence,
+  forensicAnalyses,
   labAnalyses,
   MembershipStatus,
   membershipUnitAssignments,
@@ -26,6 +27,7 @@ import { generateId, Permissions } from '@cyris/shared';
 import {
   buildTeamChecklistSnapshot,
   evidenceChecklistItems,
+  forensicIntakeChecklistV1,
   labIntakeChecklistV1,
   type ChecklistAnswerState,
   type ChecklistEvidenceScope,
@@ -46,7 +48,9 @@ function normalizeEvidenceScope(evidenceType?: string): 'DIGITAL' | 'PHYSICAL' {
 }
 
 function versionPrefix(kind: ChecklistKind): string {
-  return kind === 'LAB_INTAKE' ? 'lab-intake' : 'collection';
+  if (kind === 'LAB_INTAKE') return 'lab-intake';
+  if (kind === 'FORENSIC_INTAKE') return 'forensic-intake';
+  return 'collection';
 }
 
 @Injectable()
@@ -97,20 +101,24 @@ export class ChecklistsService {
         ),
       this.db
         .select({
-          templateId: sql<string>`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId')`,
+          templateId: sql<string>`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId', ${auditEvents.metadata}->'intakeChecklist'->>'templateId')`,
           count: sql<number>`count(*)::int`,
         })
         .from(auditEvents)
         .where(
           and(
             eq(auditEvents.eventId, eventId),
-            eq(auditEvents.resourceType, 'evidence'),
-            inArray(auditEvents.action, ['evidence.created', 'evidence.lab_received']),
-            sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId') IS NOT NULL`
+            sql`(
+              (${auditEvents.resourceType} = 'evidence' AND ${auditEvents.action} IN ('evidence.created', 'evidence.lab_received')
+               AND coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId') IS NOT NULL)
+              OR
+              (${auditEvents.resourceType} = 'forensic_analysis'
+               AND ${auditEvents.metadata}->'intakeChecklist'->>'templateId' IS NOT NULL)
+            )`
           )
         )
         .groupBy(
-          sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId')`
+          sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId', ${auditEvents.metadata}->'intakeChecklist'->>'templateId')`
         ),
     ]);
 
@@ -148,12 +156,20 @@ export class ChecklistsService {
       context: { eventId },
     });
 
-    const actions =
+    const kindCondition =
       query.kind === 'EVIDENCE_COLLECTION'
-        ? ['evidence.created']
+        ? sql`${auditEvents.resourceType} = 'evidence' AND ${auditEvents.action} = 'evidence.created' AND ${auditEvents.metadata}->'collectionChecklist' IS NOT NULL`
         : query.kind === 'LAB_INTAKE'
-          ? ['evidence.lab_received']
-          : ['evidence.created', 'evidence.lab_received'];
+          ? sql`${auditEvents.resourceType} = 'evidence' AND ${auditEvents.action} = 'evidence.lab_received' AND ${auditEvents.metadata}->'checklist' IS NOT NULL`
+          : query.kind === 'FORENSIC_INTAKE'
+            ? sql`${auditEvents.resourceType} = 'forensic_analysis' AND ${auditEvents.metadata}->'intakeChecklist' IS NOT NULL`
+            : sql`(
+                (${auditEvents.resourceType} = 'evidence' AND ${auditEvents.action} = 'evidence.created' AND ${auditEvents.metadata}->'collectionChecklist' IS NOT NULL)
+                OR
+                (${auditEvents.resourceType} = 'evidence' AND ${auditEvents.action} = 'evidence.lab_received' AND ${auditEvents.metadata}->'checklist' IS NOT NULL)
+                OR
+                (${auditEvents.resourceType} = 'forensic_analysis' AND ${auditEvents.metadata}->'intakeChecklist' IS NOT NULL)
+              )`;
 
     const rows = await this.db
       .select({
@@ -161,6 +177,7 @@ export class ChecklistsService {
         action: auditEvents.action,
         occurredAt: auditEvents.occurredAt,
         actorUserId: auditEvents.actorUserId,
+        resourceType: auditEvents.resourceType,
         resourceId: auditEvents.resourceId,
         metadata: auditEvents.metadata,
       })
@@ -168,11 +185,9 @@ export class ChecklistsService {
       .where(
         and(
           eq(auditEvents.eventId, eventId),
-          eq(auditEvents.resourceType, 'evidence'),
-          inArray(auditEvents.action, actions),
-          sql`(CASE WHEN ${auditEvents.action} = 'evidence.created' THEN ${auditEvents.metadata}->'collectionChecklist' ELSE ${auditEvents.metadata}->'checklist' END) IS NOT NULL`,
+          kindCondition,
           query.templateId
-            ? sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId') = ${query.templateId}`
+            ? sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId', ${auditEvents.metadata}->'intakeChecklist'->>'templateId') = ${query.templateId}`
             : undefined
         )
       )
@@ -181,7 +196,22 @@ export class ChecklistsService {
 
     if (rows.length === 0) return [];
 
-    const evidenceIds = [...new Set(rows.map((r) => r.resourceId).filter((id): id is string => Boolean(id)))];
+    const evidenceIds = [
+      ...new Set(
+        rows
+          .filter((r) => r.resourceType === 'evidence')
+          .map((r) => r.resourceId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const forensicIds = [
+      ...new Set(
+        rows
+          .filter((r) => r.resourceType === 'forensic_analysis')
+          .map((r) => r.resourceId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
     const actorIds = [...new Set(rows.map((r) => r.actorUserId).filter((id): id is string => Boolean(id)))];
     const analysisIds = [
       ...new Set(
@@ -194,7 +224,7 @@ export class ChecklistsService {
       ),
     ];
 
-    const [evidenceRows, analysisRows, actorRows] = await Promise.all([
+    const [evidenceRows, analysisRows, forensicRows, actorRows] = await Promise.all([
       evidenceIds.length > 0
         ? this.db
             .select({
@@ -214,6 +244,16 @@ export class ChecklistsService {
             .from(labAnalyses)
             .where(inArray(labAnalyses.id, analysisIds))
         : Promise.resolve([]),
+      forensicIds.length > 0
+        ? this.db
+            .select({
+              id: forensicAnalyses.id,
+              analysisNumber: forensicAnalyses.analysisNumber,
+              analysisType: forensicAnalyses.analysisType,
+            })
+            .from(forensicAnalyses)
+            .where(inArray(forensicAnalyses.id, forensicIds))
+        : Promise.resolve([]),
       actorIds.length > 0
         ? this.db
             .select({
@@ -227,14 +267,23 @@ export class ChecklistsService {
 
     const evidenceMap = new Map(evidenceRows.map((e) => [e.id, e]));
     const analysisMap = new Map(analysisRows.map((a) => [a.id, a.analysisNumber]));
+    const forensicMap = new Map(forensicRows.map((f) => [f.id, f]));
     const actorMap = new Map(actorRows.map((u) => [u.id, u.displayName]));
 
     return rows.map((row) => {
       const meta = (row.metadata as Record<string, unknown> | null) ?? {};
       const checklistKind: ChecklistKind =
-        row.action === 'evidence.lab_received' ? 'LAB_INTAKE' : 'EVIDENCE_COLLECTION';
+        row.resourceType === 'forensic_analysis'
+          ? 'FORENSIC_INTAKE'
+          : row.action === 'evidence.lab_received'
+            ? 'LAB_INTAKE'
+            : 'EVIDENCE_COLLECTION';
       const raw = (
-        checklistKind === 'LAB_INTAKE' ? meta.checklist : meta.collectionChecklist
+        checklistKind === 'FORENSIC_INTAKE'
+          ? meta.intakeChecklist
+          : checklistKind === 'LAB_INTAKE'
+            ? meta.checklist
+            : meta.collectionChecklist
       ) as Record<string, unknown> | undefined;
       const answers = Array.isArray(raw?.answers)
         ? (raw.answers as Array<Record<string, unknown>>)
@@ -263,8 +312,17 @@ export class ChecklistsService {
         }
       }
 
-      const ev = row.resourceId ? evidenceMap.get(row.resourceId) : undefined;
-      const analysisId = typeof meta.analysisId === 'string' ? meta.analysisId : null;
+      const ev = row.resourceType === 'evidence' && row.resourceId ? evidenceMap.get(row.resourceId) : undefined;
+      const fa =
+        row.resourceType === 'forensic_analysis' && row.resourceId
+          ? forensicMap.get(row.resourceId)
+          : undefined;
+      const analysisId =
+        row.resourceType === 'forensic_analysis'
+          ? (row.resourceId ?? null)
+          : typeof meta.analysisId === 'string'
+            ? meta.analysisId
+            : null;
 
       return {
         auditEventId: row.id,
@@ -282,15 +340,26 @@ export class ChecklistsService {
             ? raw.version
             : checklistKind === 'LAB_INTAKE'
               ? 'lab-intake-v1'
-              : 'collection-v1',
+              : checklistKind === 'FORENSIC_INTAKE'
+                ? 'forensic-intake-v1'
+                : 'collection-v1',
         resourceId: row.resourceId ?? null,
         resourceNumber:
           ev?.evidenceNumber ??
-          (typeof meta.evidenceNumber === 'string' ? meta.evidenceNumber : null),
+          fa?.analysisNumber ??
+          (typeof meta.evidenceNumber === 'string'
+            ? meta.evidenceNumber
+            : typeof meta.analysisNumber === 'string'
+              ? meta.analysisNumber
+              : null),
         resourceTitle:
-          ev?.title ?? (typeof meta.title === 'string' ? meta.title : null),
+          ev?.title ??
+          fa?.analysisType ??
+          (typeof meta.title === 'string' ? meta.title : null),
         analysisId,
-        analysisNumber: analysisId ? (analysisMap.get(analysisId) ?? null) : null,
+        analysisNumber: analysisId
+          ? (fa?.analysisNumber ?? analysisMap.get(analysisId) ?? null)
+          : null,
         doneCount,
         notDoneCount,
         notApplicableCount,
@@ -374,7 +443,7 @@ export class ChecklistsService {
     }
 
     const specificScope: ChecklistEvidenceScope =
-      params.kind === 'LAB_INTAKE' ? 'ALL' : normalizeEvidenceScope(params.evidenceType);
+      params.kind === 'EVIDENCE_COLLECTION' ? normalizeEvidenceScope(params.evidenceType) : 'ALL';
 
     const activeRows = await this.db
       .select({
@@ -440,6 +509,21 @@ export class ChecklistsService {
       };
     }
 
+    if (params.kind === 'FORENSIC_INTAKE') {
+      return {
+        source: 'BUILTIN',
+        templateId: null,
+        unitId: null,
+        unitName: null,
+        checklistKind: 'FORENSIC_INTAKE',
+        evidenceScope: 'ALL',
+        version: 1,
+        versionCode: 'forensic-intake-v1',
+        title: 'Digital Forensics Intake',
+        items: forensicIntakeChecklistV1.map((item) => ({ ...item })),
+      };
+    }
+
     return {
       source: 'BUILTIN',
       templateId: null,
@@ -498,7 +582,7 @@ export class ChecklistsService {
     }
 
     const scope: ChecklistEvidenceScope =
-      data.checklistKind === 'LAB_INTAKE' ? 'ALL' : data.evidenceScope;
+      data.checklistKind === 'EVIDENCE_COLLECTION' ? data.evidenceScope : 'ALL';
 
     const cleanItems: ChecklistItemDefinition[] = data.items.map((item) => ({
       id: item.id.trim(),

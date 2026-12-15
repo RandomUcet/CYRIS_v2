@@ -379,6 +379,13 @@
       "when": 1792656000000,
       "tag": "0054_team_checklists",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1792657000000,
+      "tag": "0055_forensics_checklist_snapshot",
+      "breakpoints": true
     }
   ]
 }

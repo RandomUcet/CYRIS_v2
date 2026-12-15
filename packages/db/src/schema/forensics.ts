@@ -5,6 +5,7 @@ import {
   text,
   timestamp,
   bigint,
+  jsonb,
   index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
@@ -40,6 +41,7 @@ export const forensicAnalyses = pgTable(
     methodology: text('methodology'),
     findings: text('findings'),
     conclusion: text('conclusion'),
+    intakeChecklistSnapshot: jsonb('intake_checklist_snapshot'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
