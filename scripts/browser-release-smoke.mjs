@@ -1142,11 +1142,30 @@ try{
 
   const examiner=await login(fixture.analystEmail),ex=examiner.page;
   await ex.waitForURL(/\/events\/.+\/my-work/);
-  await ex.goto(eventRoot+'/forensics');
+  const forensicsUrl=eventRoot+'/forensics';
+  const forensicHref=new URL(forensicsUrl).pathname;
+  const [workspaceResponse]=await Promise.all([
+    ex.waitForResponse(response=>response.url()===apiRoot+'/workspace' &&
+      response.request().method()==='GET' && response.request().frame().url()===forensicsUrl)
+      .catch(error=>{throw new Error('Analyst page did not receive its workspace response',{cause:error});}),
+    ex.goto(forensicsUrl),
+  ]);
+  assert.equal(workspaceResponse.status(),200,'The signed-in analyst workspace must load');
+  const workspacePayload=await workspaceResponse.json();
+  const analystWorkspace=workspacePayload.data??workspacePayload;
+  assert.equal(analystWorkspace.eventId,fixture.event);
+  assert.ok(analystWorkspace.sections.some(section=>section.items.some(item=>item.href===forensicHref)),
+    'The analyst workspace response must offer the forensics queue');
   await ex.getByText(purpose,{exact:true}).waitFor();
   const sidebar=ex.locator('.workspace-nav-scroll');
-  const forensicNav=sidebar.locator('a[href="/events/'+fixture.event+'/forensics"]');
-  await forensicNav.waitFor();
+  const forensicNav=sidebar.locator('a[href="'+forensicHref+'"]');
+  try {
+    await forensicNav.waitFor();
+  } catch(error) {
+    await ex.screenshot({path:join(output,'specialist-navigation-unavailable.png'),fullPage:true}).catch(()=>{});
+    const renderedCount=await forensicNav.count();
+    throw new Error('Forensics queue is authorized but not visible in navigation (rendered links: '+renderedCount+')',{cause:error});
+  }
   assert.equal(await forensicNav.count(),1,'No duplicated forensic navigation links');
   assert.equal(await sidebar.locator('a[href^="/admin"]').count(),0);
   assert.equal(await sidebar.locator('a[href="/events/'+fixture.event+'/excon"]').count(),0);
