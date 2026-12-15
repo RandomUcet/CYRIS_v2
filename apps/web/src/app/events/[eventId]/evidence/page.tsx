@@ -3,6 +3,7 @@ import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useEvidenceView } from './evidence-view';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
@@ -60,6 +61,7 @@ export default function EvidenceListPage() {
 
 function EvidenceList({ eventId }: { eventId: string }) {
   const router = useRouter();
+  const { rememberView } = useEvidenceView();
   const searchParams = useSearchParams();
   const { hasPermission, currentUser, viewAs } = useAuth();
   const { formatDate,locale,t } = usePreferences();
@@ -175,16 +177,12 @@ function EvidenceList({ eventId }: { eventId: string }) {
   }
 
   const filteredEvidence = useMemo(() => {
+    const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const terms = fold(search.trim()).split(/\s+/).filter(Boolean);
     return evidenceList.filter((e) => {
-      const matchSearch =
-        !search ||
-        e.evidenceNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        e.title?.toLowerCase().includes(search.toLowerCase()) ||
-        e.description?.toLowerCase().includes(search.toLowerCase()) ||
-        e.evidenceType?.toLowerCase().includes(search.toLowerCase()) ||
-        e.currentHolderName?.toLowerCase().includes(search.toLowerCase()) ||
-        e.pendingCustody?.recipientName?.toLowerCase().includes(search.toLowerCase());
-
+      const searchable = fold([e.evidenceNumber, e.title, e.description, e.evidenceType,
+        e.currentHolderName, e.pendingCustody?.recipientName].filter(Boolean).join(' '));
+      const matchSearch = terms.every((term) => searchable.includes(term));
       const matchType = !typeFilter || e.evidenceType === typeFilter;
       const matchStatus = !statusFilter || e.status === statusFilter;
 
@@ -420,7 +418,15 @@ function EvidenceList({ eventId }: { eventId: string }) {
               columns={columns}
               data={filteredEvidence}
               keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
+              onRowClick={(item) => {
+                const query = new URLSearchParams();
+                if (search.trim()) query.set('q', search.trim());
+                if (typeFilter) query.set('type', typeFilter);
+                if (statusFilter) query.set('status', statusFilter);
+                if (custodyFilter) query.set('custody', custodyFilter);
+                rememberView({ evidenceId: item.id, query: query.toString() });
+                router.push(`/events/${eventId}/evidence/${item.id}`);
+              }}
               emptyMessage={evCopy.emptyFiltered}
               pageSize={50}
               pageResetKey={`${search}|${typeFilter}|${statusFilter}|${custodyFilter}`}

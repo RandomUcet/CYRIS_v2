@@ -8,6 +8,11 @@ export async function checkEvidenceCasePicker(browser, base) {
   const now=new Date().toISOString();
   const operation={id:event,name:'Isolated operation',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'};
   const caseItem={id:valid,eventId:event,caseNumber:'CS-41',title:'Ověřený spis'};
+  const evidenceId='0edc0b10-2a56-45a1-8678-7d93c1e3be83';
+  const evidence={id:evidenceId,eventId:event,evidenceNumber:'EVD-71',title:'Příjmový protokol',
+    currentHolderName:'Žofie Žáková',status:'REGISTERED',evidenceType:'DOCUMENT',createdAt:now,
+    pendingCustody:{dispatchId:selected,recipientName:'Zkušební příjemce',dispatchedAt:now,canAccept:true,canCancel:false,canAdminCancel:false}};
+  const otherEvidence={...evidence,id:foreign,evidenceNumber:'EVD-72',pendingCustody:null};
   let state='failure',posts=[];
   let locale='cs';
   let finishWrite;
@@ -31,7 +36,8 @@ export async function checkEvidenceCasePicker(browser, base) {
      if(p==='/api/preferences/me')return route.fulfill({json:{locale,timezone:'Europe/Prague'}});
      if(p==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
      if(p.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
-     if(p===path)return route.fulfill({json:[]});
+     if(p===path)return route.fulfill({json:[evidence,otherEvidence]});
+     if(p===path+'/'+evidenceId)return route.fulfill({json:{...evidence,custodyHistory:[],relationships:[]}});
      if(p.endsWith('/cases')){
        if(state==='failure')return route.fulfill({status:503,json:{message:'Synthetic failed lookup'}});
        return route.fulfill({json:[caseItem,{...caseItem,id:foreign,eventId:foreign,title:'Cizí spis'}]});
@@ -94,6 +100,27 @@ export async function checkEvidenceCasePicker(browser, base) {
       await localized.getByRole('button',{name:cancel,exact:true}).click();
       await localized.waitFor({state:'hidden'});
     }
+    locale='cs';
+    const listPath=base+path.slice(4);
+    await page.goto(listPath,{waitUntil:'domcontentloaded'});
+    const queue=page.getByRole('button',{name:/K mému převzetí \(1\)/});
+    const search=page.getByPlaceholder('Hledat číslo, název, popis nebo držitele…');
+    await queue.click();
+    await search.fill('evd-71 zakova');
+    const exactItem=page.getByRole('row').filter({hasText:'EVD-71'});
+    await exactItem.waitFor();
+    assert.equal(await page.getByRole('row').filter({hasText:'EVD-72'}).count(),0);
+    await exactItem.click();
+    await page.waitForURL(listPath+'/'+evidenceId);
+    await page.getByRole('heading',{name:evidence.title,exact:true}).waitFor();
+    assert.equal(new URL(page.url()).search,'','The evidence detail must not carry the search text');
+    await page.getByRole('link',{name:'Zpět do evidence',exact:true}).click();
+    await exactItem.waitFor();
+    assert.equal(await queue.getAttribute('aria-pressed'),'true');
+    assert.equal(await search.inputValue(),'evd-71 zakova');
+    await page.goto(listPath+'/'+evidenceId,{waitUntil:'domcontentloaded'});
+    assert.equal(await page.getByRole('link',{name:'Zpět do evidence',exact:true}).getAttribute('href'),path.slice(4));
+    console.log('Evidence register: accent-insensitive number and holder search combines with incoming custody; exact detail returns to the filtered queue.');
     assert.equal(posts.length,1);
     assert.deepEqual(errors,[]);
     console.log('PASS 390px cs: failed case lookup and unavailable preselection block linked save; retry preserves draft and checklist, no foreign option; explicit unlink and verified choice send only the selected case to a mock.');
