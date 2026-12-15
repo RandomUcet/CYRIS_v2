@@ -13,6 +13,7 @@ import {
   roleAssignments,
   rolePermissions,
   roles,
+  unitCapabilities,
   users,
 } from '@cyris/db';
 import { generateId, Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
@@ -86,6 +87,7 @@ test(
     });
     const exconUser = makeUser('EXCON');
     const bpsUser = makeUser('BPSMember');
+    const forensicUser = makeUser('ForensicAnalyst');
     const outsiderUser = makeUser('OtherTeam');
 
     async function enroll(
@@ -127,7 +129,7 @@ test(
         slug: `checklists-${eventId.slice(0, 8)}`,
         status: 'ACTIVE',
       });
-      await db.insert(users).values([exconUser, bpsUser, outsiderUser]);
+      await db.insert(users).values([exconUser, bpsUser, forensicUser, outsiderUser]);
       await db.insert(organizationalUnits).values([
         {
           id: bpsUnitId,
@@ -144,6 +146,10 @@ test(
           kind: 'OPERATIONAL',
         },
       ]);
+      await db.insert(unitCapabilities).values({
+        unitId: bpsUnitId,
+        capabilityKey: 'digital_forensics',
+      });
 
       await enroll(exconUser, [Permissions.SCENARIO_MANAGE, Permissions.EVIDENCE_READ]);
       await enroll(
@@ -341,11 +347,12 @@ test(
 
       // 7. FORENSIC_INTAKE checklist publish, execution on accept, immutability & history.
       await enroll(
-        bpsUser,
+        forensicUser,
         [
           Permissions.FORENSICS_REQUEST,
           Permissions.FORENSICS_ACCEPT,
           Permissions.FORENSICS_WORK,
+          Permissions.FORENSICS_COMPLETE,
           Permissions.FORENSICS_READ,
           Permissions.EVIDENCE_READ,
         ],
@@ -366,7 +373,7 @@ test(
         exconUser
       );
       assert.equal(forensicTemplate.versionCode, 'forensic-intake-v1');
-      const resolvedForensic = await checklists.getActiveChecklist(eventId, bpsUser, {
+      const resolvedForensic = await checklists.getActiveChecklist(eventId, forensicUser, {
         kind: 'FORENSIC_INTAKE',
         unitId: bpsUnitId,
       });
@@ -382,7 +389,7 @@ test(
           assignedUnitId: bpsUnitId,
           visibility: 'EVENT',
         },
-        bpsUser
+        forensicUser
       );
       const acceptedForensic = await forensicsSvc.updateStatus(
         createdForensic.id,
@@ -397,7 +404,7 @@ test(
             ],
           },
         },
-        bpsUser
+        forensicUser
       );
       assert.equal(acceptedForensic.intakeChecklistSnapshot?.templateId, forensicTemplate.id);
       assert.equal(acceptedForensic.intakeChecklistSnapshot?.answers[1]?.note, 'Dual verification pending');
@@ -417,7 +424,7 @@ test(
                 ],
               },
             },
-            bpsUser
+            forensicUser
           ),
         BadRequestException
       );
@@ -452,6 +459,7 @@ test(
       await db.delete(events).where(eq(events.id, eventId)).catch(() => undefined);
       await db.delete(users).where(eq(users.id, exconUser.id)).catch(() => undefined);
       await db.delete(users).where(eq(users.id, bpsUser.id)).catch(() => undefined);
+      await db.delete(users).where(eq(users.id, forensicUser.id)).catch(() => undefined);
       await db.delete(users).where(eq(users.id, outsiderUser.id)).catch(() => undefined);
       await closeDatabaseConnection();
     }

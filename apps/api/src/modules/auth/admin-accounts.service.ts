@@ -65,7 +65,7 @@ const isPlatformAdminSql = sql<boolean>`exists (
   select 1 from role_assignments a
   join roles r on r.id = a.role_id
   join role_permissions p on p.role_id = r.id
-  where a.user_id = ${users.id}
+  where a.user_id = users.id
     and a.membership_id is null
     and a.unit_id is null
     and r.event_id is null
@@ -76,14 +76,14 @@ const isPlatformAdminSql = sql<boolean>`exists (
 const sourcesSql = sql<string[]>`coalesce(
   (select array_agg(distinct i.provider_type order by i.provider_type)
    from user_identities i
-   where i.user_id = ${users.id}),
+   where i.user_id = users.id),
   ARRAY[]::varchar[]
 )`;
 
 const membershipCountSql = sql<number>`(
   select count(*)::int
   from event_memberships m
-  where m.user_id = ${users.id}
+  where m.user_id = users.id
     and m.status = 'ACTIVE'
 )`;
 
@@ -303,6 +303,42 @@ export class AdminAccountsService {
     return { account, password };
   }
 
+  private async lockNonPreviewAccount(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    tx: any,
+    userId: string
+  ) {
+    const [current] = await tx
+      .select({
+        id: users.id,
+        email: users.email,
+        displayName: users.displayName,
+        status: users.status,
+        testExpiresAt: users.testExpiresAt,
+        isPlatformAdmin: isPlatformAdminSql,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update')
+      .limit(1);
+
+    if (!current) {
+      throw new NotFoundException('Account not found');
+    }
+
+    const [preview] = await tx
+      .select({ userId: previewTeamAccounts.userId })
+      .from(previewTeamAccounts)
+      .where(eq(previewTeamAccounts.userId, userId))
+      .limit(1);
+
+    if (preview) {
+      throw new NotFoundException('Account not found');
+    }
+
+    return current;
+  }
+
   async updateAccount(
     userId: string,
     input: UpdateAdminAccount,
@@ -311,25 +347,7 @@ export class AdminAccountsService {
     let shouldRevokeSessions = false;
 
     const updated = await this.db.client.transaction(async (tx) => {
-      const [current] = await tx
-        .select({
-          id: users.id,
-          email: users.email,
-          displayName: users.displayName,
-          status: users.status,
-          testExpiresAt: users.testExpiresAt,
-          previewId: previewTeamAccounts.userId,
-          isPlatformAdmin: isPlatformAdminSql,
-        })
-        .from(users)
-        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
-        .where(eq(users.id, userId))
-        .for('update')
-        .limit(1);
-
-      if (!current || current.previewId) {
-        throw new NotFoundException('Account not found');
-      }
+      const current = await this.lockNonPreviewAccount(tx, userId);
 
       if (input.status === 'DISABLED') {
         if (actorUserId === userId) {
@@ -442,17 +460,7 @@ export class AdminAccountsService {
     const passwordHash = await this.local.hashPassword(password);
 
     const account = await this.db.client.transaction(async (tx) => {
-      const [user] = await tx
-        .select({ id: users.id, previewId: previewTeamAccounts.userId })
-        .from(users)
-        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
-        .where(eq(users.id, userId))
-        .for('update')
-        .limit(1);
-
-      if (!user || user.previewId) {
-        throw new NotFoundException('Account not found');
-      }
+      await this.lockNonPreviewAccount(tx, userId);
 
       const [identity] = await tx
         .select({ id: userIdentities.id })
@@ -520,17 +528,7 @@ export class AdminAccountsService {
     actorUserId: string
   ): Promise<AdminAccountSummary> {
     return this.db.client.transaction(async (tx) => {
-      const [user] = await tx
-        .select({ id: users.id, previewId: previewTeamAccounts.userId })
-        .from(users)
-        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
-        .where(eq(users.id, userId))
-        .for('update')
-        .limit(1);
-
-      if (!user || user.previewId) {
-        throw new NotFoundException('Account not found');
-      }
+      await this.lockNonPreviewAccount(tx, userId);
 
       await this.enrollInExerciseTx(tx, {
         userId,
