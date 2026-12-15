@@ -22,12 +22,13 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { OperationalPictureResponseSchema, type OperationalPictureResponse } from '@cyris/contracts';
+import { DocumentItemSchema, OperationalPictureResponseSchema, type OperationalPictureResponse } from '@cyris/contracts';
 import { DefconPanel } from '@/components/command/DefconPanel';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { formatActivityType, getCommandCopy } from './command-copy';
 import styles from './CommandWorkspace.module.css';
 
+const SavedReportIdentity = DocumentItemSchema.pick({ id: true, eventId: true });
 const COMMAND_LIST_LIMIT = 20;
 const COMMAND_ACTIVITY_LIMIT = 25;
 
@@ -62,10 +63,22 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
   const [sitrepTitle, setSitrepTitle] = useState('');
   const [sitrepSummary, setSitrepSummary] = useState('');
   const [submittingSitrep, setSubmittingSitrep] = useState(false);
-  useDialogAccessibility(showSitrepModal, () => {
-    if (!submittingSitrep) setShowSitrepModal(false);
-  });
-  const [sitrepResult, setSitrepResult] = useState<string | null>(null);
+  const [sitrepResult, setSitrepResult] = useState<{ label: string; href: string | null } | null>(null);
+  const reportLink = useRef<HTMLAnchorElement>(null);
+  const reportClose = useRef<HTMLButtonElement>(null);
+  const closeSitrep = () => {
+    if (submittingSitrep) return;
+    setShowSitrepModal(false);
+    if (sitrepResult) {
+      setSitrepResult(null);
+      setSitrepTitle('');
+      setSitrepSummary('');
+    }
+  };
+  useDialogAccessibility(showSitrepModal, closeSitrep);
+  useEffect(() => {
+    if (sitrepResult) (reportLink.current ?? reportClose.current)?.focus();
+  }, [sitrepResult]);
   const [sitrepError, setSitrepError] = useState<string | null>(null);
 
   const fetchOperationalPicture = useCallback(async () => {
@@ -129,13 +142,12 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
       });
 
       if (res.ok && res.data) {
-        setSitrepResult(copy.sitrepCreated(res.data.documentNumber || res.data.title));
-        setTimeout(() => {
-          setShowSitrepModal(false);
-          setSitrepResult(null);
-          setSitrepTitle('');
-          setSitrepSummary('');
-        }, 1500);
+        const document = SavedReportIdentity.safeParse(res.data);
+        setSitrepResult({
+          label: copy.sitrepCreated(res.data.documentNumber || res.data.title || sitrepTitle),
+          href: document.success && document.data.eventId === eventId
+            ? `/events/${eventId}/documents?document=${encodeURIComponent(document.data.id)}` : null,
+        });
       } else {
         setSitrepError(res.error || copy.sitrepFailed);
       }
@@ -498,7 +510,7 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
               <button
                 type="button"
                 aria-label={copy.close}
-                onClick={() => setShowSitrepModal(false)}
+                onClick={closeSitrep} disabled={submittingSitrep}
                 className="btn btn-secondary"
               >
                 <X size={15} />
@@ -513,11 +525,11 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
 
             {sitrepResult && (
               <div role="status" className={styles.modalSuccess}>
-                {sitrepResult}
+                {sitrepResult.label}
               </div>
             )}
 
-            <div className="dialog-body form-dialog-body">
+            {!sitrepResult && <div className="dialog-body form-dialog-body">
               <div className={styles.field}>
                 <label htmlFor="sitrep-title-input">{copy.sitrepTitleLabel} *</label>
                 <input
@@ -557,19 +569,26 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                     onClick={() => void fetchOperationalPicture()}>{copy.refreshPicture}</button>}
                 </div>
               )}
-            </div>
+            </div>}
 
             <div className="dialog-footer">
+              {sitrepResult ? (
+                <>
+                  <button type="button" ref={reportClose} onClick={closeSitrep} className="btn btn-secondary">{copy.close}</button>
+                  {sitrepResult.href && <Link ref={reportLink} className="btn btn-primary" href={sitrepResult.href} onClick={closeSitrep}>{copy.openSavedReport}</Link>}
+                </>
+              ) : <>
               <button
                 type="button"
-                onClick={() => setShowSitrepModal(false)}
+                onClick={closeSitrep} disabled={submittingSitrep}
                 className="btn btn-secondary"
               >
                 {copy.cancel}
               </button>
-              <button type="submit" disabled={!pictureReady || submittingSitrep || Boolean(sitrepResult)} className="btn btn-primary">
+              <button type="submit" disabled={!pictureReady || submittingSitrep} className="btn btn-primary">
                 {submittingSitrep ? copy.publishing : copy.generateArchive}
               </button>
+              </>}
             </div>
           </form>
         </div>

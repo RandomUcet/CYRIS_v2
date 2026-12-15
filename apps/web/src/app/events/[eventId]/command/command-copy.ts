@@ -53,6 +53,7 @@ export interface CommandCopy {
   sitrepArchiveLine: string;
   sitrepCreated: (ref: string) => string;
   sitrepFailed: string;
+  openSavedReport: string;
   cancel: string;
   publishing: string;
   generateArchive: string;
@@ -115,6 +116,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Uloženo jako verzovaný dokument SITREP s návaznostmi',
     sitrepCreated: (ref) => `SITREP vytvořen: ${ref}`,
     sitrepFailed: 'Publikování SITREP se nezdařilo.',
+    openSavedReport: 'Otevřít uloženou zprávu',
     cancel: 'Zrušit',
     publishing: 'Publikuji…',
     generateArchive: 'Vytvořit a uložit SITREP',
@@ -175,6 +177,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Stored as canonical SITREP document with version tracking and relationships',
     sitrepCreated: (ref) => `SITREP created: ${ref}`,
     sitrepFailed: 'Failed to publish SITREP.',
+    openSavedReport: 'Open saved report',
     cancel: 'Cancel',
     publishing: 'Publishing…',
     generateArchive: 'Generate & Archive SITREP',
@@ -235,6 +238,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Gespeichert als versioniertes SITREP-Dokument mit Verknüpfungen',
     sitrepCreated: (ref) => `SITREP erstellt: ${ref}`,
     sitrepFailed: 'Veröffentlichung des SITREP fehlgeschlagen.',
+    openSavedReport: 'Gespeicherten Bericht öffnen',
     cancel: 'Abbrechen',
     publishing: 'Wird veröffentlicht…',
     generateArchive: 'SITREP erstellen & archivieren',
@@ -295,6 +299,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Zapisane jako wersjonowany dokument SITREP z powiązaniami',
     sitrepCreated: (ref) => `Utworzono SITREP: ${ref}`,
     sitrepFailed: 'Nie udało się opublikować raportu SITREP.',
+    openSavedReport: 'Otwórz zapisany raport',
     cancel: 'Anuluj',
     publishing: 'Publikowanie…',
     generateArchive: 'Utwórz i zapisz SITREP',
