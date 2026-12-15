@@ -309,6 +309,10 @@ export const COURT_MESSAGES = {
 
   // Print & Export
   'print.title': { cs: 'Soudní spis — provozní výpis', en: 'Judicial Case Docket — Operational Summary', de: 'Gerichtsakte — Verfahrensauszug', pl: 'Akta sądowe — wyciąg operacyjny' },
+  'print.unavailable': { cs: 'Tiskový náhled tohoto spisu není dostupný.', en: 'Print preview for this case is not available.', de: 'Für diese Akte ist keine Druckvorschau verfügbar.', pl: 'Podgląd wydruku tej sprawy jest niedostępny.' },
+  'print.failed': { cs: 'Tiskový náhled se nepodařilo načíst. Neúplný výpis se netiskne ani nestahuje.', en: 'Unable to load the print preview. An incomplete report cannot be printed or downloaded.', de: 'Die Druckvorschau konnte nicht geladen werden. Ein unvollständiger Auszug kann nicht gedruckt oder heruntergeladen werden.', pl: 'Nie udało się wczytać podglądu wydruku. Niepełnego wyciągu nie można wydrukować ani pobrać.' },
+  'print.retry': { cs: 'Zkusit znovu', en: 'Try again', de: 'Erneut versuchen', pl: 'Spróbuj ponownie' },
+  'print.back': { cs: 'Zpět do spisu', en: 'Back to case', de: 'Zurück zur Akte', pl: 'Wróć do sprawy' },
   'print.downloadJson': { cs: 'Stáhnout strukturovaný JSON', en: 'Download structured JSON', de: 'Strukturiertes JSON herunterladen', pl: 'Pobierz ustrukturyzowany JSON' },
   'print.simulationBanner': {
     cs: 'POUZE SIMULACE / CVIČENÍ — Výpis obsahuje výhradně záznamy oprávněné pro aktuální roli.',

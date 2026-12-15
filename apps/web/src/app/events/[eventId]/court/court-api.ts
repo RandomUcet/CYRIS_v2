@@ -114,9 +114,10 @@ export const courtApi = {
       }
     );
   },
-  getPrintableReport(eventId: string, courtCaseId: string) {
+  getPrintableReport(eventId: string, courtCaseId: string, signal?: AbortSignal) {
     return courtRequest<CourtPrintableReportView>(
-      `/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(courtCaseId)}/report`
+      `/events/${encodeURIComponent(eventId)}/court/${encodeURIComponent(courtCaseId)}/report`,
+      { signal }
     );
   },
 };

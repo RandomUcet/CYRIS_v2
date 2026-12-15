@@ -23,7 +23,7 @@ export async function checkCourtDisclosureRetry(browser, base) {
   const oldPath=path.slice(0,-id.length)+oldId;
   const oldCase={...courtCase,id:oldId,title:'Předání měření',courtCaseNumber:'COURT-42',originatingCaseNumber:'CASE-71'};
   const writes = [];
-  let requestMode = 'entries';
+  let requestMode = 'entries', printMode = 'outage';
   const requestId = '0edc0b10-2a56-45a1-8678-7d93c1e3be35', secondId = '0edc0b10-2a56-45a1-8678-7d93c1e3be36';
   const target = {id:requestId,eventId:event,courtCaseId:id,subject:'Podklady k předání',details:'Druhá žádost, již vyřízená',status:'FULFILLED',kind:'DOCUMENT',createdAt:stamp,history:[],revision:1,canOpenCase:true,canRespond:false};
   const first = {...target,id:secondId,status:'OPEN',details:'První dosud otevřená žádost'};
@@ -49,6 +49,13 @@ export async function checkCourtDisclosureRetry(browser, base) {
         if (docketStatus!==200) return route.fulfill({status:docketStatus,json:{message:'Only isolated fixture data'}});
         const list=pageNumber===2 ? (docketTotal===21?[oldCase]:[]) : [courtCase];
         return route.fulfill({json:{items:list,total:docketTotal,page:pageNumber,limit:20}});
+      }
+      if (url.pathname === '/api'+path+'/report') {
+        if (printMode === 'outage' || printMode === 'unavailable') return route.fulfill({status:printMode === 'outage' ? 503 : 404,json:{message:'Only isolated print fixture data'}});
+        const report = {simulationOnly:true,generatedAt:stamp,generatedBy:'Zkušební člen soudu',redactionNotice:'Pouze fiktivní data',
+          courtCase,requestsIncluded:true,requests:[target],disclosures:[item],auditHistory:[]};
+        if (printMode === 'partial') delete report.disclosures;
+        return route.fulfill({json:report});
       }
       if (url.pathname === '/api'+path) { detailReads++; return route.fulfill({json:courtCase}); }
       if (url.pathname === '/api'+oldPath) return route.fulfill({json:oldCase});
@@ -164,6 +171,34 @@ export async function checkCourtDisclosureRetry(browser, base) {
     await page.getByRole('alert').getByText('Soudní rejstřík není přístupný.',{exact:true}).waitFor();
     assert.equal(await page.getByText(courtCase.title,{exact:true}).count(),0);
     assert.equal(await retry.count(),0);
+    const printUrl = base+path+'/print';
+    const detailBeforePrint = detailReads;
+    await page.goto(printUrl,{waitUntil:'domcontentloaded'});
+    const printError=page.getByRole('alert').getByText(/Tiskový náhled se nepodařilo načíst/);
+    const sheet=page.locator('.cyris-print-root');
+    await printError.waitFor();
+    assert.equal(await sheet.count(),0);
+    assert.equal(await page.getByRole('button',{name:'Stáhnout strukturovaný JSON',exact:true}).count(),0);
+    printMode='partial';
+    await retry.press('Enter');
+    await printError.waitFor();
+    assert.equal(await sheet.count(),0);
+    printMode='ready';
+    await retry.press('Enter');
+    await sheet.getByRole('heading',{name:'Soudní spis / Judicial case file',exact:true}).waitFor();
+    await sheet.getByText('Doložení předání',{exact:false}).waitFor();
+    await sheet.getByText(target.details,{exact:false}).waitFor();
+    assert.equal(page.url(),printUrl);
+    const download=page.waitForEvent('download');
+    await sheet.getByRole('button',{name:'Stáhnout strukturovaný JSON',exact:true}).click();
+    assert.equal((await download).suggestedFilename(),'COURT-71-docket.json');
+    assert.equal(detailReads,detailBeforePrint,'Print never substitutes a separate case detail request');
+    printMode='unavailable';
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.getByRole('alert').getByText('Tiskový náhled tohoto spisu není dostupný.',{exact:true}).waitFor();
+    assert.equal(await retry.count(),0);
+    assert.equal(await sheet.count(),0);
+    console.log('Court print or JSON waits for the complete scoped report and recovers in the current tab.');
     assert.deepEqual(writes,[]);
     console.log('Court docket: older pages, in-page search and status survive retrieval failure; verified shrink returns to an available page.');
   } finally { await ctx.close(); }

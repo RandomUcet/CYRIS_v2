@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { myWorkHref, readMyWorkLocation, taskFromMyWorkHref } from './my-work-location';
+import { detailFromMyWorkHref, myWorkDetailReturnHref, myWorkHref, readMyWorkLocation, taskFromMyWorkHref } from './my-work-location';
 
 const eventId = 'c658b0d7-d6f5-4c3a-98ad-4158bed64fb8';
 const unitId = '3b059a83-a73b-427e-aebc-3a4b5cbe33a5';
@@ -29,4 +29,15 @@ test('the return URL is event-local and ignores unrecognized or invalid queue pa
 test('a unit view without a valid unit retains the team selector', () => {
   const location = readMyWorkLocation(new URLSearchParams({ view: 'unit', unitId: 'invalid' }));
   assert.equal(myWorkHref(eventId, location), `/events/${eventId}/my-work?view=unit`);
+});
+
+test('laboratory and forensics return to the same filtered My Work page', () => {
+  for (const [section, kind] of [['lab', 'LAB_ANALYSIS'], ['forensics', 'FORENSIC_ANALYSIS']] as const) {
+    const query = new URLSearchParams({ view: 'requested', kind, page: '2' });
+    const details = new URL(detailFromMyWorkHref(eventId, section, taskId, readMyWorkLocation(query)), 'https://cyris.example');
+    assert.equal(details.pathname, `/events/${eventId}/${section}/${taskId}`);
+    details.searchParams.set('returnTo', 'https://elsewhere.example');
+    assert.equal(myWorkDetailReturnHref(eventId, details.searchParams), `/events/${eventId}/my-work?${query}`);
+  }
+  assert.equal(myWorkDetailReturnHref(eventId, new URLSearchParams({ page: '2' })), null);
 });

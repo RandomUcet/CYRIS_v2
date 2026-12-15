@@ -29,6 +29,8 @@ export interface CommunicationsCopy {
   bodyLabel: string;
   bodyPlaceholder: string;
   linkedRecordsLabel: string;
+  searchRecentLinks: string;
+  noRecentLinks: string;
   addLinkPlaceholder: string;
   removeLinkLabel: string;
   sendButton: string;
@@ -126,6 +128,8 @@ const CS: CommunicationsCopy = {
   bodyLabel: 'Text zprávy',
   bodyPlaceholder: 'Napište interní zprávu…',
   linkedRecordsLabel: 'Oprávněné odkazy na záznamy (bez kopírování obsahu)',
+  searchRecentLinks: 'Hledat mezi nedávnými dostupnými záznamy',
+  noRecentLinks: 'Žádný další nedávný záznam neodpovídá hledání.',
   addLinkPlaceholder: 'Připojit odkaz na spis, incident nebo dokument…',
   removeLinkLabel: 'Odebrat odkaz: {record}',
   sendButton: 'Odeslat zprávu',
@@ -223,6 +227,8 @@ const EN: CommunicationsCopy = {
   bodyLabel: 'Message body',
   bodyPlaceholder: 'Write your internal message…',
   linkedRecordsLabel: 'Scoped record links (never copies confidential text)',
+  searchRecentLinks: 'Search recent available records',
+  noRecentLinks: 'No other recent record matches the search.',
   addLinkPlaceholder: 'Attach link to case, incident or document…',
   removeLinkLabel: 'Remove link: {record}',
   sendButton: 'Send message',
@@ -321,6 +327,8 @@ const DE: CommunicationsCopy = {
   bodyLabel: 'Nachrichtentext',
   bodyPlaceholder: 'Interne Nachricht eingeben…',
   linkedRecordsLabel: 'Berechtigte Datensatz-Links (ohne Kopie vertraulicher Inhalte)',
+  searchRecentLinks: 'Letzte verfügbare Einträge durchsuchen',
+  noRecentLinks: 'Kein weiterer aktueller Eintrag passt zur Suche.',
   addLinkPlaceholder: 'Link zu Akte, Vorfall oder Dokument anhängen…',
   removeLinkLabel: 'Link entfernen: {record}',
   sendButton: 'Nachricht senden',
@@ -419,6 +427,8 @@ const PL: CommunicationsCopy = {
   bodyLabel: 'Treść wiadomości',
   bodyPlaceholder: 'Wpisz wiadomość wewnętrzną…',
   linkedRecordsLabel: 'Uprawnione linki do rekordów (bez kopiowania treści)',
+  searchRecentLinks: 'Szukaj w ostatnich dostępnych rekordach',
+  noRecentLinks: 'Żaden inny ostatni rekord nie pasuje do wyszukiwania.',
   addLinkPlaceholder: 'Dołącz link do sprawy, incydentu lub dokumentu…',
   removeLinkLabel: 'Usuń link: {record}',
   sendButton: 'Wyślij wiadomość',

@@ -32,6 +32,7 @@ import {checkTaskQueueCompletion} from './browser-task-queue-completion.mjs';
 import {checkTaskQueueSearch} from './browser-task-queue-search.mjs';
 import {checkSupportFilterState} from './browser-support-filter-state.mjs';
 import {checkExconInfrastructure} from './browser-excon-infrastructure.mjs';
+import {checkCommandReportReadiness} from './browser-command-report-readiness.mjs';
 import {checkLegalRequestFilters} from './browser-legal-request-filters.mjs';
 import {checkExconInjectLink} from './browser-excon-inject-link.mjs';
 import {checkDocumentDetailRetry} from './browser-document-detail-retry.mjs';
@@ -89,6 +90,7 @@ try{
   await checkLegalRequestFilters(browser,base);
   await checkSupportFilterState(browser,base);
   await checkExconInfrastructure(browser,base);
+  await checkCommandReportReadiness(browser,base);
   await checkExconInjectLink(browser,base);
   await checkDocumentDetailRetry(browser,base);
   await checkTimelinePagination(browser,base);
@@ -1293,7 +1295,16 @@ try{
   await requester.page.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   const outgoing=requester.page.locator('.my-work-item').filter({has:requester.page.getByText(analysis.analysisNumber,{exact:true})});
   await outgoing.waitFor();
-  assert.equal(await outgoing.getAttribute('href'),'/events/'+fixture.event+'/forensics/'+analysis.id);
+  const requestedQueue=eventRoot+'/my-work?view=requested';
+  const outgoingHref='/events/'+fixture.event+'/forensics/'+analysis.id+'?view=requested&from=my-work';
+  assert.equal(await outgoing.getAttribute('href'),outgoingHref);
+  await outgoing.getByText('Approved report',{exact:false}).waitFor();
+  await outgoing.click();
+  await requester.page.waitForURL(new URL(outgoingHref,base).href);
+  const returnToRequests=requester.page.getByRole('link',{name:/^(Back to My Work|Zpět do přehledu Moje práce)$/});
+  assert.equal(await returnToRequests.getAttribute('href'),'/events/'+fixture.event+'/my-work?view=requested');
+  await returnToRequests.click();
+  await requester.page.waitForURL(requestedQueue);
   await outgoing.getByText('Approved report',{exact:false}).waitFor();
   await requester.page.screenshot({path:join(output,'specialist-requester-result.png'),fullPage:true});
   // Independent chemical laboratory workflow, using real canonical roles.
@@ -1738,12 +1749,12 @@ try{
     const unrelatedCourt=await login(fixture.requesterEmail);
     try {
       await unrelatedCourt.page.goto(printUrl);
-      await unrelatedCourt.page.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+      await unrelatedCourt.page.getByRole('alert').filter({hasText:/Tiskový náhled tohoto spisu není dostupný|Print preview for this case is not available/}).waitFor();
       assert.equal(await unrelatedCourt.page.locator('.cyris-print-root').count(),0);
       assert.equal(await unrelatedCourt.page.getByText(ruling,{exact:true}).count(),0);
     } finally {await unrelatedCourt.context.close();}
     await jp.goto(base+'/events/'+fixture.foreign+'/court/'+legal.id+'/print');
-    await jp.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+    await jp.getByRole('alert').filter({hasText:/Tiskový náhled tohoto spisu není dostupný|Print preview for this case is not available/}).waitFor();
     assert.equal(await jp.locator('.cyris-print-root').count(),0);
     assert.equal(await jp.getByText(ruling,{exact:true}).count(),0);
 

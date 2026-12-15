@@ -145,6 +145,15 @@ test('observation links enforce canonical record access on creation, later viewi
     assert.equal(saved.relatedResourceIdentifier, 'EV-OBS-01');
     const noLink = await service.createObservation(eventId, observation(), author);
     assert.equal(noLink.relatedResourceId, null);
+    const filtered = { objectiveId: objective.id, criterionId: criterion.id, limit: 1 };
+    const [pageOne, pageTwo] = await Promise.all([1, 2].map(page =>
+      service.listObservations(eventId, EvaluationQueryFiltersSchema.parse({ ...filtered, page }), reviewer)));
+    assert.equal(pageOne.length, 1);
+    assert.equal(pageTwo.length, 1);
+    assert.deepEqual(new Set([...pageOne, ...pageTwo].map(item => item.note)), new Set(['Handover assessed', 'Follow-up assessment']));
+    assert.deepEqual(await service.listObservations(eventId,
+      EvaluationQueryFiltersSchema.parse({ ...filtered, criterionId: unusedCriterion.id }), reviewer), []);
+
     await assert.rejects(service.listObservations(eventId, query, participant), ForbiddenException);
 
     const readableNote = await service.getObservation(eventId, saved.id, reviewer);

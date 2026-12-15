@@ -9,7 +9,7 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     note: 'Zkušební pozorování ' + index, ...(index === 0 ? {relatedResourceType: 'evidence', relatedResourceIdentifier: 'EV-105', relatedResourceTitle: 'Příloha měření'} : {}), result: index === 0 ? 'MET' : 'NOT_MET',
   }));
   const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width, height: 844}});
-  const reads = [], writes = [], pickerReads = [];
+  const reads = [], writes = [], pickerReads = [], scopeReads = [];
   const evidence = '0edc0b10-2a56-45a1-8678-7d93c1e3be80';
   let pickerStatus = 503;
   const root = '/events/' + event + '/evaluation';
@@ -64,10 +64,25 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
       }});
       if (path.endsWith('/evaluation/observations')) {
         reads.push(url.searchParams.get('limit'));
-        if (url.searchParams.get('page') === '2') return route.fulfill({json:[{
+        const pageNumber = Number(url.searchParams.get('page'));
+        const objectiveId = url.searchParams.get('objectiveId'), criterionId = url.searchParams.get('criterionId');
+        if (rubricMode) {
+          scopeReads.push([objectiveId, criterionId, pageNumber]);
+          const oldRows = criterionObservation ? [criterionObservation,
+            {...criterionObservation,id:'other-criterion-note',criterionId:'criterion-unobserved',note:'Pozorování jiného kritéria'},
+          ] : [];
+          const recentRows = Array.from({length: 50}, (_, index) => ({
+            ...observations[index], id: 'general-' + index, objectiveId:null, criterionId:null,
+            note: index === 0 ? 'Obecné pozorování mimo cíl' : 'Obecné pozorování ' + index,
+          }));
+          const rows = criterionObservation ? [...recentRows, ...oldRows] : [];
+          return route.fulfill({json:rows.filter(item => (!objectiveId || item.objectiveId === objectiveId) &&
+            (!criterionId || item.criterionId === criterionId)).slice((pageNumber - 1) * 50, pageNumber * 50)});
+        }
+        if (pageNumber === 2) return route.fulfill({json:[{
           ...observations[1],id:'older-entry',note:'Starší pozorování na druhé stránce',
         }]});
-        return route.fulfill({json: rubricMode ? (criterionObservation ? [criterionObservation] : []) : observations});
+        return route.fulfill({json: observations});
       }
       return route.fulfill({status: 404, json: {message: 'Not mocked'}});
     });
@@ -208,6 +223,25 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     await page.getByText(longNote,{exact:true}).waitFor();
     assert.equal(criterionObservation.criterionId,'criterion-new');
     assert.equal(criterionObservation.score,0);
+    const postsBeforeFiltering = writes.length;
+    await page.goto(base+root,{waitUntil:'domcontentloaded'});
+    await page.getByRole('link',{name:/Pozorování: OBJ-71 — Čitelnost předávacího protokolu/}).press('Enter');
+    const objectiveFilter = page.getByRole('combobox',{name:'Filtrovat podle cíle',exact:true});
+    const criterionFilter = page.getByRole('combobox',{name:'Filtrovat podle kritéria',exact:true});
+    await page.getByText(longNote,{exact:true}).waitFor();
+    assert.equal(await objectiveFilter.inputValue(),objective.id);
+    assert.deepEqual(scopeReads.at(-1),[objective.id,'criterion-new',1],'The scoped request filters before paging');
+    assert.equal(await criterionFilter.inputValue(),'criterion-new');
+    assert.equal(await page.getByText('Pozorování jiného kritéria',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Obecné pozorování mimo cíl',{exact:true}).count(),0);
+    await criterionFilter.selectOption('');
+    await page.getByText('Pozorování jiného kritéria',{exact:true}).waitFor();
+    assert.deepEqual(scopeReads.at(-1),[objective.id,null,1]);
+    await page.waitForFunction(() => document.activeElement?.closest('label')?.textContent?.startsWith('Filtrovat podle kritéria'));
+    assert.equal(await page.getByText('Obecné pozorování mimo cíl',{exact:true}).count(),0);
+    await objectiveFilter.selectOption('');
+    await page.getByText('Obecné pozorování mimo cíl',{exact:true}).waitFor();
+    assert.equal(writes.length,postsBeforeFiltering);
     await page.goto(base+root+'/after-action',{waitUntil:'domcontentloaded'});
     const screen=page.locator('#workspace-main');
     await screen.getByText(longNote,{exact:true}).waitFor();

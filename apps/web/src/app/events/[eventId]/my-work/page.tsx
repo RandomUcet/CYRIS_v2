@@ -13,7 +13,7 @@ import { useServiceStatus } from '@/hooks/useServiceStatus';
 import { useEvent } from '@/contexts/EventContext';
 import { workspaceItemLabel } from '@/lib/workspace-navigation';
 import { workViewCopy } from '@/lib/work-view-copy';
-import { myWorkHref, readMyWorkLocation, taskFromMyWorkHref, type MyWorkLocation } from '@/lib/my-work-location';
+import { detailFromMyWorkHref, myWorkHref, readMyWorkLocation, type MyWorkLocation } from '@/lib/my-work-location';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { serviceModuleLabels, type MyWorkResponse, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
 import { getMyWorkCopy, resolveParticipantLocale } from './my-work-copy';
@@ -339,7 +339,10 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 {displayResult.items.map((item) => (
                   <Link
                     key={`${item.kind}-${item.id}`}
-                    href={item.kind === 'TASK' ? taskFromMyWorkHref(eventId, item.id, location) : item.href}
+                    href={item.kind === 'TASK' ? detailFromMyWorkHref(eventId, 'tasks', item.id, location)
+                      : item.kind === 'LAB_ANALYSIS' ? detailFromMyWorkHref(eventId, 'lab', item.id, location)
+                      : item.kind === 'FORENSIC_ANALYSIS' ? detailFromMyWorkHref(eventId, 'forensics', item.id, location)
+                      : item.href}
                     className="my-work-item"
                   >
                     <span className="work-record-id">{item.identifier}</span>

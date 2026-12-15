@@ -1647,10 +1647,8 @@ export class CyrisApiClient {
   // Command & Crisis Management Operations
   // ============================================================================
 
-  async getOperationalPicture(
-    eventId: string
-  ): Promise<{ ok: boolean; data?: OperationalPictureResponse; error?: string }> {
-    return this.fetchJson<OperationalPictureResponse>(`/events/${eventId}/command/operational-picture`);
+  async getOperationalPicture(eventId: string, signal?: AbortSignal) {
+    return this.fetchJson<OperationalPictureResponse>(`/events/${eventId}/command/operational-picture`, signal);
   }
 
   async createSitrep(

@@ -201,6 +201,15 @@ async function checkResourceHistoryScreens(browser, base) {
     return route.fulfill({json:[firstIncident,secondIncident]});
    }
    if(path==='/api/events/'+event+'/incidents/'+id)return route.fulfill({json:{id,eventId:event,title:'Ukázkový incident',incidentNumber:'INC-41',status:'REPORTED',priority:'HIGH',createdAt:stamp,updatedAt:stamp,relatedResources:[],relationships:[],linkedResources:[]}});
+   if(path==='/api/events/'+event+'/tasks/my-work'){
+    const query=new URL(route.request().url()).searchParams;
+    const kind=query.get('kind');
+    const section=kind==='LAB_ANALYSIS'?'lab':'forensics';
+    const title=section==='lab'?'Laboratorní žádanka z druhé stránky':'Forenzní žádanka z druhé stránky';
+    return route.fulfill({json:{view:'requested',page:2,limit:50,total:51,availableViews:['personal','requested'],
+      availableKinds:['LAB_ANALYSIS','FORENSIC_ANALYSIS'],availableUnits:[],items:[{id,eventId:event,kind,identifier:'WORK-51',
+        title,status:'APPROVED',dueAt:null,assignedToUserId:null,assignedUnitId:null,updatedAt:stamp,href:'/events/'+event+'/'+section+'/'+id}]}});
+   }
    if(path==='/api/events/'+event+'/lab/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'LAB-41',title:'Ukázkový rozbor',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[]}});
    if(path==='/api/events/'+event+'/forensics/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'FOR-41',priority:'NORMAL',requestedAt:stamp,title:'Ukázková analýza',analysisType:'DOCUMENT',status:forensicEditable?'IN_PROGRESS':'APPROVED',actions:{work:forensicEditable,complete:forensicEditable},purpose:'Zadání zůstává beze změny',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[],findings:'',findingsList:[],indicators:[],acquisitions:[],documents:[]}});
    return route.fulfill({status:404,json:{message:'Only isolated fixture data'}});
@@ -214,6 +223,23 @@ async function checkResourceHistoryScreens(browser, base) {
     assert.equal(await page.getByText('Jiné cvičení',{exact:true}).count(),0);
     console.log(section+': same-operation history entry rendered; other operation omitted.');
    }
+   for(const [section,kind,title,width] of [
+    ['lab','LAB_ANALYSIS','Laboratorní žádanka z druhé stránky',390],
+    ['forensics','FORENSIC_ANALYSIS','Forenzní žádanka z druhé stránky',1440],
+   ]){
+    const queue=base+'/events/'+event+'/my-work?view=requested&kind='+kind+'&page=2';
+    const back=page.getByRole('link',{name:'Zpět do přehledu Moje práce',exact:true});
+    assert.equal(await back.count(),0,'Direct record entry has no My Work return');
+    await page.setViewportSize({width,height:844});
+    await page.goto(queue,{waitUntil:'domcontentloaded'});
+    await page.getByRole('link',{name:new RegExp(title)}).click({timeout:20000});
+    await back.waitFor();
+    assert.equal(new URL(page.url()).pathname,'/events/'+event+'/'+section+'/'+id);
+    await back.click();
+    await page.getByRole('link',{name:new RegExp(title)}).waitFor();
+    assert.equal(page.url(),queue);
+   }
+   await page.setViewportSize({width:1440,height:844});
    const inspector=page.getByRole('complementary',{name:'Detail incidentu',exact:true});
    const incident=base+'/events/'+event+'/incidents/'+id;
    await page.goto(incident,{waitUntil:'domcontentloaded'});

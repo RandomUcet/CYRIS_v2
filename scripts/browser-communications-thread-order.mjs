@@ -33,7 +33,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
      if(path==='/api/preferences/me')return route.fulfill({json:{locale:'en',timezone:'Europe/Prague'}});
      if(path==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
      if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
-     if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[{id:'one-case',resourceType:'CASE',label:'Fixture case 41'},{id:'one-doc',resourceType:'DOCUMENT',label:'Fixture document 42'}],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
+     if(path.endsWith('/communications/directory'))return route.fulfill({json:{users:[],units:[],attachableResources:[{id:'one-case',resourceType:'CASE',label:'Fixture case 41'},{id:'one-doc',resourceType:'DOCUMENT',label:'Fixture document 42'},{id:'one-doc-other',resourceType:'DOCUMENT',label:'Fixture document 43'}],canSendOutboundEmail:false,smtpAvailable:true,smtpMode:'capture'}});
      if(path.endsWith('/communications/threads')){
        const folder=url.searchParams.get('folder'), q=url.searchParams.get('q');
        folderReads.push([folder,q,url.searchParams.get('page')]);
@@ -97,10 +97,14 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'');
    assert.equal(await removeCase.count(),0);
    await draft.fill('Only for earlier thread');
+   const attachmentSearch = page.getByRole('searchbox',{name:'Search recent available records',exact:true});
+   await attachmentSearch.fill('42 fíxture document');
+   assert.deepEqual(await links.locator('option').evaluateAll(options => options.map(option => option.value)),['','one-doc']);
    await links.selectOption('one-doc');
    await removeDoc.waitFor();
    await current.click();await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
    assert.equal(await removeDoc.count(),0);
+   assert.equal(await attachmentSearch.inputValue(),'','Another reply does not reuse this search');
    await removeCase.focus();
    await page.keyboard.press('Enter');
    await removeCase.waitFor({state:'hidden'});
@@ -130,7 +134,14 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    assert.equal(await draft.count(),0);
    await page.getByRole('button',{name:'New message',exact:true}).click();
    await page.getByRole('heading',{name:'Compose internal message',exact:true}).waitFor();
+   const composeBody = page.getByRole('textbox',{name:'Message body',exact:true});
+   await composeBody.fill('Synthetic unsent text');
+   await attachmentSearch.fill('missing');
+   await page.getByRole('status').getByText('No other recent record matches the search.',{exact:true}).waitFor();
+   assert.deepEqual(await links.locator('option').evaluateAll(options => options.map(option => option.value)),['']);
+   await attachmentSearch.fill('41 case');
    await links.selectOption('one-case');
+   assert.equal(await composeBody.inputValue(),'Synthetic unsent text');
    await removeCase.focus();
    await page.keyboard.press('Enter');
    await removeCase.waitFor({state:'hidden'});

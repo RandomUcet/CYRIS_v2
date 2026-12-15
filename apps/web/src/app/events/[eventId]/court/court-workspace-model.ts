@@ -220,6 +220,16 @@ export interface CourtPrintableReportView {
   auditHistory: CourtAuditEntryView[];
 }
 
+export function isCompleteCourtReport(data: CourtPrintableReportView | undefined, eventId: string, id: string): data is CourtPrintableReportView {
+  const c = data?.courtCase;
+  return Boolean(data && data.simulationOnly === true && typeof data.generatedAt === 'string' &&
+    typeof data.generatedBy === 'string' && typeof data.redactionNotice === 'string' &&
+    typeof data.requestsIncluded === 'boolean' &&
+    c && c.id === id && c.eventId === eventId && typeof c.courtCaseNumber === 'string' && typeof c.title === 'string' &&
+    [data.requests,data.disclosures,data.auditHistory,c.parties,c.charges,c.exhibits,c.hearings,c.filings,c.decisions].every(Array.isArray) &&
+    data.requests.every(request => Array.isArray(request?.history)));
+}
+
 /**
  * Produces a clean, UUID-free structured JSON export of ONLY authorized court case data.
  * Strips internal user/account UUID fields while preserving canonical identifiers and provenance.

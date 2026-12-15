@@ -2,8 +2,10 @@
 
 import {labIntakeChecklistV1,LabIntakeChecklistSubmissionSchema,TeamChecklistSubmissionSchema,type LabIntakeAnswer,type LabAnalysisDetail,type ResolvedTeamChecklist} from '@cyris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { AppShell } from '@/components/layout/AppShell';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
@@ -49,6 +51,8 @@ export default function LabAnalysisDetailPage() {
 function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
   const { hasPermission, viewAs, currentUser, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
+  const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
+  const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const copy = labDetailCopy[locale];
 
   const [activeTab, setActiveTab] = useState<'workflow' | 'evidence' | 'timeline'>('workflow');
@@ -428,6 +432,11 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
           leadLabel={copy.record.analyst}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {/* Use a document navigation for dirty drafts so the existing unload guard applies. */}
+              {workReturnHref && (labDraftDirty
+                ? <a className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</a>
+                : <Link className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</Link>
+              )}
               {analysisData.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/lab/'+analysisId+'/print'}
                 target="_blank" rel="noopener noreferrer">{copy.print}</Link>}
               <button

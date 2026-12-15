@@ -6,6 +6,9 @@ export async function checkSupportFilterState(browser, base, width = 390) {
   const user='cd57f421-0b69-4c64-bc80-cd924a5cdb02';
   const id='cd57f421-0b69-4c64-bc80-cd924a5cdb03';
   const secondId='cd57f421-0b69-4c64-bc80-cd924a5cdb04';
+  const createdId='cd57f421-0b69-4c64-bc80-cd924a5cdb05';
+  const createdTitle='Nová syntetická žádost';
+  let creates=0;
   const secondTitle='Druhá fiktivní žádost';
   let selectedRead='pending', releaseSelected;
   const slowSelected=new Promise(resolve=>releaseSelected=resolve);
@@ -30,6 +33,10 @@ export async function checkSupportFilterState(browser, base, width = 390) {
         revision=3;
         return route.fulfill({json:{id}});
       }
+      if(u.pathname==='/api'+path && route.request().method()==='POST'){
+        creates++;
+        return route.fulfill({json:{id:createdId}});
+      }
       if(route.request().method()!=='GET'){errors.push('Unexpected support write');return route.abort();}
       if(u.pathname==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'support@example.invalid',displayName:'Testovací účastník'},memberships:[{eventId:event,status:'ACTIVE',permissions:['event.read','support.read'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
       if(u.pathname==='/api/events')return route.fulfill({json:[{id:event,name:'Ukázková operace',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'}]});
@@ -45,7 +52,10 @@ export async function checkSupportFilterState(browser, base, width = 390) {
         if(selectedId===id&&revision===2){seeRevision();await revisionHeld;}
         if(selectedId===secondId&&selectedRead==='pending')await slowSelected;
         if(selectedId===secondId&&selectedRead==='failed')return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});
-        const selectedThread=selectedId===id?{
+        const selectedThread=selectedId===createdId&&creates===1?{
+          id:createdId,subject:createdTitle,category:'NAVIGATION',status:'OPEN',
+          updatedAt:now,requesterId:user,revision:1,messages:[],
+        }:selectedId===id?{
           id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,
           requesterName:'Testovací účastník',revision,messages:[
             {id:'m1',authorKind:'PARTICIPANT',body:'První text',createdAt:'2026-12-10T22:50:00.000Z'},
@@ -148,6 +158,23 @@ export async function checkSupportFilterState(browser, base, width = 390) {
     await send.click();
     await page.waitForFunction(()=>document.querySelector('.helpdesk-reply textarea')?.value==='');
     assert.deepEqual(replies.map(r=>r.expectedRevision),[1,2]);
+    await filter.selectOption('TECHNICAL');
+    await empty.waitFor();
+    await Promise.all([
+      page.waitForRequest(req=>req.url().includes('/api'+path+'?')&&new URL(req.url()).searchParams.get('q')==='bez shody'),
+      search.fill('bez shody'),
+    ]);
+    await empty.waitFor();
+    await page.getByRole('button',{name:'Napsat podpoře',exact:true}).first().click();
+    await pane.getByLabel('Předmět',{exact:true}).fill(createdTitle);
+    await pane.getByLabel('S čím potřebujete pomoci?',{exact:true}).fill('Syntetický popis');
+    await pane.getByRole('button',{name:'Odeslat žádost',exact:true}).click();
+    await pane.getByRole('heading',{name:createdTitle,exact:true}).waitFor();
+    assert.equal(creates,1);
+    assert.equal(await filter.inputValue(),'TECHNICAL');
+    assert.equal(await search.inputValue(),'bez shody');
+    assert.equal(await waitingStatus.getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:new RegExp(createdTitle)}).count(),0);
     assert.deepEqual(errors,[]);
     console.log('Support follow-up: a revision conflict preserves the draft and prevents further writes until the conversation reloads.');
     console.log('Support conversation: selected request distinguishes pending, failed and unavailable reads; retry and drafts keep their identities.');

@@ -809,6 +809,9 @@ export class EvaluationService {
     if (filters.objectiveId) {
       whereConditions.push(eq(evaluationObservations.objectiveId, filters.objectiveId));
     }
+    if (filters.criterionId) {
+      whereConditions.push(eq(evaluationObservations.criterionId, filters.criterionId));
+    }
     if (filters.targetUnitId) {
       whereConditions.push(eq(evaluationObservations.targetUnitId, filters.targetUnitId));
     }
