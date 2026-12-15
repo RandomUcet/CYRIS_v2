@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -80,16 +80,34 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const [observationResult, setObservationResult] = useState<ObservationResult | ''>('');
   const [observationSearch, setObservationSearch] = useState('');
   const observationSearchInput = useRef<HTMLInputElement>(null);
+  const observationParams = useSearchParams();
+  const objectiveFilter = objectives.find(item => item.id === observationParams.get('objective'));
+  const objectiveCriteria = objectiveFilter?.criteria ?? [];
+  const criterionFilter = objectiveCriteria.find(item => item.id === observationParams.get('criterion'));
+  const observationsPath = `/events/${eventId}/evaluation/observations`;
+  const observationScopeHref = (objectiveId = '', criterionId = '') => {
+    const params = new URLSearchParams();
+    if (objectiveId) params.set('objective', objectiveId);
+    if (objectiveId && criterionId) params.set('criterion', criterionId);
+    return params.size ? `${observationsPath}?${params}` : observationsPath;
+  };
+  const setObservationScope = (objectiveId = '', criterionId = '') => {
+    window.history.replaceState(null, '', observationScopeHref(objectiveId, criterionId));
+  };
+  const matchesScope = (item: EvaluationObservationItem) =>
+    (!objectiveFilter || item.objectiveId === objectiveFilter.id) &&
+    (!criterionFilter || item.criterionId === criterionFilter.id);
   const searchTerms = foldObservation(observationSearch.trim()).split(/\s+/).filter(Boolean);
   const matchesSearch = (item: EvaluationObservationItem) => {
     const searchable = foldObservation([item.note, item.relatedResourceIdentifier, item.relatedResourceTitle].filter(Boolean).join(' '));
     return searchTerms.every(term => searchable.includes(term));
   };
   const visibleObservations = observations.filter(item =>
-    (!observationResult || item.result === observationResult) && matchesSearch(item));
+    (!observationResult || item.result === observationResult) && matchesScope(item) && matchesSearch(item));
   const resetObservationFilters = () => {
     setObservationSearch('');
     setObservationResult('');
+    setObservationScope();
     observationSearchInput.current?.focus();
   };
   const limitedObservations = observations.length >= OBSERVATION_WINDOW;
@@ -116,10 +134,10 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const focusSavedObservation = useRef(false);
 
   useEffect(() => {
-    if (!focusSavedObservation.current) return;
+    if (!focusSavedObservation.current || !savedObservationRow.current) return;
     focusSavedObservation.current = false;
-    savedObservationRow.current?.focus();
-  }, [observationResult, observationSearch]);
+    savedObservationRow.current.focus();
+  }, [observationResult, observationSearch, objectiveFilter?.id, criterionFilter?.id]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modal: Add Objective
@@ -535,6 +553,22 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                       {Object.entries(copy.results).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {objectives.length > 0 && <label>
+                    <span>{local('Filtrovat podle cíle', 'Filter by objective', 'Nach Ziel filtern', 'Filtruj według celu')}</span>
+                    <select className="field-input" value={objectiveFilter?.id ?? ''}
+                      onChange={event => setObservationScope(event.target.value)}>
+                      <option value="">{local('Všechny cíle', 'All objectives', 'Alle Ziele', 'Wszystkie cele')}</option>
+                      {objectives.map(item => <option key={item.id} value={item.id}>{item.code} — {item.title}</option>)}
+                    </select>
+                  </label>}
+                  {objectiveCriteria.length > 0 && <label>
+                    <span>{local('Filtrovat podle kritéria', 'Filter by criterion', 'Nach Kriterium filtern', 'Filtruj według kryterium')}</span>
+                    <select className="field-input" value={criterionFilter?.id ?? ''}
+                      onChange={event => setObservationScope(objectiveFilter?.id, event.target.value)}>
+                      <option value="">{local('Všechna kritéria', 'All criteria', 'Alle Kriterien', 'Wszystkie kryteria')}</option>
+                      {objectiveCriteria.map(item => <option key={item.id} value={item.id}>{item.description}</option>)}
+                    </select>
+                  </label>}
                   {(limitedObservations || observationPage > 1) && <p>{local(
                     'Hledání a filtry platí pro tuto stránku.',
                     'Search and filters apply to this page.',
@@ -549,7 +583,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 </div>
               ) : visibleObservations.length === 0 ? (
                 <div className={styles.logNoMatch}>
-                  <p>{searchTerms.length ? copy.noSearchMatch : copy.noAssessmentMatch}</p>
+                  <p>{searchTerms.length || objectiveFilter ? copy.noSearchMatch : copy.noAssessmentMatch}</p>
                   <button type="button" className="btn btn-ghost" onClick={resetObservationFilters}>{copy.resetObservationFilters}</button>
                 </div>
               ) : (
@@ -675,6 +709,7 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                     onClick={() => {
                       focusSavedObservation.current = true;
                       if (savedObservation && !matchesSearch(savedObservation)) setObservationSearch('');
+                      if (!matchesScope(savedObservation)) setObservationScope();
                       setObservationResult(savedObservation.result ?? '');
                     }}>
                     {copy.showSaved}
@@ -888,6 +923,9 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                       <td role="cell" className={styles.objectiveName}>
                         <strong>{obj.title}</strong>
                         {obj.description && <div className={styles.objectiveDescription}>{obj.description}</div>}
+                        <Link className={styles.observationScopeLink} href={observationScopeHref(obj.id)} aria-label={`${copy.observations}: ${obj.code} — ${obj.title}`}>
+                          {copy.observations}
+                        </Link>
                       </td>
                       <td role="cell">
                         <span className={styles.mobileObjectiveLabel} aria-hidden="true">{objective.category}</span>
@@ -904,6 +942,9 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                             <div key={c.id} style={{ overflowWrap: 'anywhere' }}>
                               <div style={{ color: 'var(--color-text-main)' }}>{c.description}</div>
                               <small>{measurementLabels[c.measurementType]}{c.maximumScore != null ? ` · ${maximumLabel}: ${c.maximumScore}` : ''}</small>
+                              <Link className={styles.observationScopeLink} href={observationScopeHref(obj.id, c.id)} aria-label={`${copy.observations}: ${obj.code} — ${c.description}`}>
+                                {copy.observations}
+                              </Link>
                             </div>
                           ))}
                           {obj.criteria.length === 0 && <span>0</span>}

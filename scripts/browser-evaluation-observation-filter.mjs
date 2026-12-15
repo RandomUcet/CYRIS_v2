@@ -67,7 +67,10 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
         if (url.searchParams.get('page') === '2') return route.fulfill({json:[{
           ...observations[1],id:'older-entry',note:'Starší pozorování na druhé stránce',
         }]});
-        return route.fulfill({json: rubricMode ? (criterionObservation ? [criterionObservation] : []) : observations});
+        return route.fulfill({json: rubricMode ? (criterionObservation ? [criterionObservation,
+          {...criterionObservation,id:'other-criterion-note',criterionId:'criterion-unobserved',note:'Pozorování jiného kritéria'},
+          {...criterionObservation,id:'general-note',objectiveId:null,criterionId:null,note:'Obecné pozorování mimo cíl'},
+        ] : []) : observations});
       }
       return route.fulfill({status: 404, json: {message: 'Not mocked'}});
     });
@@ -208,6 +211,22 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     await page.getByText(longNote,{exact:true}).waitFor();
     assert.equal(criterionObservation.criterionId,'criterion-new');
     assert.equal(criterionObservation.score,0);
+    const postsBeforeFiltering = writes.length;
+    await page.goto(base+root,{waitUntil:'domcontentloaded'});
+    await page.getByRole('link',{name:/Pozorování: OBJ-71 — Čitelnost předávacího protokolu/}).press('Enter');
+    const objectiveFilter = page.getByRole('combobox',{name:'Filtrovat podle cíle',exact:true});
+    const criterionFilter = page.getByRole('combobox',{name:'Filtrovat podle kritéria',exact:true});
+    await page.getByText(longNote,{exact:true}).waitFor();
+    assert.equal(await objectiveFilter.inputValue(),objective.id);
+    assert.equal(await criterionFilter.inputValue(),'criterion-new');
+    assert.equal(await page.getByText('Pozorování jiného kritéria',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Obecné pozorování mimo cíl',{exact:true}).count(),0);
+    await criterionFilter.selectOption('');
+    await page.getByText('Pozorování jiného kritéria',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Obecné pozorování mimo cíl',{exact:true}).count(),0);
+    await objectiveFilter.selectOption('');
+    await page.getByText('Obecné pozorování mimo cíl',{exact:true}).waitFor();
+    assert.equal(writes.length,postsBeforeFiltering);
     await page.goto(base+root+'/after-action',{waitUntil:'domcontentloaded'});
     const screen=page.locator('#workspace-main');
     await screen.getByText(longNote,{exact:true}).waitFor();
