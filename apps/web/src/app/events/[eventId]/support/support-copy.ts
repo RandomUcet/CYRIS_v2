@@ -52,6 +52,7 @@ export interface SupportCopy {
   resolveError: string;
   assignError: string;
   assignmentChanged: string;
+  conversationChanged: string;
   claimRequest: string;
   assignedResponder: string;
   assignAria: string;
@@ -125,6 +126,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     resolveError: 'Žádost se nepodařilo uzavřít. Zkontrolujte poslední zprávy a zkuste to znovu.',
     assignError: 'Přiřazení se nezdařilo.',
     assignmentChanged: 'Žádost se mezitím změnila. Ověřte aktuální přiřazení, než to zkusíte znovu.',
+    conversationChanged: 'Žádost se mezitím změnila. Před dalším pokusem zkontrolujte aktuální konverzaci.',
     claimRequest: 'Převzít žádost',
     assignedResponder: 'Přiřazeno podpoře',
     assignAria: 'Přiřadit žádost členovi podpory',
@@ -205,6 +207,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     resolveError: 'The request could not be resolved. Check the latest messages and try again.',
     assignError: 'Assignment failed.',
     assignmentChanged: 'The request changed. Check its current assignment before trying again.',
+    conversationChanged: 'The request changed. Review the current conversation before trying again.',
     claimRequest: 'Take this request',
     assignedResponder: 'Assigned responder',
     assignAria: 'Assign support request',
@@ -285,6 +288,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     resolveError: 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.',
     assignError: 'Zuweisung fehlgeschlagen.',
     assignmentChanged: 'Die Anfrage wurde geändert. Prüfen Sie die aktuelle Zuweisung vor einem neuen Versuch.',
+    conversationChanged: 'Die Anfrage wurde geändert. Prüfen Sie vor einem neuen Versuch den aktuellen Gesprächsverlauf.',
     claimRequest: 'Anfrage übernehmen',
     assignedResponder: 'Zugewiesener Bearbeiter',
     assignAria: 'Support-Anfrage zuweisen',
@@ -365,6 +369,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     resolveError: 'Nie udało się zamknąć zgłoszenia. Spróbuj ponownie.',
     assignError: 'Przypisanie nie powiodło się.',
     assignmentChanged: 'Zgłoszenie się zmieniło. Sprawdź bieżące przypisanie przed kolejną próbą.',
+    conversationChanged: 'Zgłoszenie się zmieniło. Przed kolejną próbą sprawdź aktualną rozmowę.',
     claimRequest: 'Przejmij zgłoszenie',
     assignedResponder: 'Przypisany operator',
     assignAria: 'Przypisz zgłoszenie wsparcia',
