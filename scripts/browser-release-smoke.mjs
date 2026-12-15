@@ -1237,7 +1237,16 @@ try{
   await requester.page.getByRole('button',{name:/My requests and results|Moje žádanky a výsledky/}).click();
   const outgoing=requester.page.locator('.my-work-item').filter({has:requester.page.getByText(analysis.analysisNumber,{exact:true})});
   await outgoing.waitFor();
-  assert.equal(await outgoing.getAttribute('href'),'/events/'+fixture.event+'/forensics/'+analysis.id);
+  const requestedQueue=eventRoot+'/my-work?view=requested';
+  const outgoingHref='/events/'+fixture.event+'/forensics/'+analysis.id+'?view=requested&from=my-work';
+  assert.equal(await outgoing.getAttribute('href'),outgoingHref);
+  await outgoing.getByText('Approved report',{exact:false}).waitFor();
+  await outgoing.click();
+  await requester.page.waitForURL(new URL(outgoingHref,base).href);
+  const returnToRequests=requester.page.getByRole('link',{name:/^(Back to My Work|Zpět do přehledu Moje práce)$/});
+  assert.equal(await returnToRequests.getAttribute('href'),'/events/'+fixture.event+'/my-work?view=requested');
+  await returnToRequests.click();
+  await requester.page.waitForURL(requestedQueue);
   await outgoing.getByText('Approved report',{exact:false}).waitFor();
   await requester.page.screenshot({path:join(output,'specialist-requester-result.png'),fullPage:true});
   // Independent chemical laboratory workflow, using real canonical roles.
