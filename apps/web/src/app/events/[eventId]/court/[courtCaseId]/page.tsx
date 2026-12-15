@@ -51,6 +51,7 @@ import { courtApi } from '../court-api';
 import {
   buildCourtResourceHref,
   buildSanitizedCourtExport,
+  isCompleteCourtReport,
   formatHumanLabel,
   resolveCourtRoleProfile,
   type CourtDisclosureView,
@@ -305,8 +306,8 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
   const handleExportJson = async () => {
     setBannerError(null);
     const res = await courtApi.getPrintableReport(eventId, courtCaseId);
-    if (!res.ok || !res.data) {
-      setBannerError(res.error || 'Unable to export case summary');
+    if (!res.ok || !isCompleteCourtReport(res.data,eventId,courtCaseId)) {
+      setBannerError(tr([401,403,404].includes(res.status ?? 0) ? 'print.unavailable' : 'print.failed'));
       return;
     }
     const payload = buildSanitizedCourtExport(res.data);

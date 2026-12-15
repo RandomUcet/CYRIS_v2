@@ -1673,12 +1673,12 @@ try{
     const unrelatedCourt=await login(fixture.requesterEmail);
     try {
       await unrelatedCourt.page.goto(printUrl);
-      await unrelatedCourt.page.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+      await unrelatedCourt.page.getByRole('alert').filter({hasText:/Tiskový náhled tohoto spisu není dostupný|Print preview for this case is not available/}).waitFor();
       assert.equal(await unrelatedCourt.page.locator('.cyris-print-root').count(),0);
       assert.equal(await unrelatedCourt.page.getByText(ruling,{exact:true}).count(),0);
     } finally {await unrelatedCourt.context.close();}
     await jp.goto(base+'/events/'+fixture.foreign+'/court/'+legal.id+'/print');
-    await jp.getByRole('alert').filter({hasText:'Nelze zobrazit tiskový náhled'}).waitFor();
+    await jp.getByRole('alert').filter({hasText:/Tiskový náhled tohoto spisu není dostupný|Print preview for this case is not available/}).waitFor();
     assert.equal(await jp.locator('.cyris-print-root').count(),0);
     assert.equal(await jp.getByText(ruling,{exact:true}).count(),0);
 
