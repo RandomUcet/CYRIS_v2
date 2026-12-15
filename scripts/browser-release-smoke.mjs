@@ -1676,9 +1676,13 @@ try{
     };
     const recentInfo={...scopedNotice,id:'00000000-0000-4000-8000-000000000093',severity:'INFO',
       templateParams:{title:'Běžná zpráva',description:'Pouze pro přehled.'}};
+    let noticeMode='ready';
     const projectedNotices=route=>{
       assert.equal(route.request().method(),'GET');
       const scoped=new URL(route.request().url()).searchParams.get('eventId')===fixture.event;
+      if(scoped&&noticeMode==='outage')return route.fulfill({status:503,json:{message:'Only synthetic notifications'}});
+      if(scoped&&noticeMode==='denied')return route.fulfill({status:403,json:{message:'Only synthetic notifications'}});
+      if(scoped&&noticeMode==='malformed')return route.fulfill({json:{unreadCount:0}});
       return route.fulfill({json:{unreadCount:scoped?2:0,newItems:scoped?[scopedNotice,recentInfo]:[],earlierItems:[]}});
     };
     try {
@@ -1702,6 +1706,31 @@ try{
       assert.equal(await panel.getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
       assert.ok(await search.evaluate(el=>document.activeElement===el),'clearing filters restores focus to notification search');
       assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'mobile notification center fits without horizontal scrolling');
+      const refreshNotices=panel.getByRole('button',{name:'Refresh',exact:true});
+      const retryNotices=panel.getByRole('button',{name:'Retry request',exact:true});
+      const staleNotices=panel.getByRole('alert').getByText(/Previous entries may be outdated/);
+      const accessUnavailable=panel.getByRole('alert').filter({hasText:'Access to these notifications is unavailable.'});
+      noticeMode='outage';
+      await refreshNotices.click();
+      await staleNotices.waitFor();
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      assert.equal(await panel.getByRole('button',{name:'Mark Read',exact:true}).first().isEnabled(),false);
+      assert.equal(await panel.getByRole('button',{name:'Unread (2)',exact:true}).count(),0);
+      noticeMode='denied';
+      await retryNotices.press('Enter');
+      await accessUnavailable.waitFor();
+      assert.equal(await panel.getByText('Říční štáb',{exact:true}).count(),0);
+      assert.equal(await trigger.locator('[aria-label="2"]').count(),0);
+      noticeMode='malformed';
+      const malformedResponse=noticePage.waitForResponse(r=>matchesNotice(new URL(r.url()))&&r.ok());
+      await retryNotices.click();
+      await malformedResponse;
+      await accessUnavailable.waitFor();
+      assert.equal(await panel.getByText('No notifications requiring attention',{exact:true}).count(),0);
+      noticeMode='ready';
+      await retryNotices.click();
+      await panel.getByText('Říční štáb',{exact:true}).waitFor();
+      await accessUnavailable.waitFor({state:'hidden'});
       await noticePage.screenshot({path:join(output,'notification-center-filter-mobile.png'),fullPage:true});
       await search.press('Escape');
       await panel.waitFor({state:'hidden'});
