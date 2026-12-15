@@ -15,7 +15,7 @@ export async function checkExconInjectLink(browser, base, width = 390) {
  const otherMessageId='8dfeda92-56aa-4ba3-bdf6-27d23722dd45';
  const plan={id:messageId,eventId:event,title:'Stejný název zprávy',message:'Text vybrané zprávy',kind:'INFO',audience:'ALL',status:'SENT',scheduledAt:now,deliveredCount:1};
  dashboard.upcomingBroadcasts=[{id:messageId,title:plan.title,kind:plan.kind,audience:plan.audience,scheduledAt:now,unitName:null}];
- let denied=false, planStatus=200, planPresent=true;
+ let denied=false, planStatus=200, planPresent=true, snapshotMode='valid';
  const errors=[];
  try {
   await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
@@ -28,7 +28,12 @@ export async function checkExconInjectLink(browser, base, width = 390) {
    if(path==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
    if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
    if(path==='/api/notifications')return route.fulfill({json:{unreadCount:0,newItems:[],earlierItems:[]}});
-   if(path.endsWith('/command/excon'))return route.fulfill({json:dashboard});
+   if(path.endsWith('/command/excon')) {
+     if(snapshotMode==='denied') return route.fulfill({status:403,json:{message:'Only synthetic denial'}});
+     if(snapshotMode==='incomplete') return route.fulfill({json:{event:operation}});
+     if(snapshotMode==='foreign') return route.fulfill({json:{...dashboard,event:{...operation,id:foreignId,name:'Jiná operace'}}});
+     return route.fulfill({json:dashboard});
+   }
    if(path.endsWith('/notifications/teams')||path.endsWith('/notifications/broadcasts'))return route.fulfill({json:[]});
    if(path.endsWith('/notifications/audience'))return route.fulfill({json:{eligible:1,kind:'INFO',audience:'ALL',unitId:null}});
    if(path.endsWith('/notifications/plans')) {
@@ -44,6 +49,39 @@ export async function checkExconInjectLink(browser, base, width = 390) {
   });
   const root=base+'/events/'+event;
   await page.goto(root+'/excon',{timeout:55000,waitUntil:'domcontentloaded'});
+  const currentInject=page.getByRole('link',{name:/Připomenout kontrolu seznamu/});
+  const refreshSnapshot=page.getByRole('button',{name:'Obnovit informace',exact:true});
+  const loadFailure=page.getByRole('alert').getByText(/Přehled EXCON není dostupný/);
+  const staleSnapshot=page.getByRole('alert').getByText(/Zobrazuji poslední dostupný stav/);
+  async function reloadSnapshot(mode) {
+    snapshotMode=mode;
+    await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/command/excon')),
+      refreshSnapshot.click(),
+    ]);
+  }
+  await currentInject.waitFor();
+  await reloadSnapshot('incomplete');
+  await staleSnapshot.waitFor();
+  assert.equal(await currentInject.count(),1);
+  assert.equal(await page.locator('.excon-console [data-state="stale"]').count(),1);
+  await reloadSnapshot('foreign');
+  await loadFailure.waitFor();
+  await currentInject.waitFor({state:'hidden'});
+  assert.equal(await page.getByText('Jiná operace',{exact:true}).count(),0);
+  assert.equal(await staleSnapshot.count(),0);
+  await reloadSnapshot('valid');
+  await currentInject.waitFor();
+  await reloadSnapshot('denied');
+  await currentInject.waitFor({state:'hidden'});
+  await loadFailure.waitFor();
+  await reloadSnapshot('incomplete');
+  assert.equal(await currentInject.count(),0);
+  assert.equal(await staleSnapshot.count(),0);
+  await reloadSnapshot('valid');
+  await currentInject.waitFor();
+  await loadFailure.waitFor({state:'hidden'});
+  console.log('EXCON overview keeps last known figures only on incomplete data, drops them on denied or foreign responses, and recovers on a complete read.');
   await page.getByRole('tab',{name:/plánované zprávy/i}).click();
   const scheduled=page.getByRole('link',{name:/Stejný název zprávy/});
   await scheduled.click();

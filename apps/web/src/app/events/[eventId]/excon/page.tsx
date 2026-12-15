@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import type { ExconDashboardResponse } from '@cyris/contracts';
+import { ExconDashboardResponseSchema, type ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { exconAttention, exconInfrastructureStatus, snapshotFreshness, type ExconInfrastructureStatus } from '@/lib/excon-workspace';
 import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
@@ -157,19 +157,21 @@ function DashboardPage({ eventId }: { eventId: string }) {
     try {
       const result = await apiClient.getExconDashboard(eventId, controller.signal);
       if (generation.current !== request) return;
-      if (result.ok && result.data?.event.id===eventId) {
-        setSnapshot(result.data);
+      const parsed = result.ok ? ExconDashboardResponseSchema.safeParse(result.data) : null;
+      if (parsed?.success && parsed.data.event.id === eventId) {
+        setSnapshot(parsed.data);
         setNow(Date.now());
         setError('');
       } else {
-        if (result.status === 401 || result.status === 403 || result.status === 404 || result.ok) {
+        const responseEventId = result.ok ? result.data?.event?.id : null;
+        if ([401, 403, 404].includes(result.status ?? 0) || (responseEventId && responseEventId !== eventId)) {
           setSnapshot(null);
         }
-        setError(result.error || copyRef.current.loadError);
+        setError(copyRef.current.loadError);
       }
-    } catch (err) {
+    } catch {
       if (!controller.signal.aborted && generation.current === request) {
-        setError(err instanceof Error ? err.message : copyRef.current.connectionError);
+        setError(copyRef.current.connectionError);
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -333,7 +335,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
               <span className={styles.scopePill}>{copy.exerciseScopeTag}</span>
             </div>
             <p className={styles.subtitle}>
-              <span>{snapshot ? snapshot.event.name : copy.loadingOperation}</span>
+              <span>{snapshot ? snapshot.event.name : error ? '' : copy.loadingOperation}</span>
               {snapshot && <span>· {t('status.' + snapshot.event.status.toLowerCase())}</span>}
             </p>
           </div>
