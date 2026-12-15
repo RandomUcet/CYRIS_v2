@@ -22,6 +22,7 @@ import {
   roleAssignments,
   resources,
   cases,
+  documents,
   auditEvents,
   internalThreads,
   internalMessages,
@@ -63,6 +64,7 @@ skipWithoutVerifiedDatabase(
     const policeRoleId = generateId();
     const exconRoleId = generateId();
     const restrictedCaseId = generateId();
+    const restrictedDocumentId = generateId();
 
     const alice = { id: aliceId, status: 'ACTIVE', email: 'alice@example.invalid', displayName: 'Alice Police' } as any;
     const bob = { id: bobId, status: 'ACTIVE', email: 'bob@example.invalid', displayName: 'Bob Medic' } as any;
@@ -129,6 +131,7 @@ skipWithoutVerifiedDatabase(
       ]);
       await tx.insert(rolePermissions).values([
         { roleId: policeRoleId, permissionKey: Permissions.CASE_READ, scope: 'EVENT' },
+        { roleId: policeRoleId, permissionKey: Permissions.DOCUMENT_READ, scope: 'EVENT' },
         { roleId: exconRoleId, permissionKey: Permissions.COMMUNICATION_EMAIL_SEND, scope: 'EVENT' },
       ]);
       await tx.insert(roleAssignments).values([
@@ -154,6 +157,16 @@ skipWithoutVerifiedDatabase(
         owningUnitId: unitAId,
       });
 
+      await tx.insert(resources).values({
+        id: restrictedDocumentId, eventId, resourceType: 'document', visibility: 'UNIT',
+        owningUnitId: unitAId, ownerUserId: aliceId,
+      });
+      await tx.insert(documents).values({
+        id: restrictedDocumentId, eventId, title: 'Synthetic shared subject', documentNumber: 'DOC-0043',
+        originalFilename: 'fixture.txt', mimeType: 'text/plain', byteSize: 1,
+        objectKey: 'fixture/communications-document', sha256: '0'.repeat(64),
+      });
+
       const provider = { client: tx } as any;
       const auth = new AuthorizationService(provider);
       const audit = new AuditService(provider);
@@ -168,6 +181,10 @@ skipWithoutVerifiedDatabase(
       assert.equal(dir.canSendOutboundEmail, false);
       assert.ok(dir.users.some((u) => u.id === bobId && !('email' in u)));
       assert.ok(dir.attachableResources.some((r) => r.id === restrictedCaseId));
+      assert.equal(dir.attachableResources.find(r => r.id === restrictedDocumentId)?.label,
+        'DOC-0043 · Synthetic shared subject');
+      assert.ok(!(await service.getDirectory(eventId, bob)).attachableResources.some(r => r.id === restrictedDocumentId));
+
 
       // 3. Draft lifecycle -> edit -> send with scoped restricted case link to Bob's unit!
       const draftThread = await service.createMessage(eventId, alice, {

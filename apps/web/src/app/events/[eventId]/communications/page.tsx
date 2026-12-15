@@ -18,6 +18,7 @@ import type {
   OutboundReconciliationResolution,
 } from '@cyris/contracts';
 import { getCommunicationsCopy } from './communications-copy';
+import { CommunicationAttachmentPicker } from './attachment-picker';
 import styles from './communications.module.css';
 
 export default function CommunicationsPage() {
@@ -986,25 +987,11 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                     />
                   </label>
                   {directory && directory.attachableResources.length > 0 && (
-                    <label className={styles.field}>
-                      {copy.linkedRecordsLabel}
-                      <select
-                        ref={composeLinkPicker}
-                        value=""
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          if (id) setComposeLinks((prev) => (prev.includes(id) ? prev : [...prev, id]));
-                          e.target.value = '';
-                        }}
-                      >
-                        <option value="">{copy.addLinkPlaceholder}</option>
-                        {directory.attachableResources.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            [{r.resourceType}] {r.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <CommunicationAttachmentPicker
+                      resources={directory.attachableResources} selected={composeLinks} copy={copy}
+                      selectRef={composeLinkPicker} disabled={busy}
+                      onSelect={id => setComposeLinks(prev => prev.includes(id) ? prev : [...prev, id])}
+                    />
                   )}
                   {composeLinks.length > 0 && (
                     <div className={styles.chipRow}>
@@ -1210,25 +1197,11 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                         />
                       </label>
                       {directory && directory.attachableResources.length > 0 && (
-                        <label className={styles.field}>
-                          {copy.linkedRecordsLabel}
-                          <select
-                            ref={replyLinkPicker}
-                            value=""
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              if (id) updateReply((draft) => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] });
-                              e.target.value = '';
-                            }}
-                          >
-                            <option value="">{copy.addLinkPlaceholder}</option>
-                            {directory.attachableResources.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                [{r.resourceType}] {r.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <CommunicationAttachmentPicker key={replyKey}
+                          resources={directory.attachableResources} selected={replyLinks} copy={copy}
+                          selectRef={replyLinkPicker} disabled={busy}
+                          onSelect={id => updateReply(draft => draft.links.includes(id) ? draft : { ...draft, links: [...draft.links, id] })}
+                        />
                       )}
                       {replyLinks.length > 0 && (
                         <div className={styles.chipRow}>
