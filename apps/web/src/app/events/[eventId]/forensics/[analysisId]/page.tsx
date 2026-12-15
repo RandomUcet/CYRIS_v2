@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
@@ -56,7 +56,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const {viewAs}=useAuth();
   const { formatTime, locale } = usePreferences();
   const cs=locale==='cs';
-  const tr=(cz:string,en:string)=>cs?cz:en;
+  const tr=(cz:string,en:string,de=en,pl=en)=>cs?cz:locale==='de'?de:locale==='pl'?pl:en;
 
   const [activeTab, setActiveTab] = useState<'overview' | 'evidence' | 'findings' | 'indicators' | 'acquisitions' | 'documents' | 'timeline' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -71,6 +71,14 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const [methodology, setMethodology] = useState('');
   const [findingsText, setFindingsText] = useState('');
   const [conclusion, setConclusion] = useState('');
+  const conclusionInput = useRef<HTMLTextAreaElement>(null);
+  const focusConclusion = useRef(false);
+  useEffect(() => {
+    if (activeTab === 'overview' && focusConclusion.current && conclusionInput.current) {
+      focusConclusion.current = false;
+      conclusionInput.current.focus();
+    }
+  }, [activeTab]);
   const [savingOverview, setSavingOverview] = useState(false);
   const [actionMessage,setActionMessage]=useState<ActionMessage|null>(null);
   const fail=(message:string)=>setActionMessage({kind:'error',message});
@@ -223,7 +231,12 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
 
   const handleUpdateStatus = async (status: string) => {
     if(mutationBusy)return;
-    if(status==='COMPLETED'&&!conclusion.trim()){setActiveTab('overview');fail(tr('Před dokončením vyplňte závěr reportu.','Enter the report conclusion before completing.'));return;}
+    if(status==='COMPLETED'&&!conclusion.trim()){
+      if (activeTab === 'overview') conclusionInput.current?.focus();
+      else { focusConclusion.current = true; setActiveTab('overview'); }
+      fail(tr('Před dokončením vyplňte závěr protokolu.','Enter the report conclusion before completing.','Geben Sie vor dem Abschluss die Schlussfolgerung ein.','Przed zakończeniem wpisz wnioski do protokołu.'));
+      return;
+    }
     setActionMessage(null);setActionLoading(true);
     try {
       const res = await apiClient.updateForensicStatus(eventId, analysisId, {
@@ -255,7 +268,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
       if (res.ok && res.data) {
         setAnalysis(res.data);
         setMethodology(res.data.methodology??'');setFindingsText(res.data.findings??'');setConclusion(res.data.conclusion??'');
-        setActionMessage({kind:'success',message:tr('Rozpracovaný protokol byl uložen.','Analysis notes saved successfully.')});
+        setActionMessage({kind:'success',message:tr('Rozpracovaný protokol byl uložen.','Analysis notes saved successfully.','Der Berichtsentwurf wurde gespeichert.','Zapisano wersję roboczą raportu.')});
       } else {
         fail(res.error || tr('Protokol se nepodařilo uložit.','Failed to save notes.'));
       }
@@ -343,7 +356,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           { label: 'Forensics', href: `/events/${eventId}/forensics` },
         ]}
       >
-        <LoadingState message="Loading forensic analysis details..." />
+        <LoadingState message={tr('Načítám forenzní analýzu…','Loading forensic analysis details…','Forensische Analyse wird geladen…','Wczytywanie analizy kryminalistycznej…')} />
       </AppShell>
     );
   }
@@ -362,28 +375,28 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   }
 
   const tabs: TabItem[] = [
-    { id: 'overview', label: 'Overview', icon: <Cpu size={14} /> },
+    { id: 'overview', label: tr('Přehled','Overview','Übersicht','Przegląd'), icon: <Cpu size={14} /> },
     {
       id: 'evidence',
-      label: 'Evidence & Devices',
+      label: tr('Důkazy a zařízení','Evidence & Devices','Beweismittel und Geräte','Dowody i urządzenia'),
       count: (analysis.evidenceLinks?.length || 0) + (analysis.deviceLinks?.length || 0),
       icon: <HardDrive size={14} />,
     },
     {
       id: 'findings',
-      label: 'Findings',
+      label: tr('Zjištění','Findings','Befunde','Ustalenia'),
       count: analysis.findingsList?.length || 0,
       icon: <CheckCircle2 size={14} />,
     },
     {
       id: 'acquisitions',
-      label: 'Acquisitions / Hashes',
+      label: tr('Forenzní kopie a kontrolní součty','Acquisitions / Hashes','Sicherungen und Prüfsummen','Kopie i sumy kontrolne'),
       count: analysis.acquisitions?.length || 0,
       icon: <Shield size={14} />,
     },
-    { id: 'documents', label: 'Documents', icon: <FileText size={14} /> },
-    { id: 'timeline', label: 'Timeline', icon: <Clock size={14} /> },
-    { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
+    { id: 'documents', label: tr('Dokumenty','Documents','Dokumente','Dokumenty'), icon: <FileText size={14} /> },
+    { id: 'timeline', label: tr('Časová osa','Timeline','Zeitachse','Oś czasu'), icon: <Clock size={14} /> },
+    { id: 'relations', label: tr('Vazby','Relations','Verknüpfungen','Powiązania'), count: relationships.length, icon: <Share2 size={14} /> },
   ];
 
   return (
@@ -402,21 +415,21 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           status={analysis.status}
           priority={analysis.priority}
           owningUnit={analysis.unitName??'Digital Forensics'}
-          lead={analysis.analystName??'Unassigned'}
-          leadLabel="Examiner"
+          lead={analysis.analystName??tr('Nepřiděleno','Unassigned','Nicht zugewiesen','Nieprzypisano')}
+          leadLabel={tr('Analytik','Examiner','Analyst','Analityk')}
           dates={[
-            { label: 'Requested', value: formatTime(analysis.requestedAt) },
+            { label: tr('Vyžádáno','Requested','Angefordert','Zlecono'), value: formatTime(analysis.requestedAt) },
             ...(analysis.startedAt
-              ? [{ label: 'Started', value: formatTime(analysis.startedAt) }]
+              ? [{ label: tr('Zahájeno','Started','Begonnen','Rozpoczęto'), value: formatTime(analysis.startedAt) }]
               : []),
             ...(analysis.completedAt
-              ? [{ label: 'Completed', value: formatTime(analysis.completedAt) }]
+              ? [{ label: tr('Dokončeno','Completed','Abgeschlossen','Zakończono'), value: formatTime(analysis.completedAt) }]
               : []),
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {analysis.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/forensics/'+analysisId+'/print'}
-                target="_blank" rel="noopener noreferrer">Vytisknout forenzní zprávu</Link>}
+                target="_blank" rel="noopener noreferrer">{tr('Vytisknout forenzní zprávu','Print forensic report','Forensikbericht drucken','Drukuj raport kryminalistyczny')}</Link>}
               {analysis.status === 'REQUESTED' && canAccept && (
                 <button
                   className="btn btn-primary"
@@ -424,7 +437,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   disabled={mutationBusy}
                 >
                   <Check size={14} style={{ marginRight: '6px' }} />
-                  Accept Analysis Request
+                  {tr('Převzít žádanku','Accept Analysis Request','Analyseanfrage übernehmen','Przyjmij zlecenie analizy')}
                 </button>
               )}
               {analysis.status === 'ACCEPTED' && canWork && (
@@ -434,7 +447,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   disabled={mutationBusy}
                 >
                   <Play size={14} style={{ marginRight: '6px' }} />
-                  Start Examination
+                  {tr('Zahájit analýzu','Start Examination','Untersuchung beginnen','Rozpocznij analizę')}
                 </button>
               )}
               {analysis.status === 'IN_PROGRESS' && canComplete && (
@@ -444,7 +457,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   disabled={mutationBusy}
                 >
                   <CheckCircle2 size={14} style={{ marginRight: '6px' }} />
-                  Complete Analysis
+                  {tr('Dokončit analýzu','Complete Analysis','Analyse abschließen','Zakończ analizę')}
                 </button>
               )}
               {analysis.status === 'COMPLETED' && canApprove && (
@@ -455,7 +468,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                   style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
                 >
                   <Award size={14} style={{ marginRight: '6px' }} />
-                  Approve Forensic Report
+                  {tr('Schválit protokol','Approve Forensic Report','Forensikbericht freigeben','Zatwierdź raport')}
                 </button>
               )}
             </div>
@@ -490,6 +503,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
 
         {/* Record Tabs */}
         <RecordTabs
+          ariaLabel={tr('Části analýzy','Record sections','Analysebereiche','Sekcje analizy')}
           tabs={tabs}
           activeTab={activeTab}
           onChange={(t) => setActiveTab(t as any)}
@@ -508,52 +522,52 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div className="card" style={{ padding: '20px' }}>
                   <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '12px' }}>
-                    Forensic Examination Summary
+                    {tr('Forenzní protokol','Forensic Examination Summary','Forensischer Bericht','Raport kryminalistyczny')}
                   </h3>
                   <div style={{ marginBottom: '16px' }}>
                     <div style={{ fontSize: '12px', color: 'var(--color-text-dim)', marginBottom: '4px' }}>
-                      Purpose & Tasking
+                      {tr('Účel a zadání','Purpose & Tasking','Zweck und Auftrag','Cel i zakres zlecenia')}
                     </div>
                     <div style={{ fontSize: '14px', color: 'var(--color-text-bright)' }}>
-                      {analysis.purpose || 'None provided'}
+                      {analysis.purpose || tr('Bez zadání','None provided','Kein Auftrag angegeben','Nie podano zlecenia')}
                     </div>
                   </div>
 
                   <form onSubmit={handleSaveOverview}>
-                    {!canWork&&<p role="status" style={{fontSize:13,color:'var(--color-text-dim)',marginBottom:14}}>{analysis.status==='REQUESTED'?tr('Žádanka čeká na převzetí. Odborný report lze upravit až po převzetí a s příslušným oprávněním.','Request awaits acceptance. Report editing requires acceptance and the appropriate permission.'):tr('Report je v tomto stavu nebo pro vaši roli pouze ke čtení.','Report is read-only in this state or for your role.')}</p>}
+                    {!canWork&&<p role="status" style={{fontSize:13,color:'var(--color-text-dim)',marginBottom:14}}>{analysis.status==='REQUESTED'?tr('Žádanka čeká na převzetí. Odborný report lze upravit až po převzetí a s příslušným oprávněním.','Request awaits acceptance. Report editing requires acceptance and the appropriate permission.','Die Anfrage wartet auf Übernahme. Der Bericht kann erst nach Übernahme mit der nötigen Berechtigung bearbeitet werden.','Zlecenie oczekuje na przyjęcie. Edycja raportu wymaga przyjęcia zlecenia i odpowiednich uprawnień.'):tr('Report je v tomto stavu nebo pro vaši roli pouze ke čtení.','Report is read-only in this state or for your role.','Der Bericht ist in diesem Status oder für Ihre Rolle schreibgeschützt.','W tym stanie lub dla Twojej roli raport jest dostępny tylko do odczytu.')}</p>}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                       <div>
-                        <label className="forensic-report-label" htmlFor="forensic-methodology">Methodology & Toolchain</label>
+                        <label className="forensic-report-label" htmlFor="forensic-methodology">{tr('Metodika a nástroje','Methodology & Toolchain','Methodik und Werkzeuge','Metodologia i narzędzia')}</label>
                         <textarea
                           id="forensic-methodology" className="field-input forensic-report-field"
                           rows={5}
                           value={methodology}
                           onChange={(e) => setMethodology(e.target.value)}
-                          placeholder="e.g. Write blocker acquisition, Volatility 3 memory triage, Autopsy keyword indexing..."
+                          placeholder={tr('Jak jste postupovali a jaké nástroje jste použili?','Describe the method and tools used.','Beschreiben Sie das Vorgehen und die verwendeten Werkzeuge.','Opisz zastosowaną metodę i narzędzia.')}
                           disabled={!canWork||mutationBusy}
                         />
                       </div>
 
                       <div>
-                        <label className="forensic-report-label" htmlFor="forensic-findings">Technical Findings & Artifacts Summary</label>
+                        <label className="forensic-report-label" htmlFor="forensic-findings">{tr('Zjištění','Technical Findings & Artifacts Summary','Technische Befunde','Ustalenia techniczne')}</label>
                         <textarea
                           id="forensic-findings" className="field-input forensic-report-field"
                           rows={6}
                           value={findingsText}
                           onChange={(e) => setFindingsText(e.target.value)}
-                          placeholder="Summary of detected user artifacts, deleted files, network beacons, or malware signatures..."
+                          placeholder={tr('Co jste zjistili a o které podklady se zjištění opírá?','Summarize the findings and their supporting material.','Fassen Sie die Befunde und ihre Grundlagen zusammen.','Podsumuj ustalenia i materiały, na których się opierają.')}
                           disabled={!canWork||mutationBusy}
                         />
                       </div>
 
                       <div>
-                        <label className="forensic-report-label" htmlFor="forensic-conclusion">Forensic Conclusion / Opinion</label>
+                        <label className="forensic-report-label" htmlFor="forensic-conclusion">{tr('Závěr protokolu','Forensic Conclusion / Opinion','Schlussfolgerung des Berichts','Wnioski z analizy')}</label>
                         <textarea
-                          id="forensic-conclusion" className="field-input forensic-report-field"
+                          id="forensic-conclusion" ref={conclusionInput} className="field-input forensic-report-field"
                           rows={5}
                           value={conclusion}
                           onChange={(e) => setConclusion(e.target.value)}
-                          placeholder="Final opinion of the forensic examiner regarding authenticity, intent, and timeline consistency..."
+                          placeholder={tr('Co lze uzavřít a s jakou jistotou?','Summarize your conclusion and any uncertainty.','Fassen Sie die Schlussfolgerung und verbleibende Unsicherheiten zusammen.','Podsumuj wnioski i pozostałe niepewności.')}
                           disabled={!canWork||mutationBusy}
                         />
                       </div>
@@ -561,7 +575,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                       {canWork && (
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                           <button type="submit" className="btn btn-secondary" disabled={!canWork||mutationBusy||!reportDirty}>
-                            {savingOverview ? 'Saving...' : 'Save Overview Notes'}
+                            {savingOverview ? tr('Ukládám…','Saving…','Wird gespeichert…','Zapisywanie…') : tr('Uložit rozpracovaný protokol','Save Overview Notes','Berichtsentwurf speichern','Zapisz wersję roboczą raportu')}
                           </button>
                         </div>
                       )}
@@ -574,27 +588,27 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div className="card" style={{ padding: '16px' }}>
                   <h4 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '12px' }}>
-                    Analysis Metadata
+                    {tr('Údaje o analýze','Analysis Metadata','Analysedaten','Dane analizy')}
                   </h4>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--color-text-dim)' }}>Type:</span>
+                      <span style={{ color: 'var(--color-text-dim)' }}>{tr('Typ:','Type:','Typ:','Rodzaj:')}</span>
                       <span style={{ fontWeight: 500 }}>{analysis.analysisType}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--color-text-dim)' }}>Status:</span>
+                      <span style={{ color: 'var(--color-text-dim)' }}>{tr('Stav:','Status:','Status:','Status:')}</span>
                       <StatusBadge status={analysis.status} />
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--color-text-dim)' }}>Priority:</span>
+                      <span style={{ color: 'var(--color-text-dim)' }}>{tr('Priorita:','Priority:','Priorität:','Priorytet:')}</span>
                       <PriorityBadge priority={analysis.priority} />
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--color-text-dim)' }}>Findings count:</span>
+                      <span style={{ color: 'var(--color-text-dim)' }}>{tr('Počet zjištění:','Findings count:','Anzahl der Befunde:','Liczba ustaleń:')}</span>
                       <span style={{ fontWeight: 500 }}>{analysis.findingsList?.length || 0}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--color-text-dim)' }}>Acquisitions:</span>
+                      <span style={{ color: 'var(--color-text-dim)' }}>{tr('Forenzní kopie:','Acquisitions:','Sicherungen:','Kopie:')}</span>
                       <span style={{ fontWeight: 500 }}>{analysis.acquisitions?.length || 0}</span>
                     </div>
                   </div>

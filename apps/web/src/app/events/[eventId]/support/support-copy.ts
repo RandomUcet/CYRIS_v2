@@ -26,6 +26,7 @@ export interface SupportCopy {
   allStatuses: string;
   activeRequests: string;
   assignedToMe: string;
+  unassignedQueue: string;
   categoryLabel: string;
   categoryFilterAria: string;
   allCategories: string;
@@ -50,6 +51,9 @@ export interface SupportCopy {
   replyError: string;
   resolveError: string;
   assignError: string;
+  assignmentChanged: string;
+  conversationChanged: string;
+  claimRequest: string;
   assignedResponder: string;
   assignAria: string;
   unassigned: string;
@@ -96,6 +100,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Vše',
     activeRequests: 'Aktivní',
     assignedToMe: 'Přiřazené mně',
+    unassignedQueue: 'Nepřiřazené',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Filtrovat podle kategorie',
     allCategories: 'Všechny kategorie',
@@ -120,6 +125,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Odpověď se nepodařilo odeslat. Zkontrolujte poslední zprávy a zkuste to znovu.',
     resolveError: 'Žádost se nepodařilo uzavřít. Zkontrolujte poslední zprávy a zkuste to znovu.',
     assignError: 'Přiřazení se nezdařilo.',
+    assignmentChanged: 'Žádost se mezitím změnila. Ověřte aktuální přiřazení, než to zkusíte znovu.',
+    conversationChanged: 'Žádost se mezitím změnila. Před dalším pokusem zkontrolujte aktuální konverzaci.',
+    claimRequest: 'Převzít žádost',
     assignedResponder: 'Přiřazeno podpoře',
     assignAria: 'Přiřadit žádost členovi podpory',
     unassigned: 'Nepřiřazeno',
@@ -173,6 +181,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'All',
     activeRequests: 'Active',
     assignedToMe: 'Assigned to me',
+    unassignedQueue: 'Unassigned requests',
     categoryLabel: 'Category',
     categoryFilterAria: 'Filter by category',
     allCategories: 'All categories',
@@ -197,6 +206,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'The reply could not be sent. Check the latest messages and try again.',
     resolveError: 'The request could not be resolved. Check the latest messages and try again.',
     assignError: 'Assignment failed.',
+    assignmentChanged: 'The request changed. Check its current assignment before trying again.',
+    conversationChanged: 'The request changed. Review the current conversation before trying again.',
+    claimRequest: 'Take this request',
     assignedResponder: 'Assigned responder',
     assignAria: 'Assign support request',
     unassigned: 'Unassigned',
@@ -250,6 +262,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Alle',
     activeRequests: 'Aktiv',
     assignedToMe: 'Mir zugewiesen',
+    unassignedQueue: 'Nicht zugewiesene Anfragen',
     categoryLabel: 'Kategorie',
     categoryFilterAria: 'Nach Kategorie filtern',
     allCategories: 'Alle Kategorien',
@@ -274,6 +287,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Die Antwort konnte nicht gesendet werden. Prüfen Sie die letzten Nachrichten und versuchen Sie es erneut.',
     resolveError: 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.',
     assignError: 'Zuweisung fehlgeschlagen.',
+    assignmentChanged: 'Die Anfrage wurde geändert. Prüfen Sie die aktuelle Zuweisung vor einem neuen Versuch.',
+    conversationChanged: 'Die Anfrage wurde geändert. Prüfen Sie vor einem neuen Versuch den aktuellen Gesprächsverlauf.',
+    claimRequest: 'Anfrage übernehmen',
     assignedResponder: 'Zugewiesener Bearbeiter',
     assignAria: 'Support-Anfrage zuweisen',
     unassigned: 'Nicht zugewiesen',
@@ -327,6 +343,7 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     allStatuses: 'Wszystkie',
     activeRequests: 'Aktywne',
     assignedToMe: 'Przypisane do mnie',
+    unassignedQueue: 'Nieprzypisane zgłoszenia',
     categoryLabel: 'Kategoria',
     categoryFilterAria: 'Filtruj według kategorii',
     allCategories: 'Wszystkie kategorie',
@@ -351,6 +368,9 @@ const COPY: Record<SupportLocale, SupportCopy> = {
     replyError: 'Nie udało się wysłać odpowiedzi. Sprawdź ostatnie wiadomości i spróbuj ponownie.',
     resolveError: 'Nie udało się zamknąć zgłoszenia. Spróbuj ponownie.',
     assignError: 'Przypisanie nie powiodło się.',
+    assignmentChanged: 'Zgłoszenie się zmieniło. Sprawdź bieżące przypisanie przed kolejną próbą.',
+    conversationChanged: 'Zgłoszenie się zmieniło. Przed kolejną próbą sprawdź aktualną rozmowę.',
+    claimRequest: 'Przejmij zgłoszenie',
     assignedResponder: 'Przypisany operator',
     assignAria: 'Przypisz zgłoszenie wsparcia',
     unassigned: 'Nieprzypisane',

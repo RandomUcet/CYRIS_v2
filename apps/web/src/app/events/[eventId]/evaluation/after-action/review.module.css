@@ -128,6 +128,11 @@
   font-size: 11px;
 }
 
+.observationRecord a {
+  color: var(--color-accent-ops);
+  text-decoration: underline;
+}
+
 .printOnly {
   display: none;
 }

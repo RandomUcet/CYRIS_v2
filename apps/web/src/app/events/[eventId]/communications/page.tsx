@@ -22,6 +22,18 @@ import styles from './communications.module.css';
 
 export default function CommunicationsPage() {
   const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([
+    eventId,
+    currentUser?.user.id,
+    viewAs?.id,
+    currentUser?.memberships.find((membership) => membership.eventId === eventId),
+    currentUser?.platformPermissions,
+  ]);
+  return <CommunicationsWorkspace key={scope} eventId={eventId} />;
+}
+
+function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   const { viewAs } = useAuth();
   const { locale } = usePreferences();
   const tr = (c: string, e: string, d: string, p: string) =>
@@ -53,9 +65,17 @@ export default function CommunicationsPage() {
   const [composing, setComposing] = useState(false);
 
   // Inline draft editing state
-  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
-  const [editDraftSubject, setEditDraftSubject] = useState('');
-  const [editDraftBody, setEditDraftBody] = useState('');
+  const [draftEdits, setDraftEdits] = useState<Record<string, { subject: string; body: string }>>({});
+  const changeDraftEdit = (key: string, value: { subject?: string; body?: string }) => {
+    setDraftEdits((edits) => ({ ...edits, [key]: { ...(edits[key] ?? { subject: '', body: '' }), ...value } }));
+  };
+  const clearDraftEdit = (key: string) => {
+    setDraftEdits((edits) => {
+      const next = { ...edits };
+      delete next[key];
+      return next;
+    });
+  };
 
   // Compose state
   const [composeRecipients, setComposeRecipients] = useState<CommunicationRecipientRef[]>([]);
@@ -141,7 +161,16 @@ export default function CommunicationsPage() {
       try {
         const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
         if (!isCurrent()) return;
-        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)) {
+        if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)
+            && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
+          const lastPage = Math.max(1, Math.ceil(res.data.total / PAGE_SIZE));
+          if (targetPage > lastPage) {
+            // Another user or tab can archive results while this page is open.
+            // Fetch the last available page without changing the folder or query.
+            setFolderLoad({ key, state: 'pending' });
+            setPage(lastPage);
+            return;
+          }
           setThreads(res.data.items);
           setUnreadCount(res.data.unreadCount);
           setFolderCounts(res.data.folderCounts);
@@ -182,7 +211,6 @@ export default function CommunicationsPage() {
     if (busy) return;
     const request = ++threadRequest.current;
     setComposing(false);
-    setEditingDraftId(null);
     setSelectedThreadId(threadId);
     setThreadDetail(null);
     setThreadLoad({ id: threadId, state: retry ? 'retrying' : 'loading' });
@@ -260,19 +288,20 @@ export default function CommunicationsPage() {
     }
   };
 
-  const handleSaveDraftEdit = async (messageId: string) => {
-    if (readOnlyPreview || busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()) return;
+  const handleSaveDraftEdit = async (messageId: string, editKey: string) => {
+    const edit = draftEdits[editKey];
+    if (readOnlyPreview || busy || !edit || edit.subject.trim().length < 2 || !edit.body.trim()) return;
     setBusy(true);
     setErrorMsg('');
     const res = await apiClient.updateInternalDraft(eventId, messageId, {
-      subject: editDraftSubject.trim(),
-      body: editDraftBody.trim(),
+      subject: edit.subject.trim(),
+      body: edit.body.trim(),
     });
     if (!aliveRef.current) return;
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
-      setEditingDraftId(null);
+      clearDraftEdit(editKey);
       setStatusMsg(copy.draftSavedStatus);
       if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
     } else {
@@ -289,7 +318,6 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok && res.data) {
       setThreadDetail(res.data);
-      setEditingDraftId(null);
       setStatusMsg(copy.messageSentStatus);
       setActiveView('SENT');
       setPage(1);
@@ -307,7 +335,6 @@ export default function CommunicationsPage() {
     setBusy(false);
     if (res.ok) {
       setThreadDetail(null);
-      setEditingDraftId(null);
       setSelectedThreadId(null);
       void loadFolder('DRAFTS', searchQuery, page);
     }
@@ -1096,16 +1123,19 @@ export default function CommunicationsPage() {
                           )}
                         </div>
                       )}
-                      {m.status === 'DRAFT' && !readOnlyPreview && (
-                        editingDraftId === m.id ? (
+                      {m.status === 'DRAFT' && !readOnlyPreview && (() => {
+                        const editKey = JSON.stringify([threadDetail.threadId, m.id]);
+                        const edit = draftEdits[editKey];
+                        return edit ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                             <label className={styles.field}>
                               {copy.subjectLabel}
                               <input
                                 type="text"
                                 maxLength={200}
-                                value={editDraftSubject}
-                                onChange={(e) => setEditDraftSubject(e.target.value)}
+                                disabled={busy}
+                                value={edit.subject}
+                                onChange={(e) => changeDraftEdit(editKey, { subject: e.target.value })}
                               />
                             </label>
                             <label className={styles.field}>
@@ -1113,23 +1143,25 @@ export default function CommunicationsPage() {
                               <textarea
                                 rows={4}
                                 maxLength={12000}
-                                value={editDraftBody}
-                                onChange={(e) => setEditDraftBody(e.target.value)}
+                                disabled={busy}
+                                value={edit.body}
+                                onChange={(e) => changeDraftEdit(editKey, { body: e.target.value })}
                               />
                             </label>
                             <div className={styles.actionRow}>
                               <button
                                 type="button"
                                 className="btn btn-primary"
-                                disabled={busy || editDraftSubject.trim().length < 2 || !editDraftBody.trim()}
-                                onClick={() => void handleSaveDraftEdit(m.id)}
+                                disabled={busy || edit.subject.trim().length < 2 || !edit.body.trim()}
+                                onClick={() => void handleSaveDraftEdit(m.id, editKey)}
                               >
                                 {copy.draftSaveChangesButton}
                               </button>
                               <button
                                 type="button"
                                 className={styles.smallBtn}
-                                onClick={() => setEditingDraftId(null)}
+                                disabled={busy}
+                                onClick={() => clearDraftEdit(editKey)}
                               >
                                 {copy.cancelButton}
                               </button>
@@ -1149,11 +1181,7 @@ export default function CommunicationsPage() {
                               type="button"
                               className={styles.smallBtn}
                               disabled={busy}
-                              onClick={() => {
-                                setEditingDraftId(m.id);
-                                setEditDraftSubject(m.subject);
-                                setEditDraftBody(m.body);
-                              }}
+                              onClick={() => changeDraftEdit(editKey, { subject: m.subject, body: m.body })}
                             >
                               {copy.draftEditButton}
                             </button>
@@ -1166,8 +1194,8 @@ export default function CommunicationsPage() {
                               {copy.deleteDraftButton}
                             </button>
                           </div>
-                        )
-                      )}
+                        );
+                      })()}
                     </article>
                   ))}
 

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -16,6 +16,7 @@ import { apiClient } from '@/lib/api-client';
 import styles from './registry-detail.module.css';
 import { LicenceWorkspaceSection } from '@/components/registry/LicenceWorkspaceSection';
 import { getLicenceDictionary } from '@/components/registry/licence-i18n';
+import { registryReturnHref } from '@/lib/registry-list-return';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -38,6 +39,7 @@ import {
 export default function RegistryEntityDetailPage() {
   const params = useParams();
   const router = useRouter();
+  const fromRegistry = useSearchParams().get('from') === 'registry';
   const eventId = params.eventId as string;
   const entityType = params.entityType as string; // persons, organisations, vehicles, devices, locations, weapons
   const id = params.id as string;
@@ -65,7 +67,17 @@ export default function RegistryEntityDetailPage() {
   const [relationships, setRelationships] = useState<any[]>([]);
   const [timelineItems, setTimelineItems] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOverride, setInspectorOverride] = useState<boolean | null>(null);
+  const [desktopInspector, setDesktopInspector] = useState(false);
+  const inspectorOpen = inspectorOverride ?? desktopInspector;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)');
+    const update = () => setDesktopInspector(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => setInspectorOverride(null), [scope]);
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
@@ -338,12 +350,15 @@ export default function RegistryEntityDetailPage() {
     else setRelationshipError(result.error || 'Unable to remove relationship');
   };
 
+  const origin = { eventId, entityType, recordId: id, accountId: currentUser?.user.id, previewId: viewAs?.id };
+  const returnHref = registryReturnHref(origin, fromRegistry);
+
   if (loading || (loadedScope!==scope && !error)) {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Intelligence', href: `/events/${eventId}/registry` },
-          { label: entityType, href: `/events/${eventId}/registry` },
+          { label: 'Intelligence', href: returnHref },
+          { label: entityType, href: returnHref },
           { label: 'Loading...' },
         ]}
       >
@@ -358,8 +373,8 @@ export default function RegistryEntityDetailPage() {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Intelligence', href: `/events/${eventId}/registry` },
-          { label: entityType, href: `/events/${eventId}/registry` },
+          { label: 'Intelligence', href: returnHref },
+          { label: entityType, href: returnHref },
           { label: 'Error' },
         ]}
       >
@@ -407,8 +422,8 @@ export default function RegistryEntityDetailPage() {
   return (
     <AppShell
       breadcrumbs={[
-        { label: tr('Registry', 'Registry'), href: `/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}` },
-        { label: entityType, href: `/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}` },
+        { label: tr('Registry', 'Registry'), href: returnHref },
+        { label: entityType, href: returnHref },
         { label: getEntityTitle() },
       ]}
     >
@@ -422,7 +437,7 @@ export default function RegistryEntityDetailPage() {
           classification={<span className="badge badge-neutral">{tr('Viditelnost', 'Visibility')}: {entityData.visibility ?? '—'}</span>}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
-              <Link href={`/events/${eventId}/registry?tab=${encodeURIComponent(entityType)}`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
+              <Link href={returnHref} className="btn btn-ghost" style={{ fontSize: '12px' }}>
                 {tr('Zpět do registru', 'Back to registry')}
               </Link>
               <Link
@@ -443,12 +458,14 @@ export default function RegistryEntityDetailPage() {
                 {tr('Upravit záznam', 'Edit record')}
               </button>}
               <button
-                onClick={() => setInspectorOpen(!inspectorOpen)}
+                type="button"
+                aria-expanded={inspectorOpen}
+                onClick={() => setInspectorOverride(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide' : 'Inspect'}
+                {inspectorOpen ? tr('Skrýt přehled', 'Hide details') : tr('Zobrazit přehled', 'Show details')}
               </button>
             </div>
           }
@@ -707,7 +724,7 @@ export default function RegistryEntityDetailPage() {
           <RecordInspector
             title={tr('Přehled záznamu', 'Record Context & Controls')}
             isOpen={inspectorOpen}
-            onClose={() => setInspectorOpen(false)}
+            onClose={() => setInspectorOverride(false)}
             rows={[
               ...(entityData.identifier || entityData.licenceNumber
                 ? [{ label: tr('Identifikátor', 'Identifier'), value: entityData.identifier || entityData.licenceNumber, copyable: true }]

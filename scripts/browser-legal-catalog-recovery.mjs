@@ -10,6 +10,7 @@ let status = 200;
 let releaseSlow, seenSlow;
 const slow=new Promise(r=>releaseSlow=r), started=new Promise(r=>seenSlow=r);
 let browseStatus = 200;
+let provisionStatus = 200, incorrectDate = false;
 let releaseBrowse, seenBrowse;
 const heldBrowse = new Promise(resolve => { releaseBrowse = resolve; });
 const startedBrowse = new Promise(resolve => { seenBrowse = resolve; });
@@ -44,7 +45,18 @@ const errors=[];
        insufficientDataReason:'NONE',coverage}}).catch(()=>{});
    }
    if(path.endsWith('/catalog/act-versions'))return route.fulfill({json:{versions:[],officialScopeDate:coverage.scopeDate}});
-   if(path.endsWith('/catalog/act-provisions'))return route.fulfill({json:{provisions:[],hasMore:false,officialScopeDate:coverage.scopeDate}});
+   if(path.endsWith('/catalog/act-provisions')){
+     const act=url.searchParams.get('act'), asOf=url.searchParams.get('asOf');
+     if (provisionStatus!==200) return route.fulfill({status:provisionStatus,json:{message:'Only synthetic reader data'}});
+     const older=asOf==='2023-01-01';
+     const record={id:older?'historical-version-fixture':'later-version-fixture',origin:'OFFICIAL_GLOBAL_CORPUS',
+       act,provision:'§ 1',heading:older?'Syntetické starší znění':'Syntetické novější znění',
+       text:'Text výhradně pro izolovaný test, nejde o právní předpis.',citationLabel:'Izolovaná testovací citace',
+       effectiveFrom:older?'2020-01-01':'2024-01-01',effectiveTo:older?'2024-01-01':null,
+       sourceUrl:'https://example.invalid/synthetic-source',repealed:false,repealDate:null,
+       hierarchyPath:null,amendmentRefs:[],crossReferenceIds:[],sha256:'synthetic'};
+     return route.fulfill({json:{act,asOf:incorrectDate?'2026-03-01':asOf,provisions:[record],hasMore:false,officialScopeDate:coverage.scopeDate}});
+   }
    if(path.endsWith('/legal-library/notes'))return route.fulfill({json:[]});
    if(path.endsWith('/legal-library/attachable-cases'))return route.fulfill({json:{courtCases:[],investigationCases:[]}});
    return route.fulfill({status:404,json:{message:'Endpoint intentionally not mocked'}});
@@ -54,6 +66,37 @@ const errors=[];
  const search=page.getByRole('searchbox',{name:/Filtrovat předpis/});
  const act=title=>page.getByRole('button',{name:new RegExp(title)});
  await act('Starting catalog fixture').waitFor();
+ const readerDate=page.getByLabel('Rozhodné datum znění');
+ const newerWording=page.getByRole('heading',{name:/Syntetické novější znění/});
+ const olderWording=page.getByRole('heading',{name:/Syntetické starší znění/});
+ const unavailableWording=page.getByRole('alert').getByText('Znění předpisu se nepodařilo načíst.',{exact:true});
+ const retryWording=page.getByRole('button',{name:'Zkusit načíst znění znovu',exact:true});
+ await newerWording.waitFor();
+ provisionStatus=503;
+ await readerDate.fill('2023-01-01');
+ await unavailableWording.waitFor();
+ assert.equal(await newerWording.count(),0);
+ assert.equal(await page.getByText('Účinné k vybranému datu',{exact:true}).count(),0);
+ provisionStatus=200;
+ incorrectDate=true;
+ await retryWording.click();
+ await unavailableWording.waitFor();
+ assert.equal(await olderWording.count(),0,'A payload for another date must not be presented');
+ incorrectDate=false;
+ await retryWording.press('Enter');
+ await olderWording.waitFor();
+ await page.getByText('Účinné k vybranému datu',{exact:true}).waitFor();
+ assert.equal(await readerDate.inputValue(),'2023-01-01');
+ provisionStatus=403;
+ await readerDate.fill('2022-01-01');
+ await page.getByRole('alert').getByText('Znění předpisu není dostupné.',{exact:true}).waitFor();
+ assert.equal(await retryWording.count(),0);
+ assert.equal(await olderWording.count(),0);
+ provisionStatus=200;
+ await readerDate.fill('2026-01-01');
+ await newerWording.waitFor();
+ console.log('Legal reader: an earlier wording is effective on its selected date; wrong-date and denied responses do not show prior text.');
+
  await search.fill('older');
  await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(new Error('older request did not start')),5000))]);
  await search.fill('newer');

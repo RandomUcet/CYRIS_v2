@@ -178,13 +178,15 @@ async function checkResourceHistoryScreens(browser, base) {
    ctx=await browser.newContext({locale:'cs',viewport:{width:1440,height:900},serviceWorkers:'block'});
    await ctx.addCookies([{name:'cyris_session',value:'fixture-only',url:base}]);
    const writes=[];
-   let historyMode = 'entries';
+   let historyMode = 'entries', incidentListMode = 'ready', examinerLocale = 'cs', forensicEditable = false;
+   const firstIncident={id,eventId:event,title:'Výpadek přehledu',description:'Předání měření na severu',incidentNumber:'INC-41',status:'NEW',priority:'HIGH',visibility:'EVENT',createdAt:stamp,updatedAt:stamp};
+   const secondIncident={...firstIncident,id:other,title:'Obnova přehledu',description:'Předání měření na jihu',incidentNumber:'INC-42',status:'ACTIVE'};
    await ctx.route(base+'/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
    if(route.request().method()!=='GET'){writes.push(path);return route.abort();}
    if(path==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'participant@example.invalid',displayName:'Test'},memberships:[{eventId:event,status:'ACTIVE',permissions:['incident.read','lab.read','forensics.read','timeline.read','event.read'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
    if(path==='/api/events')return route.fulfill({json:[{id:event,name:'Ukázkové cvičení',status:'ACTIVE',startsAt:stamp}]});
-   if(path==='/api/preferences/me')return route.fulfill({json:{locale:'cs',timezone:'Europe/Prague'}});
+   if(path==='/api/preferences/me')return route.fulfill({json:{locale:examinerLocale,timezone:'Europe/Prague'}});
    if(path==='/api/events/'+event+'/registry/persons/'+id)return route.fulfill({json:{id,eventId:event,entityNumber:'PER-41',firstName:'Test',lastName:'Záznam',createdAt:stamp,updatedAt:stamp}});
    if(path==='/api/events/'+event+'/registry/records/'+id+'/actions')return route.fulfill({json:{edit:false,link:false,timeline:true}});
    if(path==='/api/resources/'+id+'/relationships')return route.fulfill({json:[]});
@@ -194,14 +196,18 @@ async function checkResourceHistoryScreens(browser, base) {
     return route.fulfill({status:historyMode === 'outage' ? 503 : 403,json:{message:'Only isolated fixture data'}});
    }
    if(path==='/api/resources/'+id+'/timeline')return route.fulfill({json:{items:[{id,resourceId:id,eventId:event,title:'Zapsaná událost cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'},{id:other,eventId:other,title:'Jiné cvičení',activityType:'record.created',occurredAt:stamp,visibility:'EVENT'}],total:2,nextCursor:null}});
+   if(path==='/api/events/'+event+'/incidents'){
+    if(incidentListMode !== 'ready')return route.fulfill({status:incidentListMode==='outage'?503:403,json:{message:'Only isolated fixture data'}});
+    return route.fulfill({json:[firstIncident,secondIncident]});
+   }
    if(path==='/api/events/'+event+'/incidents/'+id)return route.fulfill({json:{id,eventId:event,title:'Ukázkový incident',incidentNumber:'INC-41',status:'REPORTED',priority:'HIGH',createdAt:stamp,updatedAt:stamp,relatedResources:[],relationships:[],linkedResources:[]}});
    if(path==='/api/events/'+event+'/lab/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'LAB-41',title:'Ukázkový rozbor',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[]}});
-   if(path==='/api/events/'+event+'/forensics/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'FOR-41',priority:'NORMAL',requestedAt:stamp,title:'Ukázková analýza',analysisType:'DOCUMENT',status:'APPROVED',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[],findings:[],indicators:[],acquisitions:[],documents:[]}});
+   if(path==='/api/events/'+event+'/forensics/'+id)return route.fulfill({json:{id,eventId:event,analysisNumber:'FOR-41',priority:'NORMAL',requestedAt:stamp,title:'Ukázková analýza',analysisType:'DOCUMENT',status:forensicEditable?'IN_PROGRESS':'APPROVED',actions:{work:forensicEditable,complete:forensicEditable},purpose:'Zadání zůstává beze změny',createdAt:stamp,updatedAt:stamp,evidence:[],evidenceIds:[],relationships:[],requests:[],findings:'',findingsList:[],indicators:[],acquisitions:[],documents:[]}});
    return route.fulfill({status:404,json:{message:'Only isolated fixture data'}});
    });
    const page=await ctx.newPage();page.setDefaultTimeout(7500);
 
-   for(const [section,label] of [['incidents',/^Timeline/],['lab',/Historie událostí|^Timeline/],['forensics',/^Timeline/],['registry/persons',/^Aktivita/]]){
+   for(const [section,label] of [['incidents',/^Timeline/],['lab',/Historie událostí|^Timeline/],['forensics',/^Časová osa/],['registry/persons',/^Aktivita/]]){
     await page.goto(base+'/events/'+event+'/'+section+'/'+id,{waitUntil:'domcontentloaded',timeout:45000});
     await page.getByRole('button',{name:label}).first().press('Enter',{timeout:20000});
     await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
@@ -245,7 +251,86 @@ async function checkResourceHistoryScreens(browser, base) {
    await reopenTimeline('empty');
    await empty.waitFor();
    console.log('Incident timeline: unavailable, retried in place, denied and confirmed empty are distinct.');
+   await page.goto(base+'/events/'+event+'/incidents?status=REPORTED&priority=HIGH',{waitUntil:'domcontentloaded'});
+   const state=page.getByRole('combobox',{name:'Stav',exact:true});
+   const priority=page.getByRole('combobox',{name:'Priorita',exact:true});
+   const query=page.getByRole('textbox',{name:/Hledat identifikátor, název nebo souhrn incidentu/});
+   const first=page.getByRole('row',{name:/Výpadek přehledu/});
+   const second=page.getByRole('row',{name:/Obnova přehledu/});
+   await first.getByText('Předání měření na severu',{exact:true}).waitFor();
+   assert.equal(await state.inputValue(),'NEW');
+   assert.equal(await second.count(),0);
+   await query.fill('INC-41   mereni severu');
+   await first.waitFor();
+   await page.waitForURL(u=>u.searchParams.get('q')==='INC-41   mereni severu');
+   const refresh=page.getByRole('button',{name:'Obnovit',exact:true});
+   incidentListMode='outage';
+   await refresh.click();
+   await page.getByText('Seznam incidentů se nepodařilo načíst.',{exact:true}).waitFor();
+   assert.equal(await first.count(),0);
+   assert.equal(await page.getByRole('button',{name:/Všechny stavy \(2\)/}).count(),0);
+   incidentListMode='ready';
+   await retry.press('Enter');
+   await first.waitFor();
+   assert.equal(await query.inputValue(),'INC-41   mereni severu');
+   assert.equal(await state.inputValue(),'NEW');
+   assert.equal(await priority.inputValue(),'HIGH');
+   await first.click();
+   const back = page.getByRole('link',{name:'Zpět na incidenty',exact:true});
+   await back.waitFor();
+   assert.equal(page.url(),incident);
+   await back.press('Enter');
+   await first.waitFor();
+   assert.equal(await query.inputValue(),'INC-41   mereni severu');
+   assert.equal(await state.inputValue(),'NEW');
+   assert.equal(await priority.inputValue(),'HIGH');
+   assert.equal(await second.count(),0);
+   await page.goto(incident,{waitUntil:'domcontentloaded'});
+   await back.waitFor();
+   assert.equal(new URL(await back.getAttribute('href'),base).search,'');
+   await back.click();
+   await second.waitFor();
+   await priority.selectOption('HIGH');
+   await query.fill('mereni');
+   await state.selectOption('ACTIVE');
+   await second.waitFor();
+   assert.equal(await first.count(),0);
+   incidentListMode='denied';
+   await refresh.click();
+   await page.getByText('Seznam incidentů není přístupný.',{exact:true}).waitFor();
+   assert.equal(await second.count(),0);
+   assert.equal(await retry.count(),0);
+   const detail=base+'/events/'+event+'/forensics/'+id;
+   for (const [language,heading,field,complete,evidence,validation] of [
+     ['cs','Forenzní protokol','Závěr protokolu','Dokončit analýzu','Důkazy a zařízení','Před dokončením vyplňte závěr protokolu.'],
+     ['en','Forensic Examination Summary','Forensic Conclusion / Opinion','Complete Analysis','Evidence & Devices','Enter the report conclusion before completing.'],
+     ['de','Forensischer Bericht','Schlussfolgerung des Berichts','Analyse abschließen','Beweismittel und Geräte','Geben Sie vor dem Abschluss die Schlussfolgerung ein.'],
+     ['pl','Raport kryminalistyczny','Wnioski z analizy',null,null,null],
+   ]) {
+     examinerLocale=language;
+     forensicEditable=Boolean(complete);
+     await page.setViewportSize({width:language==='en'?1440:390,height:844});
+     await page.goto(detail,{waitUntil:'domcontentloaded'});
+     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+     await page.locator('.forensic-overview-grid').getByText('Zadání zůstává beze změny',{exact:true}).waitFor();
+     const conclusion=page.getByRole('textbox',{name:field,exact:true});
+     if (complete) {
+       const methodology=page.locator('#forensic-methodology');
+       await methodology.fill('Rozpracovaná metodika z fiktivních dat');
+       await page.getByRole('button',{name:new RegExp(evidence)}).click();
+       await page.getByRole('button',{name:complete,exact:true}).click();
+       await page.getByRole('alert').getByText(validation,{exact:true}).waitFor();
+       await page.waitForFunction(()=>document.activeElement?.id==='forensic-conclusion');
+       assert.equal(await methodology.inputValue(),'Rozpracovaná metodika z fiktivních dat');
+       await methodology.fill('');
+     } else {
+       assert(await conclusion.isDisabled());
+       assert.equal(await page.getByRole('button',{name:/Zatwierdź raport|Zakończ analizę|Zapisz wersję/}).count(),0);
+     }
+   }
+   console.log('Forensic report: four languages, original case text, missing conclusion focused and draft stays on the page.');
    assert.deepEqual(writes,[]);
+   console.log('Incident list renders saved descriptions, searches across code and description, and filters by canonical statuses.');
    console.log('Incident inspector: desktop is open, mobile leaves the timeline clickable and details can be reopened.');
   }finally{await ctx?.close();}
 }

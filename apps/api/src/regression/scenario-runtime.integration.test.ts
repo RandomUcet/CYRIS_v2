@@ -46,7 +46,9 @@ skipWithoutVerifiedDatabase('scenario transactions, real PostgreSQL audience and
     assert.equal(deliveries.length, 1);
     assert.equal(deliveries[0]!.participantTitle, 'Úkol pro Alici');
     assert.equal(deliveries[0]!.recipientUserId, alice);
-    assert.equal((await db.select().from(notifications).where(and(eq(notifications.eventId, eventA), eq(notifications.userId, alice)))).length, 1);
+    const aliceNotifications = await db.select().from(notifications).where(and(eq(notifications.eventId, eventA), eq(notifications.userId, alice)));
+    assert.equal(aliceNotifications.length, 1);
+    assert.equal(aliceNotifications[0]!.actionUrl, `/events/${eventA}/briefings?delivery=${deliveries[0]!.id}`);
     const feed = await db.select().from(activityEvents).where(and(eq(activityEvents.eventId, eventA), eq(activityEvents.activityType, 'briefing.delivered')));
     assert.equal(feed.length, 1);
     assert.equal(feed[0]!.visibility, 'RESTRICTED');

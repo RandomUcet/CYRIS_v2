@@ -21,9 +21,9 @@ const databaseUrl = requireVerifiedIsolatedDatabase();
 describe('Support request search and filtering contract', () => {
   it('accepts permitted category and bounded plain-text search', () => {
     const parsed = SupportInboxQuerySchema.parse({
-      page: '2', status: 'OPEN', category: 'TECHNICAL', q: ' lost access ', 
+      page: '2', status: 'OPEN', category: 'TECHNICAL', queue: 'UNASSIGNED', q: ' lost access ',
     });
-    assert.deepEqual(parsed, { page: 2, status: 'OPEN', category: 'TECHNICAL', q: 'lost access' });
+    assert.deepEqual(parsed, { page: 2, status: 'OPEN', category: 'TECHNICAL', queue: 'UNASSIGNED', q: 'lost access' });
   });
   it('rejects malformed, oversized, and cross-domain query values', () => {
     for (const candidate of [
@@ -99,8 +99,18 @@ it('counts and pages active and assigned requests within the authorized operatio
     assert.ok((await service.list(eventId, manager)).threads.some(thread => thread.id === closed.id));
 
     await assert.rejects(service.list(eventId, participant, { queue: 'ASSIGNED_TO_ME' }), ForbiddenException);
+    const triage = { ...baseThread, id: generateId(), assignedToUserId: null, subject: 'Unassigned technical request', status: 'OPEN' };
+    await db.insert(supportRequests).values([
+      triage,
+      { ...triage, id: generateId(), subject: 'Unassigned already resolved', status: 'RESOLVED' },
+      { ...triage, id: generateId(), eventId: foreignId, subject: 'Foreign unassigned request' },
+    ]);
+    const unassigned = await service.list(eventId, manager, { queue: 'UNASSIGNED', page: 1, category: 'TECHNICAL' });
+    assert.equal(unassigned.total, 1);
+    assert.deepEqual(unassigned.threads.map(thread => thread.id), [triage.id]);
+    await assert.rejects(service.list(eventId, participant, { queue: 'UNASSIGNED' }), ForbiddenException);
     const participantView = await service.list(eventId, participant, { queue: 'ACTIVE', page: 1, threadId: notMine.id });
-    assert.equal(participantView.total, 26);
+    assert.equal(participantView.total, 27);
     assert.equal(participantView.selectedThread, null);
     assert.equal((await service.list(eventId, manager, { page: 1, threadId: foreign.id })).selectedThread, null);
   } finally {

@@ -47,6 +47,11 @@ export interface LegalLibraryCopy {
   noEndDate: string;
   repealedBadge: string;
   effectiveBadge: string;
+  futureBadge: string;
+  readerUnavailable: string;
+  readerDenied: string;
+  readerRetry: string;
+  readerChooseDate: string;
   historicalBadge: string;
   tocHeading: string;
   tocGeneralSection: string;
@@ -178,7 +183,12 @@ const CS: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Účinnost: ${f} – ${t ?? 'bez uvedeného konce'}`,
   noEndDate: 'bez uvedeného konce',
   repealedBadge: 'Zrušeno',
-  effectiveBadge: 'Účinné znění',
+  effectiveBadge: 'Účinné k vybranému datu',
+  futureBadge: 'K vybranému datu ještě neúčinné',
+  readerUnavailable: 'Znění předpisu se nepodařilo načíst.',
+  readerDenied: 'Znění předpisu není dostupné.',
+  readerRetry: 'Zkusit načíst znění znovu',
+  readerChooseDate: 'Vyberte rozhodné datum znění.',
   historicalBadge: 'Historické znění',
   tocHeading: 'Osnova předpisu (rychlý přechod)',
   tocGeneralSection: 'Ustanovení předpisu',
@@ -311,7 +321,12 @@ const EN: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Effective: ${f} – ${t ?? 'open-ended'}`,
   noEndDate: 'open-ended',
   repealedBadge: 'Repealed',
-  effectiveBadge: 'Effective wording',
+  effectiveBadge: 'Effective on the selected date',
+  futureBadge: 'Not yet effective on the selected date',
+  readerUnavailable: 'Could not load the wording of this act.',
+  readerDenied: 'The wording of this act is not accessible.',
+  readerRetry: 'Retry loading wording',
+  readerChooseDate: 'Select the date of the wording.',
   historicalBadge: 'Historical wording',
   tocHeading: 'Act outline (quick jump)',
   tocGeneralSection: 'Provisions',
@@ -444,7 +459,12 @@ const DE: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Gültigkeit: ${f} – ${t ?? 'unbefristet'}`,
   noEndDate: 'unbefristet',
   repealedBadge: 'Aufgehoben',
-  effectiveBadge: 'Gültige Fassung',
+  effectiveBadge: 'Zum ausgewählten Datum gültig',
+  futureBadge: 'Zum ausgewählten Datum noch nicht gültig',
+  readerUnavailable: 'Die Fassung konnte nicht geladen werden.',
+  readerDenied: 'Die Fassung ist nicht zugänglich.',
+  readerRetry: 'Fassung erneut laden',
+  readerChooseDate: 'Wählen Sie das Stichtagsdatum.',
   historicalBadge: 'Historische Fassung',
   tocHeading: 'Gesetzesgliederung (Schnellsprung)',
   tocGeneralSection: 'Vorschriften',
@@ -577,7 +597,12 @@ const PL: LegalLibraryCopy = {
   effectiveRange: (f, t) => `Obowiązywanie: ${f} – ${t ?? 'bez daty końcowej'}`,
   noEndDate: 'bez daty końcowej',
   repealedBadge: 'Uchylony',
-  effectiveBadge: 'Obowiązujące brzmienie',
+  effectiveBadge: 'Obowiązuje w wybranym dniu',
+  futureBadge: 'Jeszcze nie obowiązuje w wybranym dniu',
+  readerUnavailable: 'Nie udało się wczytać brzmienia aktu.',
+  readerDenied: 'Brzmienie aktu nie jest dostępne.',
+  readerRetry: 'Wczytaj brzmienie ponownie',
+  readerChooseDate: 'Wybierz datę obowiązywania.',
   historicalBadge: 'Brzmienie historyczne',
   tocHeading: 'Spis treści aktu (szybki skok)',
   tocGeneralSection: 'Przepisy aktu',

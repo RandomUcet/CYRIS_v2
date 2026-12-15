@@ -16,10 +16,20 @@ export async function checkSupportFilterState(browser, base, width = 390) {
   const slow=new Promise(resolve=>release=resolve);
   const categoryReads=[];
   const errors=[];
+  const replies=[];
+  let revision=1, releaseRevision, seeRevision;
+  const revisionHeld=new Promise(resolve=>releaseRevision=resolve);
+  const revisionStarted=new Promise(resolve=>seeRevision=resolve);
   try {
     await ctx.addCookies([{name:'cyris_session',value:'synthetic-support-filter',url:base}]);
     await ctx.route(base+'/api/**',async route=>{
       const u=new URL(route.request().url());
+      if(u.pathname==='/api'+path+'/'+id+'/reply' && route.request().method()==='POST'){
+        replies.push(route.request().postDataJSON());
+        if(replies.length===1){revision=2;return route.fulfill({status:409,json:{message:'Synthetic revision conflict'}});}
+        revision=3;
+        return route.fulfill({json:{id}});
+      }
       if(route.request().method()!=='GET'){errors.push('Unexpected support write');return route.abort();}
       if(u.pathname==='/api/auth/me')return route.fulfill({json:{user:{id:user,email:'support@example.invalid',displayName:'Testovací účastník'},memberships:[{eventId:event,status:'ACTIVE',permissions:['event.read','support.read'],roleNames:[],unitIds:[]}],platformPermissions:[]}});
       if(u.pathname==='/api/events')return route.fulfill({json:[{id:event,name:'Ukázková operace',status:'ACTIVE',startsAt:now,endsAt:null,timezone:'Europe/Prague'}]});
@@ -32,14 +42,16 @@ export async function checkSupportFilterState(browser, base, width = 390) {
         const rows=category?[]:[{id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,revision:1}];
         if (!category) rows.push({...rows[0],id:secondId,subject:secondTitle});
         const selectedId=u.searchParams.get('threadId');
+        if(selectedId===id&&revision===2){seeRevision();await revisionHeld;}
         if(selectedId===secondId&&selectedRead==='pending')await slowSelected;
         if(selectedId===secondId&&selectedRead==='failed')return route.fulfill({status:503,json:{message:'Synthetic unavailable'}});
         const selectedThread=selectedId===id?{
           id,subject:activeTitle,category:'NAVIGATION',status:'OPEN',updatedAt:now,requesterId:user,
-          requesterName:'Testovací účastník',revision:1,messages:[
+          requesterName:'Testovací účastník',revision,messages:[
             {id:'m1',authorKind:'PARTICIPANT',body:'První text',createdAt:'2026-12-10T22:50:00.000Z'},
             {id:'m2',authorKind:'EXCON',body:'Druhý text',createdAt:'2026-12-10T23:10:00.000Z'},
             {id:'m3',authorKind:'PARTICIPANT',body:'Třetí text',createdAt:'2026-12-11T00:31:00.000Z'},
+            ...(revision>=2?[{id:'m5',authorKind:'EXCON',body:'Nová zpráva od řešitele',createdAt:'2026-12-11T00:32:00.000Z'}]:[]),
           ],
         }:selectedId===secondId&&selectedRead==='ready'?{
           ...rows.find(row=>row.id===secondId),requesterName:'Testovací účastník',
@@ -122,8 +134,23 @@ export async function checkSupportFilterState(browser, base, width = 390) {
     await secondRow.click();
     await pane.getByText('Vybraná konverzace není dostupná.',{exact:true}).waitFor();
     assert.equal(await pane.locator('textarea').count(),0);
+    await oldRow.click();
+    await messages.getByText('Třetí text',{exact:true}).waitFor();
+    const send=pane.getByRole('button',{name:'Odeslat doplnění',exact:true});
+    await send.click();
+    await pane.getByRole('alert').getByText(/Žádost se mezitím změnila/).waitFor();
+    await revisionStarted;
+    assert.equal(await send.isDisabled(),true);
+    assert.equal(await reply.inputValue(),'Rozepsaná odpověď v původní žádosti');
+    assert.deepEqual(replies.map(r=>r.expectedRevision),[1]);
+    releaseRevision();
+    await messages.getByText('Nová zpráva od řešitele',{exact:true}).waitFor();
+    await send.click();
+    await page.waitForFunction(()=>document.querySelector('.helpdesk-reply textarea')?.value==='');
+    assert.deepEqual(replies.map(r=>r.expectedRevision),[1,2]);
     assert.deepEqual(errors,[]);
+    console.log('Support follow-up: a revision conflict preserves the draft and prevents further writes until the conversation reloads.');
     console.log('Support conversation: selected request distinguishes pending, failed and unavailable reads; retry and drafts keep their identities.');
     console.log('Support queue: a new category never reuses prior rows, failed reads are not empty, and clearing a confirmed empty search preserves status and the open draft.');
-  } finally {release();releaseSelected();await ctx.close();}
+  } finally {release();releaseSelected();releaseRevision();await ctx.close();}
 }

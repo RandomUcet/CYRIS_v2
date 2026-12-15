@@ -13,7 +13,8 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import { getRegistryCopy } from '@/lib/investigation-copy';
-import type { RegistryListQueryInput, RegistryProvenance } from '@cyris/contracts';
+import { DEFAULT_REGISTRY_PAGE_LIMIT, MAX_REGISTRY_PAGE_OFFSET, type RegistryListQueryInput, type RegistryProvenance } from '@cyris/contracts';
+import { parseRegistryOffset, rememberRegistryList } from '@/lib/registry-list-return';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import {
@@ -32,7 +33,7 @@ import {
 
 type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locations' | 'weapons' | 'licences';
 const REGISTRY_TABS: readonly RegistryTab[] = ['persons', 'organisations', 'vehicles', 'devices', 'locations', 'weapons', 'licences'] as const;
-const REGISTRY_PAGE_SIZE = 50;
+const REGISTRY_PAGE_SIZE = DEFAULT_REGISTRY_PAGE_LIMIT;
 
 export default function RegistryPage() {
   const params = useParams();
@@ -58,7 +59,7 @@ export default function RegistryPage() {
   const [activeTab, setActiveTab] = useState<RegistryTab>(initialTab);
   const [dataList, setDataList] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(() => parseRegistryOffset(searchParams.get('offset')));
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,11 +78,13 @@ export default function RegistryPage() {
     else next.delete('q');
     if (provenanceFilter) next.set('provenance', provenanceFilter);
     else next.delete('provenance');
+    if (offset > 0) next.set('offset', String(offset));
+    else next.delete('offset');
     const nextQuery = next.toString();
     if (nextQuery !== searchParams.toString()) {
       router.replace(nextQuery ? `/events/${eventId}/registry?${nextQuery}` : `/events/${eventId}/registry`, { scroll: false });
     }
-  }, [activeTab, debouncedSearch, provenanceFilter, eventId, router, searchParams]);
+  }, [activeTab, debouncedSearch, provenanceFilter, offset, eventId, router, searchParams]);
 
   // Creation Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -103,7 +106,8 @@ export default function RegistryPage() {
   const requestId = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
   const [loadedScope,setLoadedScope] = useState('');
-  const tabScope = JSON.stringify([eventId,activeTab,currentUser?.user.id,viewAs?.targetUserId,hasPermission('registry.read',eventId),canManage]);
+  const tabScope = JSON.stringify([eventId,activeTab,currentUser?.user.id,viewAs?.id,hasPermission('registry.read',eventId),canManage]);
+  const priorTabScope = React.useRef<string | null>(null);
   const queryScope = JSON.stringify([tabScope, offset, debouncedSearch, provenanceFilter]);
   const currentScope = React.useRef(queryScope);
   currentScope.current = queryScope;
@@ -136,6 +140,11 @@ export default function RegistryPage() {
 
       if (controller.signal.aborted || request !== requestId.current || effectiveScope !== currentScope.current) return;
       if (res?.ok && res.data) {
+        const lastOffset = Math.min(MAX_REGISTRY_PAGE_OFFSET, Math.max(0, Math.ceil(res.data.total / REGISTRY_PAGE_SIZE) - 1) * REGISTRY_PAGE_SIZE);
+        if (effectiveOffset > lastOffset && res.data.items.length === 0) {
+          setOffset(lastOffset);
+          return;
+        }
         setDataList(res.data.items);
         setTotalCount(res.data.total);
         setHasMore(res.data.hasMore);
@@ -160,7 +169,8 @@ export default function RegistryPage() {
     setFormData({});
     setSubmitting(false);
     setFormError(null);
-    setOffset(0);
+    if (priorTabScope.current !== null && priorTabScope.current !== tabScope) setOffset(0);
+    if (currentUser || priorTabScope.current !== null) priorTabScope.current = tabScope;
   }, [tabScope]);
 
   useEffect(() => {
@@ -615,11 +625,11 @@ export default function RegistryPage() {
             setProvenanceFilter('');
             setOffset(0);
           }}
-          totalResults={totalCount}
+          totalResults={!loading && !error && loadedScope === queryScope ? totalCount : undefined}
         />
 
         {/* Content */}
-        {loading ? (
+        {loading || (!error && loadedScope !== queryScope) ? (
           <LoadingState message={regCopy.loading(activeTabLabel)} />
         ) : error ? (
           <ErrorState message={error} onRetry={() => void fetchData()} />
@@ -636,7 +646,11 @@ export default function RegistryPage() {
               columns={getColumns()}
               data={visibleData}
               keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/registry/${activeTab}/${item.id}`)}
+              onRowClick={(item) => {
+                rememberRegistryList({ eventId, entityType: activeTab, recordId: item.id, accountId: currentUser?.user.id, previewId: viewAs?.id },
+                  { q: debouncedSearch, provenance: provenanceFilter, offset });
+                router.push(`/events/${eventId}/registry/${activeTab}/${item.id}?from=registry`);
+              }}
               emptyMessage={regCopy.emptyFiltered(activeTabLabel)}
             />
             {totalCount > 0 && (

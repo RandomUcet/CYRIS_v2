@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useEvidenceView } from '../evidence-view';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {EvidenceForensicRequests} from './EvidenceForensicRequests';
@@ -31,6 +32,7 @@ import {
   Clock,
   Share2,
   Printer,
+  ArrowLeft,
   ArrowRightLeft,
   ArrowRight,
   Briefcase,
@@ -62,6 +64,9 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   const { hasPermission, user,viewAs } = useAuth();
   const { currentEvent } = useEvent();
   const { formatTime, locale,t } = usePreferences();
+  const { returnView } = useEvidenceView();
+  const returnQuery = returnView?.evidenceId === evidenceId ? returnView.query : '';
+  const listPath = `/events/${eventId}/evidence${returnQuery ? `?${returnQuery}` : ''}`;
 
   const searchParams = useSearchParams();
   const canSeeForensics = hasPermission('forensics.request',eventId)||hasPermission('forensics.read',eventId);
@@ -247,8 +252,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-          { label: 'Evidence', href: `/events/${eventId}/evidence` },
+          { label: 'Operations Support', href: listPath },
+          { label: 'Evidence', href: listPath },
           { label: 'Loading...' },
         ]}
       >
@@ -263,8 +268,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-          { label: 'Evidence', href: `/events/${eventId}/evidence` },
+          { label: 'Operations Support', href: listPath },
+          { label: 'Evidence', href: listPath },
           { label: 'Error' },
         ]}
       >
@@ -288,8 +293,8 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Operations Support', href: `/events/${eventId}/evidence` },
-        { label: 'Evidence', href: `/events/${eventId}/evidence` },
+        { label: 'Operations Support', href: listPath },
+        { label: 'Evidence', href: listPath },
         { label: evidence.evidenceNumber || evidence.id },
       ]}
     >
@@ -305,6 +310,10 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
           leadLabel={t('evidence.detail.holder')}
           actions={
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <Link className="btn btn-secondary" href={listPath} scroll={false}>
+                <ArrowLeft size={14} aria-hidden />
+                {timelineText('Zpět do evidence', 'Back to evidence', 'Zurück zu Beweismitteln', 'Wróć do dowodów')}
+              </Link>
               {!viewAs&&hasPermission('lab.request', eventId) && (
                 <Link className="btn btn-secondary" href={`/events/${eventId}/lab?fromEvidence=${evidenceId}`}>
                   {locale === 'cs'

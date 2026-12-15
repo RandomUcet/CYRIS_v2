@@ -49,7 +49,7 @@ const LINK_TYPE_OPTIONS: Array<{ value: CourtLinkableResourceType; label: Record
   { value: 'medical_encounter', label: { cs: 'Lékařský záznam', en: 'Medical record', de: 'Medizinischer Bericht', pl: 'Dokumentacja medyczna' } },
 ];
 
-export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId: string; courtCaseId: string; onChanged?:()=>void }) {
+export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId }: { eventId: string; courtCaseId: string; onChanged?:()=>void; requestedId?: string | null }) {
   const { hasPermission, viewAs } = useAuth();
   const { locale, formatTime } = usePreferences();
   const tr = (key: Parameters<typeof ct>[1]) => ct(locale, key);
@@ -67,6 +67,8 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [now, setNow] = useState(() => Date.now());
   const mutation = useRef(false);
+  const linkedRequestRef = useRef<HTMLElement>(null);
+  const focusedRequest = useRef<string | null>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60000);
     return () => window.clearInterval(timer);
@@ -76,6 +78,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
   const [linkedId, setLinkedId] = useState('');
   const [linkedType, setLinkedType] = useState<CourtLinkableResourceType>('document');
   const [loading, setLoading] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -87,7 +90,8 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
     void Promise.all([apiClient.listCourtRequests(eventId, courtCaseId), apiClient.getUnits(eventId)])
       .then(([items, teams]) => {
         if (!active) return;
-        if (!items.ok) throw new Error(items.error || 'Could not load legal requests');
+        if (!items.ok || !Array.isArray(items.data)) throw new Error('Unable to load requests');
+        setListFailed(false);
         setRequests(
           ((items.data ?? []) as EnrichedCourtRequest[]).filter(
             (row) => row.eventId === eventId && row.courtCaseId === courtCaseId
@@ -97,8 +101,10 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
         if (teams.ok && teams.data) setUnits(teams.data);
         setError('');
       })
-      .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : 'Error');
+      .catch(() => {
+        if (!active) return;
+        setListFailed(true);
+        setRequests([]);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -196,7 +202,18 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
   };
 
   const counts = legalRequestCounts(requests, now);
-  const visible = legalRequestQueue(requests, { status: statusFilter, kind: 'ALL', query: '', deadline: 'ALL' }, now);
+  const filtered = legalRequestQueue(requests, { status: statusFilter, kind: 'ALL', query: '', deadline: 'ALL' }, now);
+  const linkedRequest = !loading && !listFailed && requestedId ? requests.find(row => row.id === requestedId) : undefined;
+  const visible = linkedRequest && statusFilter === 'ALL'
+    ? [linkedRequest, ...filtered.filter(row => row.id !== linkedRequest.id)]
+    : filtered;
+  const linkedIdToFocus = linkedRequest?.id;
+  useEffect(() => {
+    if (!requestedId) focusedRequest.current = null;
+    if (!linkedIdToFocus || focusedRequest.current === linkedIdToFocus || !linkedRequestRef.current) return;
+    linkedRequestRef.current.focus();
+    focusedRequest.current = linkedIdToFocus;
+  }, [requestedId, linkedIdToFocus]);
 
   return (
     <section className={styles.workspace} aria-label={tr('requests.title')}>
@@ -284,7 +301,9 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
           {notice}
         </p>
       )}
-      <div className={styles.queueTools}>
+      {!loading && listFailed && <p className={styles.error} role="alert">{tr('requests.loadFailed')}</p>}
+      {!loading && !listFailed && requestedId && !linkedRequest && <p className={styles.note} role="status">{tr('requests.linkUnavailable')}</p>}
+      {!listFailed && <div className={styles.queueTools}>
         <span>
           {tr('requests.pending')}: {counts.pending} · {tr('requests.overdue')}: {counts.overdue}
         </span>
@@ -298,15 +317,19 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged }: { eventId
             ))}
           </select>
         </label>
-      </div>
+      </div>}
       {loading ? (
         <p>{tr('docket.loading')}</p>
-      ) : visible.length === 0 ? (
+      ) : listFailed ? null : visible.length === 0 ? (
         <p className={styles.note}>{tr('docket.emptyFiltered')}</p>
       ) : (
         <div className={styles.requests}>
           {visible.map((req) => (
-            <article className={styles.request} key={req.id}>
+            <article className={styles.request} key={req.id}
+              ref={req.id === linkedIdToFocus ? linkedRequestRef : undefined}
+              tabIndex={req.id === linkedIdToFocus ? -1 : undefined}
+              aria-label={req.id === linkedIdToFocus ? req.subject : undefined}>
+              {req.id === linkedIdToFocus && <p className={styles.note}>{tr('requests.openedFromInbox')}</p>}
               <div className={styles.row}>
                 <div>
                   <strong>{req.subject}</strong>

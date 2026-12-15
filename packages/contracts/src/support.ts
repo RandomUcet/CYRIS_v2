@@ -1,7 +1,7 @@
 import {z} from 'zod';
 export const SupportCategorySchema=z.enum(['NAVIGATION','TASK','TECHNICAL','OTHER']);
 export const SupportStatusSchema=z.enum(['OPEN','ANSWERED','RESOLVED']);
-export const SupportQueueSchema = z.enum(['ACTIVE', 'ASSIGNED_TO_ME']);
+export const SupportQueueSchema = z.enum(['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED']);
 export const CreateSupportRequestSchema=z.object({category:SupportCategorySchema,subject:z.string().trim().min(3).max(160),body:z.string().trim().min(1).max(4000)});
 export type CreateSupportRequest=z.infer<typeof CreateSupportRequestSchema>;
 export const SupportAssigneeSchema = z.object({ id: z.string().uuid(), displayName: z.string(), activeLoad: z.number().int().nonnegative() });

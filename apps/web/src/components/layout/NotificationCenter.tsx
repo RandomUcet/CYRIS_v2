@@ -6,10 +6,12 @@ import {useAuth} from '@/contexts/AuthContext';
 import {useEvent} from '@/contexts/EventContext';
 import {usePreferences} from '@/contexts/PreferencesContext';
 import {apiClient} from '@/lib/api-client';
-import type {NotificationItem,NotificationListResponse} from '@cyris/contracts';
+import {NotificationListResponseSchema,type NotificationItem,type NotificationListResponse} from '@cyris/contracts';
 import styles from './NotificationCenter.module.css';
 import {safeNotificationHref,notificationDetail,selectNotificationItems} from '@/lib/notification-navigation';
 import type {NotificationView} from '@/lib/notification-navigation';
+
+const emptyNotifications:NotificationListResponse={unreadCount:0,newItems:[],earlierItems:[]};
 
 export function NotificationCenter(){
   const {t,formatTime}=usePreferences();
@@ -31,10 +33,10 @@ export function NotificationCenter(){
   const titleId=useId();
   const panelId=useId();
   const [open,setOpen]=useState(false);
-  const [data,setData]=useState<NotificationListResponse>({unreadCount:0,newItems:[],earlierItems:[]});
+  const [data,setData]=useState<NotificationListResponse>(emptyNotifications);
   const [dataScope,setDataScope]=useState(scopeKey);
   const [loading,setLoading]=useState(true);
-  const [loadError,setLoadError]=useState(false);
+  const [loadError,setLoadError]=useState<'unavailable' | 'denied' | null>(null);
   const [actionError,setActionError]=useState(false);
   const [pending,setPending]=useState<string|null>(null);
   const [view,setView]=useState<NotificationView>('ALL');
@@ -55,16 +57,21 @@ export function NotificationCenter(){
     try{
       const res=await apiClient.getNotifications(eventId);
       if(request!==requestRef.current || currentEventRef.current!==eventId || scopeRef.current!==scopeKey)return;
-      if(!res.ok || !res.data)throw new Error(res.error || 'Notification retrieval failed');
-      setData({
-        unreadCount:typeof res.data.unreadCount==='number'?res.data.unreadCount:0,
-        newItems:Array.isArray(res.data.newItems)?res.data.newItems:[],
-        earlierItems:Array.isArray(res.data.earlierItems)?res.data.earlierItems:[],
-      });
+      if(res.status===401 || res.status===403 || res.status===404){
+        setData(emptyNotifications);
+        setLoadError('denied');
+        setActionError(false);
+        return;
+      }
+      const parsed=NotificationListResponseSchema.safeParse(res.data);
+      if(!res.ok || !parsed.success)throw new Error('Unverified notification response');
+      setData(parsed.data);
       setDataScope(scopeKey);
-      setLoadError(false);
+      setLoadError(null);
     }catch{
-      if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey)setLoadError(true);
+      if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey){
+        setLoadError(previous=>previous==='denied'?'denied':'unavailable');
+      }
     }finally{
       if(request===requestRef.current && currentEventRef.current===eventId && scopeRef.current===scopeKey)setLoading(false);
     }
@@ -77,10 +84,10 @@ export function NotificationCenter(){
   useEffect(()=>{
     activeRef.current=true;
     mutationRef.current=null;
-    setData({unreadCount:0,newItems:[],earlierItems:[]});
+    setData(emptyNotifications);
     setDataScope(scopeKey);
     setLoading(true);
-    setLoadError(false);
+    setLoadError(null);
     setActionError(false);
     setPending(null);
     setView('ALL');setQuery('');
@@ -110,7 +117,7 @@ export function NotificationCenter(){
 
   const isReadOnly=Boolean(viewAs);
   const busy=pending!==null;
-  const actionsUnavailable=busy||loading||loadError;
+  const actionsUnavailable=busy||loading||Boolean(loadError);
 
   async function mutate(key:string,request:()=>Promise<{ok:boolean;error?:string}>){
     if(actionsUnavailable||mutationRef.current||isReadOnly||!activeRef.current||scopeRef.current!==scopeKey)return;
@@ -197,7 +204,7 @@ export function NotificationCenter(){
     </li>;
   }
 
-  const visibleData=dataScope===scopeKey?data:{unreadCount:0,newItems:[],earlierItems:[]};
+  const visibleData=dataScope===scopeKey?data:emptyNotifications;
   const shownNew=selectNotificationItems(visibleData.newItems,view,query,itemTitle);
   const shownEarlier=selectNotificationItems(visibleData.earlierItems,view,query,itemTitle);
   const hasItems=visibleData.newItems.length>0||visibleData.earlierItems.length>0;
@@ -233,7 +240,7 @@ export function NotificationCenter(){
         </div>
       </header>
       {loadError&&<div role="alert" className={styles.error}>
-        {t('notification.loadError')}
+        {t(loadError==='denied'?'notification.accessUnavailable':'notification.loadError')}
         <button type="button" onClick={()=>void reload()}>{t('state.retry')}</button>
       </div>}
       {actionError&&<div role="alert" className={styles.error}>
@@ -251,7 +258,7 @@ export function NotificationCenter(){
           ] as const).map(([key,label])=><button key={key} type="button"
             className={styles.filterButton} aria-pressed={view===key}
             data-active={view===key} onClick={()=>setView(key)}>
-            {t(label)}{key==='UNREAD'&&visibleData.unreadCount>0?' ('+visibleData.unreadCount+')':''}
+            {t(label)}{key==='UNREAD'&&!loadError&&visibleData.unreadCount>0?' ('+visibleData.unreadCount+')':''}
           </button>)}
         </div>
         <input ref={searchRef} type="search" className={styles.search} value={query}
@@ -263,7 +270,7 @@ export function NotificationCenter(){
         {loading&&!hasItems
           ?<p className={styles.empty}>{t('state.loading')}</p>
           :!hasItems
-            ?<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
+            ?loadError==='denied'?null:<p className={styles.empty}>{loadError?t('notification.unavailable'):t('notification.empty')}</p>
             :noMatches
               ?<div className={styles.empty}>
                 <p role="status">{loadError?t('notification.cachedNoMatches'):t('notification.noMatches')}</p>

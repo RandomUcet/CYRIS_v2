@@ -71,6 +71,8 @@ export interface BroadcastCopy {
   cancelledSuccess: string;
   invalidDateError: string;
   linkedDraftMissing: string;
+  linkedPlanMissing: string;
+  showAllPlans: string;
   scheduleFailedAfterSave: string;
   tabHistory: string;
   tabPlans: string;
@@ -170,6 +172,8 @@ const COPY: Record<CommLocale, BroadcastCopy> = {
     cancelledSuccess: 'Naplánovaná zpráva byla zrušena.',
     invalidDateError: 'Zadejte platné datum a čas.',
     linkedDraftMissing: 'Odkazovaný koncept již není v dostupném přehledu.',
+    linkedPlanMissing: 'Odkazovaná zpráva není v dostupném plánu této operace.',
+    showAllPlans: 'Zobrazit všechny plány',
     scheduleFailedAfterSave: 'Koncept byl uložen, ale plánování selhalo. Zkuste jej naplánovat znovu.',
     tabHistory: 'Historie doručení',
     tabPlans: 'Koncepty a plány',
@@ -267,6 +271,8 @@ const COPY: Record<CommLocale, BroadcastCopy> = {
     cancelledSuccess: 'Broadcast cancelled.',
     invalidDateError: 'Enter a valid date and time.',
     linkedDraftMissing: 'Linked draft is no longer in the available overview.',
+    linkedPlanMissing: 'The linked message is not in the available plans for this operation.',
+    showAllPlans: 'Show all plans',
     scheduleFailedAfterSave: 'Draft saved, but scheduling failed. Retry from this draft.',
     tabHistory: 'Delivery history',
     tabPlans: 'Drafts & scheduled',
@@ -364,6 +370,8 @@ const COPY: Record<CommLocale, BroadcastCopy> = {
     cancelledSuccess: 'Nachricht wurde storniert.',
     invalidDateError: 'Gültiges Datum und Uhrzeit eingeben.',
     linkedDraftMissing: 'Der verlinkte Entwurf ist nicht mehr verfügbar.',
+    linkedPlanMissing: 'Die verlinkte Nachricht ist in den verfügbaren Plänen dieses Einsatzes nicht enthalten.',
+    showAllPlans: 'Alle Pläne anzeigen',
     scheduleFailedAfterSave: 'Entwurf gespeichert, aber Planung fehlgeschlagen. Bitte erneut planen.',
     tabHistory: 'Zustellverlauf',
     tabPlans: 'Entwürfe & Geplant',
@@ -461,6 +469,8 @@ const COPY: Record<CommLocale, BroadcastCopy> = {
     cancelledSuccess: 'Komunikat został anulowany.',
     invalidDateError: 'Podaj prawidłową datę i godzinę.',
     linkedDraftMissing: 'Wskazany szkic nie jest już dostępny.',
+    linkedPlanMissing: 'Wskazana wiadomość nie znajduje się w dostępnych planach tej operacji.',
+    showAllPlans: 'Pokaż wszystkie plany',
     scheduleFailedAfterSave: 'Szkic zapisano, ale planowanie nie powiodło się. Spróbuj ponownie.',
     tabHistory: 'Historia doręczeń',
     tabPlans: 'Szkice i zaplanowane',

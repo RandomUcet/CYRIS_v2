@@ -25,8 +25,10 @@ export class ExerciseBroadcastController {
   }
 
   @Get('plans')
-  listPlans(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() actor:AuthenticatedUser) {
-    return this.plans.list(eventId,actor);
+  listPlans(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() actor:AuthenticatedUser,
+    @Query('status') status?: unknown) {
+    if (status !== undefined && status !== 'FAILED') throw new BadRequestException('Invalid broadcast plan status filter');
+    return this.plans.list(eventId,actor,status);
   }
 
   @Post('plans')

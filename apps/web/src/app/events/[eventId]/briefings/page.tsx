@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -49,12 +49,16 @@ const EMPTY_BRIEFING_DRAFT: BriefingDraft = {
   scheduledAt: '',
 };
 
+function normalizeBriefingSearch(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l').replace(/ß/g, 'ss');
+}
+
 function resourceHref(eventId: string, resourceType: string, resourceId: string): string {
   const t = resourceType.toLowerCase();
   if (t === 'evidence') return `/events/${eventId}/evidence/${resourceId}`;
   if (t === 'case') return `/events/${eventId}/cases/${resourceId}`;
   if (t === 'incident') return `/events/${eventId}/incidents/${resourceId}`;
-  if (t === 'document') return `/events/${eventId}/documents`;
+  if (t === 'document') return `/events/${eventId}/documents?document=${encodeURIComponent(resourceId)}`;
   if (t === 'task') return `/events/${eventId}/tasks/${resourceId}`;
   return `/events/${eventId}/registry`;
 }
@@ -73,6 +77,9 @@ export default function BriefingsPage() {
 
 function ScopedBriefings({ eventId }: { eventId: string }) {
   const { locale, t, formatTime } = usePreferences();
+  const linkedDelivery = useSearchParams().get('delivery');
+  const linkedHeading = useRef<HTMLHeadingElement>(null);
+  const lastFocusedDelivery = useRef<string | null>(null);
   const { viewAs, hasPermission } = useAuth();
   const readOnly = Boolean(viewAs);
   const canCreateBriefing = !readOnly && hasPermission('scenario.manage', eventId);
@@ -425,18 +432,29 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   ).length;
   const ackDoneCount = [...rawNew, ...rawEarlier].filter(isAcknowledged).length;
 
-  const needle = query.trim().toLowerCase();
+  const searchTerms = normalizeBriefingSearch(query).trim().split(/\s+/).filter(Boolean);
   const matches = (b: ParticipantBriefing, isNew: boolean) => {
     if (filter === 'unread' && !isNew) return false;
     if (filter === 'ack_pending' && !(b.requiresAcknowledgement && !isAcknowledged(b))) return false;
     if (filter === 'acknowledged' && !isAcknowledged(b)) return false;
-    if (!needle) return true;
-    return `${b.injectNumber} ${b.title} ${b.content ?? ''}`.toLowerCase().includes(needle);
+    if (!searchTerms.length) return true;
+    const searchable = normalizeBriefingSearch(`${b.injectNumber} ${b.title} ${b.content ?? ''}`);
+    return searchTerms.every(term => searchable.includes(term));
   };
 
   const newBriefings = rawNew.filter((b) => matches(b, true));
   const earlierBriefings = rawEarlier.filter((b) => matches(b, false));
   const noVisibleBriefings = newBriefings.length === 0 && earlierBriefings.length === 0;
+  const linkedVisible = linkedDelivery !== null && [...newBriefings, ...earlierBriefings].some(b => b.deliveryId === linkedDelivery);
+  const linkedUnavailable = linkedDelivery !== null && briefingsData !== null && !accessDenied && !loadError && !loading
+    && ![...rawNew, ...rawEarlier].some(b => b.deliveryId === linkedDelivery);
+  useEffect(() => {
+    if (linkedDelivery === null) lastFocusedDelivery.current = null;
+    if (!linkedVisible || loadError || loading || lastFocusedDelivery.current === linkedDelivery || !linkedHeading.current) return;
+    linkedHeading.current.focus();
+    lastFocusedDelivery.current = linkedDelivery;
+  }, [linkedDelivery, linkedVisible, loadError, loading]);
+
 
   return (
     <AppShell
@@ -500,6 +518,15 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         {createStatus && <p role="status" className={styles.previewNote}>{createStatus}</p>}
 
         {actionError && <p role="alert" className={styles.alertBox}>{actionError}</p>}
+
+        {linkedUnavailable && <p role="status" className={styles.previewNote}>
+          {tr(
+            'Briefing z odkazu není v tomto přehledu dostupný.',
+            'The linked briefing is not available in this list.',
+            'Das verlinkte Briefing ist in dieser Übersicht nicht verfügbar.',
+            'Odprawa z odnośnika nie jest dostępna na tej liście.'
+          )}
+        </p>}
 
         {loadError && briefingsData && (
           <div role="alert" className={styles.alertBox}>
@@ -622,10 +649,12 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
           <EmptyState
             title={tr('Žádné odpovídající briefingy', 'No matching briefings', 'Keine passenden Briefings', 'Brak pasujących odpraw')}
             description={tr('Zkuste upravit filtr nebo hledaný výraz.', 'Try adjusting the filter or search query.', 'Passen Sie Filter oder Suchbegriff an.', 'Zmień filtr lub wyszukiwaną frazę.')}
-            actionLabel={tr('Zrušit filtr', 'Clear filter', 'Filter zurücksetzen', 'Wyczyść filtr')}
+            actionLabel={searchTerms.length
+              ? tr('Vymazat hledání', 'Clear search', 'Suche löschen', 'Wyczyść wyszukiwanie')
+              : tr('Zrušit filtr', 'Clear filter', 'Filter zurücksetzen', 'Wyczyść filtr')}
             onAction={() => {
-              setFilter('all');
-              setQuery('');
+              if (searchTerms.length) setQuery('');
+              else setFilter('all');
             }}
           />
         ) : (
@@ -643,6 +672,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                   <BriefingItemCard
                     key={b.deliveryId}
                     briefing={b}
+                    linkedHeading={b.deliveryId === linkedDelivery ? linkedHeading : undefined}
                     eventId={eventId}
                     isNew
                     readOnly={readOnly}
@@ -669,6 +699,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                   <BriefingItemCard
                     key={b.deliveryId}
                     briefing={b}
+                    linkedHeading={b.deliveryId === linkedDelivery ? linkedHeading : undefined}
                     eventId={eventId}
                     isNew={false}
                     readOnly={readOnly}
@@ -928,6 +959,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
 
 function BriefingItemCard({
   briefing,
+  linkedHeading,
   eventId,
   isNew,
   readOnly,
@@ -938,6 +970,7 @@ function BriefingItemCard({
   onAcknowledge,
 }: {
   briefing: ParticipantBriefing;
+  linkedHeading?: React.Ref<HTMLHeadingElement>;
   eventId: string;
   isNew: boolean;
   readOnly: boolean;
@@ -953,7 +986,7 @@ function BriefingItemCard({
   const timeStr = formatTime(briefing.deliveredAt);
 
   return (
-    <article className={styles.card} data-new={isNew}>
+    <article className={styles.card} data-new={isNew} data-linked={Boolean(linkedHeading)}>
       <div className={styles.cardTop}>
         <div className={styles.metaRow}>
           <span className={styles.time}>{timeStr}</span>
@@ -1006,7 +1039,10 @@ function BriefingItemCard({
         )}
       </div>
 
-      <h3 className={styles.cardTitle}>{briefing.title}</h3>
+      <h3 className={styles.cardTitle} ref={linkedHeading} tabIndex={linkedHeading ? -1 : undefined}>{briefing.title}</h3>
+      {linkedHeading && <p className={styles.linkedNote}>{tr(
+        'Otevřeno z oznámení', 'Opened from a notification', 'Aus einer Benachrichtigung geöffnet', 'Otwarto z powiadomienia'
+      )}</p>}
 
       {briefing.content && <p className={styles.cardBody}>{briefing.content}</p>}
 

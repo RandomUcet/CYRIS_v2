@@ -17,7 +17,7 @@ import { getSupportCopy, resolveSupportLocale } from './support-copy';
 import styles from './support.module.css';
 
 type View = { kind: 'home' | 'faq' | 'create' } | { kind: 'thread'; id: string };
-type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'ALL' | SupportThread['status'];
+type Filter = 'ACTIVE' | 'ASSIGNED_TO_ME' | 'UNASSIGNED' | 'ALL' | SupportThread['status'];
 type ReplyDraft = { body: string; edit: number };
 const emptyReply: ReplyDraft = { body: '', edit: 0 };
 const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: '', body: '' };
@@ -25,6 +25,7 @@ const emptyRequest: CreateSupportRequest = { category: 'NAVIGATION', subject: ''
 function matchesFilter(thread: SupportThread, filter: Filter, userId: string): boolean {
   if (filter === 'ALL') return true;
   if (filter === 'ACTIVE') return thread.status !== 'RESOLVED';
+  if (filter === 'UNASSIGNED') return thread.status !== 'RESOLVED' && thread.assignedToUserId == null;
   if (filter === 'ASSIGNED_TO_ME') return thread.status !== 'RESOLVED' && thread.assignedToUserId === userId;
   return thread.status === filter;
 }
@@ -72,6 +73,9 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const [actionError, setActionError] = useState<{ target: string; message: string } | null>(null);
   const queueSearchField = useRef<HTMLInputElement>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
+  const revisionWriteInFlight = useRef(false);
+  const revisionRefresh = useRef<object | null>(null);
+  const [checkingRevision, setCheckingRevision] = useState(false);
 
   const queueKey = JSON.stringify([page, filter, category, searchTerm]);
   const threadKey = JSON.stringify([queueKey, selectedId]);
@@ -98,13 +102,14 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     async function load() {
       if (pending) return;
       pending = true;
+      const checking = revisionRefresh.current;
       try {
-        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' ? filter : undefined;
+        const queue = filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED' ? filter : undefined;
         const response = await apiClient.listSupport(eventId, {
           page,
           threadId: selectedId,
           queue,
-          status: filter === 'ACTIVE' || filter === 'ASSIGNED_TO_ME' || filter === 'ALL' ? undefined : filter,
+          status: filter === 'OPEN' || filter === 'ANSWERED' || filter === 'RESOLVED' ? filter : undefined,
           category: category === 'ALL' ? undefined : category,
           q: searchTerm || undefined,
         });
@@ -126,7 +131,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
             setView((current) => (current.kind === 'home' ? { kind: 'thread', id: firstWaiting.id } : current));
           }
         } else {
-          if (filter === 'ASSIGNED_TO_ME' && response.status === 403) {
+          if ((filter === 'ASSIGNED_TO_ME' || filter === 'UNASSIGNED') && response.status === 403) {
             setInbox(null);
             setView({ kind: 'home' });
             setPage(1);
@@ -146,6 +151,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         }
       } finally {
         pending = false;
+        if (active && checking && checking === revisionRefresh.current) {
+          revisionRefresh.current = null;
+          setCheckingRevision(false);
+        }
       }
     }
     void load();
@@ -200,10 +209,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
   const reply = thread ? drafts[thread.id] ?? emptyReply : emptyReply;
   const canManage = inbox?.canManage === true;
   const filters: Filter[] = canManage
-    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
+    ? ['ACTIVE', 'ASSIGNED_TO_ME', 'UNASSIGNED', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL']
     : ['ACTIVE', 'OPEN', 'ANSWERED', 'RESOLVED', 'ALL'];
   const resolvedCount = !canManage && !loadError ? inbox?.resolvedCount ?? 0 : 0;
-  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError;
+  const canWrite = Boolean(inbox) && queueCurrent && !readOnly && !accessDenied && !loadError && !checkingRevision;
   const canRespond = Boolean(thread && canManage && thread.requesterId !== userId);
   const showFaq = view.kind === 'faq' || (view.kind === 'home' && !canManage);
 
@@ -250,9 +259,17 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
       setSaving(false);
     }
   }
+  function refreshAfterRevisionWrite() {
+    revisionRefresh.current = {};
+    setCheckingRevision(true);
+    revisionWriteInFlight.current = false;
+    setSaving(false);
+    refresh();
+  }
   async function send(event: FormEvent) {
     event.preventDefault();
-    if (!thread || !canWrite || saving || !reply.body.trim() || reply.body.length > 4000) return;
+    if (!thread || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current || !reply.body.trim() || reply.body.length > 4000) return;
+    revisionWriteInFlight.current = true;
     const id = thread.id;
     setSaving(true);
     setActionError(null);
@@ -261,6 +278,10 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         body: reply.body,
         expectedRevision: thread.revision,
       });
+      if (response.status === 409) {
+        setActionError({ target: id, message: copy.conversationChanged });
+        return;
+      }
       if (!response.ok) throw new Error();
       setDrafts((previous) =>
         previous[id]?.edit === reply.edit ? { ...previous, [id]: emptyReply } : previous
@@ -268,26 +289,31 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
     } catch {
       setActionError({ target: id, message: copy.replyError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   async function resolve() {
-    if (!thread || !canWrite || saving) return;
+    if (!thread || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current) return;
+    revisionWriteInFlight.current = true;
     setSaving(true);
     setActionError(null);
     try {
       const response = await apiClient.resolveSupport(eventId, thread.id, thread.revision);
+      if (response.status === 409) {
+        setActionError({ target: thread.id, message: copy.conversationChanged });
+        return;
+      }
       if (!response.ok) throw new Error();
     } catch {
       setActionError({ target: thread.id, message: copy.resolveError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   async function assignThread(assigneeId: string | null) {
-    if (!thread || !canManage || !canWrite || saving || assigneeState !== 'ready') return;
+    if (!thread || !canManage || !canWrite || saving || revisionWriteInFlight.current || revisionRefresh.current
+        || assigneeState !== 'ready' || thread.status === 'RESOLVED') return;
+    revisionWriteInFlight.current = true;
     setSaving(true);
     setActionError(null);
     try {
@@ -295,12 +321,15 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
         assignedToUserId: assigneeId,
         expectedRevision: thread.revision,
       });
-      if (!result.ok) throw new Error();
+      if (result.status === 409) {
+        setActionError({ target: thread.id, message: copy.assignmentChanged });
+      } else if (!result.ok) {
+        setActionError({ target: thread.id, message: copy.assignError });
+      }
     } catch {
       setActionError({ target: thread.id, message: copy.assignError });
     } finally {
-      setSaving(false);
-      refresh();
+      refreshAfterRevisionWrite();
     }
   }
   const contact = () => navigate({ kind: 'create' });
@@ -391,6 +420,7 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                       {value === 'ALL' ? copy.allStatuses
                         : value === 'ACTIVE' ? copy.activeRequests
                         : value === 'ASSIGNED_TO_ME' ? copy.assignedToMe
+                        : value === 'UNASSIGNED' ? copy.unassignedQueue
                         : copy.statuses[value]}
                       {value === 'RESOLVED' && resolvedCount > 0 && (
                         <span className={styles.resolvedCount}>{resolvedCount}</span>
@@ -609,6 +639,13 @@ function EventSupport({ eventId, userId, readOnly }: { eventId: string; userId: 
                     )}
                     {!thread.assignedToUserId && <small>{copy.autoRoutedNote}</small>}
                   </label>
+                )}
+                {canRespond && !thread.assignedToUserId && thread.status !== 'RESOLVED'
+                    && assignees.some(member => member.id === userId) && (
+                  <button type="button" className="btn btn-primary" disabled={!canWrite || saving || assigneeState !== 'ready'}
+                    onClick={() => void assignThread(userId)}>
+                    {copy.claimRequest}
+                  </button>
                 )}
                 <div className="helpdesk-messages">
                   {thread.messages.map((message, index) => {

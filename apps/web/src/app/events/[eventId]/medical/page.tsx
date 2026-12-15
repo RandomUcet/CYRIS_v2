@@ -18,7 +18,8 @@ import { getMedicalDomainCopy } from '@/lib/domain-workspaces-copy';
 import { Heart, Plus, RefreshCw, Search, X, ArrowRight, Printer } from 'lucide-react';
 import type { MedicalEncounterItem, MedicalTriageCategory } from '@cyris/contracts';
 import { TriageBadge } from '@/components/medical/TriageBadge';
-import { filterMedicalRunSheet, parseMedicalRunSheetView } from '@/lib/medical-run-sheet';
+import { filterMedicalRunSheet, parseMedicalRunSheetView, readMedicalRunSheet, MEDICAL_RUN_SHEET_ERROR } from '@/lib/medical-run-sheet';
+import { useMedicalRunSheetView } from './medical-run-sheet-view';
 import { canSubmitMedicalIntake, medicalTeamScope, type IntakeTeam } from './medical-intake';
 
 const TRIAGE_DOTS: Record<string, string> = {
@@ -50,14 +51,16 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
 
   const [encounters, setEncounters] = useState<MedicalEncounterItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<'denied' | 'unavailable' | null>(null);
 
   // Filters
   const [activeTab, setActiveTab] = useState<'active' | 'triage' | 'transfers' | 'all'>(
     initialView,
   );
-  const [search, setSearch] = useState('');
-  const [triageFilter, setTriageFilter] = useState('');
+  const { origin, rememberOrigin } = useMedicalRunSheetView();
+  const [search, setSearch] = useState(() => origin?.view === initialView ? origin.search : '');
+  const [triageFilter, setTriageFilter] = useState(() => origin?.view === initialView ? origin.triage : '');
+  const rememberRunSheet = (encounterId: string) => rememberOrigin({ encounterId, view: activeTab, search, triage: triageFilter });
   const searchInput = React.useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -166,13 +169,11 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
     try {
       const res = await apiClient.listMedicalEncounters(eventId);
       if(!alive.current||sequence!==requestSequence.current)return;
-      if (res.ok && res.data) {
-        setEncounters(res.data);
-      } else {
-        setError(res.error || t('error.medicalLoad'));
-      }
+      const result = readMedicalRunSheet(eventId, res);
+      if (result.kind === 'ready') setEncounters(result.items);
+      else setError(result.kind);
     } catch {
-      if(alive.current&&sequence===requestSequence.current)setError(t('error.network'));
+      if(alive.current&&sequence===requestSequence.current)setError('unavailable');
     } finally {
       if(alive.current&&sequence===requestSequence.current)setLoading(false);
     }
@@ -257,6 +258,7 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
           <button
             type="button"
             className="btn btn-secondary"
+            disabled={loading || Boolean(error)}
             onClick={() => window.open(printHref, '_blank', 'noopener,noreferrer')}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
@@ -320,7 +322,7 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
               className={workStyles.view}
               aria-pressed={activeTab === 'all'}
             >
-              {t('medical.allRecords')} ({encounters.length})
+              {t('medical.allRecords')}{!loading && !error ? ` (${encounters.length})` : ''}
             </button>
           </div>
 
@@ -386,7 +388,7 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
         {loading ? (
           <LoadingState message={t('medical.loading')} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchEncounters} />
+          <ErrorState message={MEDICAL_RUN_SHEET_ERROR[locale][error]} onRetry={error === 'unavailable' ? fetchEncounters : undefined} />
         ) : filteredEncounters.length === 0 ? (
           filtersExcludeRows ? <EmptyState
             title={locale === 'cs' ? 'Žádné odpovídající zdravotnické záznamy'
@@ -420,13 +422,16 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
                   return (
                     <tr
                       key={enc.id}
-                      onClick={() => router.push(`/events/${eventId}/medical/${enc.id}`)}
+                      onClick={() => { rememberRunSheet(enc.id); router.push(`/events/${eventId}/medical/${enc.id}`); }}
                       className={`${medStyles.row} ${isDeceased ? medStyles.rowDeceased : ''}`}
                     >
                       <td>
                         <Link
                           href={`/events/${eventId}/medical/${enc.id}`}
-                          onClick={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) rememberRunSheet(enc.id);
+                          }}
                           className={medStyles.idLink}
                           aria-label={`${copy.openRecordAria} ${enc.medicalNumber}`}
                         >

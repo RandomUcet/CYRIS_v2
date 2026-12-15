@@ -18,6 +18,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Award,
+  ArrowLeft,
   Users,
   AlertTriangle,
   Folder,
@@ -76,6 +77,7 @@ export default function CourtCaseDetailPage() {
 
 function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCaseId: string }) {
   const searchParams = useSearchParams();
+  const requestId = searchParams.get('tab') === 'requests' ? searchParams.get('request') : null;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, formatDate, locale } = usePreferences();
   const tr = (key: CourtMessageKey) => ct(locale, key);
@@ -661,6 +663,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Link className="btn btn-secondary" href={`/events/${eventId}/court`}>
+                <ArrowLeft size={14} aria-hidden="true" /> {tr('docket.back')}
+              </Link>
               <Link
                 className="btn btn-secondary"
                 href={`/events/${eventId}/court/${courtCaseId}/print`}
@@ -776,7 +781,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
 
         <div style={{ marginTop: '16px' }}>
           {activeTab === 'requests' && canReadRequests && (
-            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} />
+            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} requestedId={requestId} />
           )}
 
           {/* OVERVIEW */}

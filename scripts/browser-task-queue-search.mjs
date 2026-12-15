@@ -6,8 +6,10 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
   const now = new Date().toISOString();
   const operation = { id: event, name: 'Isolated task fixture', status: 'ACTIVE', startsAt: now, endsAt: null, timezone: 'Europe/Prague' };
   const path = '/events/' + event + '/tasks';
-  const task = { id: 'ad577a03-3fe0-47ac-9276-3af97f662f73', eventId: event, taskNumber: 'TASK-018', title: 'Převzít záznam', sourceIdentifier: 'CAS-042', assignedUnitName: 'Łódź', status: 'OPEN', priority: 'HIGH', createdAt: now, updatedAt: now };
+  const task = { id: 'ad577a03-3fe0-47ac-9276-3af97f662f73', eventId: event, taskNumber: 'TASK-018', title: 'Převzít záznam', sourceIdentifier: 'CAS-042', assignedUnitName: 'Łódź', status: 'OPEN', priority: 'HIGH', dueAt:'2026-01-01T10:00:00Z', createdAt: now, updatedAt: now };
   const other = { ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f662f74', taskNumber: 'TASK-019', title: 'Doplnit záznam', assignedUnitName: 'Tým Pražský', status: 'COMPLETED', priority: 'NORMAL' };
+  const cancelled = {...other,id:'ad577a03-3fe0-47ac-9276-3af97f662f76',taskNumber:'TASK-020',title:'Zrušený záznam',status:'CANCELLED'};
+  const future = {...task,id:'ad577a03-3fe0-47ac-9276-3af97f662f77',taskNumber:'TASK-021',title:'Plánovaný záznam',dueAt:'2099-12-31T12:00:00Z'};
   const foreign = { ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f662f75', eventId: user, taskNumber: 'TASK-018', title: 'Jiná operace' };
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width: 390, height: 844 } });
   try {
@@ -16,7 +18,7 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     page.setDefaultTimeout(12000);
     const errors = [];
     let listReads = 0;
-    let listItems = [task, other, foreign];
+    let listItems = [task, other, cancelled, future, foreign];
     const pageFixtures = Array.from({length: 102}, (_, index) => ({
       ...task, id: 'ad577a03-3fe0-47ac-9276-3af97f661'+String(index).padStart(4,'0'),
       taskNumber: 'TASK-P'+String(index+1).padStart(3,'0'), title: 'Stránkování '+(index+1),
@@ -33,6 +35,8 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
       if (url.pathname === '/api/preferences/me') return route.fulfill({ json: { locale: 'cs', timezone: 'Europe/Prague' } });
       if (url.pathname === '/api' + path) { ++listReads; return route.fulfill({ json: listItems }); }
       if (url.pathname === '/api' + path + '/' + task.id) return route.fulfill({ json: { ...task, availableActions: [] } });
+      const pagedTask = pageFixtures.find(item => url.pathname === '/api' + path + '/' + item.id);
+      if (pagedTask) return route.fulfill({json:{...pagedTask, availableActions:[]}});
       if (url.pathname.endsWith('/operational-holds/current')) return route.fulfill({ json: { eventId: event, generatedAt: now, holds: [] } });
       if (url.pathname.endsWith('/units') || url.pathname.endsWith('/memberships')) return route.fulfill({ json: [] });
       return route.fulfill({ status: 404, json: { message: 'Not mocked' } });
@@ -67,6 +71,7 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     const grid = main.getByRole('table');
     assert(await grid.isVisible());
     assert(await grid.getByText('Łódź', { exact: true }).isVisible());
+    await grid.getByText('Po termínu',{exact:true}).waitFor();
     assert.equal(await main.getByRole('list', { name: 'Úkoly', exact: true }).count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
     const settledReads = listReads;
@@ -83,7 +88,16 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     assert(await search.evaluate(el => el === document.activeElement));
     assert.equal(await main.getByText(foreign.title, { exact: true }).count(), 0);
     assert.equal(listReads, settledReads, 'Local filters should reuse scoped task data');
-    await page.goto(base + path + '?tab=OPEN&q=task-018&priority=HIGH', { waitUntil: 'domcontentloaded' });
+    const overdue=main.getByRole('button',{name:'Jen po termínu',exact:true});
+    await overdue.press('Enter');
+    await page.waitForURL(u=>u.searchParams.get('deadline')==='overdue');
+    await main.getByRole('list',{name:'Úkoly',exact:true}).getByText('Po termínu',{exact:true}).waitFor();
+    assert.equal(await nonMatch.count(),0);
+    assert.equal(await main.getByRole('link',{name:cancelled.title,exact:true}).count(),0);
+    assert.equal(await main.getByRole('link',{name:future.title,exact:true}).count(),0);
+    assert.equal(await overdue.getAttribute('aria-pressed'),'true');
+    assert.equal(listReads,settledReads,'Deadline filtering does not refetch the queue');
+    await page.goto(base + path + '?tab=OPEN&q=task-018&priority=HIGH&deadline=overdue', { waitUntil: 'domcontentloaded' });
     await match.click();
     await main.getByRole('heading', { name: task.title, exact: true }).waitFor();
     const back = main.getByRole('link', { name: 'Úkoly', exact: true });
@@ -92,8 +106,10 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     assert.equal(await search.inputValue(), 'task-018');
     assert.equal(await priority.inputValue(), 'HIGH');
     assert.equal(new URL(page.url()).searchParams.get('tab'), 'OPEN');
+    assert.equal(new URL(page.url()).searchParams.get('deadline'), 'overdue');
     assert.equal(await nonMatch.count(), 0);
     await main.getByRole('button', {name:'Vymazat filtry', exact:true}).click();
+    await page.waitForURL(u=>!u.searchParams.has('deadline'));
     await search.fill('strankovani');
     await page.setViewportSize({width:paginationWidth,height:900});
     const refresh = page.getByRole('button', {name:'Obnovit', exact:true});
@@ -107,7 +123,21 @@ export async function checkTaskQueueSearch(browser, base, paginationWidth = 390)
     await paging.getByText('2 / 3',{exact:true}).waitFor();
     await next.click();
     await paging.getByText('3 / 3',{exact:true}).waitFor();
+    const laterTask=main.getByRole('link',{name:'Stránkování 101',exact:true});
+    await laterTask.click();
+    await main.getByRole('heading',{name:'Stránkování 101',exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('page'),'3');
+    await back.click();
+    await paging.getByText('3 / 3',{exact:true}).waitFor();
+    await laterTask.waitFor();
+    assert.equal(await search.inputValue(),'strankovani');
+    await laterTask.click();
+    await main.getByRole('heading',{name:'Stránkování 101',exact:true}).waitFor();
     listItems = pageFixtures.slice(0,52);
+    await back.click();
+    await paging.getByText('2 / 2',{exact:true}).waitFor();
+    await page.waitForURL(u=>u.searchParams.get('page')==='2');
+    assert.equal(await search.inputValue(),'strankovani');
     await refresh.click();
     await paging.getByText('2 / 2',{exact:true}).waitFor();
     await previous.click();

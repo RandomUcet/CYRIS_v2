@@ -12,6 +12,12 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
   const reads = [], writes = [], pickerReads = [];
   const evidence = '0edc0b10-2a56-45a1-8678-7d93c1e3be80';
   let pickerStatus = 503;
+  const root = '/events/' + event + '/evaluation';
+  const objective = {id:'objective-1',eventId:event,code:'OBJ-71',title:'Zkušební cíl',description:'Předání záznamu',status:'ACTIVE',weight:1,criteria:[{
+    id:'criterion-unobserved',objectiveId:'objective-1',description:'Zatím nehodnocené předání',measurementType:'SCORE',maximumScore:5,sequence:0,
+  }]};
+  const longNote = 'Syntetická poznámka k průchodu, který popisuje předání dlouhého záznamu v různých fázích cvičení.';
+  let rubricMode=false, criterionObservation, failCriterionSave=true;
   const savedNote = 'Syntetické pozorování mimo filtr';
   try {
     await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-evaluation-filter', url: base}]);
@@ -19,6 +25,17 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
       const url = new URL(route.request().url()), path = url.pathname;
       if (route.request().method() !== 'GET') {
         writes.push({ path, method: route.request().method(), body: route.request().postDataJSON() });
+        if (rubricMode && path === '/api'+root+'/objectives/'+objective.id+'/criteria') {
+          const criterion={...route.request().postDataJSON(),id:'criterion-new',objectiveId:objective.id};
+          objective.criteria.push(criterion);
+          return route.fulfill({status:201,json:criterion});
+        }
+        if (rubricMode && path === '/api'+root+'/observations') {
+          if (failCriterionSave) return route.fulfill({status:503,json:{message:'Only isolated fixture data'}});
+          criterionObservation={...route.request().postDataJSON(),id:'criterion-observation',eventId:event,observedAt:operation.startsAt,
+            criterionDescription:'Čitelnost předávacího protokolu'};
+          return route.fulfill({status:201,json:criterionObservation});
+        }
         if (route.request().method() === 'POST' && path.endsWith('/evaluation/observations')) {
           return route.fulfill({status: 201, json: {
             id: 'observation-saved', eventId: event, observedAt: operation.startsAt,
@@ -29,7 +46,7 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
       }
       if (path === '/api/auth/me') return route.fulfill({json: {
         user: {id: user, email: 'evaluation@example.invalid', displayName: 'Hodnotitel'},
-        memberships: [{eventId: event, status: 'ACTIVE', permissions: ['evaluation.read', 'evaluation.observe'], roleNames: [], unitIds: []}],
+        memberships: [{eventId: event, status: 'ACTIVE', permissions: ['evaluation.read', 'evaluation.observe', ...(rubricMode ? ['evaluation.manage'] : [])], roleNames: [], unitIds: []}],
         platformPermissions: [],
       }});
       if (path === '/api/search') {
@@ -39,10 +56,18 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
       }
       if (path === '/api/events') return route.fulfill({json: [operation]});
       if (path === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
-      if (path.endsWith('/evaluation/objectives')) return route.fulfill({json: []});
+      if (path.endsWith('/evaluation/objectives')) return route.fulfill({json: rubricMode ? [objective] : []});
+      if (path === '/api'+root+'/after-action' && rubricMode) return route.fulfill({json:{
+        eventId:event,status:'PUBLISHED',generatedAt:operation.startsAt,objectivesCount:1,observationsCount:1,
+        scoresRecorded:1,objectives:[objective],recentObservations:[criterionObservation],unitSummaries:[],
+        criterionSummaries:[{criterionId:'criterion-new',observationsCount:1,scoresRecorded:1,met:0,exceeded:0,partiallyMet:0,notMet:1,unobserved:0}],
+      }});
       if (path.endsWith('/evaluation/observations')) {
         reads.push(url.searchParams.get('limit'));
-        return route.fulfill({json: observations});
+        if (url.searchParams.get('page') === '2') return route.fulfill({json:[{
+          ...observations[1],id:'older-entry',note:'Starší pozorování na druhé stránce',
+        }]});
+        return route.fulfill({json: rubricMode ? (criterionObservation ? [criterionObservation] : []) : observations});
       }
       return route.fulfill({status: 404, json: {message: 'Not mocked'}});
     });
@@ -50,10 +75,18 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
     page.setDefaultTimeout(12000);
     await page.goto(base + '/events/' + event + '/evaluation/observations', {waitUntil: 'domcontentloaded', timeout: 55000});
     const filter = page.getByRole('combobox', {name: 'Filtrovat podle hodnocení'});
-    const hint = page.getByText('Seznam zobrazuje posledních 50 pozorování, ne součet za celou operaci.');
+    const hint = page.getByText('Hledání a filtry platí pro tuto stránku.');
     const first = page.getByText('Zkušební pozorování 0', {exact: true});
     const second = page.getByText('Zkušební pozorování 1', {exact: true});
     await hint.waitFor();
+    const pager = page.getByRole('navigation',{name:'Stránky pozorování',exact:true});
+    await pager.getByRole('button',{name:'Další',exact:true}).press('Enter');
+    await page.getByText('Starší pozorování na druhé stránce',{exact:true}).waitFor();
+    await pager.getByText('Stránka 2',{exact:true}).waitFor();
+    assert.equal(await pager.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await pager.getByRole('button',{name:'Další',exact:true}).isDisabled(),true);
+    await pager.getByRole('button',{name:'Předchozí',exact:true}).press('Enter');
+    await pager.getByText('Stránka 1',{exact:true}).waitFor();
     await filter.selectOption('MET');
     await first.waitFor();
     await second.waitFor({state: 'hidden'});
@@ -134,6 +167,56 @@ export async function checkEvaluationObservationFilter(browser, base, width = 39
       body: {observationType: 'NOTE', note: savedNote, result: 'NOT_MET', score: 0}}]);
     console.log('Evaluation score: decimals and out-of-range values are explained without a POST; zero saves the unchanged note.');
     console.log('Evaluation observations: search combines note and linked evidence without accents, resets on keyboard and reveals a saved row without another write.');
+    rubricMode=true;
+    await page.goto(base+root,{waitUntil:'domcontentloaded'});
+    await page.getByRole('button',{name:'Přidat kritérium',exact:true}).click();
+    const modal=page.getByRole('dialog',{name:'Přidat kritérium',exact:true});
+    const description = modal.getByLabel('Kritérium',{exact:true});
+    const maximum = modal.getByLabel('Maximum bodů',{exact:true});
+    const criterionPath = '/api'+root+'/objectives/'+objective.id+'/criteria';
+    // Wait for the dialog's scheduled autofocus before moving to the next field.
+    await page.waitForFunction(() => document.activeElement?.id.endsWith('-criterion-description'));
+    await description.fill('Čitelnost předávacího protokolu');
+    await maximum.fill('5');
+    assert.equal(await description.inputValue(),'Čitelnost předávacího protokolu');
+    assert.equal(await maximum.inputValue(),'5');
+    const beforeCriterion = writes.length;
+    const submit = modal.getByRole('button',{name:'Přidat kritérium',exact:true});
+    const createResponse = page.waitForResponse(r => new URL(r.url()).pathname === criterionPath
+      && r.request().method() === 'POST', {timeout: 8000});
+    const [, response] = await Promise.all([submit.press('Enter'), createResponse]).catch(async (err) => {
+      const dialogStatus = await modal.isVisible() ? await modal.innerText() : 'dialog closed';
+      throw new Error('Criterion submit did not complete: '+dialogStatus, {cause:err});
+    });
+    assert.equal(response.status(),201);
+    assert.deepEqual(writes.slice(beforeCriterion),[{path:criterionPath,method:'POST',
+      body:{description:'Čitelnost předávacího protokolu',measurementType:'SCORE',maximumScore:5,sequence:1}}]);
+    await modal.waitFor({state:'hidden'});
+    await page.getByText('Čitelnost předávacího protokolu',{exact:true}).waitFor();
+    await page.goto(base+root+'/observations',{waitUntil:'domcontentloaded'});
+    await page.getByRole('combobox',{name:'Cíl',exact:true}).selectOption(objective.id);
+    await page.getByRole('combobox',{name:'Kritérium',exact:true}).selectOption('criterion-new');
+    await page.getByLabel('Hodnocení',{exact:true}).selectOption('NOT_MET');
+    await note.fill(longNote);
+    await score.fill('0');
+    await save.click();
+    await page.getByRole('alert').filter({hasText:/Pozorování se nepodařilo uložit|Nepodařilo se uložit pozorování/}).waitFor();
+    assert.equal(await note.inputValue(),longNote);
+    assert.equal(await score.inputValue(),'0');
+    failCriterionSave=false;
+    await save.click();
+    await page.getByText(longNote,{exact:true}).waitFor();
+    assert.equal(criterionObservation.criterionId,'criterion-new');
+    assert.equal(criterionObservation.score,0);
+    await page.goto(base+root+'/after-action',{waitUntil:'domcontentloaded'});
+    const screen=page.locator('#workspace-main');
+    await screen.getByText(longNote,{exact:true}).waitFor();
+    await screen.getByText('Body: 0',{exact:true}).waitFor();
+    await screen.getByText(/Bez zaznamenaných pozorování|Zatím bez pozorování/).waitFor();
+    await page.emulateMedia({media:'print'});
+    await page.locator('.cyris-print-root').getByText(longNote,{exact:true}).waitFor();
+    console.log('Criterion journey: create, preserve draft on failed save, save literal zero, distinguish the unobserved criterion, read the note in mobile and print.');
+
   } finally {
     await ctx.close();
   }

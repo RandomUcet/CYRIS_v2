@@ -26,7 +26,7 @@ try {
   if(path.endsWith('/operational-holds/current'))return route.fulfill({json:{eventId:event,generatedAt:now,holds:[]}});
   if(path.endsWith('/legal-library/catalog/acts'))return route.fulfill({json:{coverage,acts:[item(actA,'Fixture first act'),item(actB,'Fixture second act')]}});
   if(path.endsWith('/catalog/act-versions'))return route.fulfill({json:{versions:dates[u.searchParams.get('act')].map(effectiveFrom=>({effectiveFrom,effectiveTo:null,provisionCount:1})),officialScopeDate:coverage.scopeDate}});
-  if(path.endsWith('/catalog/act-provisions'))return route.fulfill({json:{provisions:[],hasMore:false,officialScopeDate:coverage.scopeDate}});
+  if(path.endsWith('/catalog/act-provisions'))return route.fulfill({json:{act:u.searchParams.get('act'),asOf:u.searchParams.get('asOf'),provisions:[],hasMore:false,officialScopeDate:coverage.scopeDate}});
   if(path.endsWith('/legal-library/notes'))return route.fulfill({json:[]});
   if(path.endsWith('/legal-library/attachable-cases'))return route.fulfill({json:{courtCases:[],investigationCases:[]}});
   if(path.endsWith('/legal-library/compare')){

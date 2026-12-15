@@ -111,10 +111,10 @@ function extractRelatedRefs(p: LegalProvisionRecord): ParsedLegalRef[] {
   return refs;
 }
 
-function effectivenessKind(p: LegalProvisionRecord, _asOf: string): 'REPEALED' | 'HISTORICAL' | 'EFFECTIVE' {
-  if (p.repealed) return 'REPEALED';
-  const today = todayIsoDate();
-  if (p.effectiveTo !== null && p.effectiveTo <= today) return 'HISTORICAL';
+function effectivenessKind(p: LegalProvisionRecord, asOf: string): 'REPEALED' | 'HISTORICAL' | 'FUTURE' | 'EFFECTIVE' {
+  if (asOf < p.effectiveFrom) return 'FUTURE';
+  if (p.repealed && (!p.repealDate || asOf >= p.repealDate)) return 'REPEALED';
+  if (p.effectiveTo !== null && asOf >= p.effectiveTo) return 'HISTORICAL';
   return 'EFFECTIVE';
 }
 
@@ -197,9 +197,17 @@ function LegalWorkspace({
   // Center reader & version comparison state
   const [selectedAct, setSelectedAct] = useState<string | null>(null);
   const [actVersions, setActVersions] = useState<LegalActVersionItem[]>([]);
-  const [actProvisions, setActProvisions] = useState<LegalProvisionRecord[]>([]);
   const [actFilter, setActFilter] = useState('');
-  const [readerLoading, setReaderLoading] = useState(false);
+  const [readerAttempt, retryReader] = useState(0);
+  const readerKey = JSON.stringify([eventId, selectedAct, date, actFilter, readerAttempt]);
+  const [reader, setReader] = useState<
+    | { key: string; status: 'unavailable' | 'denied'; provisions?: never }
+    | { key: string; status: 'ready'; provisions: LegalProvisionRecord[] }
+    | null
+  >(null);
+  const currentReader = reader?.key === readerKey ? reader : null;
+  const readerLoading = Boolean(selectedAct && date && !currentReader);
+  const actProvisions = useMemo(() => currentReader?.provisions ?? [], [currentReader]);
   const [readerTab, setReaderTab] = useState<'provisions' | 'compare'>('provisions');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [focusedProvisionId, setFocusedProvisionId] = useState<string | null>(null);
@@ -229,7 +237,7 @@ function LegalWorkspace({
     if (act !== selectedAct) {
       clearComparison();
       setActVersions([]);
-      setActProvisions([]);
+      setReader(null);
       setCompareProvisionInput(null);
       setCompareFromInput(null);
       setCompareToInput(null);
@@ -312,24 +320,30 @@ function LegalWorkspace({
     void loadCatalogAndNotes();
   }, [loadCatalogAndNotes]);
 
-  // Load selected act versions & provisions whenever act, date, or actFilter changes
+  useEffect(() => {
+    if (!selectedAct) return;
+    let active = true;
+    void apiClient.listLegalActVersions(eventId, selectedAct).then(res => {
+      if (active && aliveRef.current) setActVersions(res.ok && Array.isArray(res.data?.versions) ? res.data.versions : []);
+    }).catch(() => { if (active && aliveRef.current) setActVersions([]); });
+    return () => { active = false; };
+  }, [eventId, selectedAct]);
+
   useEffect(() => {
     if (!selectedAct || !date) return;
-    let cancelled = false;
-    setReaderLoading(true);
-    Promise.all([
-      apiClient.listLegalActVersions(eventId, selectedAct),
-      apiClient.getLegalActProvisions(eventId, selectedAct, date, actFilter),
-    ]).then(([verRes, provRes]) => {
-      if (cancelled || !aliveRef.current) return;
-      if (verRes.ok && verRes.data) setActVersions(verRes.data.versions);
-      if (provRes.ok && provRes.data) setActProvisions(provRes.data.provisions);
-      setReaderLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [eventId, selectedAct, date, actFilter]);
+    let active = true;
+    void apiClient.getLegalActProvisions(eventId, selectedAct, date, actFilter).then(res => {
+      if (!active || !aliveRef.current) return;
+      if (res.ok && res.data?.act === selectedAct && res.data.asOf === date && Array.isArray(res.data.provisions)) {
+        const provisions = res.data.provisions.filter(row => row.act === selectedAct);
+        setReader({ key: readerKey, status: 'ready', provisions });
+      } else {
+        const denied = res.status === 401 || res.status === 403 || res.status === 404;
+        setReader({ key: readerKey, status: denied ? 'denied' : 'unavailable' });
+      }
+    }).catch(() => { if (active && aliveRef.current) setReader({ key: readerKey, status: 'unavailable' }); });
+    return () => { active = false; };
+  }, [eventId, selectedAct, date, actFilter, readerKey]);
 
   const runUnifiedSearch = async () => {
     if (!date) return;
@@ -953,7 +967,7 @@ function LegalWorkspace({
                     className={`${styles.tabButton} ${readerTab === 'provisions' ? styles.tabButtonActive : ''}`}
                     onClick={() => setReaderTab('provisions')}
                   >
-                    {copy.readerTabProvisions} ({actProvisions.length})
+                    {copy.readerTabProvisions}{currentReader?.status === 'ready' ? ` (${actProvisions.length})` : ''}
                   </button>
                   <button
                     type="button"
@@ -1025,8 +1039,17 @@ function LegalWorkspace({
                     )}
                     {readerLoading ? (
                       <p role="status" className={styles.infoBox}>{copy.searching}</p>
+                    ) : currentReader?.status === 'unavailable' || currentReader?.status === 'denied' ? (
+                      <div role="alert" className={styles.alertBox}>
+                        <p>{currentReader.status === 'denied' ? copy.readerDenied : copy.readerUnavailable}</p>
+                        {currentReader.status === 'unavailable' && (
+                          <button type="button" className="btn btn-secondary" onClick={() => retryReader(value => value + 1)}>
+                            {copy.readerRetry}
+                          </button>
+                        )}
+                      </div>
                     ) : actProvisions.length === 0 ? (
-                      <p className={styles.infoBox}>{copy.insufficientNoMatch}</p>
+                      <p className={styles.infoBox}>{date ? copy.insufficientNoMatch : copy.readerChooseDate}</p>
                     ) : (
                       <div className={styles.scrollList}>
                         {actProvisions.map((p) => {
@@ -1064,8 +1087,8 @@ function LegalWorkspace({
                                   </span>
                                   {eff === 'REPEALED' ? (
                                     <span className={styles.repealedTag}>{copy.repealedBadge}</span>
-                                  ) : eff === 'HISTORICAL' ? (
-                                    <span className={styles.historicalTag}>{copy.historicalBadge}</span>
+                                  ) : eff === 'HISTORICAL' || eff === 'FUTURE' ? (
+                                    <span className={styles.historicalTag}>{eff === 'FUTURE' ? copy.futureBadge : copy.historicalBadge}</span>
                                   ) : (
                                     <span className={styles.effectiveTag}>{copy.effectiveBadge}</span>
                                   )}

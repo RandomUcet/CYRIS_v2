@@ -1147,7 +1147,7 @@ export class CyrisApiClient {
   async listCourtCases(
     eventId: string,
     query?: { q?: string; status?: string; originatingCaseId?: string; page?: number; limit?: number }
-  ): Promise<{ ok: boolean; data?: { items: CourtCaseItem[]; total: number; page: number; limit: number }; error?: string }> {
+  ): Promise<{ ok: boolean; data?: { items: CourtCaseItem[]; total: number; page: number; limit: number }; error?: string; status?: number }> {
     const params = new URLSearchParams();
     if (query?.q?.trim()) params.set('q', query.q.trim());
     if (query?.status) params.set('status', query.status);
@@ -1486,7 +1486,7 @@ export class CyrisApiClient {
   async listMedicalEncounters(
     eventId: string,
     query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: MedicalEncounterItem[]; error?: string }> {
+  ): Promise<{ ok: boolean; data?: MedicalEncounterItem[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
     return this.fetchJson<MedicalEncounterItem[]>(`/events/${eventId}/medical${qs}`);
   }
@@ -1783,8 +1783,9 @@ export class CyrisApiClient {
     return this.fetchJson<ExconDashboardResponse>('/events/'+encodeURIComponent(eventId)+'/command/excon',signal);
   }
 
-  getExerciseBroadcastPlans(eventId:string) {
-    return this.fetchJson<ExerciseBroadcastPlanResponse[]>('/events/'+encodeURIComponent(eventId)+'/notifications/plans');
+  getExerciseBroadcastPlans(eventId:string,status?: 'FAILED',signal?: AbortSignal) {
+    const query = status ? '?' + new URLSearchParams({status}) : '';
+    return this.fetchJson<ExerciseBroadcastPlanResponse[]>('/events/'+encodeURIComponent(eventId)+'/notifications/plans'+query,signal);
   }
   createExerciseBroadcastPlan(eventId:string,body:ExerciseBroadcastPlanInput) {
     return this.postJson<ExerciseBroadcastPlanResponse>('/events/'+encodeURIComponent(eventId)+'/notifications/plans',body);
@@ -1817,7 +1818,7 @@ export class CyrisApiClient {
       '/events/' + encodeURIComponent(eventId) + '/notifications/broadcasts');
   }
 
-  async getNotifications(eventId?: string): Promise<{ ok: boolean; data?: NotificationListResponse; error?: string }> {
+  async getNotifications(eventId?: string): Promise<{ ok: boolean; data?: NotificationListResponse; error?: string; status?: number }> {
     const q = eventId ? `?eventId=${encodeURIComponent(eventId)}` : '';
     return this.fetchJson<NotificationListResponse>(`/notifications${q}`);
   }

@@ -186,7 +186,7 @@ export function buildCourtResourceHref(eventId: string, resourceType: string, re
     case 'case':
       return `/events/${eventId}/cases/${resourceId}`;
     case 'document':
-      return `/events/${eventId}/documents`;
+      return `/events/${eventId}/documents?document=${encodeURIComponent(resourceId)}`;
     default:
       return `/events/${eventId}/court`;
   }
