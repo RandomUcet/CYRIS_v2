@@ -11,6 +11,12 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
     title: 'Poznámky k předání směny', content: 'Pouze syntetický briefing.',
     deliveredAt: stamp, readAt: null, acknowledgedAt: null, requiresAcknowledgement: true, disclosedResources: [],
   };
+  const other = {...fixture, deliveryId:'0edc0b10-2a56-45a1-8678-7d93c1e3be34',
+    injectNumber:'BRF-52',content:'Jiný briefing se stejným názvem.',requiresAcknowledgement:false};
+  const actionUrl=path+'?delivery='+fixture.deliveryId;
+  const notice={id:'0edc0b10-2a56-45a1-8678-7d93c1e3be35', userId:user,eventId:event,type:'BRIEFING_ACK_REQUIRED',
+    templateKey:'briefing.requiresAcknowledgement',templateParams:{injectNumber:fixture.injectNumber,title:fixture.title},
+    severity:'ACTION',createdAt:stamp,readAt:null,actionUrl};
   let mode = 'empty';
   const writes = [];
   try {
@@ -28,7 +34,11 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
       }});
       if (currentPath === '/api/events') return route.fulfill({json: [{id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: stamp}]});
       if (currentPath === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
+      if (currentPath === '/api/notifications') return route.fulfill({json:{unreadCount:1,newItems:[notice],earlierItems:[]}});
       if (currentPath === '/api' + path) {
+        if (mode === 'linked') return route.fulfill({json:{unreadCount:1,pendingAcknowledgementCount:0,
+          newBriefings:[other],earlierBriefings:[{...fixture,readAt:stamp,acknowledgedAt:stamp}]}});
+
         if (mode === 'outage') return route.fulfill({status: 503, json: {message: 'Zkušební výpadek'}});
         if (mode === 'denied') return route.fulfill({status: 403, json: {message: 'Zkušební omezení přístupu'}});
         if (mode === 'invalid') return route.fulfill({json: {newBriefings: [fixture]}});
@@ -98,6 +108,24 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
     await refresh.click();
     await briefing.waitFor();
     assert.equal(await ack.isEnabled(), true);
+    mode='linked';
+    const trigger=page.getByRole('button',{name:'Otevřít oznámení',exact:true});
+    await trigger.click();
+    const noticeLink=page.getByRole('dialog').getByRole('link',{name:'Otevřít',exact:true});
+    assert.equal(await noticeLink.getAttribute('href'),actionUrl);
+    await noticeLink.press('Enter');
+    await page.waitForURL(base+actionUrl);
+    const opened=page.getByRole('article').filter({hasText:'Otevřeno z oznámení'});
+    const exactHeading=opened.getByRole('heading',{name:fixture.title,exact:true});
+    await exactHeading.waitFor();
+    assert.equal(await opened.getByText(fixture.injectNumber,{exact:true}).count(),1);
+    assert.equal(await opened.getByText(other.injectNumber,{exact:true}).count(),0);
+    await page.waitForFunction(()=>document.activeElement?.closest('article')?.getAttribute('data-linked')==='true');
+    assert.equal(await briefing.count(),2);
+    mode='empty';
+    await refresh.click();
+    await page.getByText('Briefing z odkazu není v tomto přehledu dostupný.',{exact:true}).waitFor();
+    assert.equal(await opened.count(),0);
     assert.deepEqual(writes, []);
     console.log('Briefings distinguish verified empty, stale and revoked access; only a valid recovery restores receipt actions.');
   } finally {

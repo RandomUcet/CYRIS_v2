@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { RecordIdentifier } from '@/components/common/Badges';
@@ -51,6 +51,9 @@ export default function BriefingsPage() {
 
 function ScopedBriefings({ eventId }: { eventId: string }) {
   const { locale, t, formatTime } = usePreferences();
+  const linkedDelivery = useSearchParams().get('delivery');
+  const linkedHeading = useRef<HTMLHeadingElement>(null);
+  const lastFocusedDelivery = useRef<string | null>(null);
   const { viewAs } = useAuth();
   const readOnly = Boolean(viewAs);
   const tr = useCallback(
@@ -222,6 +225,16 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
   const newBriefings = rawNew.filter((b) => matches(b, true));
   const earlierBriefings = rawEarlier.filter((b) => matches(b, false));
   const noVisibleBriefings = newBriefings.length === 0 && earlierBriefings.length === 0;
+  const linkedVisible = linkedDelivery !== null && [...newBriefings, ...earlierBriefings].some(b => b.deliveryId === linkedDelivery);
+  const linkedUnavailable = linkedDelivery !== null && briefingsData !== null && !accessDenied && !loadError && !loading
+    && ![...rawNew, ...rawEarlier].some(b => b.deliveryId === linkedDelivery);
+  useEffect(() => {
+    if (linkedDelivery === null) lastFocusedDelivery.current = null;
+    if (!linkedVisible || loadError || loading || lastFocusedDelivery.current === linkedDelivery || !linkedHeading.current) return;
+    linkedHeading.current.focus();
+    lastFocusedDelivery.current = linkedDelivery;
+  }, [linkedDelivery, linkedVisible, loadError, loading]);
+
 
   return (
     <AppShell
@@ -269,6 +282,15 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
         )}
 
         {actionError && <p role="alert" className={styles.alertBox}>{actionError}</p>}
+
+        {linkedUnavailable && <p role="status" className={styles.previewNote}>
+          {tr(
+            'Briefing z odkazu není v tomto přehledu dostupný.',
+            'The linked briefing is not available in this list.',
+            'Das verlinkte Briefing ist in dieser Übersicht nicht verfügbar.',
+            'Odprawa z odnośnika nie jest dostępna na tej liście.'
+          )}
+        </p>}
 
         {loadError && briefingsData && (
           <div role="alert" className={styles.alertBox}>
@@ -414,6 +436,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                   <BriefingItemCard
                     key={b.deliveryId}
                     briefing={b}
+                    linkedHeading={b.deliveryId === linkedDelivery ? linkedHeading : undefined}
                     eventId={eventId}
                     isNew
                     readOnly={readOnly}
@@ -440,6 +463,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
                   <BriefingItemCard
                     key={b.deliveryId}
                     briefing={b}
+                    linkedHeading={b.deliveryId === linkedDelivery ? linkedHeading : undefined}
                     eventId={eventId}
                     isNew={false}
                     readOnly={readOnly}
@@ -461,6 +485,7 @@ function ScopedBriefings({ eventId }: { eventId: string }) {
 
 function BriefingItemCard({
   briefing,
+  linkedHeading,
   eventId,
   isNew,
   readOnly,
@@ -471,6 +496,7 @@ function BriefingItemCard({
   onAcknowledge,
 }: {
   briefing: ParticipantBriefing;
+  linkedHeading?: React.Ref<HTMLHeadingElement>;
   eventId: string;
   isNew: boolean;
   readOnly: boolean;
@@ -486,7 +512,7 @@ function BriefingItemCard({
   const timeStr = formatTime(briefing.deliveredAt);
 
   return (
-    <article className={styles.card} data-new={isNew}>
+    <article className={styles.card} data-new={isNew} data-linked={Boolean(linkedHeading)}>
       <div className={styles.cardTop}>
         <div className={styles.metaRow}>
           <span className={styles.time}>{timeStr}</span>
@@ -539,7 +565,10 @@ function BriefingItemCard({
         )}
       </div>
 
-      <h3 className={styles.cardTitle}>{briefing.title}</h3>
+      <h3 className={styles.cardTitle} ref={linkedHeading} tabIndex={linkedHeading ? -1 : undefined}>{briefing.title}</h3>
+      {linkedHeading && <p className={styles.linkedNote}>{tr(
+        'Otevřeno z oznámení', 'Opened from a notification', 'Aus einer Benachrichtigung geöffnet', 'Otwarto z powiadomienia'
+      )}</p>}
 
       {briefing.content && <p className={styles.cardBody}>{briefing.content}</p>}
 
