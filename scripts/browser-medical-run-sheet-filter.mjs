@@ -29,6 +29,7 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
       }});
       if (current === '/api/events') return route.fulfill({json: [{id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: stamp}]});
       if (current === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
+      if (current === '/api' + path + '/' + record.id) return route.fulfill({json: {...record, observations:[], interventions:[], timeline:[]}});
       if (current === '/api' + path) return printFailure
         ? route.fulfill({status: printFailure, json: {message: 'Fixture implementation detail'}})
         : route.fulfill({json: [record, other]});
@@ -47,6 +48,19 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
     await search.fill('lodz med-filter-01 zkusebni');
     await excluded.waitFor({state: 'hidden'});
     await matching.waitFor();
+    const open=page.getByRole('link',{name:/MED-FILTER-01/});
+    await open.press('Enter');
+    await page.waitForURL(base+path+'/'+record.id);
+    await page.getByRole('heading',{name:/MED-FILTER-01/}).waitFor();
+    assert.equal(new URL(page.url()).search,'','The search text must not appear in the detail URL');
+    const back=page.getByRole('link',{name:'Zpět na přehled',exact:true});
+    assert.equal(await back.getAttribute('href'),path+'?view=transfers');
+    await back.press('Enter');
+    await matching.waitFor();
+    assert.equal(await excluded.count(),0);
+    assert.equal(await search.inputValue(),'lodz med-filter-01 zkusebni');
+    assert.equal(await triage.inputValue(),'MINOR');
+    assert.equal(new URL(page.url()).search,'?view=transfers','The list return also keeps the search term off the URL');
     printFailure = 503;
     const [print] = await Promise.all([
       ctx.waitForEvent('page'), page.getByRole('button', {name: 'Tisk přehledu / PDF'}).click(),
@@ -81,8 +95,11 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
     assert.equal(await search.inputValue(), '');
     assert.equal(await triage.inputValue(), '');
     assert.equal(await search.evaluate(el => el === document.activeElement), true);
+    await page.goto(base+path+'/'+record.id,{waitUntil:'domcontentloaded'});
+    await back.waitFor();
+    assert.equal(await back.getAttribute('href'),path,'Direct entry must not inherit another list view');
     assert.deepEqual(writes, []);
-    console.log('Medical run sheet: the same scoped diacritic-insensitive search is used on screen and in print; retry preserves filtered print in the same tab, a declined read shows no records, and clearing filters keeps the current view.');
+    console.log('Medical run sheet: detail return preserves the transfer view and filters without exposing the search in the URL; retry preserves filtered print in the same tab, a declined read shows no records, and clearing filters keeps the current view.');
   } finally {
     await ctx.close();
   }

@@ -19,6 +19,7 @@ import { Heart, Plus, RefreshCw, Search, X, ArrowRight, Printer } from 'lucide-r
 import type { MedicalEncounterItem, MedicalTriageCategory } from '@cyris/contracts';
 import { TriageBadge } from '@/components/medical/TriageBadge';
 import { filterMedicalRunSheet, parseMedicalRunSheetView } from '@/lib/medical-run-sheet';
+import { useMedicalRunSheetView } from './medical-run-sheet-view';
 import { canSubmitMedicalIntake, medicalTeamScope, type IntakeTeam } from './medical-intake';
 
 const TRIAGE_DOTS: Record<string, string> = {
@@ -56,8 +57,10 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
   const [activeTab, setActiveTab] = useState<'active' | 'triage' | 'transfers' | 'all'>(
     initialView,
   );
-  const [search, setSearch] = useState('');
-  const [triageFilter, setTriageFilter] = useState('');
+  const { origin, rememberOrigin } = useMedicalRunSheetView();
+  const [search, setSearch] = useState(() => origin?.view === initialView ? origin.search : '');
+  const [triageFilter, setTriageFilter] = useState(() => origin?.view === initialView ? origin.triage : '');
+  const rememberRunSheet = (encounterId: string) => rememberOrigin({ encounterId, view: activeTab, search, triage: triageFilter });
   const searchInput = React.useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -420,13 +423,16 @@ function MedicalWorkspace({eventId,canCreate}:{eventId:string;canCreate:boolean}
                   return (
                     <tr
                       key={enc.id}
-                      onClick={() => router.push(`/events/${eventId}/medical/${enc.id}`)}
+                      onClick={() => { rememberRunSheet(enc.id); router.push(`/events/${eventId}/medical/${enc.id}`); }}
                       className={`${medStyles.row} ${isDeceased ? medStyles.rowDeceased : ''}`}
                     >
                       <td>
                         <Link
                           href={`/events/${eventId}/medical/${enc.id}`}
-                          onClick={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) rememberRunSheet(enc.id);
+                          }}
                           className={medStyles.idLink}
                           aria-label={`${copy.openRecordAria} ${enc.medicalNumber}`}
                         >

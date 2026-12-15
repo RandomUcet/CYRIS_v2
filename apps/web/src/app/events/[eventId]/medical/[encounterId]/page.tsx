@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useMedicalRunSheetView } from '../medical-run-sheet-view';
 import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './MedicalDetail.module.css';
@@ -152,6 +153,10 @@ function MedicalDetail() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const encounterId = params.encounterId as string;
+  const { origin } = useMedicalRunSheetView();
+  const returnView = origin?.encounterId === encounterId ? origin.view : 'active';
+  const returnHref = `/events/${eventId}/medical${returnView === 'active' ? '' : `?view=${returnView}`}`;
+
   const { user, hasPermission, viewAs } = useAuth();
   const {formatTime, locale, t} = usePreferences();
   const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value
@@ -493,12 +498,12 @@ function MedicalDetail() {
     <AppShell
       title={detailReady && encounter ? `${encounter.medicalNumber} — ${tr('Zdravotnický záznam', 'Casualty Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}` : tr('Zdravotnický záznam', 'Medical Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}
       breadcrumbs={[
-        { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: `/events/${eventId}/medical` },
+        { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: returnHref },
         { label: (detailReady ? encounter?.medicalNumber : undefined) || tr('Detail', 'Detail', 'Detail', 'Szczegóły'), href: `/events/${eventId}/medical/${encounterId}` },
       ]}
       actions={
         <div className={styles.actionsBar}>
-          <Link href={`/events/${eventId}/medical`} className="btn btn-ghost">
+          <Link href={returnHref} className="btn btn-ghost">
             {tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
           </Link>
           {detailReady && <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
