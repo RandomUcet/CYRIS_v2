@@ -14,6 +14,7 @@ import {checkAfterActionMetrics} from './browser-after-action-metrics.mjs';
 import {checkLabPrintRetry} from './browser-lab-print-retry.mjs';
 import { checkLabQueueUnits } from './browser-lab-queue-units.mjs';
 import {checkEvidenceReportTabs} from './browser-evidence-report-tabs.mjs';
+import {checkRegistryReturn} from './browser-registry-return.mjs';
 import {checkEvidenceCasePicker} from './browser-evidence-case-picker.mjs';
 import {checkMobileCaseList} from './browser-case-list-mobile.mjs';
 import {checkCaseListSearch} from './browser-case-list-search.mjs';
@@ -69,6 +70,7 @@ try{
   await checkLabPrintRetry(browser,base);
   await checkLabQueueUnits(browser,base);
   await checkEvidenceReportTabs(browser,base);
+  await checkRegistryReturn(browser,base);
   await checkEvidenceCasePicker(browser,base);
   await checkMobileCaseList(browser,base);
   await checkCaseListSearch(browser,base);

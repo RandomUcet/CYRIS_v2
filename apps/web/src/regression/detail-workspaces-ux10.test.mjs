@@ -34,7 +34,9 @@ test('AG-UX10: registry detail removes raw UUIDs and native window.confirm dialo
   assert.ok(!src.includes('otherId.slice(0, 8)'));
   assert.ok(!src.includes('window.confirm('));
   assert.match(src, /<RelationshipGraph[\s\S]{0,200}eventId=\{eventId\}/);
-  assert.ok(src.includes('/registry?tab='));
+  const listReturn = read('../lib/registry-list-return.ts');
+  assert.ok(src.includes('href={returnHref}'));
+  assert.ok(listReturn.includes("params.set('tab', origin.entityType)"));
   assert.ok(src.includes('aria-labelledby="registry-confirm-title"'));
 });
 
