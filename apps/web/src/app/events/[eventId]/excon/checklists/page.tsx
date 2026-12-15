@@ -20,6 +20,7 @@ import {
   type ChecklistEvidenceScope,
   type ChecklistItemDefinition,
   type ChecklistKind,
+  type TeamChecklistExecutionRecord,
   type TeamChecklistTemplateResponse,
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
@@ -79,6 +80,16 @@ interface ChecklistsCopy {
   deactivateSuccess: string;
   validationTitle: string;
   validationItem: string;
+  executionsHeading: string;
+  noExecutions: string;
+  colExecRecord: string;
+  colExecOperator: string;
+  colExecProgress: string;
+  colExecExceptions: string;
+  viewExecutions: string;
+  clearTemplateFilter: string;
+  noExceptions: string;
+  exceptionCountSuffix: string;
 }
 
 const COPY: Record<CopyLocale, ChecklistsCopy> = {
@@ -131,6 +142,16 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     deactivateSuccess: 'Šablona byla deaktivována.',
     validationTitle: 'Zadejte název šablony (minimálně 2 znaky).',
     validationItem: 'Každý krok musí mít platný kód, český název a anglický název.',
+    executionsHeading: 'Historie provedených kontrolních seznamů',
+    noExecutions: 'Zatím nebyly zaznamenány žádné záznamy provedených kontrolních seznamů.',
+    colExecRecord: 'Záznam / Důkaz',
+    colExecOperator: 'Provedl / Čas',
+    colExecProgress: 'Splnění',
+    colExecExceptions: 'Výjimky a poznámky',
+    viewExecutions: 'Zobrazit záznamy',
+    clearTemplateFilter: 'Zrušit filtr šablony',
+    noExceptions: 'Bez výjimek',
+    exceptionCountSuffix: 'výjimek',
   },
   en: {
     exconLabel: 'EXCON',
@@ -181,6 +202,16 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     deactivateSuccess: 'Checklist template deactivated.',
     validationTitle: 'Enter a template title (at least 2 characters).',
     validationItem: 'Each step must have a valid ID, Czech label, and English label.',
+    executionsHeading: 'Checklist Execution History',
+    noExecutions: 'No checklist executions recorded yet for the active filter.',
+    colExecRecord: 'Record / Evidence',
+    colExecOperator: 'Recorded by / Time',
+    colExecProgress: 'Completion',
+    colExecExceptions: 'Exceptions & Notes',
+    viewExecutions: 'View executions',
+    clearTemplateFilter: 'Clear template filter',
+    noExceptions: 'No exceptions',
+    exceptionCountSuffix: 'exceptions',
   },
   de: {
     exconLabel: 'EXCON',
@@ -231,6 +262,16 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     deactivateSuccess: 'Checkliste deaktiviert.',
     validationTitle: 'Geben Sie einen Vorlagentitel an (mindestens 2 Zeichen).',
     validationItem: 'Jeder Schritt benötigt eine gültige ID sowie tschechische und englische Beschriftung.',
+    executionsHeading: 'Ausführungsverlauf der Checklisten',
+    noExecutions: 'Noch keine Checklisten-Ausführungen für diesen Filter erfasst.',
+    colExecRecord: 'Eintrag / Beweis',
+    colExecOperator: 'Erfasst von / Zeit',
+    colExecProgress: 'Abschluss',
+    colExecExceptions: 'Ausnahmen & Hinweise',
+    viewExecutions: 'Ausführungen anzeigen',
+    clearTemplateFilter: 'Vorlagenfilter zurücksetzen',
+    noExceptions: 'Keine Ausnahmen',
+    exceptionCountSuffix: 'Ausnahmen',
   },
   pl: {
     exconLabel: 'EXCON',
@@ -281,6 +322,16 @@ const COPY: Record<CopyLocale, ChecklistsCopy> = {
     deactivateSuccess: 'Lista kontrolna została dezaktywowana.',
     validationTitle: 'Podaj nazwę szablonu (minimum 2 znaki).',
     validationItem: 'Każdy krok musi zawierać poprawne ID oraz etykietę czeską i angielską.',
+    executionsHeading: 'Historia wykonań list kontrolnych',
+    noExecutions: 'Brak zarejestrowanych wykonań list kontrolnych dla wybranego filtra.',
+    colExecRecord: 'Rekord / Dowód',
+    colExecOperator: 'Wykonał / Czas',
+    colExecProgress: 'Realizacja',
+    colExecExceptions: 'Wyjątki i uwagi',
+    viewExecutions: 'Pokaż wykonania',
+    clearTemplateFilter: 'Wyczyść filtr szablonu',
+    noExceptions: 'Brak wyjątków',
+    exceptionCountSuffix: 'wyjątków',
   },
 };
 
@@ -306,6 +357,8 @@ export default function ExconChecklistsPage() {
 
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState<TeamChecklistTemplateResponse[]>([]);
+  const [executions, setExecutions] = useState<TeamChecklistExecutionRecord[]>([]);
+  const [selectedTemplateFilter, setSelectedTemplateFilter] = useState<string>('');
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [kindFilter, setKindFilter] = useState<'ALL' | ChecklistKind>('ALL');
   const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -327,9 +380,10 @@ export default function ExconChecklistsPage() {
     }
     setLoading(true);
     try {
-      const [tplRes, unitsRes] = await Promise.all([
+      const [tplRes, unitsRes, execRes] = await Promise.all([
         apiClient.listTeamChecklists(eventId),
         apiClient.getEventUnits(eventId),
+        apiClient.listTeamChecklistExecutions(eventId, { limit: 100 }),
       ]);
       if (tplRes.ok && Array.isArray(tplRes.data)) {
         setTemplates(tplRes.data);
@@ -338,6 +392,9 @@ export default function ExconChecklistsPage() {
       }
       if (unitsRes.ok && Array.isArray(unitsRes.data)) {
         setUnits(unitsRes.data.map((u) => ({ id: u.id, name: u.name })));
+      }
+      if (execRes.ok && Array.isArray(execRes.data)) {
+        setExecutions(execRes.data);
       }
     } finally {
       setLoading(false);
@@ -356,6 +413,16 @@ export default function ExconChecklistsPage() {
         ? templates
         : templates.filter((item) => item.checklistKind === kindFilter),
     [templates, kindFilter]
+  );
+
+  const filteredExecutions = useMemo(
+    () =>
+      executions.filter(
+        (exec) =>
+          (kindFilter === 'ALL' || exec.checklistKind === kindFilter) &&
+          (!selectedTemplateFilter || exec.templateId === selectedTemplateFilter)
+      ),
+    [executions, kindFilter, selectedTemplateFilter]
   );
 
   const updateItem = (index: number, patch: Partial<ChecklistItemDefinition>) => {
@@ -845,7 +912,7 @@ export default function ExconChecklistsPage() {
                           <span>{tpl.items.length}</span>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                             {tpl.createdByName ? `${tpl.createdByName} · ` : ''}
-                            {formatDate(tpl.createdAt)}
+                            {formatDate(tpl.createdAt)} · {tpl.executionCount ?? 0}×
                           </div>
                         </td>
                         <td style={{ padding: '10px 6px' }}>
@@ -866,6 +933,15 @@ export default function ExconChecklistsPage() {
                         </td>
                         <td style={{ padding: '10px 6px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
+                            {(tpl.executionCount ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                onClick={() => setSelectedTemplateFilter(tpl.id)}
+                              >
+                                {copy.viewExecutions} ({tpl.executionCount})
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -888,6 +964,111 @@ export default function ExconChecklistsPage() {
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Execution History */}
+          <section
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 6,
+              padding: 16,
+              display: 'grid',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{copy.executionsHeading}</h2>
+              {selectedTemplateFilter && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSelectedTemplateFilter('')}
+                >
+                  {copy.clearTemplateFilter}
+                </button>
+              )}
+            </div>
+
+            {loading ? (
+              <LoadingState />
+            ) : filteredExecutions.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>{copy.noExecutions}</p>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', fontSize: 11 }}>
+                      <th style={{ padding: '8px 6px' }}>{copy.colExecRecord}</th>
+                      <th style={{ padding: '8px 6px' }}>{copy.colTemplate}</th>
+                      <th style={{ padding: '8px 6px' }}>{copy.colExecOperator}</th>
+                      <th style={{ padding: '8px 6px' }}>{copy.colExecProgress}</th>
+                      <th style={{ padding: '8px 6px' }}>{copy.colExecExceptions}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredExecutions.map((exec) => {
+                      const targetHref =
+                        exec.checklistKind === 'LAB_INTAKE' && exec.analysisId
+                          ? `/events/${eventId}/lab/${exec.analysisId}`
+                          : exec.resourceId
+                            ? `/events/${eventId}/evidence/${exec.resourceId}`
+                            : null;
+                      return (
+                        <tr key={exec.auditEventId} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: '10px 6px' }}>
+                            {targetHref ? (
+                              <Link href={targetHref} style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>
+                                {exec.checklistKind === 'LAB_INTAKE' && exec.analysisNumber
+                                  ? `${exec.analysisNumber} (${exec.resourceNumber || 'Sample'})`
+                                  : `${exec.resourceNumber || 'Evidence'} · ${exec.resourceTitle || ''}`}
+                              </Link>
+                            ) : (
+                              <span style={{ fontWeight: 600 }}>{exec.resourceNumber || '—'}</span>
+                            )}
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {exec.checklistKind === 'LAB_INTAKE' ? copy.kindLab : copy.kindEvidence}
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 6px' }}>
+                            <div style={{ fontWeight: 600 }}>{exec.templateTitle || exec.versionCode}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{exec.versionCode}</div>
+                          </td>
+                          <td style={{ padding: '10px 6px' }}>
+                            <div>{exec.actorName || '—'}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatDate(exec.recordedAt)}</div>
+                          </td>
+                          <td style={{ padding: '10px 6px' }}>
+                            <span style={{ fontWeight: 600 }}>
+                              {exec.doneCount}/{exec.totalCount}
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 6px' }}>
+                            {exec.exceptions.length === 0 ? (
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{copy.noExceptions}</span>
+                            ) : (
+                              <details>
+                                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
+                                  {exec.exceptions.length} {copy.exceptionCountSuffix}
+                                </summary>
+                                <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
+                                  {exec.exceptions.map((ex) => (
+                                    <li key={ex.id}>
+                                      <strong>{ex[resolvedLocale] ?? ex.en}</strong> ({ex.state})
+                                      {ex.note ? ` — ${ex.note}` : ''}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

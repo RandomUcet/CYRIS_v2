@@ -5,14 +5,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
+  auditEvents,
   eventMemberships,
   events,
+  evidence,
+  labAnalyses,
   MembershipStatus,
   membershipUnitAssignments,
   organizationalUnits,
@@ -24,11 +27,15 @@ import {
   buildTeamChecklistSnapshot,
   evidenceChecklistItems,
   labIntakeChecklistV1,
+  type ChecklistAnswerState,
   type ChecklistEvidenceScope,
+  type ChecklistExecutionsQuery,
   type ChecklistItemDefinition,
   type ChecklistKind,
   type PublishTeamChecklistTemplate,
   type ResolvedTeamChecklist,
+  type TeamChecklistExecutionException,
+  type TeamChecklistExecutionRecord,
   type TeamChecklistSnapshot,
   type TeamChecklistSubmission,
   type TeamChecklistTemplateResponse,
@@ -65,28 +72,51 @@ export class ChecklistsService {
       context: { eventId },
     });
 
-    const rows = await this.db
-      .select({
-        template: teamChecklistTemplates,
-        unitName: organizationalUnits.name,
-        createdByName: users.displayName,
-      })
-      .from(teamChecklistTemplates)
-      .leftJoin(organizationalUnits, eq(organizationalUnits.id, teamChecklistTemplates.unitId))
-      .leftJoin(users, eq(users.id, teamChecklistTemplates.createdByUserId))
-      .where(
-        and(
-          eq(teamChecklistTemplates.eventId, eventId),
-          kind ? eq(teamChecklistTemplates.checklistKind, kind) : undefined
+    const [rows, countRows] = await Promise.all([
+      this.db
+        .select({
+          template: teamChecklistTemplates,
+          unitName: organizationalUnits.name,
+          createdByName: users.displayName,
+        })
+        .from(teamChecklistTemplates)
+        .leftJoin(organizationalUnits, eq(organizationalUnits.id, teamChecklistTemplates.unitId))
+        .leftJoin(users, eq(users.id, teamChecklistTemplates.createdByUserId))
+        .where(
+          and(
+            eq(teamChecklistTemplates.eventId, eventId),
+            kind ? eq(teamChecklistTemplates.checklistKind, kind) : undefined
+          )
         )
-      )
-      .orderBy(
-        desc(teamChecklistTemplates.isActive),
-        asc(teamChecklistTemplates.checklistKind),
-        sql`${teamChecklistTemplates.unitId} NULLS FIRST`,
-        asc(teamChecklistTemplates.evidenceScope),
-        desc(teamChecklistTemplates.version)
-      );
+        .orderBy(
+          desc(teamChecklistTemplates.isActive),
+          asc(teamChecklistTemplates.checklistKind),
+          sql`${teamChecklistTemplates.unitId} NULLS FIRST`,
+          asc(teamChecklistTemplates.evidenceScope),
+          desc(teamChecklistTemplates.version)
+        ),
+      this.db
+        .select({
+          templateId: sql<string>`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId')`,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.eventId, eventId),
+            eq(auditEvents.resourceType, 'evidence'),
+            inArray(auditEvents.action, ['evidence.created', 'evidence.lab_received']),
+            sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId') IS NOT NULL`
+          )
+        )
+        .groupBy(
+          sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId')`
+        ),
+    ]);
+
+    const executionCounts = new Map(
+      countRows.filter((c) => Boolean(c.templateId)).map((c) => [c.templateId, Number(c.count) || 0])
+    );
 
     return rows.map((row) => ({
       id: row.template.id,
@@ -100,10 +130,174 @@ export class ChecklistsService {
       title: row.template.title,
       items: row.template.items,
       isActive: row.template.isActive,
+      executionCount: executionCounts.get(row.template.id) ?? 0,
       createdByUserId: row.template.createdByUserId ?? null,
       createdByName: row.createdByName ?? null,
       createdAt: row.template.createdAt.toISOString(),
     }));
+  }
+
+  async listExecutions(
+    eventId: string,
+    user: AuthenticatedUser,
+    query: ChecklistExecutionsQuery
+  ): Promise<TeamChecklistExecutionRecord[]> {
+    await this.authorizationService.assertAuthorized({
+      user,
+      permission: Permissions.SCENARIO_MANAGE,
+      context: { eventId },
+    });
+
+    const actions =
+      query.kind === 'EVIDENCE_COLLECTION'
+        ? ['evidence.created']
+        : query.kind === 'LAB_INTAKE'
+          ? ['evidence.lab_received']
+          : ['evidence.created', 'evidence.lab_received'];
+
+    const rows = await this.db
+      .select({
+        id: auditEvents.id,
+        action: auditEvents.action,
+        occurredAt: auditEvents.occurredAt,
+        actorUserId: auditEvents.actorUserId,
+        resourceId: auditEvents.resourceId,
+        metadata: auditEvents.metadata,
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.eventId, eventId),
+          eq(auditEvents.resourceType, 'evidence'),
+          inArray(auditEvents.action, actions),
+          sql`(CASE WHEN ${auditEvents.action} = 'evidence.created' THEN ${auditEvents.metadata}->'collectionChecklist' ELSE ${auditEvents.metadata}->'checklist' END) IS NOT NULL`,
+          query.templateId
+            ? sql`coalesce(${auditEvents.metadata}->'collectionChecklist'->>'templateId', ${auditEvents.metadata}->'checklist'->>'templateId') = ${query.templateId}`
+            : undefined
+        )
+      )
+      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
+      .limit(query.limit ?? 50);
+
+    if (rows.length === 0) return [];
+
+    const evidenceIds = [...new Set(rows.map((r) => r.resourceId).filter((id): id is string => Boolean(id)))];
+    const actorIds = [...new Set(rows.map((r) => r.actorUserId).filter((id): id is string => Boolean(id)))];
+    const analysisIds = [
+      ...new Set(
+        rows
+          .map((r) => {
+            const meta = r.metadata as Record<string, unknown> | null;
+            return typeof meta?.analysisId === 'string' ? meta.analysisId : null;
+          })
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
+    const [evidenceRows, analysisRows, actorRows] = await Promise.all([
+      evidenceIds.length > 0
+        ? this.db
+            .select({
+              id: evidence.id,
+              evidenceNumber: evidence.evidenceNumber,
+              title: evidence.title,
+            })
+            .from(evidence)
+            .where(inArray(evidence.id, evidenceIds))
+        : Promise.resolve([]),
+      analysisIds.length > 0
+        ? this.db
+            .select({
+              id: labAnalyses.id,
+              analysisNumber: labAnalyses.analysisNumber,
+            })
+            .from(labAnalyses)
+            .where(inArray(labAnalyses.id, analysisIds))
+        : Promise.resolve([]),
+      actorIds.length > 0
+        ? this.db
+            .select({
+              id: users.id,
+              displayName: users.displayName,
+            })
+            .from(users)
+            .where(inArray(users.id, actorIds))
+        : Promise.resolve([]),
+    ]);
+
+    const evidenceMap = new Map(evidenceRows.map((e) => [e.id, e]));
+    const analysisMap = new Map(analysisRows.map((a) => [a.id, a.analysisNumber]));
+    const actorMap = new Map(actorRows.map((u) => [u.id, u.displayName]));
+
+    return rows.map((row) => {
+      const meta = (row.metadata as Record<string, unknown> | null) ?? {};
+      const checklistKind: ChecklistKind =
+        row.action === 'evidence.lab_received' ? 'LAB_INTAKE' : 'EVIDENCE_COLLECTION';
+      const raw = (
+        checklistKind === 'LAB_INTAKE' ? meta.checklist : meta.collectionChecklist
+      ) as Record<string, unknown> | undefined;
+      const answers = Array.isArray(raw?.answers)
+        ? (raw.answers as Array<Record<string, unknown>>)
+        : [];
+      let doneCount = 0;
+      let notDoneCount = 0;
+      let notApplicableCount = 0;
+      const exceptions: TeamChecklistExecutionException[] = [];
+
+      for (const ans of answers) {
+        const state = ans.state as ChecklistAnswerState | undefined;
+        if (state === 'DONE') {
+          doneCount += 1;
+        } else {
+          if (state === 'NOT_DONE') notDoneCount += 1;
+          else if (state === 'NOT_APPLICABLE') notApplicableCount += 1;
+          exceptions.push({
+            id: String(ans.id ?? ''),
+            cs: String(ans.cs ?? ans.en ?? ''),
+            en: String(ans.en ?? ans.cs ?? ''),
+            ...(typeof ans.de === 'string' && ans.de ? { de: ans.de } : {}),
+            ...(typeof ans.pl === 'string' && ans.pl ? { pl: ans.pl } : {}),
+            state: state === 'NOT_APPLICABLE' ? 'NOT_APPLICABLE' : 'NOT_DONE',
+            ...(typeof ans.note === 'string' && ans.note ? { note: ans.note } : {}),
+          });
+        }
+      }
+
+      const ev = row.resourceId ? evidenceMap.get(row.resourceId) : undefined;
+      const analysisId = typeof meta.analysisId === 'string' ? meta.analysisId : null;
+
+      return {
+        auditEventId: row.id,
+        checklistKind,
+        recordedAt:
+          typeof raw?.recordedAt === 'string' && raw.recordedAt
+            ? raw.recordedAt
+            : row.occurredAt.toISOString(),
+        actorUserId: row.actorUserId ?? null,
+        actorName: row.actorUserId ? (actorMap.get(row.actorUserId) ?? null) : null,
+        templateId: typeof raw?.templateId === 'string' ? raw.templateId : null,
+        templateTitle: typeof raw?.templateTitle === 'string' ? raw.templateTitle : null,
+        versionCode:
+          typeof raw?.version === 'string' && raw.version
+            ? raw.version
+            : checklistKind === 'LAB_INTAKE'
+              ? 'lab-intake-v1'
+              : 'collection-v1',
+        resourceId: row.resourceId ?? null,
+        resourceNumber:
+          ev?.evidenceNumber ??
+          (typeof meta.evidenceNumber === 'string' ? meta.evidenceNumber : null),
+        resourceTitle:
+          ev?.title ?? (typeof meta.title === 'string' ? meta.title : null),
+        analysisId,
+        analysisNumber: analysisId ? (analysisMap.get(analysisId) ?? null) : null,
+        doneCount,
+        notDoneCount,
+        notApplicableCount,
+        totalCount: answers.length,
+        exceptions,
+      };
+    });
   }
 
   async getActiveChecklist(

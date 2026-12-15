@@ -96,7 +96,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   // A new dispatch cannot inherit the draft of a previously resolved dispatch.
   useEffect(() => {
     if (!analysisData) return;
-    const pending = new Set(analysisData.evidenceItems.map(item => item.pendingReceiptTransferId).filter(Boolean));
+    const pending = new Set((analysisData.evidenceItems ?? []).map(item => item.pendingReceiptTransferId).filter(Boolean));
     setReceiptNotes(old => Object.keys(old).some(id => !pending.has(id))
       ? Object.fromEntries(Object.entries(old).filter(([id]) => pending.has(id))) : old);
     setReceiptChecks(old => Object.keys(old).some(id => !pending.has(id))

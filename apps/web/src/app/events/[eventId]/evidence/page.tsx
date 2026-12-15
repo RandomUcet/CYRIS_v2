@@ -52,15 +52,15 @@ interface EvidenceItem {
 
 export default function EvidenceListPage() {
   const { eventId } = useParams<{ eventId: string }>();
-  const sourceCaseId = useSearchParams().get('caseId') || '';
+  const requestedCaseId = useSearchParams().get('caseId') || '';
   const { currentUser, viewAs, loading, previewInvalid } = useAuth();
   if (loading) return <AppShell><LoadingState /></AppShell>;
-  const scope = JSON.stringify([eventId, sourceCaseId, currentUser?.user.id, viewAs?.id, previewInvalid,
+  const scope = JSON.stringify([eventId, requestedCaseId, currentUser?.user.id, viewAs?.id, previewInvalid,
     currentUser?.memberships.find(m => m.eventId === eventId)?.permissions, currentUser?.platformPermissions]);
-  return <EvidenceListWorkspace key={scope} eventId={eventId} sourceCaseId={sourceCaseId} />;
+  return <EvidenceListWorkspace key={scope} eventId={eventId} requestedCaseId={requestedCaseId} />;
 }
 
-function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sourceCaseId: string }) {
+function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; requestedCaseId: string }) {
   const router = useRouter();
   const { rememberView } = useEvidenceView();
   const searchParams = useSearchParams();
@@ -107,7 +107,7 @@ function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sou
     title: '',
     description: '',
     evidenceType: 'DIGITAL',
-    caseId: sourceCaseId,
+    caseId: requestedCaseId,
   });
   const [caseLookup, setCaseLookup] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -119,12 +119,12 @@ function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sou
     caseLookup.status !== 'ready' || !caseLookup.cases.some(item => item.id === formData.caseId)
   ));
 
-  const canCreate = !viewAs && !previewInvalid && hasPermission('evidence.create', eventId);
+  const canCreate = !viewAs && hasPermission('evidence.create', eventId) && !previewInvalid;
   const tr = (c: string, e: string, d: string, p: string) => locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
   const draftDirty = Boolean(formData.title.trim() || formData.description.trim() ||
-    formData.evidenceType !== 'DIGITAL' || formData.caseId !== sourceCaseId || Object.keys(checklist).length);
+    formData.evidenceType !== 'DIGITAL' || formData.caseId !== requestedCaseId || Object.keys(checklist).length);
   const { hasRestoredDraft, clearDraft } = useUnsavedDraft<{ form: typeof formData; checks: typeof checklist }>({
-    storageKey: canCreate && currentUser?.user.id ? `evidence-create:${eventId}:${currentUser.user.id}:${sourceCaseId}` : '',
+    storageKey: canCreate && currentUser?.user.id ? `evidence-create:${eventId}:${currentUser.user.id}:${requestedCaseId}` : '',
     value: { form: formData, checks: checklist },
     isDirty: canCreate && draftDirty,
     onRestore: saved => {
@@ -140,7 +140,7 @@ function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sou
   });
   const resetDraft = () => {
     clearDraft();
-    setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: sourceCaseId });
+    setFormData({ title: '', description: '', evidenceType: 'DIGITAL', caseId: requestedCaseId });
     setChecklist({});
     setFormError(null);
   };
@@ -195,11 +195,11 @@ function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sou
   }, [showCreateModal, canCreate, eventId, caseRevision]);
 
   useEffect(() => {
-    if (sourceCaseId && canCreate) {
-      setFormData(current => current.caseId === sourceCaseId ? current : { ...current, caseId: sourceCaseId });
+    if (requestedCaseId && canCreate) {
+      setFormData(current => current.caseId === requestedCaseId ? current : { ...current, caseId: requestedCaseId });
       setShowCreateModal(true);
     }
-  }, [sourceCaseId, canCreate]);
+  }, [requestedCaseId, canCreate]);
 
   useEffect(() => {
     if (!showCreateModal || !canCreate) {
@@ -684,7 +684,7 @@ function EvidenceListWorkspace({ eventId, sourceCaseId }: { eventId: string; sou
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    {draftDirty ? tr('Zavřít a ponechat koncept', 'Close and keep draft', 'Schließen und Entwurf behalten', 'Zamknij i zachowaj szkic') : evCopy.registration.cancel}
+                    {evCopy.registration.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting || caseUnverified || answeredCount !== expectedItems.length}>
                     {submitting ? evCopy.registration.submitting : evCopy.registration.submit}

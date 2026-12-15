@@ -87,6 +87,46 @@ export const ActiveChecklistQuerySchema = z
   .strict();
 export type ActiveChecklistQuery = z.infer<typeof ActiveChecklistQuerySchema>;
 
+export const ChecklistExecutionsQuerySchema = z
+  .object({
+    kind: ChecklistKindSchema.optional(),
+    templateId: z.string().uuid().optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export type ChecklistExecutionsQuery = z.infer<typeof ChecklistExecutionsQuerySchema>;
+
+export interface TeamChecklistExecutionException {
+  id: string;
+  cs: string;
+  en: string;
+  de?: string;
+  pl?: string;
+  state: ChecklistAnswerState;
+  note?: string;
+}
+
+export interface TeamChecklistExecutionRecord {
+  auditEventId: string;
+  checklistKind: ChecklistKind;
+  recordedAt: string;
+  actorUserId: string | null;
+  actorName: string | null;
+  templateId: string | null;
+  templateTitle: string | null;
+  versionCode: string;
+  resourceId: string | null;
+  resourceNumber: string | null;
+  resourceTitle: string | null;
+  analysisId: string | null;
+  analysisNumber: string | null;
+  doneCount: number;
+  notDoneCount: number;
+  notApplicableCount: number;
+  totalCount: number;
+  exceptions: TeamChecklistExecutionException[];
+}
+
 export interface TeamChecklistTemplateResponse {
   id: string;
   eventId: string;
@@ -99,6 +139,7 @@ export interface TeamChecklistTemplateResponse {
   title: string;
   items: ChecklistItemDefinition[];
   isActive: boolean;
+  executionCount?: number;
   createdByUserId: string | null;
   createdByName: string | null;
   createdAt: string;

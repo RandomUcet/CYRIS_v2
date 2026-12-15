@@ -39,8 +39,9 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
     const page = await ctx.newPage();
     page.setDefaultTimeout(12000);
     await page.goto(base + path + '?view=transfers', {timeout: 55000, waitUntil: 'domcontentloaded'});
-    const matching = page.getByText('MED-FILTER-01', {exact: true});
-    const excluded = page.getByText('MED-FILTER-02', {exact: true});
+    const workspace = page.locator('#workspace-main');
+    const matching = workspace.getByText('MED-FILTER-01', {exact: true});
+    const excluded = workspace.getByText('MED-FILTER-02', {exact: true});
     const search = page.getByRole('searchbox', {name: 'Vyhledat zdravotnický záznam'});
     const triage = page.getByRole('combobox', {name: 'Filtrovat podle triáže'});
     await matching.waitFor();
@@ -49,7 +50,7 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
     await search.fill('lodz med-filter-01 zkusebni');
     await excluded.waitFor({state: 'hidden'});
     await matching.waitFor();
-    const open=page.getByRole('link',{name:/MED-FILTER-01/});
+    const open=workspace.getByRole('link',{name:/MED-FILTER-01/});
     await open.press('Enter');
     await page.waitForURL(base+path+'/'+record.id);
     await page.getByRole('heading',{name:/MED-FILTER-01/}).waitFor();

@@ -62,8 +62,8 @@ test('Incident triage detail/list align with canonical statuses, bind descriptio
 
   const list = read('../app/events/[eventId]/incidents/page.tsx');
   assert.ok(!list.includes("value: 'REPORTED'"));
-  assert.match(list, /value:\s*'NEW'/);
-  assert.match(list, /value:\s*'ACTIVE'/);
+  assert.match(list, /IncidentStatusSchema\.options/);
+  assert.match(list, /initialStatus/);
 });
 
 test('Lab queue aborts stale fetches, isolates unit lookup, and renders analystName', () => {
@@ -185,7 +185,9 @@ test('EXCON team checklists page, link, and runtime Evidence/Lab checklist wirin
   assert.match(editor, /hasPermission\('scenario\.manage', eventId\)/);
   assert.match(editor, /publishTeamChecklist/);
   assert.match(editor, /deactivateTeamChecklist/);
+  assert.match(editor, /listTeamChecklistExecutions/);
   assert.ok(editor.includes('Týmové kontrolní seznamy'));
+  assert.ok(editor.includes('Historie provedených kontrolních seznamů'));
   assert.ok(editor.includes('Team-Checklisten'));
   assert.ok(editor.includes('Listy kontrolne zespołów'));
 
@@ -196,7 +198,11 @@ test('EXCON team checklists page, link, and runtime Evidence/Lab checklist wirin
   assert.match(evidence, /getActiveTeamChecklist/);
   assert.match(evidence, /activeChecklist\.templateId/);
 
+  const evidencePrint = read('../app/events/[eventId]/evidence/[evidenceId]/print/page.tsx');
+  assert.match(evidencePrint, /checklist\.templateTitle/);
+
   const labDetail = read('../app/events/[eventId]/lab/[analysisId]/page.tsx');
   assert.match(labDetail, /getActiveTeamChecklist/);
   assert.match(labDetail, /TeamChecklistSubmissionSchema/);
+  assert.match(labDetail, /activeIntakeSteps/);
 });

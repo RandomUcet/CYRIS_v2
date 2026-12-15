@@ -271,6 +271,24 @@ test(
       const allTemplates = await checklists.listTemplates(eventId, exconUser);
       const oldTemplate = allTemplates.find((t) => t.id === bpsV1.id);
       assert.equal(oldTemplate?.isActive, false);
+      assert.equal(oldTemplate?.executionCount, 1);
+
+      // Execution history retains full snapshot & exception notes tied to immutable v1 template.
+      const executions = await checklists.listExecutions(eventId, exconUser, {
+        templateId: bpsV1.id,
+        limit: 50,
+      });
+      assert.equal(executions.length, 1);
+      assert.equal(executions[0]?.resourceId, createdEvidence.id);
+      assert.equal(executions[0]?.versionCode, 'collection-v1');
+      assert.equal(executions[0]?.doneCount, 1);
+      assert.equal(executions[0]?.notDoneCount, 1);
+      assert.equal(executions[0]?.exceptions[0]?.note, 'Secondary seal applied in lab');
+
+      await assert.rejects(
+        () => checklists.listExecutions(eventId, bpsUser, { limit: 50 }),
+        ForbiddenException
+      );
 
       // Stale submission referencing deactivated v1 is rejected.
       await assert.rejects(

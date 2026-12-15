@@ -207,7 +207,7 @@ async function checkResourceHistoryScreens(browser, base) {
    });
    const page=await ctx.newPage();page.setDefaultTimeout(7500);
 
-   for(const [section,label] of [['incidents',/^Timeline/],['lab',/Historie událostí|^Timeline/],['forensics',/^Časová osa/],['registry/persons',/^Aktivita/]]){
+   for(const [section,label] of [['incidents',/^Časová osa|^Timeline/],['lab',/Historie událostí|^Timeline/],['forensics',/^Časová osa/],['registry/persons',/^Aktivita/]]){
     await page.goto(base+'/events/'+event+'/'+section+'/'+id,{waitUntil:'domcontentloaded',timeout:45000});
     await page.getByRole('button',{name:label}).first().press('Enter',{timeout:20000});
     await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
@@ -222,7 +222,7 @@ async function checkResourceHistoryScreens(browser, base) {
    const show=page.getByRole('button',{name:'Zobrazit detail',exact:true});
    await show.waitFor();
    await inspector.waitFor({state:'hidden'});
-   await page.getByRole('button',{name:/^Timeline/}).click();
+   await page.getByRole('button',{name:/^Časová osa|^Timeline/}).click();
    await page.getByText('Zapsaná událost cvičení',{exact:true}).waitFor();
    await show.click();
    await inspector.waitFor();
@@ -233,7 +233,7 @@ async function checkResourceHistoryScreens(browser, base) {
    async function reopenTimeline(mode) {
     historyMode = mode;
     await page.goto(incident,{waitUntil:'domcontentloaded'});
-    await page.getByRole('button',{name:/^Timeline/}).click();
+    await page.getByRole('button',{name:/^Časová osa|^Timeline/}).click();
    }
    await reopenTimeline('outage');
    await page.getByText('Časovou osu incidentu se nepodařilo načíst.',{exact:true}).waitFor();

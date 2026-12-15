@@ -1947,6 +1947,24 @@ export class CyrisApiClient {
     );
   }
 
+  async listTeamChecklistExecutions(
+    eventId: string,
+    params?: {
+      kind?: import('@cyris/contracts').ChecklistKind;
+      templateId?: string;
+      limit?: number;
+    }
+  ): Promise<{ ok: boolean; data?: import('@cyris/contracts').TeamChecklistExecutionRecord[]; error?: string }> {
+    const query = new URLSearchParams();
+    if (params?.kind) query.set('kind', params.kind);
+    if (params?.templateId) query.set('templateId', params.templateId);
+    if (params?.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return this.fetchJson<import('@cyris/contracts').TeamChecklistExecutionRecord[]>(
+      `/events/${eventId}/checklists/executions${qs ? `?${qs}` : ''}`
+    );
+  }
+
   private async deleteJson<T>(path: string): Promise<{ ok: boolean; data?: T; error?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}${path}`, {

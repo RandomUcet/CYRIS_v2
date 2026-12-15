@@ -165,27 +165,6 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
   const addCriterionLabel = local('Přidat kritérium', 'Add criterion', 'Kriterium hinzufügen', 'Dodaj kryterium');
   const scoreLimit = selectedCriterion?.maximumScore ?? 100;
 
-  const local = (cs: string, en: string, de: string, pl: string) => locale === 'cs' ? cs : locale === 'de' ? de : locale === 'pl' ? pl : en;
-  const [criterionObjectiveId, setCriterionObjectiveId] = useState('');
-  const [criterionDescription, setCriterionDescription] = useState('');
-  const [criterionType, setCriterionType] = useState<EvaluationCriterionItem['measurementType']>('SCORE');
-  const [criterionMaximum, setCriterionMaximum] = useState('');
-  const [criterionSaving, setCriterionSaving] = useState(false);
-  const [criterionError, setCriterionError] = useState('');
-  const criterionObjective = objectives.find(o => o.id === criterionObjectiveId);
-  const selectedObjective = objectives.find(o => o.id === selectedObjectiveId);
-  const selectedCriterion = selectedObjective?.criteria.find(c => c.id === selectedCriterionId);
-  const measurementLabels: Record<EvaluationCriterionItem['measurementType'], string> = {
-    OBSERVATION: local('Pozorování', 'Observation', 'Beobachtung', 'Obserwacja'),
-    BOOLEAN: local('Ano / ne', 'Yes / no', 'Ja / nein', 'Tak / nie'),
-    SCALE: local('Stupnice', 'Scale', 'Skala', 'Skala'),
-    SCORE: local('Body', 'Score', 'Punkte', 'Punkty'),
-  };
-  const criterionLabel = local('Kritérium', 'Criterion', 'Kriterium', 'Kryterium');
-  const maximumLabel = local('Maximum bodů', 'Maximum score', 'Maximalpunktzahl', 'Maksymalna liczba punktów');
-  const addCriterionLabel = local('Přidat kritérium', 'Add criterion', 'Kriterium hinzufügen', 'Dodaj kryterium');
-  const scoreLimit = selectedCriterion?.maximumScore ?? 100;
-
   const canManage = !viewAs && hasPermission('evaluation.manage', eventId);
 
   const canLock = !viewAs && hasPermission('evaluation.lock', eventId) && !previewInvalid;
@@ -201,9 +180,6 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
     if (!criterionSaving) setCriterionObjectiveId('');
   });
   useDialogAccessibility(showAddObjModal && canAddObjective, () => { if (!submittingObj) setShowAddObjModal(false); });
-  useDialogAccessibility(Boolean(criterionObjective && canAddObjective), () => {
-    if (!criterionSaving) setCriterionObjectiveId('');
-  });
 
   const fetchData = useCallback(async (page = requestedObservationPage.current) => {
     requestedObservationPage.current = page;
@@ -312,46 +288,6 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
       setSaveError(copy.saveError);
     } finally {
       setSavingObservation(false);
-    }
-  };
-
-  const openCriterion = (objectiveId: string) => {
-    setCriterionDescription('');
-    setCriterionType('SCORE');
-    setCriterionMaximum('');
-    setCriterionError('');
-    setCriterionObjectiveId(objectiveId);
-  };
-
-  const handleCreateCriterion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canAddObjective || !criterionObjective || criterionSaving) return;
-    const description = criterionDescription.trim();
-    const maximum = criterionMaximum === '' ? undefined : Number(criterionMaximum);
-    if (!description || (maximum !== undefined && (!Number.isInteger(maximum) || maximum < 1 || maximum > 2147483647))) {
-      setCriterionError(local('Zkontrolujte popis a maximální počet bodů.', 'Check the description and maximum score.', 'Prüfen Sie Beschreibung und Maximalpunktzahl.', 'Sprawdź opis i maksymalną liczbę punktów.'));
-      return;
-    }
-    const objectiveId = criterionObjective.id;
-    setCriterionSaving(true);
-    setCriterionError('');
-    try {
-      const response = await apiClient.createEvaluationCriterion(eventId, objectiveId, {
-        description,
-        measurementType: criterionType,
-        maximumScore: maximum,
-        sequence: Math.max(-1, ...criterionObjective.criteria.map(c => c.sequence)) + 1,
-      });
-      if (!response.ok || !response.data) throw new Error('Criterion creation failed');
-      const saved = response.data;
-      setObjectives(current => current.map(o => o.id === objectiveId
-        ? { ...o, criteria: [...o.criteria.filter(c => c.id !== saved.id), saved].sort((a, b) => a.sequence - b.sequence) }
-        : o));
-      setCriterionObjectiveId('');
-    } catch {
-      setCriterionError(local('Kritérium se nepodařilo uložit.', 'Could not save the criterion.', 'Kriterium konnte nicht gespeichert werden.', 'Nie udało się zapisać kryterium.'));
-    } finally {
-      setCriterionSaving(false);
     }
   };
 
@@ -1034,36 +970,6 @@ function EvaluationWorkspace({ eventId }: { eventId: string }) {
                 {locking ? lock.pending : lock.confirm}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-      {criterionObjective && canAddObjective && (
-        <div className="modal-backdrop" role="presentation" onClick={() => { if (!criterionSaving) setCriterionObjectiveId(''); }}>
-          <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={addCriterionLabel}
-            style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
-            <h3>{addCriterionLabel}</h3>
-            <p>{criterionObjective.code} — {criterionObjective.title}</p>
-            <form onSubmit={handleCreateCriterion} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {criterionError && <p role="alert">{criterionError}</p>}
-              <label className="field-label" htmlFor={`${formId}-criterion-description`}>{criterionLabel}</label>
-              <textarea className="field-input" id={`${formId}-criterion-description`} required rows={3}
-                maxLength={2000} disabled={criterionSaving} value={criterionDescription}
-                onChange={e => setCriterionDescription(e.target.value)} />
-              <label className="field-label" htmlFor={`${formId}-criterion-type`}>{local('Způsob hodnocení', 'Measurement type', 'Messverfahren', 'Typ pomiaru')}</label>
-              <select className="field-input" id={`${formId}-criterion-type`} disabled={criterionSaving} value={criterionType}
-                onChange={e => { setCriterionType(e.target.value as EvaluationCriterionItem['measurementType']); setCriterionMaximum(''); }}>
-                {Object.entries(measurementLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              {(criterionType === 'SCORE' || criterionType === 'SCALE') && <>
-                <label className="field-label" htmlFor={`${formId}-criterion-maximum`}>{maximumLabel}</label>
-                <input className="field-input" id={`${formId}-criterion-maximum`} type="number" min={1} max={2147483647} step={1}
-                  disabled={criterionSaving} value={criterionMaximum} onChange={e => setCriterionMaximum(e.target.value)} />
-              </>}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button type="button" className="btn btn-secondary" disabled={criterionSaving} onClick={() => setCriterionObjectiveId('')}>{tr('Cancel')}</button>
-                <button type="submit" className="btn btn-primary" disabled={criterionSaving}>{criterionSaving ? copy.saving : addCriterionLabel}</button>
-              </div>
-            </form>
           </div>
         </div>
       )}

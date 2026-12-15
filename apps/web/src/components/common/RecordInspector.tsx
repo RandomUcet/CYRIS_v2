@@ -176,13 +176,17 @@ export function RecordInspector({
         @media (max-width: 1024px) {
           .inspector-backdrop {
             display: block !important;
+            z-index: 70 !important;
           }
           .record-inspector-pane {
             position: fixed !important;
             right: 0 !important;
-            top: var(--topbar-height, 56px) !important;
+            top: 0 !important;
             bottom: 0 !important;
-            height: calc(100vh - var(--topbar-height, 56px)) !important;
+            height: 100vh !important;
+            height: 100dvh !important;
+            max-width: 100vw !important;
+            z-index: 75 !important;
             box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
           }
         }

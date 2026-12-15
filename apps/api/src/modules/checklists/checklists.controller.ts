@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from '../auth/session.service.js';
 import { ChecklistsService } from './checklists.service.js';
 import {
   ActiveChecklistQuerySchema,
+  ChecklistExecutionsQuerySchema,
   ChecklistKindSchema,
   PublishTeamChecklistTemplateSchema,
   type ChecklistKind,
@@ -55,6 +56,21 @@ export class ChecklistsController {
       );
     }
     return this.checklistsService.getActiveChecklist(eventId, user, parsed.data);
+  }
+
+  @Get('executions')
+  async listExecutions(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    const parsed = ChecklistExecutionsQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.errors[0]?.message ?? 'Invalid checklist executions query'
+      );
+    }
+    return this.checklistsService.listExecutions(eventId, user, parsed.data);
   }
 
   @Post()
