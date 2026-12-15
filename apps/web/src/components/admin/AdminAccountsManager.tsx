@@ -397,8 +397,8 @@ export function AdminAccountsManager({
   events: EventResponse[];
   onChanged: () => void;
 }) {
-  const { locale, formatDate, formatTime } = usePreferences();
-  const formatStamp = (value: string) => `${formatDate(value)} ${formatTime(value)}`;
+  const { locale, formatTime } = usePreferences();
+  const formatStamp = (value: string) => formatTime(value);
   const copy = COPY[resolveAdminLocale(locale)];
 
   const [query, setQuery] = useState('');
