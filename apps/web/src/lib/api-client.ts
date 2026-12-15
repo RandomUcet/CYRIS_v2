@@ -1483,7 +1483,7 @@ export class CyrisApiClient {
   async listMedicalEncounters(
     eventId: string,
     query?: Record<string, any>
-  ): Promise<{ ok: boolean; data?: MedicalEncounterItem[]; error?: string }> {
+  ): Promise<{ ok: boolean; data?: MedicalEncounterItem[]; error?: string; status?: number }> {
     const qs = query ? `?${new URLSearchParams(query as any).toString()}` : '';
     return this.fetchJson<MedicalEncounterItem[]>(`/events/${eventId}/medical${qs}`);
   }

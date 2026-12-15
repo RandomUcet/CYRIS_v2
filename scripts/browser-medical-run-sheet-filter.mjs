@@ -6,7 +6,7 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
   const stamp = '2026-12-10T12:15:00Z';
   const path = '/events/' + event + '/medical';
   const baseRow = {eventId: event, status: 'TRANSFERRED', transferredAt: stamp,
-    openedAt: stamp, updatedAt: stamp, triageCategory: 'MINOR', visibility: 'UNIT'};
+    openedAt: stamp, createdAt: stamp, updatedAt: stamp, triageCategory: 'MINOR', visibility: 'UNIT'};
   const record = {...baseRow, id: '6caa7d31-b911-491d-8cb6-29ac70bcde13',
     medicalNumber: 'MED-FILTER-01', personDisplayName: 'Zkušební figurant', assignedUnitName: 'Łódź'};
   const other = {...baseRow, id: '6caa7d31-b911-491d-8cb6-29ac70bcde14',
@@ -14,6 +14,7 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
   const ctx = await browser.newContext({serviceWorkers: 'block', locale: 'cs-CZ', viewport: {width, height: 844}});
   const writes = [];
   let printFailure = 0;
+  let responseMode = 'records';
   try {
     await ctx.addCookies([{name: 'cyris_session', value: 'synthetic-medical-filter', url: base}]);
     await ctx.route(base + '/api/**', route => {
@@ -32,7 +33,7 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
       if (current === '/api' + path + '/' + record.id) return route.fulfill({json: {...record, observations:[], interventions:[], timeline:[]}});
       if (current === '/api' + path) return printFailure
         ? route.fulfill({status: printFailure, json: {message: 'Fixture implementation detail'}})
-        : route.fulfill({json: [record, other]});
+        : route.fulfill({json: responseMode === 'unverified' ? [record, {...other,eventId: other.id}] : responseMode === 'empty' ? [] : [record, other]});
       return route.fulfill({status: 404, json: {message: 'Fixture only'}});
     });
     const page = await ctx.newPage();
@@ -85,7 +86,32 @@ export async function checkMedicalRunSheetFilter(browser, base, width = 390) {
     assert.equal(await denied.getByRole('button', {name: 'Zkusit znovu'}).count(), 0);
     assert.equal(await denied.getByText('MED-FILTER-01', {exact: true}).count(), 0);
     await denied.close();
-    printFailure = 0;
+    const allRecords = page.getByRole('button', {name: /^Všechny záznamy/});
+    const printButton = page.getByRole('button', {name: 'Tisk přehledu / PDF'});
+    const refresh = page.getByRole('button', {name:'Obnovit', exact:true});
+    const retryList = page.getByRole('button', {name:'Zkusit znovu', exact:true});
+    await refresh.click();
+    await page.getByRole('alert').getByText('Zdravotnické záznamy nejsou přístupné.',{exact:true}).waitFor();
+    assert.equal(await allRecords.textContent(),'Všechny záznamy');
+    assert(await printButton.isDisabled());
+    assert.equal(await retryList.count(),0);
+    assert.equal(await matching.count(),0);
+    printFailure=0;
+    responseMode='unverified';
+    await refresh.click();
+    await page.getByRole('alert').getByText('Zdravotnický přehled se nepodařilo načíst.',{exact:true}).waitFor();
+    assert.equal(await allRecords.textContent(),'Všechny záznamy');
+    assert.equal(await matching.count(),0);
+    responseMode='empty';
+    await retryList.click();
+    await page.getByRole('button', {name:'Všechny záznamy (0)',exact:true}).waitFor();
+    assert(await printButton.isEnabled());
+    assert.equal(await search.inputValue(),'lodz med-filter-01 zkusebni');
+    assert.equal(await triage.inputValue(),'MINOR');
+    responseMode='records';
+    await refresh.click();
+    await matching.waitFor();
+    assert.equal(await excluded.count(),0);
     await search.fill('nenalezeny zaznam');
     await page.getByText('Žádné odpovídající zdravotnické záznamy', {exact: true}).waitFor();
     await page.getByRole('button', {name: 'Zrušit filtry', exact: true}).press('Enter');

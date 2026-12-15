@@ -7,7 +7,7 @@ import { apiClient } from '@/lib/api-client';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { PrintSheet, PrintSection } from '@/components/print/PrintSheet';
-import { filterMedicalRunSheet, parseMedicalRunSheetView } from '@/lib/medical-run-sheet';
+import { filterMedicalRunSheet, parseMedicalRunSheetView, readMedicalRunSheet, MEDICAL_RUN_SHEET_ERROR } from '@/lib/medical-run-sheet';
 import styles from './medical-run-sheet.module.css';
 
 export default function PrintableMedicalRunSheet() {
@@ -35,10 +35,9 @@ export default function PrintableMedicalRunSheet() {
     };
     void apiClient.listMedicalEncounters(eventId).then((response) => {
       if (!active) return;
-      const status = 'status' in response && typeof response.status === 'number' ? response.status : 0;
-      if ([401, 403, 404].includes(status)) { failure('denied'); return; }
-      if (!response.ok || !Array.isArray(response.data)) { failure('unavailable'); return; }
-      setResult({ eventId, retry, items: response.data });
+      const decoded = readMedicalRunSheet(eventId, response);
+      if (decoded.kind !== 'ready') { failure(decoded.kind); return; }
+      setResult({ eventId, retry, items: decoded.items });
     }).catch(() => failure('unavailable'));
     return () => { active = false; };
   }, [eventId, retry]);
@@ -47,9 +46,7 @@ export default function PrintableMedicalRunSheet() {
     return (
       <div>
         <p role="alert">
-          {scoped.error === 'denied'
-            ? tr('Zdravotnické záznamy nejsou přístupné.', 'Medical records are not accessible.', 'Sanitätsakten sind nicht zugänglich.', 'Karty medyczne są niedostępne.')
-            : tr('Zdravotnický přehled se nepodařilo načíst.', 'Unable to load the medical run sheet.', 'Die Sanitätsübersicht konnte nicht geladen werden.', 'Nie udało się wczytać zestawienia medycznego.')}
+          {MEDICAL_RUN_SHEET_ERROR[locale][scoped.error]}
         </p>
         {scoped.error === 'unavailable' && (
           <button type="button" className="btn btn-secondary" onClick={() => setRetry(value => value + 1)}>

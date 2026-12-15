@@ -1,4 +1,4 @@
-import type { MedicalEncounterItem } from '@cyris/contracts';
+import { MedicalEncounterItemSchema, type MedicalEncounterItem } from '@cyris/contracts';
 
 export type MedicalRunSheetView = 'active' | 'triage' | 'transfers' | 'all';
 export interface MedicalRunSheetFilters {
@@ -32,3 +32,26 @@ export function filterMedicalRunSheet(
     return true;
   });
 }
+
+export type MedicalRunSheetResult =
+  | { kind: 'ready'; items: MedicalEncounterItem[] }
+  | { kind: 'denied' | 'unavailable' };
+
+export function readMedicalRunSheet(eventId: string, response: {
+  ok: boolean;
+  status?: number;
+  data?: unknown;
+}): MedicalRunSheetResult {
+  if ([401, 403, 404].includes(response.status ?? 0)) return { kind: 'denied' };
+  if (!response.ok) return { kind: 'unavailable' };
+  const parsed = MedicalEncounterItemSchema.array().safeParse(response.data);
+  if (!parsed.success || parsed.data.some(item => item.eventId !== eventId)) return { kind: 'unavailable' };
+  return { kind: 'ready', items: parsed.data };
+}
+
+export const MEDICAL_RUN_SHEET_ERROR = {
+  cs: { denied: 'Zdravotnické záznamy nejsou přístupné.', unavailable: 'Zdravotnický přehled se nepodařilo načíst.' },
+  en: { denied: 'Medical records are not accessible.', unavailable: 'Unable to load the medical run sheet.' },
+  de: { denied: 'Sanitätsakten sind nicht zugänglich.', unavailable: 'Die Sanitätsübersicht konnte nicht geladen werden.' },
+  pl: { denied: 'Karty medyczne są niedostępne.', unavailable: 'Nie udało się wczytać zestawienia medycznego.' },
+} as const;
