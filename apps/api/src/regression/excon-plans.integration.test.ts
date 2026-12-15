@@ -154,6 +154,24 @@ skipWithoutVerifiedDatabase('EXCON durable drafts and due-worker delivery obey r
     assert.equal(activeReceipts.length,1);
     assert.equal(activeReceipts[0]!.userId,foreign);
 
+    // The failed-plan inbox filters before applying the existing bounded list limit.
+    const newer = new Date(Date.now()+60_000);
+    await db.insert(exerciseBroadcastPlans).values(Array.from({length:100},(_,i)=>({
+      id:generateId(),eventId,createdByUserId:admin,kind:'INFO',audience:'ALL',
+      title:'New draft '+i,message:'Synthetic newer fixture.',status:'DRAFT',createdAt:newer,
+    })));
+    await db.insert(exerciseBroadcastPlans).values({
+      id:generateId(),eventId:otherEvent,createdByUserId:admin,kind:'INFO',audience:'ALL',
+      title:'Other exercise failed message',message:'Synthetic other exercise.',
+      status:'FAILED',failureCode:'NO_RECIPIENTS',createdAt:newer,
+    });
+    const bounded = await service.list(eventId,actor);
+    assert.equal(bounded.length,100);
+    assert(!bounded.some(row=>row.id===closed.id));
+    const failedOnly = await service.list(eventId,actor,'FAILED');
+    assert.deepEqual(failedOnly.map(row=>[row.id,row.status,row.failureCode]),[[closed.id,'FAILED','EVENT_CLOSED']]);
+    await assert.rejects(service.list(eventId,{id:alpha} as any,'FAILED'),ForbiddenException);
+
   }finally{
     await closeDatabaseConnection();
   }

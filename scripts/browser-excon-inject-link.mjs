@@ -10,12 +10,13 @@ export async function checkExconInjectLink(browser, base, width = 390) {
  const id='8dfeda92-56aa-4ba3-bdf6-27d23722dd40', foreignId='8dfeda92-56aa-4ba3-bdf6-27d23722dd42';
  const inject={id,eventId:event,injectNumber:'INJ-42',title:'Připomenout kontrolu seznamu',phaseId:null,controllerSummary:'Fixture reminder',status:'RELEASED',priority:'LOW',triggerType:'MANUAL',releasePolicy:'MANUAL_RELEASE',releasedAt:now,scheduledAt:null,isDue:false,dependencies:[],conditions:[],targets:[],actions:[],blockedReasons:[],requiresAcknowledgement:false};
  const runSheet={clock:{mode:'REAL_TIME',scenarioTime:now,operationalNow:now,paused:false},activePhase:null,phases:[],summary:{total:2,draft:0,blocked:0,ready:0,scheduled:0,released:2,cancelled:0},injects:[{...inject,id:'8dfeda92-56aa-4ba3-bdf6-27d23722dd43',injectNumber:'INJ-41',title:'Jiný vstup stejné operace'},inject,{...inject,id:foreignId,eventId:foreignId,title:'Cizí záznam'}]};
- const dashboard={asOf:now,event:operation,defcon:{level:null,updatedAt:null},activePhase:null,phases:{total:0,completed:0},scenarioClock:{mode:'REAL_TIME',scenarioTime:now,paused:false,speedMultiplier:1},phaseTimeline:[],injects:{total:0,ready:0,blocked:0,scheduled:0,released:0,draft:0},upcomingInjects:[{id,number:'INJ-42',title:inject.title,priority:'LOW',status:'SCHEDULED',scheduledAt:now}],broadcasts:{draft:0,scheduled:0,failed:0,sent:0},upcomingBroadcasts:[],recentBroadcasts:[],participation:{activeUsers:1,activeTeams:0,briefingReceipts:0,briefingsRead:0,briefingsAcknowledged:0,broadcastReceipts:0,broadcastsRead:0,urgentUnread:0},holds:{active:0,modules:[]}};
+ const dashboard={asOf:now,event:operation,defcon:{level:null,updatedAt:null},activePhase:null,phases:{total:0,completed:0},scenarioClock:{mode:'REAL_TIME',scenarioTime:now,paused:false,speedMultiplier:1},phaseTimeline:[],injects:{total:0,ready:0,blocked:0,scheduled:0,released:0,draft:0},upcomingInjects:[{id,number:'INJ-42',title:inject.title,priority:'LOW',status:'SCHEDULED',scheduledAt:now}],broadcasts:{draft:0,scheduled:0,failed:1,sent:0},upcomingBroadcasts:[],recentBroadcasts:[],participation:{activeUsers:1,activeTeams:0,briefingReceipts:0,briefingsRead:0,briefingsAcknowledged:0,broadcastReceipts:0,broadcastsRead:0,urgentUnread:0},holds:{active:0,modules:[]}};
  const messageId='8dfeda92-56aa-4ba3-bdf6-27d23722dd44';
  const otherMessageId='8dfeda92-56aa-4ba3-bdf6-27d23722dd45';
  const plan={id:messageId,eventId:event,title:'Stejný název zprávy',message:'Text vybrané zprávy',kind:'INFO',audience:'ALL',status:'SENT',scheduledAt:now,deliveredCount:1};
  dashboard.upcomingBroadcasts=[{id:messageId,title:plan.title,kind:plan.kind,audience:plan.audience,scheduledAt:now,unitName:null}];
- let denied=false, planStatus=200, planPresent=true, snapshotMode='valid';
+ const failedPlan={...plan,id:'8dfeda92-56aa-4ba3-bdf6-27d23722dd46',title:'Nepředaná ukázková zpráva',message:'Pouze fiktivní oznámení.',status:'FAILED',failureCode:'NO_RECIPIENTS'};
+ let denied=false, planStatus=200, planPresent=true, snapshotMode='valid', failureMode='outage';
  const errors=[];
  try {
   await context.addCookies([{name:'cyris_session', value:'fixture-only', url:base}]);
@@ -36,6 +37,10 @@ export async function checkExconInjectLink(browser, base, width = 390) {
    }
    if(path.endsWith('/notifications/teams')||path.endsWith('/notifications/broadcasts'))return route.fulfill({json:[]});
    if(path.endsWith('/notifications/audience'))return route.fulfill({json:{eligible:1,kind:'INFO',audience:'ALL',unitId:null}});
+   if(path.endsWith('/notifications/plans') && u.searchParams.get('status')==='FAILED'){
+     if(failureMode==='outage' || failureMode==='denied') return route.fulfill({status:failureMode==='outage'?503:403,json:{message:'Only isolated failure data'}});
+     return route.fulfill({json:failureMode==='empty'?[]:[failedPlan]});
+   }
    if(path.endsWith('/notifications/plans')) {
      if(planStatus!==200) return route.fulfill({status:planStatus,json:{message:'Plán není momentálně dostupný'}});
      const sameTitle={...plan,id:otherMessageId,message:'Jiný text se stejným názvem',status:'SCHEDULED'};
@@ -82,6 +87,28 @@ export async function checkExconInjectLink(browser, base, width = 390) {
   await currentInject.waitFor();
   await loadFailure.waitFor({state:'hidden'});
   console.log('EXCON overview keeps last known figures only on incomplete data, drops them on denied or foreign responses, and recovers on a complete read.');
+  await page.getByRole('link',{name:/Neúspěšné plánované zprávy/}).click();
+  await page.waitForURL(root+'/broadcast/failures');
+  const emptyFailures=page.getByText('V této operaci nejsou žádné neúspěšné plány.',{exact:true});
+  await page.getByRole('alert').getByText('Plánované zprávy nejsou dostupné.',{exact:true}).waitFor();
+  assert.equal(await emptyFailures.count(),0);
+  const retryFailures=page.getByRole('button',{name:'Obnovit',exact:true});
+  failureMode='ready';
+  await retryFailures.press('Enter');
+  const failedCard=page.getByRole('article',{name:failedPlan.title,exact:true});
+  await failedCard.getByText(/Zpráva neměla žádné způsobilé příjemce/).waitFor();
+  assert.equal(await page.getByText(plan.title,{exact:true}).count(),0);
+  assert.equal(await failedCard.getByRole('button').count(),0);
+  failureMode='empty';
+  await retryFailures.click();
+  await emptyFailures.waitFor();
+  failureMode='denied';
+  await retryFailures.click();
+  await page.getByRole('alert').getByText(/oprávnění|přístup/i).waitFor();
+  assert.equal(await emptyFailures.count(),0);
+  assert.equal(await failedCard.count(),0);
+  await page.getByRole('link',{name:'Zpět do EXCON',exact:true}).click();
+  console.log('EXCON opens a read-only failed-broadcast inbox; failure reason, unavailable data and confirmed empty are distinct.');
   await page.getByRole('tab',{name:/plánované zprávy/i}).click();
   const scheduled=page.getByRole('link',{name:/Stejný název zprávy/});
   await scheduled.click();

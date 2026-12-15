@@ -1780,8 +1780,9 @@ export class CyrisApiClient {
     return this.fetchJson<ExconDashboardResponse>('/events/'+encodeURIComponent(eventId)+'/command/excon',signal);
   }
 
-  getExerciseBroadcastPlans(eventId:string) {
-    return this.fetchJson<ExerciseBroadcastPlanResponse[]>('/events/'+encodeURIComponent(eventId)+'/notifications/plans');
+  getExerciseBroadcastPlans(eventId:string,status?: 'FAILED',signal?: AbortSignal) {
+    const query = status ? '?' + new URLSearchParams({status}) : '';
+    return this.fetchJson<ExerciseBroadcastPlanResponse[]>('/events/'+encodeURIComponent(eventId)+'/notifications/plans'+query,signal);
   }
   createExerciseBroadcastPlan(eventId:string,body:ExerciseBroadcastPlanInput) {
     return this.postJson<ExerciseBroadcastPlanResponse>('/events/'+encodeURIComponent(eventId)+'/notifications/plans',body);
