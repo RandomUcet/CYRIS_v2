@@ -145,8 +145,12 @@ export async function checkEvaluationObjective(browser, base) {
     const cells = row.getByRole('cell');
     assert.equal(await cells.count(), 5);
     assert.deepEqual(await cells.allTextContents(), [
-      'OBJ-43', 'Kontrola druhého cíleOvěřit uložení po výpadku čtení.', 'KategorieObecná', 'Váha2', 'Kritéria0',
+      'OBJ-43', 'Kontrola druhého cíleOvěřit uložení po výpadku čtení.Pozorování', 'KategorieObecná', 'Váha2', 'Kritéria0',
     ]);
+    const scopedLink = row.getByRole('link', { name: 'Pozorování: OBJ-43 — Kontrola druhého cíle', exact: true });
+    assert.equal(await scopedLink.getAttribute('href'), path + '/observations?objective=' + id);
+    const scopedBox = await scopedLink.boundingBox();
+    assert(scopedBox && scopedBox.x >= 0 && scopedBox.x + scopedBox.width <= 320, 'Objective-specific observations link fits at 320 px');
     const visibleCells = await Promise.all((await cells.all()).map(cell => cell.boundingBox()));
     assert(visibleCells.every(box => box && box.x >= 0 && box.x + box.width <= 320), 'All objective values fit on mobile');
     const [mobileCode, mobileName] = visibleCells;
