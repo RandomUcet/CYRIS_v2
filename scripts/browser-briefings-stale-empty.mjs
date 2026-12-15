@@ -14,6 +14,14 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
   const other = {...fixture, deliveryId:'0edc0b10-2a56-45a1-8678-7d93c1e3be34',
     injectNumber:'BRF-52',content:'Jiný briefing se stejným názvem.',requiresAcknowledgement:false};
   const actionUrl=path+'?delivery='+fixture.deliveryId;
+  const documentId='0edc0b10-2a56-45a1-8678-7d93c1e3be36', documents='/events/'+event+'/documents';
+  const briefingDocument={...fixture,readAt:stamp,acknowledgedAt:stamp,disclosedResources:[
+    {resourceId:documentId,resourceType:'document',identifier:'DOC-36',title:'Syntetický podklad ke směně'},
+  ]};
+  const attachedDocument={id:documentId,eventId:event,documentNumber:'DOC-36',title:'Syntetický podklad ke směně',
+    originalFilename:'fixture.pdf',documentType:'REPORT',status:'FINAL',visibility:'EVENT',byteSize:1024,
+    sha256:'0'.repeat(64),textExtractionStatus:'NO_TEXT',createdAt:stamp,versions:[]};
+  let detailStatus=503, catalogReads=0;
   const notice={id:'0edc0b10-2a56-45a1-8678-7d93c1e3be35', userId:user,eventId:event,type:'BRIEFING_ACK_REQUIRED',
     templateKey:'briefing.requiresAcknowledgement',templateParams:{injectNumber:fixture.injectNumber,title:fixture.title},
     severity:'ACTION',createdAt:stamp,readAt:null,actionUrl};
@@ -34,10 +42,17 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
       }});
       if (currentPath === '/api/events') return route.fulfill({json: [{id: event, name: 'Ukázková operace', status: 'ACTIVE', startsAt: stamp}]});
       if (currentPath === '/api/preferences/me') return route.fulfill({json: {locale: 'cs', timezone: 'Europe/Prague'}});
+      if (currentPath === '/api'+documents) {
+        catalogReads++;
+        return route.fulfill({json:{items:[],total:0,page:1,limit:20}});
+      }
+      if (currentPath === '/api'+documents+'/'+documentId) return detailStatus===200
+        ? route.fulfill({json:attachedDocument})
+        : route.fulfill({status:detailStatus,json:{message:'Only isolated document fixture'}});
       if (currentPath === '/api/notifications') return route.fulfill({json:{unreadCount:1,newItems:[notice],earlierItems:[]}});
       if (currentPath === '/api' + path) {
         if (mode === 'linked') return route.fulfill({json:{unreadCount:1,pendingAcknowledgementCount:0,
-          newBriefings:[other],earlierBriefings:[{...fixture,readAt:stamp,acknowledgedAt:stamp}]}});
+          newBriefings:[other],earlierBriefings:[briefingDocument]}});
 
         if (mode === 'outage') return route.fulfill({status: 503, json: {message: 'Zkušební výpadek'}});
         if (mode === 'denied') return route.fulfill({status: 403, json: {message: 'Zkušební omezení přístupu'}});
@@ -122,6 +137,23 @@ export async function checkBriefingsStaleEmpty(browser, base, width = 390) {
     assert.equal(await opened.getByText(other.injectNumber,{exact:true}).count(),0);
     await page.waitForFunction(()=>document.activeElement?.closest('article')?.getAttribute('data-linked')==='true');
     assert.equal(await briefing.count(),2);
+    const documentLink=opened.getByRole('link',{name:'DOC-36',exact:true});
+    assert.equal(await documentLink.getAttribute('href'),documents+'?document='+documentId);
+    await documentLink.press('Enter');
+    await page.waitForURL(base+documents+'?document='+documentId);
+    const detailFailure=page.getByRole('alert').getByText('Detail dokumentu není dostupný.',{exact:true});
+    await detailFailure.waitFor();
+    const previousCatalogReads=catalogReads;
+    detailStatus=200;
+    await retry.press('Enter');
+    const attached=page.getByRole('dialog',{name:attachedDocument.title,exact:true});
+    await attached.waitFor();
+    assert.equal(catalogReads,previousCatalogReads,'Retry reads only the document, not the catalogue');
+    await page.keyboard.press('Escape');
+    await attached.waitFor({state:'hidden'});
+    await page.goBack();
+    await page.waitForURL(base+actionUrl);
+    await opened.waitFor();
     mode='empty';
     await refresh.click();
     await page.getByText('Briefing z odkazu není v tomto přehledu dostupný.',{exact:true}).waitFor();

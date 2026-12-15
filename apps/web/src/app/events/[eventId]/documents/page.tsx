@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, useRef, useId } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
@@ -39,6 +39,8 @@ export default function DocumentsPage(){
   return <DocumentsWorkspace key={scope} eventId={eventId}/>;
 }
 function DocumentsWorkspace({eventId}:{eventId:string}){
+  const linkedId = useSearchParams().get('document');
+  const openedLink = useRef<string | null>(null);
   const {hasPermission,viewAs}=useAuth();
   const { formatTime, t, locale } = usePreferences();
   const labelValue=(prefix:string,value:string)=>{const key=prefix+value;const label=t(key);return label===key?value:label;};
@@ -149,7 +151,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     }
   }, [eventId, typeFilter, statusFilter, submitted, page]);
 
-  const openDocumentDetail = async (docId: string, origin?: HTMLTableRowElement) => {
+  const openDocumentDetail = useCallback(async (docId: string, origin?: HTMLTableRowElement) => {
     if(uploadLock.current)return;
     if(origin)detailOrigin.current=origin;
     const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setDetailFailure(null);
@@ -163,7 +165,19 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
       }
     }catch{if(alive.current&&request===detailRequest.current)setDetailFailure({ retryId: docId });}
     finally{if(alive.current&&request===detailRequest.current)setDetailLoading(false);}
-  };
+  }, [eventId]);
+
+  useEffect(() => {
+    if (!linkedId) {
+      openedLink.current = null;
+      return;
+    }
+    if (openedLink.current === linkedId || loading || error || !scopeReady || uploadLock.current) return;
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linkedId)) return;
+    openedLink.current = linkedId;
+    detailOrigin.current = null;
+    void openDocumentDetail(linkedId);
+  }, [linkedId, loading, error, scopeReady, openDocumentDetail]);
 
   const handleFileRead = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {

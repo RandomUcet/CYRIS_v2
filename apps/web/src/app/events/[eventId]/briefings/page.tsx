@@ -32,7 +32,7 @@ function resourceHref(eventId: string, resourceType: string, resourceId: string)
   if (t === 'evidence') return `/events/${eventId}/evidence/${resourceId}`;
   if (t === 'case') return `/events/${eventId}/cases/${resourceId}`;
   if (t === 'incident') return `/events/${eventId}/incidents/${resourceId}`;
-  if (t === 'document') return `/events/${eventId}/documents`;
+  if (t === 'document') return `/events/${eventId}/documents?document=${encodeURIComponent(resourceId)}`;
   if (t === 'task') return `/events/${eventId}/tasks/${resourceId}`;
   return `/events/${eventId}/registry`;
 }

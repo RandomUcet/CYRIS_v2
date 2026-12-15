@@ -110,6 +110,10 @@ export async function checkDocumentDetailRetry(browser, base, width = 390) {
     await refresh.click();
     await second.waitFor();
     assert.equal(await search.inputValue(), 'druhy');
+    await page.goto(base+path.slice(4)+'?document='+b.id,{waitUntil:'domcontentloaded'});
+    await notice.waitFor();
+    assert.equal(await retry.count(),0,'A linked document still requires access; denial is not retryable');
+    assert.equal(await page.getByRole('dialog').count(),0);
     assert.deepEqual(errors, []);
     console.log('Document detail: keyboard retry focuses the retry button; Escape returns to the original document row.');
     console.log(`Document browser check passed at ${width}px: detail retry is independent; catalog outages retain only the current read-only filter, and denied reads clear it.`);
