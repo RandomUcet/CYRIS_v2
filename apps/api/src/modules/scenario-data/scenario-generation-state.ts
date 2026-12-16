@@ -44,5 +44,5 @@ export function expireGeneration(job:GenerationJob,now:number):GenerationJob{
  };
 }
 export function generationView(job:GenerationJob){
- return {state:job.state,attempts:job.attempts,updatedAt:new Date(job.updatedAt).toISOString(),pauseRequested:!!job.pauseRequested,error:job.error};
+ return {state:job.state,attempts:job.attempts,updatedAt:new Date(job.updatedAt).toISOString(),pauseRequested:!!job.pauseRequested,error:job.error,...(job.metrics&&{metrics:job.metrics})};
 }

@@ -20,6 +20,15 @@ export const ScenarioDataRequestSchema = z.object({
 export type ScenarioDataRequest = z.infer<typeof ScenarioDataRequestSchema>;
 export type ScenarioDataCounts = z.infer<typeof ScenarioDataCountsSchema>;
 
+export const ScenarioGenerationMetricsSchema = z.object({
+  queueWaitMs: z.number().nonnegative(), admissionMs: z.number().nonnegative(),
+  inferenceMs: z.number().nonnegative(), validationMs: z.number().nonnegative(),
+  dbWriteMs: z.number().nonnegative(), inferenceCalls: z.number().int().nonnegative(),
+  waves: z.number().int().nonnegative(), retries: z.number().int().nonnegative(),
+  salvagedPages: z.number().int().nonnegative(), repairedNames: z.number().int().nonnegative(),
+  peakConcurrency: z.number().int().nonnegative(),
+});
+
 export const ScenarioDataBatchResponseSchema = z.object({
   id: z.string().uuid(),
   eventId: z.string().uuid(),
@@ -39,7 +48,7 @@ export const ScenarioDataBatchResponseSchema = z.object({
   failureMessage: z.string().nullable(),
   source: z.enum(['LOCAL', 'SPARK']).optional(),
   prepared: z.number().int().optional(),
-  generation:z.object({state:z.enum(['QUEUED','RUNNING','PAUSED','FAILED','COMPLETED','INTERRUPTED']),attempts:z.number().int().nonnegative(),updatedAt:z.string().datetime(),pauseRequested:z.boolean(),error:z.string().optional()}).optional(),
+  generation:z.object({state:z.enum(['QUEUED','RUNNING','PAUSED','FAILED','COMPLETED','INTERRUPTED']),attempts:z.number().int().nonnegative(),updatedAt:z.string().datetime(),pauseRequested:z.boolean(),error:z.string().optional(),metrics:ScenarioGenerationMetricsSchema.optional()}).optional(),
   brief: z.string().optional(),
   strategy: z.enum(['FAST', 'DETAILED']).optional(),
   samples: z.record(z.array(z.string())).optional(),

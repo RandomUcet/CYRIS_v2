@@ -721,6 +721,26 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                           <span>{copy.elapsedAttempt}: {formatElapsed(elapsed)} · {copy.submittingJob}</span>
                         )}
                       </div>
+                      {draft?.generation?.metrics && (() => {
+                        const m = draft.generation.metrics;
+                        const seconds = (ms: number) => (ms / 1000).toLocaleString(activeLocale, { maximumFractionDigits: 1 }) + ' s';
+                        return (
+                          <>
+                            <div className={styles.metaRow}>
+                              <span>{copy.generationWaves}: {m.waves}</span>
+                              <span>{copy.generationCalls}: {m.inferenceCalls}</span>
+                              <span>{copy.generationRetries}: {m.retries}</span>
+                            </div>
+                            <div className={styles.metaRow}>
+                              <strong>{copy.measuredWork}:</strong>
+                              <span>{copy.generationQueue}: {seconds(m.queueWaitMs)}</span>
+                              <span>{copy.generationAdmission}: {seconds(m.admissionMs)}</span>
+                              <span>{copy.generationInference}: {seconds(m.inferenceMs)}</span>
+                              <span>{copy.generationProcessing}: {seconds(m.validationMs + m.dbWriteMs)}</span>
+                            </div>
+                          </>
+                        );
+                      })()}
                       {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
                         <div className={styles.metaRow}><span>{copy.fastZeroNormal}</span></div>
                       )}
