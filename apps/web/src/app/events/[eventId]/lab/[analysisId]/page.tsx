@@ -81,6 +81,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   useEffect(()=>{if(showCorrection)correctionField.current?.focus();},[showCorrection]);
   const [rejectionReason,setRejectionReason]=useState('');
   const [showReject,setShowReject]=useState(false);
+  const [confirmCancel,setConfirmCancel]=useState(false);
   const [receiptNotes,setReceiptNotes]=useState<Record<string,string>>({});
   // Key the draft by dispatch, not evidence: a new dispatch must not reuse old answers.
   const [receiptChecks,setReceiptChecks]=useState<Record<string,Record<string,LabIntakeAnswer>>>({});
@@ -256,6 +257,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
       if (res.ok) {
         if(nextStatus==='REJECTED'){setShowReject(false);setRejectionReason('');}
+        if(nextStatus==='CANCELLED'){setConfirmCancel(false);}
         success(copy.statusUpdated);
         await fetchAnalysisDetails();
       } else {
@@ -501,9 +503,30 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                 </button>
               )}
               {analysisData.status === 'COMPLETED' && actions?.approve && (
-                <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('APPROVED')}>
-                  <Award size={13} aria-hidden="true" /> {copy.approve}
-                </button>
+                <>
+                  <button type="button" className="btn btn-primary" disabled={updating} onClick={() => handleStatusTransition('APPROVED')}>
+                    <Award size={13} aria-hidden="true" /> {copy.approve}
+                  </button>
+                  <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => handleStatusTransition('IN_PROGRESS')}>
+                    {locale === 'cs' ? 'Vrátit k přepracování' : locale === 'de' ? 'Zur Überarbeitung' : locale === 'pl' ? 'Zwróć do poprawy' : 'Return for revision'}
+                  </button>
+                </>
+              )}
+              {['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(analysisData.status) && actions?.work && (
+                confirmCancel ? (
+                  <>
+                    <button type="button" className="btn btn-danger" disabled={updating} onClick={() => handleStatusTransition('CANCELLED')}>
+                      {locale === 'cs' ? 'Potvrdit zrušení' : locale === 'de' ? 'Abbruch bestätigen' : locale === 'pl' ? 'Potwierdź anulowanie' : 'Confirm cancellation'}
+                    </button>
+                    <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => setConfirmCancel(false)}>
+                      {locale === 'cs' ? 'Ponechat' : locale === 'de' ? 'Behalten' : locale === 'pl' ? 'Zachowaj' : 'Keep'}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => setConfirmCancel(true)}>
+                    {locale === 'cs' ? 'Zrušit žádanku' : locale === 'de' ? 'Anfrage abbrechen' : locale === 'pl' ? 'Anuluj zlecenie' : 'Cancel request'}
+                  </button>
+                )
               )}
             </div>}
           </section>

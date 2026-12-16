@@ -642,13 +642,15 @@ function EvidenceWorkspace({eventId,evidenceId}:{eventId:string;evidenceId:strin
                   <div style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>
                     Resource topology and relationship graph centered on this evidence item.
                   </div>
-                  <button
-                    onClick={() => setShowRelModal(true)}
-                    className="btn btn-primary"
-                    style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                  >
-                    <Plus size={14} /> Add Relationship
-                  </button>
+                  {canLink && (
+                    <button
+                      onClick={() => setShowRelModal(true)}
+                      className="btn btn-primary"
+                      style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      <Plus size={14} /> Add Relationship
+                    </button>
+                  )}
                 </div>
 
                 <RelationshipGraph

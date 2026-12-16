@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { eq, and, desc, sql, isNull, or, gt, ilike } from 'drizzle-orm';
 import { parseRegistryListQuery, escapeRegistryLikePattern } from '../registry/registry-pagination.js';
@@ -16,6 +17,7 @@ import { IdentifierAllocatorService } from '../resources/identifier-allocator.se
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from '../resources/activity.service.js';
 import { SearchIndexerService } from '../search/search-indexer.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   medicalEncounters,
@@ -73,8 +75,72 @@ export class MedicalService {
     private readonly auditService: AuditService,
     private readonly activityService: ActivityService,
     private readonly searchIndexer: SearchIndexerService,
-    private readonly authorization: AuthorizationService
+    private readonly authorization: AuthorizationService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
+
+  private async notifyMedicalRecipients(
+    tx: any,
+    eventId: string,
+    encounterId: string,
+    unitId: string | null,
+    explicitUserId: string | null,
+    actorUserId: string,
+    sourceEventId: string
+  ) {
+    const now = new Date();
+    const targetUserIds = new Set<string>();
+    if (explicitUserId && explicitUserId !== actorUserId) {
+      const [candidate] = await tx.select({ id: users.id, email: users.email, displayName: users.displayName, status: users.status })
+        .from(users)
+        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+        .where(and(eq(users.id, explicitUserId), eq(users.status, 'ACTIVE'), isNull(previewTeamAccounts.userId), or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now))))
+        .limit(1);
+      if (candidate
+        && await this.resourceAccessService.canAccessResource(candidate, encounterId, Permissions.MEDICAL_READ, tx)
+        && await this.resourceAccessService.canAccessResource(candidate, encounterId, Permissions.MEDICAL_INTERVENE, tx)) {
+        targetUserIds.add(candidate.id);
+      }
+    } else if (unitId) {
+      const recipients = await tx.select({ id: users.id, email: users.email, displayName: users.displayName, status: users.status })
+        .from(eventMemberships)
+        .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+        .innerJoin(users, eq(users.id, eventMemberships.userId))
+        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+        .where(and(
+          eq(eventMemberships.eventId, eventId),
+          eq(eventMemberships.status, MembershipStatus.ACTIVE),
+          eq(membershipUnitAssignments.unitId, unitId),
+          eq(users.status, 'ACTIVE'),
+          isNull(previewTeamAccounts.userId),
+          or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now)),
+        ));
+      for (const recipient of recipients) {
+        if (recipient.id === actorUserId) continue;
+        if (!await this.resourceAccessService.canAccessResource(recipient, encounterId, Permissions.MEDICAL_READ, tx)
+          || !await this.resourceAccessService.canAccessResource(recipient, encounterId, Permissions.MEDICAL_INTERVENE, tx)) continue;
+        targetUserIds.add(recipient.id);
+      }
+    }
+    for (const recipientId of targetUserIds) {
+      const payload = {
+        userId: recipientId,
+        eventId,
+        type: 'MEDICAL_HANDOFF',
+        severity: 'ACTION' as const,
+        templateKey: 'medical.handoff',
+        templateParams: {},
+        resourceId: encounterId,
+        actionUrl: `/events/${eventId}/medical/${encounterId}`,
+        sourceEventId,
+      };
+      if (this.notificationsService) {
+        await this.notificationsService.emit(payload, tx);
+      } else {
+        await tx.insert(notifications).values({ id: generateId(), ...payload }).onConflictDoNothing();
+      }
+    }
+  }
 
   private get db() {
     return this.databaseService.client;
@@ -291,6 +357,13 @@ export class MedicalService {
       // 7. Search index outbox event
       await this.searchIndexer.emitSearchUpsert('medical_encounter', encounterId, tx);
 
+      // 8. Notify assigned medical team/responder when explicitly assigned
+      if (dto.assignedUserId || dto.assignedUnitId) {
+        await this.notifyMedicalRecipients(
+          tx, eventId, encounterId, owningUnitId, dto.assignedUserId || null, user.id, `medical-created-${encounterId}`
+        );
+      }
+
       return this.mapEncounterItem(created!, {
         visibility: dto.visibility || 'UNIT',
       });
@@ -407,6 +480,17 @@ export class MedicalService {
         txClient: tx,
       });
       await this.searchIndexer.emitSearchUpsert('medical_encounter', encounterId, tx);
+      if (isTeamChange || (dto.assignedUserId !== undefined && dto.assignedUserId !== locked.assignedUserId)) {
+        await this.notifyMedicalRecipients(
+          tx,
+          locked.eventId,
+          encounterId,
+          (dto.assignedUnitId ?? locked.assignedUnitId) ?? null,
+          dto.assignedUserId !== undefined ? dto.assignedUserId : (isTeamChange ? null : locked.assignedUserId),
+          user.id,
+          `medical-reassigned-${encounterId}-${Date.now()}`,
+        );
+      }
     });
 
     // The transfer actor was authorized before the ownership change and must
@@ -815,19 +899,7 @@ export class MedicalService {
         summary: 'Patient transferred to a receiving medical facility',
       }, tx);
       if(teamChanged&&nextUnitId){
-        const recipients=await tx.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status})
-          .from(eventMemberships).innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
-          .innerJoin(users,eq(users.id,eventMemberships.userId)).leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
-          .where(and(eq(eventMemberships.eventId,locked.eventId),eq(eventMemberships.status,MembershipStatus.ACTIVE),
-            eq(membershipUnitAssignments.unitId,nextUnitId),eq(users.status,'ACTIVE'),isNull(previewTeamAccounts.userId),
-            or(isNull(users.testExpiresAt),gt(users.testExpiresAt,now))));
-        for(const recipient of recipients){
-          if(!await this.resourceAccessService.canAccessResource(recipient,encounterId,Permissions.MEDICAL_READ,tx)||
-            !await this.resourceAccessService.canAccessResource(recipient,encounterId,Permissions.MEDICAL_INTERVENE,tx))continue;
-          await tx.insert(notifications).values({id:generateId(),userId:recipient.id,eventId:locked.eventId,type:'MEDICAL_HANDOFF',
-            severity:'ACTION',templateKey:'medical.handoff',templateParams:{},resourceId:encounterId,
-            actionUrl:`/events/${locked.eventId}/medical/${encounterId}`,sourceEventId:generateId()});
-        }
+        await this.notifyMedicalRecipients(tx,locked.eventId,encounterId,nextUnitId,null,user.id,`medical-transfer-${encounterId}-${now.getTime()}`);
       }
       await this.searchIndexer.emitSearchUpsert('medical_encounter', encounterId, tx);
     });

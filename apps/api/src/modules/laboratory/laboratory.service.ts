@@ -28,7 +28,7 @@ import {
   type ResourceVisibilityValue,
   type LabAnalysisStatusValue,
 } from '@cyris/db';
-import { generateId, Permissions } from '@cyris/shared';
+import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
 import type {
   CreateLabAnalysisRequest,
   UpdateLabAnalysisRequest,
@@ -467,9 +467,97 @@ export class LaboratoryService {
     return {...record,evidenceIds,reportAvailable,requesterName,analystName,requestingUnitName,unitName,...(!internal&&{method:null,findings:null,conclusion:null})};
   }
 
-  private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect){
+  private async listActiveUnitUsersByPermission(
+    tx: any,
+    eventId: string,
+    unitId: string,
+    permission: PermissionKey,
+    analysisId: string,
+    excludeUserIds: string[] = []
+  ): Promise<string[]> {
+    const now = new Date();
+    const exclude = new Set(excludeUserIds);
+    const members = await tx.select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      status: users.status,
+    })
+      .from(eventMemberships)
+      .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+      .innerJoin(users, eq(users.id, eventMemberships.userId))
+      .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+      .where(and(
+        eq(eventMemberships.eventId, eventId),
+        eq(eventMemberships.status, MembershipStatus.ACTIVE),
+        eq(membershipUnitAssignments.unitId, unitId),
+        eq(users.status, UserStatus.ACTIVE),
+        isNull(previewTeamAccounts.userId),
+        or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now)),
+      ));
+    const allowedIds: string[] = [];
+    for (const member of members) {
+      if (exclude.has(member.id)) continue;
+      if (await this.resourceAccessService.canAccessResource(member, analysisId, permission, tx)) {
+        allowedIds.push(member.id);
+      }
+    }
+    return [...new Set(allowedIds)];
+  }
+
+  private async notifyUnitPool(
+    tx: any,
+    eventId: string,
+    row: typeof labAnalyses.$inferSelect,
+    unitId: string | null,
+    permission: PermissionKey,
+    sourceEventId: string,
+    excludeUserIds: string[] = []
+  ) {
+    if (!unitId) return;
+    const recipientIds = await this.listActiveUnitUsersByPermission(tx, eventId, unitId, permission, row.id, excludeUserIds);
+    if (!recipientIds.length) return;
+    await tx.insert(notifications).values(
+      recipientIds.map((userId) => ({
+        id: generateId(),
+        userId,
+        eventId,
+        type: 'LAB_ASSIGNED',
+        severity: 'ACTION',
+        templateKey: 'lab.assigned',
+        templateParams: { analysisNumber: row.analysisNumber, analysisType: row.analysisType },
+        resourceId: row.id,
+        actionUrl: `/events/${eventId}/lab/${row.id}`,
+        sourceEventId,
+      }))
+    ).onConflictDoNothing();
+  }
+
+  private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect,actorUserId?:string){
     // Mandatory, transactionally persisted in-app lifecycle receipt. No draft content or findings.
-    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId,type:'LAB_STATUS',severity:row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO',templateKey:'lab.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${eventId}/lab/${row.id}`,sourceEventId:`lab-status-${row.id}-${row.updatedAt.getTime()}`}).onConflictDoNothing();
+    const sourceEventId = `lab-status-${row.id}-${row.updatedAt.getTime()}`;
+    const severity = row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO';
+    const recipientIds = new Set<string>([row.requestedByUserId]);
+    if ((row.status === 'APPROVED' || row.status === 'REJECTED') && row.requestedFromUnitId) {
+      const teammates = await this.listActiveUnitUsersByPermission(
+        tx, eventId, row.requestedFromUnitId, Permissions.LAB_READ, row.id, actorUserId ? [actorUserId] : []
+      );
+      for (const teammateId of teammates) recipientIds.add(teammateId);
+    }
+    await tx.insert(notifications).values(
+      [...recipientIds].map((userId) => ({
+        id: generateId(),
+        userId,
+        eventId,
+        type: 'LAB_STATUS',
+        severity,
+        templateKey: 'lab.request.status',
+        templateParams: { analysisNumber: row.analysisNumber, status: row.status },
+        resourceId: row.id,
+        actionUrl: `/events/${eventId}/lab/${row.id}`,
+        sourceEventId,
+      }))
+    ).onConflictDoNothing();
   }
 
   async getAnalysisDetail(eventId: string, analysisId: string, user: AuthenticatedUser): Promise<LabAnalysisDetail> {
@@ -805,7 +893,10 @@ export class LaboratoryService {
       );
 
       // 8. Search outbox and receipt to requester.
-      await this.notifyRequester(tx,eventId,created!);
+      await this.notifyRequester(tx,eventId,created!,user.id);
+      if (!assignedToUserId) {
+        await this.notifyUnitPool(tx, eventId, created!, resolved.unitId!, Permissions.LAB_WORK, `lab-pool-${analysisId}`);
+      }
       await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
 
       await this.auditService.record({
@@ -1029,7 +1120,12 @@ export class LaboratoryService {
         }, tx);
       }
 
-      if(data.status&&data.status!==currentStatus)await this.notifyRequester(tx,eventId,row);
+      if(data.status&&data.status!==currentStatus){
+        await this.notifyRequester(tx,eventId,row,user.id);
+        if(data.status==='COMPLETED'){
+          await this.notifyUnitPool(tx,eventId,row,row.assignedUnitId,Permissions.LAB_APPROVE,`lab-approval-${row.id}-${row.updatedAt.getTime()}`,[user.id]);
+        }
+      }
       await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
       return row;
     });
@@ -1123,6 +1219,8 @@ export class LaboratoryService {
           templateParams: { analysisNumber: existing.analysisNumber, reason: data.reason },
           resourceId: analysisId, actionUrl: `/events/${eventId}/lab/${analysisId}`, sourceEventId: auditId,
         }, tx);
+      } else {
+        await this.notifyUnitPool(tx, eventId, locked, destinationUnitId, Permissions.LAB_WORK, auditId);
       }
     });
 
@@ -1192,7 +1290,16 @@ export class LaboratoryService {
       if(data.status==='APPROVED')updates.approvedAt=committedAt;
       const [row]=await tx.update(labAnalyses).set(updates).where(and(eq(labAnalyses.id, analysisId),eq(labAnalyses.status,existing.status))).returning();
       if(!row)throw new ConflictException('Laboratory analysis changed');
-      if(data.status&&data.status!==existing.status)await this.notifyRequester(tx,eventId,row);
+      if(data.status&&data.status!==existing.status)await this.notifyRequester(tx,eventId,row,user.id);
+      if(effectiveUserId&&effectiveUserId!==locked.assignedToUserId){
+        await tx.insert(notifications).values({
+          id:generateId(),userId:effectiveUserId,eventId,type:'LAB_ASSIGNED',severity:'ACTION',
+          templateKey:'lab.assigned',templateParams:{analysisNumber:row.analysisNumber,reason:data.reason},
+          resourceId:analysisId,actionUrl:`/events/${eventId}/lab/${analysisId}`,sourceEventId:`lab-corrected-${analysisId}-${committedAt.getTime()}`,
+        }).onConflictDoNothing();
+      } else if(!effectiveUserId&&effectiveUnitId&&(effectiveUnitId!==locked.assignedUnitId||data.status==='REQUESTED')){
+        await this.notifyUnitPool(tx,eventId,row,effectiveUnitId,Permissions.LAB_WORK,`lab-corrected-pool-${analysisId}-${committedAt.getTime()}`);
+      }
       await tx.update(resources).set({
         owningUnitId: effectiveUnitId,
         updatedAt: now,

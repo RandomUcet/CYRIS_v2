@@ -11,6 +11,7 @@ import {selectLowestWorkloadCandidate} from '../laboratory/laboratory-assignment
 import {canTransitionForensic,canEditForensicReport,canReassignForensic} from './forensic-lifecycle.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ChecklistsService } from '../checklists/checklists.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from '../resources/activity.service.js';
@@ -29,10 +30,12 @@ import {
   devices,
   outboxEvents,
   OutboxStatus,
+  MembershipStatus,
+  UserStatus,
   ResourceVisibility,
   type ResourceVisibilityValue,
 } from '@cyris/db';
-import { Permissions, generateId, normalizeSearchText } from '@cyris/shared';
+import { Permissions, type PermissionKey, generateId, normalizeSearchText } from '@cyris/shared';
 import {
   buildBuiltinForensicIntakeSnapshot,
   type ForensicIntakeChecklistSnapshot,
@@ -65,6 +68,7 @@ export class ForensicsService {
     private readonly identifierAllocator: IdentifierAllocatorService,
     private readonly authorizationService:AuthorizationService,
     @Optional() private readonly checklistsService?: ChecklistsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   private get db() {
@@ -85,9 +89,88 @@ export class ForensicsService {
     if((await this.resourceAccessService.getModuleImpacts(eventId,user)).has('forensics'))throw new ForbiddenException('Forensics is currently read-only or unavailable');
   }
 
-  private async notifyRequester(tx:Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0],row:typeof forensicAnalyses.$inferSelect){
+  private async listActiveUnitUsersByPermission(
+    tx:Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0],
+    eventId:string,
+    unitId:string,
+    permission:PermissionKey,
+    analysisId:string,
+    excludeUserIds:string[]=[],
+  ):Promise<string[]>{
+    const now=new Date();
+    const exclude=new Set(excludeUserIds);
+    const members=await tx.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status})
+      .from(eventMemberships)
+      .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+      .innerJoin(users,eq(users.id,eventMemberships.userId))
+      .leftJoin(previewTeamAccounts,eq(previewTeamAccounts.userId,users.id))
+      .where(and(
+        eq(eventMemberships.eventId,eventId),
+        eq(eventMemberships.status,MembershipStatus.ACTIVE),
+        eq(membershipUnitAssignments.unitId,unitId),
+        eq(users.status,UserStatus.ACTIVE),
+        isNull(previewTeamAccounts.userId),
+        or(isNull(users.testExpiresAt),gt(users.testExpiresAt,now)),
+      ));
+    const allowed:string[]=[];
+    for(const member of members){
+      if(exclude.has(member.id))continue;
+      if(await this.resourceAccessService.canAccessResource(member,analysisId,permission,tx))allowed.push(member.id);
+    }
+    return [...new Set(allowed)];
+  }
+
+  private async emitForensicNotice(
+    tx:Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0],
+    input:{
+      userId:string;
+      eventId:string;
+      type:string;
+      severity:'INFO'|'ACTION';
+      templateKey:string;
+      templateParams:Record<string,any>;
+      resourceId:string;
+      actionUrl:string;
+      sourceEventId:string;
+      isMandatory?:boolean;
+    },
+  ){
+    if(this.notificationsService){
+      await this.notificationsService.emit(input,tx);
+      return;
+    }
+    await tx.insert(notifications).values({id:generateId(),...input}).onConflictDoNothing();
+  }
+
+  private async notifyRequester(
+    tx:Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0],
+    row:typeof forensicAnalyses.$inferSelect,
+    actorUserId?:string,
+  ){
     if(!row.requestedByUserId)return;
-    await tx.insert(notifications).values({id:generateId(),userId:row.requestedByUserId,eventId:row.eventId,type:'FORENSIC_STATUS',severity:['APPROVED','CANCELLED','REJECTED'].includes(row.status)?'ACTION':'INFO',templateKey:'forensics.request.status',templateParams:{analysisNumber:row.analysisNumber,status:row.status},resourceId:row.id,actionUrl:`/events/${row.eventId}/forensics/${row.id}`,sourceEventId:generateId()});
+    const severity=['APPROVED','CANCELLED','REJECTED'].includes(row.status)?'ACTION':'INFO';
+    const sourceEventId=`forensics-status-${row.id}-${row.updatedAt.getTime()}`;
+    const recipients=new Set<string>([row.requestedByUserId]);
+    if((row.status==='APPROVED'||row.status==='REJECTED')&&row.requestedFromUnitId){
+      const teammates=await this.listActiveUnitUsersByPermission(
+        tx,row.eventId,row.requestedFromUnitId,Permissions.FORENSICS_READ,row.id,actorUserId?[actorUserId]:[],
+      );
+      for(const id of teammates)recipients.add(id);
+    }
+    for(const userId of recipients){
+      await this.emitForensicNotice(tx,{
+        userId,
+        eventId:row.eventId,
+        type:'FORENSIC_STATUS',
+        severity,
+        templateKey:'forensics.request.status',
+        templateParams:{analysisNumber:row.analysisNumber,status:row.status},
+        resourceId:row.id,
+        actionUrl:`/events/${row.eventId}/forensics/${row.id}`,
+        sourceEventId,
+        isMandatory:userId===row.requestedByUserId,
+      });
+    }
   }
 
   async listDestinationUnits(eventId:string,user:AuthenticatedUser){
@@ -154,7 +237,7 @@ export class ForensicsService {
       await tx.update(forensicAnalyses).set({assignedToUserId:dto.assignedToUserId,updatedAt:now}).where(eq(forensicAnalyses.id,analysisId));
       await tx.delete(resourceAssignments).where(eq(resourceAssignments.resourceId,analysisId));
       await tx.insert(resourceAssignments).values({eventId,resourceId:analysisId,userId:dto.assignedToUserId,assignedByUserId:user.id});
-      await tx.insert(notifications).values({id:generateId(),userId:dto.assignedToUserId,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber:row.analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:generateId()});
+      await this.emitForensicNotice(tx,{userId:dto.assignedToUserId,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber:row.analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:`forensics-reassigned-${analysisId}-${now.getTime()}-${dto.assignedToUserId}`});
       const [resource]=await tx.select({visibility:resources.visibility}).from(resources).where(eq(resources.id,analysisId)).limit(1);
       await this.auditService.record({action:'forensics.reassigned',category:'forensics',eventId,resourceType:'forensic_analysis',resourceId:analysisId,actorUserId:user.id,metadata:{previousAssignedToUserId:row.assignedToUserId,assignedToUserId:dto.assignedToUserId,assignedUnitId:unitId,reason:dto.reason},txClient:tx});
       await this.activityService.recordActivity({eventId,resourceId:analysisId,activityType:'forensics.reassigned',actorUserId:user.id,title:'Forensic analysis reassigned: '+row.analysisNumber,visibility:resource?.visibility as ResourceVisibilityValue},tx);
@@ -181,9 +264,14 @@ export class ForensicsService {
     if(!unit)throw new BadRequestException(destinations.length>1&&!requested?'Select a responsible digital forensics unit':'Invalid digital forensics destination');
     await this.assertWritable(eventId,user);
     if(dto.owningUnitId&&dto.owningUnitId!==unit.id)throw new BadRequestException('Owning unit must match destination');
+    let resolvedOriginUnitId=dto.requestedFromUnitId||null;
     if(dto.requestedFromUnitId){
       const [origin]=await this.db.select({id:organizationalUnits.id}).from(organizationalUnits).innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.unitId,organizationalUnits.id)).innerJoin(eventMemberships,eq(eventMemberships.id,membershipUnitAssignments.membershipId)).where(and(eq(organizationalUnits.id,dto.requestedFromUnitId),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt),eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,'ACTIVE'))).limit(1);
       if(!origin)throw new BadRequestException('Requesting unit must belong to requester');
+    } else {
+      const originUnits=await this.db.select({id:organizationalUnits.id}).from(organizationalUnits).innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.unitId,organizationalUnits.id)).innerJoin(eventMemberships,eq(eventMemberships.id,membershipUnitAssignments.membershipId)).where(and(eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt),eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,user.id),eq(eventMemberships.status,'ACTIVE')));
+      const uniqueOrigins=[...new Set(originUnits.map(u=>u.id))];
+      if(uniqueOrigins.length===1)resolvedOriginUnitId=uniqueOrigins[0]!;
     }
     if(dto.assignedToUserId)await this.authorizationService.assertAuthorized({user,permission:Permissions.FORENSICS_WORK,context:{eventId,unitId:unit.id}});
     for(const [ids,type,permission] of [[dto.evidenceIds??[],'evidence',Permissions.EVIDENCE_READ],[dto.deviceIds??[],'device',Permissions.REGISTRY_READ]] as const){
@@ -220,7 +308,7 @@ export class ForensicsService {
         status: 'REQUESTED',
         priority: dto.priority || 'MEDIUM',
         requestedByUserId: user.id,
-        requestedFromUnitId: dto.requestedFromUnitId || null,
+        requestedFromUnitId: resolvedOriginUnitId,
         assignedToUserId,
         assignedUnitId:unit.id,
         requestedAt: now,
@@ -229,10 +317,17 @@ export class ForensicsService {
         createdAt: now,
         updatedAt: now,
       }).returning();
-      await this.notifyRequester(tx,created!);
+      await this.notifyRequester(tx,created!,user.id);
 
       await tx.insert(resourceAssignments).values({eventId,resourceId:analysisId,userId:assignedToUserId,unitId:assignedToUserId?null:unit.id,assignedByUserId:user.id});
-      if(assignedToUserId)await tx.insert(notifications).values({id:generateId(),userId:assignedToUserId,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:generateId()});
+      if(assignedToUserId){
+        await this.emitForensicNotice(tx,{userId:assignedToUserId,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:`forensics-assigned-${analysisId}-${assignedToUserId}`});
+      }else{
+        const pool=await this.eligibleAnalysts(eventId,unit.id,tx);
+        for(const examiner of pool){
+          await this.emitForensicNotice(tx,{userId:examiner.id,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:`forensics-pool-${analysisId}`});
+        }
+      }
 
       // 3. Link Evidence
       if (dto.evidenceIds && dto.evidenceIds.length > 0) {
@@ -384,7 +479,23 @@ export class ForensicsService {
       const [resource]=await tx.select({visibility:resources.visibility}).from(resources).where(eq(resources.id,analysisId)).limit(1);
       await this.auditService.record({action:'forensics.'+dto.status.toLowerCase(),category:'forensics',eventId:existing.eventId,resourceType:'forensic_analysis',resourceId:analysisId,actorUserId:user.id,metadata:{analysisNumber:existing.analysisNumber,previousStatus:existing.status,newStatus:dto.status,notes:dto.notes,...(recordedIntakeSnapshot?{intakeChecklist:recordedIntakeSnapshot}:{})},txClient:tx});
       await this.activityService.recordActivity({eventId:existing.eventId,resourceId:analysisId,activityType:'forensics.'+dto.status.toLowerCase(),actorUserId:user.id,title:'Forensic analysis '+existing.analysisNumber+': '+dto.status,visibility:resource?.visibility as ResourceVisibilityValue},tx);
-      await this.notifyRequester(tx,row!);
+      await this.notifyRequester(tx,row!,user.id);
+      if(dto.status==='COMPLETED'&&existing.assignedUnitId){
+        const approvers=await this.listActiveUnitUsersByPermission(tx,existing.eventId,existing.assignedUnitId,Permissions.FORENSICS_APPROVE,analysisId,[user.id]);
+        for(const approverId of approvers){
+          await this.emitForensicNotice(tx,{
+            userId:approverId,
+            eventId:existing.eventId,
+            type:'FORENSIC_ASSIGNED',
+            severity:'ACTION',
+            templateKey:'forensics.assigned',
+            templateParams:{analysisNumber:existing.analysisNumber},
+            resourceId:analysisId,
+            actionUrl:`/events/${existing.eventId}/forensics/${analysisId}`,
+            sourceEventId:`forensics-approval-${analysisId}-${now.getTime()}`,
+          });
+        }
+      }
       await tx.insert(outboxEvents).values({id:generateId(),eventType:'search.upsert',status:OutboxStatus.PENDING,payload:{type:'forensic_analysis',id:analysisId}});
     });
     return this.getAnalysisDetail(analysisId,user);

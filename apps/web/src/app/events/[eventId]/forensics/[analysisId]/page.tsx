@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
 import { resolveParticipantLocale } from '../../my-work/my-work-copy';
+import { relationshipRecordHref } from '@/lib/relationship-routing';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
@@ -59,7 +60,7 @@ export default function ForensicAnalysisDetailPage() {
 }
 function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
   const router=useRouter();
-  const {viewAs}=useAuth();
+  const {viewAs,hasPermission}=useAuth();
   const { formatTime, locale, t } = usePreferences();
   const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
   const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
@@ -147,11 +148,16 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   useDialogAccessibility(showFindingModal || showAcquisitionModal, () => { if (!findingSubmitting && !acqSubmitting) { setShowFindingModal(false); setShowAcquisitionModal(false); setFindingError(null); setAcqError(null); } });
 
   // Permissions
+  const canLink = !viewAs && hasPermission('registry.relationship.manage', eventId);
   const canAccept=!viewAs&&!!analysis?.actions?.accept;
+  const canWorkStatus=!viewAs&&!!analysis?.actions?.work;
   const canWork=!viewAs&&!!analysis?.actions?.work&&['ACCEPTED','IN_PROGRESS'].includes(analysis?.status??'');
   const canComplete=!viewAs&&!!analysis?.actions?.complete;
   const canApprove=!viewAs&&!!analysis?.actions?.approve;
   const canReassign=!viewAs&&!!analysis?.actions?.reassign;
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectNote, setRejectNote] = useState('');
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const reportDirty=!!analysis&&canWork&&(methodology!==(analysis.methodology??'')||findingsText!==(analysis.findings??'')||conclusion!==(analysis.conclusion??''));
   useUnsavedChangesGuard(reportDirty);
   const handoffBlocked=reportDirty||savingOverview||actionLoading||findingSubmitting||acqSubmitting;
@@ -328,7 +334,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     return { payload: parsed.data };
   };
 
-  const handleUpdateStatus = async (status: string, requireChecklist = false) => {
+  const handleUpdateStatus = async (status: string, requireChecklist = false, extraNotes?: string) => {
     if(mutationBusy)return;
     if(status==='COMPLETED'&&!conclusion.trim()){
       if (activeTab === 'overview') conclusionInput.current?.focus();
@@ -357,6 +363,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     try {
       const res = await apiClient.updateForensicStatus(eventId, analysisId, {
         status: status as any,
+        ...(extraNotes?.trim() ? { notes: extraNotes.trim() } : {}),
         ...(status==='COMPLETED'&&canWork?{methodology,findings:findingsText,conclusion}:{}),
         ...(intakeCheck.payload && (status === 'ACCEPTED' || status === 'IN_PROGRESS')
           ? { intakeChecklist: intakeCheck.payload }
@@ -365,6 +372,9 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
       if (res.ok && res.data) {
         setAnalysis(res.data);
         setIntakeAnswers({});
+        setShowRejectBox(false);
+        setRejectNote('');
+        setConfirmCancel(false);
         setActionMessage({kind:'success',message:tr('Stav analýzy byl změněn.','Analysis status updated.','Analysestatus aktualisiert.','Zaktualizowano stan analizy.')});
       } else {
         fail(res.error || tr('Změna stavu se nezdařila.','Transition failed.'));
@@ -556,14 +566,24 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
               {analysis.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/forensics/'+analysisId+'/print'}
                 target="_blank" rel="noopener noreferrer">{tr('Vytisknout forenzní zprávu','Print forensic report','Forensikbericht drucken','Drukuj raport kryminalistyczny')}</Link>}
               {analysis.status === 'REQUESTED' && canAccept && (
-                <button
-                  className="btn btn-primary"
-                  onClick={() => handleUpdateStatus('ACCEPTED')}
-                  disabled={mutationBusy}
-                >
-                  <Check size={14} style={{ marginRight: '6px' }} />
-                  {tr('Převzít žádanku','Accept Analysis Request','Analyseanfrage übernehmen','Przyjmij zlecenie analizy')}
-                </button>
+                <>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => handleUpdateStatus('ACCEPTED')}
+                    disabled={mutationBusy}
+                  >
+                    <Check size={14} style={{ marginRight: '6px' }} />
+                    {tr('Převzít žádanku','Accept Analysis Request','Analyseanfrage übernehmen','Przyjmij zlecenie analizy')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setShowRejectBox((v) => !v)}
+                    disabled={mutationBusy}
+                  >
+                    {tr('Odmítnout','Reject','Ablehnen','Odrzuć')}
+                  </button>
+                </>
               )}
               {analysis.status === 'ACCEPTED' && canWork && (
                 <button
@@ -586,19 +606,84 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 </button>
               )}
               {analysis.status === 'COMPLETED' && canApprove && (
-                <button
-                  className="btn btn-primary"
-                  onClick={() => handleUpdateStatus('APPROVED')}
-                  disabled={mutationBusy}
-                  style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
-                >
-                  <Award size={14} style={{ marginRight: '6px' }} />
-                  {tr('Schválit protokol','Approve Forensic Report','Forensikbericht freigeben','Zatwierdź raport')}
-                </button>
+                <>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => handleUpdateStatus('APPROVED')}
+                    disabled={mutationBusy}
+                    style={{ background: 'var(--color-success)', borderColor: 'var(--color-success)' }}
+                  >
+                    <Award size={14} style={{ marginRight: '6px' }} />
+                    {tr('Schválit protokol','Approve Forensic Report','Forensikbericht freigeben','Zatwierdź raport')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleUpdateStatus('IN_PROGRESS')}
+                    disabled={mutationBusy}
+                  >
+                    {tr('Vrátit k přepracování','Return for revision','Zur Überarbeitung zurückgeben','Zwróć do poprawy')}
+                  </button>
+                </>
+              )}
+              {['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'].includes(analysis.status) && canWorkStatus && (
+                confirmCancel ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={mutationBusy}
+                      onClick={() => void handleUpdateStatus('CANCELLED')}
+                    >
+                      {tr('Potvrdit zrušení','Confirm cancellation','Abbruch bestätigen','Potwierdź anulowanie')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={mutationBusy}
+                      onClick={() => setConfirmCancel(false)}
+                    >
+                      {tr('Ponechat','Keep','Behalten','Zachowaj')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={mutationBusy}
+                    onClick={() => setConfirmCancel(true)}
+                  >
+                    {tr('Zrušit žádanku','Cancel request','Anfrage abbrechen','Anuluj zlecenie')}
+                  </button>
+                )
               )}
             </div>
           }
         />
+
+        {showRejectBox && analysis.status === 'REQUESTED' && canAccept && (
+          <section className="card" style={{ padding: 14, marginBottom: 14, display: 'grid', gap: 8 }}>
+            <label htmlFor="forensic-reject-reason" className="field-label">
+              {tr('Důvod odmítnutí žádanky','Rejection reason (optional)','Ablehnungsgrund (optional)','Powód odrzucenia (opcjonalnie)')}
+            </label>
+            <textarea
+              id="forensic-reject-reason"
+              className="field-input"
+              rows={2}
+              maxLength={2000}
+              value={rejectNote}
+              onChange={(e) => setRejectNote(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-danger" disabled={mutationBusy} onClick={() => void handleUpdateStatus('REJECTED', false, rejectNote)}>
+                {tr('Potvrdit odmítnutí','Confirm rejection','Ablehnung bestätigen','Potwierdź odrzucenie')}
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={mutationBusy} onClick={() => setShowRejectBox(false)}>
+                {tr('Zrušit','Cancel','Abbrechen','Anuluj')}
+              </button>
+            </div>
+          </section>
+        )}
 
         <ActionFeedback message={actionMessage} busy={actionLoading||savingOverview} onDismiss={()=>setActionMessage(null)}/>
         {canReassign&&<section className="card" style={{padding:16,marginBottom:16}} aria-label={tr('Předání analýzy','Analysis handover')}>
@@ -949,7 +1034,13 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <Cpu size={16} style={{ color: 'var(--color-accent-ops)' }} />
                           <div>
-                            <div style={{ fontWeight: 500 }}>{dev.name}</div>
+                            <div style={{ fontWeight: 500 }}>
+                              {dev.canOpen !== false ? (
+                                <Link href={`/events/${eventId}/registry/devices/${dev.id}`} style={{ color: 'var(--accent-primary)' }}>
+                                  {dev.name}
+                                </Link>
+                              ) : dev.name}
+                            </div>
                             <div style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>
                               Type: {dev.deviceType}
                             </div>
@@ -1054,10 +1145,12 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                     Cryptographic image verification, tool versions, and external storage pointers.
                   </p>
                 </div>
-                <button className="btn btn-primary" disabled={childMutationBlocked} onClick={() => setShowAcquisitionModal(true)}>
-                  <Plus size={14} style={{ marginRight: '6px' }} />
-                  Record Acquisition
-                </button>
+                {analysis.status !== 'APPROVED' && (
+                  <button className="btn btn-primary" disabled={childMutationBlocked} onClick={() => setShowAcquisitionModal(true)}>
+                    <Plus size={14} style={{ marginRight: '6px' }} />
+                    Record Acquisition
+                  </button>
+                )}
               </div>
 
               {analysis.acquisitions && analysis.acquisitions.length > 0 ? (
@@ -1178,33 +1271,59 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
           {/* TAB 7: RELATIONS */}
           {activeTab === 'relations' && (
             <div className="card" style={{ padding: '20px' }}>
-              <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '14px' }}>
-                Connected Resources
-              </h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', margin: 0 }}>
+                  {tr('Propojené záznamy', 'Connected Resources', 'Verknüpfte Datensätze', 'Powiązane zasoby')}
+                </h3>
+                {canLink && (
+                  <Link href={`/events/${eventId}/relationships`} className="btn btn-secondary">
+                    {tr('Otevřít vazby operace', 'Open relationships workspace', 'Beziehungen öffnen', 'Otwórz powiązania')}
+                  </Link>
+                )}
+              </div>
               {relationships.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {relationships.map((rel: any) => (
-                    <div
-                      key={rel.id}
-                      style={{
-                        padding: '10px 14px',
-                        background: 'var(--color-bg-surface)',
-                        borderRadius: '4px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span style={{ fontWeight: 500 }}>{rel.relationshipType}</span>
-                      <span style={{ color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                        Target: {rel.targetResourceId}
-                      </span>
-                    </div>
-                  ))}
+                  {relationships.map((rel: any) => {
+                    const isOutgoing = rel.sourceResourceId === analysisId;
+                    const peer = isOutgoing ? rel.target : rel.source;
+                    const peerId = isOutgoing ? rel.targetResourceId : rel.sourceResourceId;
+                    const peerType = peer?.resourceType ?? (isOutgoing ? rel.targetResourceType : rel.sourceResourceType) ?? 'resource';
+                    const peerLabel = peer?.identifier && peer?.title
+                      ? `${peer.identifier} — ${peer.title}`
+                      : peer?.title || peer?.identifier || peerType;
+                    const peerHref = relationshipRecordHref(eventId, { id: peerId, type: peerType });
+                    return (
+                      <div
+                        key={rel.id}
+                        style={{
+                          padding: '10px 14px',
+                          background: 'var(--color-bg-surface)',
+                          borderRadius: '4px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '12px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>{rel.relationshipType}</span>
+                        {peerHref ? (
+                          <Link href={peerHref} style={{ color: 'var(--accent-primary)', fontSize: '13px', fontWeight: 500 }}>
+                            {peerLabel}
+                          </Link>
+                        ) : (
+                          <span style={{ color: 'var(--color-text-dim)', fontSize: '12px' }}>
+                            {peerLabel}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <EmptyState
-                  title="No Direct Relationships"
-                  description="Use Global Relationships to correlate this forensic examination with suspects, victims, or cases."
+                  title={tr('Žádné přímé vazby', 'No Direct Relationships', 'Keine direkten Beziehungen', 'Brak bezpośrednich powiązań')}
+                  description={tr('Propojte tuto analýzu v přehledu vazeb s důkazy, zařízeními nebo případy.', 'Use Relationships to correlate this forensic examination with evidence, devices, or cases.', 'Verknüpfen Sie diese Analyse unter Beziehungen mit Beweismitteln oder Fällen.', 'Użyj modułu powiązań, aby połączyć analizę z dowodami lub sprawami.')}
                 />
               )}
             </div>

@@ -319,18 +319,58 @@ export class NotificationsService {
           const laboratory = templateKey.startsWith('lab.');
           const assignment = templateKey.endsWith('.assigned');
           const [record] = laboratory
-            ? await db.select({ recipient: assignment ? labAnalyses.assignedToUserId : labAnalyses.requestedByUserId })
+            ? await db.select({
+                requestedByUserId: labAnalyses.requestedByUserId,
+                requestedFromUnitId: labAnalyses.requestedFromUnitId,
+                assignedToUserId: labAnalyses.assignedToUserId,
+                assignedUnitId: labAnalyses.assignedUnitId,
+                status: labAnalyses.status,
+              })
               .from(labAnalyses).innerJoin(resources, eq(resources.id, labAnalyses.id))
               .where(and(eq(labAnalyses.id, resourceId), eq(resources.eventId, eventId), eq(resources.resourceType, 'lab_analysis'))).limit(1)
-            : await db.select({ recipient: assignment ? forensicAnalyses.assignedToUserId : forensicAnalyses.requestedByUserId })
+            : await db.select({
+                requestedByUserId: forensicAnalyses.requestedByUserId,
+                requestedFromUnitId: forensicAnalyses.requestedFromUnitId,
+                assignedToUserId: forensicAnalyses.assignedToUserId,
+                assignedUnitId: forensicAnalyses.assignedUnitId,
+                status: forensicAnalyses.status,
+              })
               .from(forensicAnalyses).innerJoin(resources, eq(resources.id, forensicAnalyses.id))
               .where(and(eq(forensicAnalyses.id, resourceId), eq(forensicAnalyses.eventId, eventId),
                 eq(resources.eventId, eventId), eq(resources.resourceType, 'forensic_analysis'))).limit(1);
-          if (record?.recipient !== userId) return false;
+          if (!record) return false;
           const [user] = await db.select({
             id: users.id, email: users.email, displayName: users.displayName, status: users.status, testExpiresAt: users.testExpiresAt,
           }).from(users).where(eq(users.id, userId)).limit(1);
           if (!user || (user.testExpiresAt && user.testExpiresAt <= new Date())) return false;
+          const inUnit = async (unitId: string | null) => {
+            if (!unitId) return false;
+            const [m] = await db.select({ id: organizationalUnits.id })
+              .from(eventMemberships)
+              .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+              .innerJoin(organizationalUnits, eq(organizationalUnits.id, membershipUnitAssignments.unitId))
+              .where(and(
+                eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, userId),
+                eq(eventMemberships.status, 'ACTIVE'), eq(organizationalUnits.id, unitId),
+                eq(organizationalUnits.eventId, eventId), isNull(organizationalUnits.archivedAt),
+              )).limit(1);
+            return Boolean(m);
+          };
+          if (assignment) {
+            if (record.assignedToUserId === userId) {
+              return access.canAccessResource(user, resourceId, laboratory ? Permissions.LAB_READ : Permissions.FORENSICS_READ);
+            }
+            if (record.status === 'COMPLETED' && await inUnit(record.assignedUnitId)) {
+              return access.canAccessResource(user, resourceId, laboratory ? Permissions.LAB_APPROVE : Permissions.FORENSICS_APPROVE);
+            }
+            if (!record.assignedToUserId && await inUnit(record.assignedUnitId)) {
+              return access.canAccessResource(user, resourceId, laboratory ? Permissions.LAB_WORK : Permissions.FORENSICS_WORK);
+            }
+            return false;
+          }
+          const isRequesterOrTeam = record.requestedByUserId === userId
+            || (['APPROVED', 'REJECTED'].includes(record.status) && await inUnit(record.requestedFromUnitId));
+          if (!isRequesterOrTeam) return false;
           return access.canAccessResource(user, resourceId, laboratory ? Permissions.LAB_READ : Permissions.FORENSICS_READ);
         })();labVisibility.set(key,visible);}
         return visible;
@@ -343,11 +383,22 @@ export class NotificationsService {
         if(!visible){visible=(async()=>{
           const [user]=await db.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt}).from(users).where(eq(users.id,userId)).limit(1);
           if(!user||user.status!=='ACTIVE'||(user.testExpiresAt&&user.testExpiresAt<=new Date()))return false;
-          const [request]=await db.select({author:courtRequests.requestedByUserId,unitId:courtRequests.requestedFromUnitId}).from(courtRequests)
+          const [request]=await db.select({author:courtRequests.requestedByUserId,unitId:courtRequests.requestedFromUnitId,caseUnitId:resources.owningUnitId}).from(courtRequests)
             .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
             .where(and(eq(courtRequests.id,requestId),eq(courtRequests.eventId,eventId),eq(courtRequests.courtCaseId,resourceId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'))).limit(1);
           if(!request||!await this.authorization.authorize({user,permission:Permissions.COURT_REQUEST_READ,context:{eventId}}))return false;
-          if(templateKey==='court.request.responded')return request.author===userId&&await access.canAccessResource(user,resourceId,Permissions.COURT_READ);
+          if(templateKey==='court.request.responded'){
+            if(!await access.canAccessResource(user,resourceId,Permissions.COURT_READ))return false;
+            if(request.author===userId)return true;
+            if(request.caseUnitId&&request.caseUnitId!==request.unitId){
+              const [m]=await db.select({id:organizationalUnits.id}).from(eventMemberships)
+                .innerJoin(membershipUnitAssignments,eq(membershipUnitAssignments.membershipId,eventMemberships.id))
+                .innerJoin(organizationalUnits,eq(organizationalUnits.id,membershipUnitAssignments.unitId))
+                .where(and(eq(eventMemberships.eventId,eventId),eq(eventMemberships.userId,userId),eq(eventMemberships.status,'ACTIVE'),eq(organizationalUnits.id,request.caseUnitId),eq(organizationalUnits.eventId,eventId),isNull(organizationalUnits.archivedAt))).limit(1);
+              return Boolean(m);
+            }
+            return false;
+          }
           return canRespondToUnit(this.authorization,user,eventId,request.unitId);
         })();labVisibility.set(key,visible);}
         return visible;
