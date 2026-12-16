@@ -362,13 +362,13 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
       header: evCopy.colType,
       accessor: (item) => <span className="badge badge-neutral">{evCopy.types[item.evidenceType] ?? item.evidenceType}</span>,
       sortKey: 'evidenceType',
-      width: '140px',
+      width: '120px',
     },
     {
       header: evCopy.colStatus,
       accessor: (item) => <StatusBadge status={item.status} />,
       sortKey: 'status',
-      width: '125px',
+      width: '115px',
     },
     {
       header: evCopy.colHolder,
@@ -378,7 +378,7 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
           {item.pendingCustody&&<span className="badge badge-neutral" style={{whiteSpace:'normal',width:'fit-content'}}>{item.pendingCustody.canAccept?evCopy.receiptRequired:item.pendingCustody.canCancel?evCopy.sentAwaiting:evCopy.awaitingReceipt}{item.pendingCustody.recipientName?' · '+item.pendingCustody.recipientName:''}</span>}
         </div>
       ),
-      width: '230px',
+      width: '175px',
     },
     {
       header: evCopy.colRegistered,
