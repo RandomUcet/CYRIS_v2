@@ -5,6 +5,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Body,
   Query,
@@ -74,6 +75,7 @@ import {
   parseCreateLicenceLink,
   parseLicenceListExtraFilters,
   parseReassignLicencePrincipals,
+  parseRenewLicence,
   parseTransitionLicenceStatus,
   requiredReadPermissionForResourceType,
   resolveExerciseClockSnapshot,
@@ -82,6 +84,7 @@ import {
   type LicenceAuthorityEvaluation,
   type LicenceStatus,
   type ReassignLicencePrincipalsRequest,
+  type RenewLicenceRequest,
   type TransitionLicenceStatusRequest,
   type WeaponAuthorityAssessment,
 } from './licence-policy.js';
@@ -209,6 +212,8 @@ const LICENCE_DOSSIER_AUDIT_ACTIONS = [
   'registry.licence.archived',
   'registry.licence.reassigned',
   'registry.licence.linked',
+  'registry.licence.object_unlinked',
+  'registry.licence.renewed',
 ] as const;
 
 const REASSIGN_PRINCIPAL_META_KEYS = [
@@ -263,6 +268,7 @@ export class LicencesService {
       visibility: resource.visibility,
       asOfDate,
       effectiveStatus: evaluation.effectiveStatus,
+      expiringSoon: evaluation.expiringSoon,
       createdAt: item.createdAt.toISOString(),
       updatedAt: item.updatedAt.toISOString(),
     };
@@ -922,7 +928,12 @@ export class LicencesService {
       // omit the history row completely so neither its existence nor link note leaks.
       const linkedTargetId = readStringField(meta, 'targetResourceId');
       const resolvedLinkedTarget = resolveHistoryRef(meta, 'targetResourceId');
-      if (auditRow.action === 'registry.licence.linked' && linkedTargetId && !resolvedLinkedTarget) {
+      if (
+        (auditRow.action === 'registry.licence.linked' ||
+          auditRow.action === 'registry.licence.object_unlinked') &&
+        linkedTargetId &&
+        !resolvedLinkedTarget
+      ) {
         continue;
       }
 
@@ -1666,6 +1677,191 @@ export class LicencesService {
 
     return this.getDossier(eventId, id, user);
   }
+
+  async renew(
+    eventId: string,
+    id: string,
+    input: RenewLicenceRequest,
+    user: AuthenticatedUser
+  ): Promise<LicenceDossierResponse> {
+    const existing = await this.get(eventId, id, user);
+    await this.access.assertCanAccessResource(user, id, Permissions.REGISTRY_UPDATE);
+
+    await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(licences)
+        .where(eq(licences.id, id))
+        .for('update')
+        .limit(1);
+      if (!current) throw new NotFoundException('Licence not found');
+
+      if (current.status === 'REVOKED' || current.status === 'ARCHIVED') {
+        throw new BadRequestException('Cannot renew or extend a revoked or archived licence');
+      }
+      if (!licenceDatesOrdered(current.validFrom, input.validUntil)) {
+        throw new BadRequestException('End date precedes start date');
+      }
+
+      const [updated] = await tx
+        .update(licences)
+        .set({ validUntil: input.validUntil, updatedAt: new Date() })
+        .where(eq(licences.id, id))
+        .returning();
+      if (!updated) throw new NotFoundException('Licence not found');
+
+      const clock = await this.exerciseClock(eventId, tx);
+      const trimmedReason = input.reason?.trim() || null;
+
+      await this.audit.record({
+        action: 'registry.licence.renewed',
+        category: 'registry',
+        eventId,
+        resourceType: 'licence',
+        resourceId: id,
+        actorUserId: user.id,
+        changes: { validUntil: { from: current.validUntil ?? null, to: input.validUntil } },
+        metadata: {
+          fields: ['validUntil'],
+          previousValidUntil: current.validUntil ?? null,
+          nextValidUntil: input.validUntil,
+          reason: trimmedReason,
+          asOfDate: clock?.asOfDate ?? null,
+        },
+        txClient: tx,
+      });
+
+      if (this.activity) {
+        await this.activity.recordActivity(
+          {
+            eventId,
+            resourceId: id,
+            activityType: 'registry.licence.renewed',
+            actorUserId: user.id,
+            title: `Licence ${updated.identifier} extended to ${input.validUntil}`,
+            reason: trimmedReason,
+            metadata: {
+              previousValidUntil: current.validUntil ?? null,
+              nextValidUntil: input.validUntil,
+              asOfDate: clock?.asOfDate ?? null,
+            },
+            visibility: asActivityVisibility(existing.visibility),
+          },
+          tx
+        );
+      }
+
+      await this.search.emitSearchUpsert('licence', id, tx);
+    });
+
+    return this.getDossier(eventId, id, user);
+  }
+
+  async unlinkObject(
+    eventId: string,
+    id: string,
+    relationshipId: string,
+    user: AuthenticatedUser
+  ): Promise<LicenceDossierResponse> {
+    const existing = await this.get(eventId, id, user);
+    await this.access.assertCanAccessResource(user, id, Permissions.REGISTRY_RELATIONSHIP_MANAGE);
+
+    await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ status: licences.status })
+        .from(licences)
+        .where(eq(licences.id, id))
+        .for('update')
+        .limit(1);
+      if (!current) throw new NotFoundException('Licence not found');
+      if (current.status === 'ARCHIVED') {
+        throw new BadRequestException('Cannot unlink objects from an archived licence');
+      }
+
+      const [edge] = await tx
+        .select()
+        .from(resourceRelationships)
+        .where(
+          and(
+            eq(resourceRelationships.id, relationshipId),
+            eq(resourceRelationships.eventId, eventId),
+            isNull(resourceRelationships.removedAt),
+            or(
+              eq(resourceRelationships.sourceResourceId, id),
+              eq(resourceRelationships.targetResourceId, id)
+            )
+          )
+        )
+        .for('update')
+        .limit(1);
+
+      if (!edge) {
+        throw new NotFoundException('Linked object relationship not found');
+      }
+      if (edge.relationshipType === 'HOLDS_LICENCE' || edge.relationshipType === 'ISSUED_LICENCE') {
+        throw new BadRequestException('Principal assignments must be changed through reassign');
+      }
+
+      const targetResourceId =
+        edge.sourceResourceId === id ? edge.targetResourceId : edge.sourceResourceId;
+      const target = await this.registry.getResource(targetResourceId, tx);
+      if (!target || target.eventId !== eventId) {
+        throw new NotFoundException('Linked target record not found');
+      }
+
+      const targetReadPerm = requiredReadPermissionForResourceType(target.resourceType);
+      await this.access.assertCanAccessResource(user, targetResourceId, targetReadPerm, tx);
+      await this.access.assertCanAccessResource(
+        user,
+        targetResourceId,
+        Permissions.REGISTRY_RELATIONSHIP_MANAGE,
+        tx
+      );
+
+      await tx
+        .update(resourceRelationships)
+        .set({ removedAt: new Date() })
+        .where(eq(resourceRelationships.id, edge.id));
+
+      const clock = await this.exerciseClock(eventId, tx);
+      await this.audit.record({
+        action: 'registry.licence.object_unlinked',
+        category: 'registry',
+        eventId,
+        resourceType: 'licence',
+        resourceId: id,
+        actorUserId: user.id,
+        metadata: {
+          relationshipId: edge.id,
+          targetResourceId,
+          targetResourceType: target.resourceType,
+          relationshipType: edge.relationshipType,
+          asOfDate: clock?.asOfDate ?? null,
+        },
+        txClient: tx,
+      });
+
+      if (this.activity) {
+        await this.activity.recordActivity(
+          {
+            eventId,
+            resourceId: id,
+            activityType: 'registry.licence.object_unlinked',
+            actorUserId: user.id,
+            title: `Licence ${existing.identifier} unlinked (${edge.relationshipType})`,
+            metadata: {
+              relationshipType: edge.relationshipType,
+              targetResourceType: target.resourceType,
+            },
+            visibility: asActivityVisibility(existing.visibility),
+          },
+          tx
+        );
+      }
+    });
+
+    return this.getDossier(eventId, id, user);
+  }
 }
 
 @Controller('events/:eventId/registry/licences')
@@ -1775,5 +1971,29 @@ export class LicencesController {
       throw new BadRequestException(parsed.message);
     }
     return this.service.addLinkedObject(eventId, id, parsed.data, user);
+  }
+
+  @Post(':id/renew')
+  renew(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    const parsed = parseRenewLicence(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.message);
+    }
+    return this.service.renew(eventId, id, parsed.data, user);
+  }
+
+  @Delete(':id/links/:relationshipId')
+  unlinkObject(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('relationshipId', ParseUUIDPipe) relationshipId: string,
+    @CurrentUser() user: AuthenticatedUser
+  ) {
+    return this.service.unlinkObject(eventId, id, relationshipId, user);
   }
 }

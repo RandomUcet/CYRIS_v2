@@ -467,6 +467,8 @@ export class CyrisApiClient {
     if (query?.offset !== undefined) params.set('offset', String(query.offset));
     if (query?.q && query.q.trim().length > 0) params.set('q', query.q.trim());
     if (query?.provenance) params.set('provenance', query.provenance);
+    if (query?.category) params.set('category', query.category);
+    if (query?.status) params.set('status', query.status);
     const qs = params.toString();
     return `/events/${eventId}/registry/${kind}${qs ? `?${qs}` : ''}`;
   }

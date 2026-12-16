@@ -23,6 +23,11 @@ import {
   evidence,
   operationalTasks,
   documents,
+  labAnalyses,
+  forensicAnalyses,
+  medicalEncounters,
+  courtCases,
+  technicalIndicators,
 } from '@cyris/db';
 import { generateId } from '@cyris/shared';
 import type { ResourceItem, ResourceRelationshipItem, ResolvedEntityIdentity } from '@cyris/contracts';
@@ -655,6 +660,101 @@ export class ResourceService {
                 identifier: row.identifier || `DOC-${row.id.slice(0, 8)}`,
                 title: row.title,
                 type: 'document',
+              });
+            }
+          })
+      );
+    }
+
+    if (typeGroups.has('lab_analysis')) {
+      typeQueries.push(
+        db
+          .select({ id: labAnalyses.id, identifier: labAnalyses.analysisNumber, title: labAnalyses.analysisType })
+          .from(labAnalyses)
+          .where(inArray(labAnalyses.id, typeGroups.get('lab_analysis')!))
+          .then((rows) => {
+            for (const row of rows) {
+              map.set(row.id, {
+                id: row.id,
+                identifier: row.identifier,
+                title: row.title,
+                type: 'lab_analysis',
+              });
+            }
+          })
+      );
+    }
+
+    if (typeGroups.has('forensic_analysis')) {
+      typeQueries.push(
+        db
+          .select({ id: forensicAnalyses.id, identifier: forensicAnalyses.analysisNumber, title: forensicAnalyses.analysisType })
+          .from(forensicAnalyses)
+          .where(inArray(forensicAnalyses.id, typeGroups.get('forensic_analysis')!))
+          .then((rows) => {
+            for (const row of rows) {
+              map.set(row.id, {
+                id: row.id,
+                identifier: row.identifier,
+                title: row.title,
+                type: 'forensic_analysis',
+              });
+            }
+          })
+      );
+    }
+
+    if (typeGroups.has('medical_encounter')) {
+      typeQueries.push(
+        db
+          .select({ id: medicalEncounters.id, identifier: medicalEncounters.medicalNumber, title: medicalEncounters.chiefComplaint })
+          .from(medicalEncounters)
+          .where(inArray(medicalEncounters.id, typeGroups.get('medical_encounter')!))
+          .then((rows) => {
+            for (const row of rows) {
+              map.set(row.id, {
+                id: row.id,
+                identifier: row.identifier,
+                title: row.title || row.identifier,
+                type: 'medical_encounter',
+              });
+            }
+          })
+      );
+    }
+
+    if (typeGroups.has('court_case')) {
+      typeQueries.push(
+        db
+          .select({ id: courtCases.id, identifier: courtCases.courtCaseNumber, title: courtCases.title })
+          .from(courtCases)
+          .where(inArray(courtCases.id, typeGroups.get('court_case')!))
+          .then((rows) => {
+            for (const row of rows) {
+              map.set(row.id, {
+                id: row.id,
+                identifier: row.identifier,
+                title: row.title,
+                type: 'court_case',
+              });
+            }
+          })
+      );
+    }
+
+    if (typeGroups.has('technical_indicator')) {
+      typeQueries.push(
+        db
+          .select({ id: technicalIndicators.id, identifier: technicalIndicators.indicatorType, title: technicalIndicators.value })
+          .from(technicalIndicators)
+          .where(inArray(technicalIndicators.id, typeGroups.get('technical_indicator')!))
+          .then((rows) => {
+            for (const row of rows) {
+              map.set(row.id, {
+                id: row.id,
+                identifier: row.identifier,
+                title: row.title,
+                type: 'technical_indicator',
               });
             }
           })

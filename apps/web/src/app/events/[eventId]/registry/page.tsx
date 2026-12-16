@@ -35,6 +35,173 @@ type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locat
 const REGISTRY_TABS: readonly RegistryTab[] = ['persons', 'organisations', 'vehicles', 'devices', 'locations', 'weapons', 'licences'] as const;
 const REGISTRY_PAGE_SIZE = DEFAULT_REGISTRY_PAGE_LIMIT;
 
+const REGISTRY_FORM_LABELS = {
+  cs: {
+    firstName: 'Jméno *',
+    lastName: 'Příjmení *',
+    middleName: 'Prostřední jméno',
+    alias: 'Alias',
+    primaryEmail: 'Hlavní e-mail',
+    primaryPhone: 'Hlavní telefon',
+    nationality: 'Státní příslušnost',
+    dateOfBirth: 'Datum narození',
+    notes: 'Poznámky / kontext',
+    orgName: 'Název organizace *',
+    shortName: 'Zkrácený název',
+    email: 'E-mail',
+    phone: 'Telefon',
+    website: 'Webová stránka',
+    regNumber: 'IČO / registrační číslo',
+    legalName: 'Právní název',
+    legalShortCol: 'Právní / zkr. název',
+    licensePlate: 'Registrační značka (SPZ) *',
+    color: 'Barva',
+    make: 'Značka *',
+    model: 'Model *',
+    vin: 'VIN',
+    deviceType: 'Typ zařízení *',
+    serialNumber: 'Sériové číslo',
+    makeModel: 'Výrobce a model',
+    ipMac: 'IP / MAC adresa',
+    locationName: 'Název místa *',
+    address: 'Adresa',
+    city: 'Město',
+    latitude: 'Zeměpisná šířka',
+    longitude: 'Zeměpisná délka',
+    weaponCategory: 'Kategorie / typ *',
+    manufacturer: 'Výrobce',
+    weaponModel: 'Model',
+    calibre: 'Ráže / popis',
+    cancel: 'Zrušit',
+    submitting: 'Ukládám…',
+    submit: 'Vytvořit záznam',
+    licencePrincipalError: 'Vyberte držitele a odlišného vydavatele z výsledků vyhledávání.',
+  },
+  en: {
+    firstName: 'First Name *',
+    lastName: 'Last Name *',
+    middleName: 'Middle Name',
+    alias: 'Alias',
+    primaryEmail: 'Primary email',
+    primaryPhone: 'Primary phone',
+    nationality: 'Nationality',
+    dateOfBirth: 'Date of Birth',
+    notes: 'Notes / Description',
+    orgName: 'Organisation Name *',
+    shortName: 'Short name',
+    email: 'Email',
+    phone: 'Phone',
+    website: 'Website',
+    regNumber: 'Reg. / Company ID',
+    legalName: 'Legal Name',
+    legalShortCol: 'Legal / short name',
+    licensePlate: 'License Plate *',
+    color: 'Color',
+    make: 'Make *',
+    model: 'Model *',
+    vin: 'VIN',
+    deviceType: 'Device Type *',
+    serialNumber: 'Serial Number',
+    makeModel: 'Make & Model',
+    ipMac: 'IP / MAC Address',
+    locationName: 'Location Name *',
+    address: 'Address',
+    city: 'City',
+    latitude: 'Latitude',
+    longitude: 'Longitude',
+    weaponCategory: 'Category / Type *',
+    manufacturer: 'Manufacturer',
+    weaponModel: 'Model',
+    calibre: 'Calibre / descriptor',
+    cancel: 'Cancel',
+    submitting: 'Saving…',
+    submit: 'Register Record',
+    licencePrincipalError: 'Choose a holder and a different issuing authority from the search results.',
+  },
+  de: {
+    firstName: 'Vorname *',
+    lastName: 'Nachname *',
+    middleName: 'Zweiter Vorname',
+    alias: 'Alias',
+    primaryEmail: 'Primäre E-Mail',
+    primaryPhone: 'Primäre Telefonnr.',
+    nationality: 'Staatsangehörigkeit',
+    dateOfBirth: 'Geburtsdatum',
+    notes: 'Hinweise / Beschreibung',
+    orgName: 'Organisationsname *',
+    shortName: 'Kurzname',
+    email: 'E-Mail',
+    phone: 'Telefon',
+    website: 'Website',
+    regNumber: 'Registernummer',
+    legalName: 'Rechtsname',
+    legalShortCol: 'Rechts- / Kurzname',
+    licensePlate: 'Kennzeichen *',
+    color: 'Farbe',
+    make: 'Hersteller *',
+    model: 'Modell *',
+    vin: 'FIN / VIN',
+    deviceType: 'Gerätetyp *',
+    serialNumber: 'Seriennummer',
+    makeModel: 'Hersteller & Modell',
+    ipMac: 'IP- / MAC-Adresse',
+    locationName: 'Ortsbezeichnung *',
+    address: 'Anschrift',
+    city: 'Ort',
+    latitude: 'Breitengrad',
+    longitude: 'Längengrad',
+    weaponCategory: 'Kategorie / Typ *',
+    manufacturer: 'Hersteller',
+    weaponModel: 'Modell',
+    calibre: 'Kaliber / Beschreibung',
+    cancel: 'Abbrechen',
+    submitting: 'Wird gespeichert…',
+    submit: 'Eintrag anlegen',
+    licencePrincipalError: 'Wählen Sie einen Inhaber und eine andere ausstellende Stelle.',
+  },
+  pl: {
+    firstName: 'Imię *',
+    lastName: 'Nazwisko *',
+    middleName: 'Drugie imię',
+    alias: 'Alias',
+    primaryEmail: 'Główny e-mail',
+    primaryPhone: 'Główny telefon',
+    nationality: 'Obywatelstwo',
+    dateOfBirth: 'Data urodzenia',
+    notes: 'Uwagi / opis',
+    orgName: 'Nazwa organizacji *',
+    shortName: 'Nazwa skrócona',
+    email: 'E-mail',
+    phone: 'Telefon',
+    website: 'Strona internetowa',
+    regNumber: 'Numer rejestrowy',
+    legalName: 'Pełna nazwa prawna',
+    legalShortCol: 'Nazwa prawna / skr.',
+    licensePlate: 'Numer rejestracyjny *',
+    color: 'Kolor',
+    make: 'Marka *',
+    model: 'Model *',
+    vin: 'VIN',
+    deviceType: 'Typ urządzenia *',
+    serialNumber: 'Numer seryjny',
+    makeModel: 'Producent i model',
+    ipMac: 'Adres IP / MAC',
+    locationName: 'Nazwa lokalizacji *',
+    address: 'Adres',
+    city: 'Miasto',
+    latitude: 'Szerokość geograficzna',
+    longitude: 'Długość geograficzna',
+    weaponCategory: 'Kategoria / typ *',
+    manufacturer: 'Producent',
+    weaponModel: 'Model',
+    calibre: 'Kaliber / opis',
+    cancel: 'Anuluj',
+    submitting: 'Zapisywanie…',
+    submit: 'Dodaj rekord',
+    licencePrincipalError: 'Wybierz posiadacza i inny organ wydający z wyników wyszukiwania.',
+  },
+} as const;
+
 export default function RegistryPage() {
   const params = useParams();
   const router = useRouter();
@@ -43,6 +210,8 @@ export default function RegistryPage() {
   const { hasPermission, viewAs,currentUser } = useAuth();
   const { formatDate, t, locale } = usePreferences();
   const cs=locale==='cs';
+  const lang = locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
+  const fl = REGISTRY_FORM_LABELS[lang];
   const licenceDict=getLicenceDictionary(locale);
   const regCopy = getRegistryCopy(locale);
   const tabLabel = (tab: RegistryTab): string => (tab === 'licences' ? licenceDict.tabLabel : regCopy.tabs[tab]);
@@ -55,6 +224,8 @@ export default function RegistryPage() {
       : 'persons';
   const initialSearch = searchParams.get('q') || '';
   const initialProvenance = searchParams.get('provenance') || '';
+  const initialCategory = searchParams.get('category') || '';
+  const initialStatus = searchParams.get('status') || '';
 
   const [activeTab, setActiveTab] = useState<RegistryTab>(initialTab);
   const [dataList, setDataList] = useState<any[]>([]);
@@ -69,6 +240,8 @@ export default function RegistryPage() {
   const [search, setSearch] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch.trim());
   const [provenanceFilter, setProvenanceFilter] = useState(initialProvenance);
+  const [categoryFilter, setCategoryFilter] = useState(initialCategory);
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -78,13 +251,17 @@ export default function RegistryPage() {
     else next.delete('q');
     if (provenanceFilter) next.set('provenance', provenanceFilter);
     else next.delete('provenance');
+    if (activeTab === 'licences' && categoryFilter) next.set('category', categoryFilter);
+    else next.delete('category');
+    if (activeTab === 'licences' && statusFilter) next.set('status', statusFilter);
+    else next.delete('status');
     if (offset > 0) next.set('offset', String(offset));
     else next.delete('offset');
     const nextQuery = next.toString();
     if (nextQuery !== searchParams.toString()) {
       router.replace(nextQuery ? `/events/${eventId}/registry?${nextQuery}` : `/events/${eventId}/registry`, { scroll: false });
     }
-  }, [activeTab, debouncedSearch, provenanceFilter, offset, eventId, router, searchParams]);
+  }, [activeTab, debouncedSearch, provenanceFilter, categoryFilter, statusFilter, offset, eventId, router, searchParams]);
 
   // Creation Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -108,13 +285,27 @@ export default function RegistryPage() {
   const [loadedScope,setLoadedScope] = useState('');
   const tabScope = JSON.stringify([eventId,activeTab,currentUser?.user.id,viewAs?.id,hasPermission('registry.read',eventId),canManage]);
   const priorTabScope = React.useRef<string | null>(null);
-  const queryScope = JSON.stringify([tabScope, offset, debouncedSearch, provenanceFilter]);
+  const queryScope = JSON.stringify([
+    tabScope,
+    offset,
+    debouncedSearch,
+    provenanceFilter,
+    activeTab === 'licences' ? categoryFilter : '',
+    activeTab === 'licences' ? statusFilter : '',
+  ]);
   const currentScope = React.useRef(queryScope);
   currentScope.current = queryScope;
 
   const fetchData = async (overrideOffset?: number) => {
     const effectiveOffset = overrideOffset ?? offset;
-    const effectiveScope = JSON.stringify([tabScope, effectiveOffset, debouncedSearch, provenanceFilter]);
+    const effectiveScope = JSON.stringify([
+      tabScope,
+      effectiveOffset,
+      debouncedSearch,
+      provenanceFilter,
+      activeTab === 'licences' ? categoryFilter : '',
+      activeTab === 'licences' ? statusFilter : '',
+    ]);
     if (overrideOffset === undefined && effectiveScope !== currentScope.current) return;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -127,6 +318,8 @@ export default function RegistryPage() {
       offset: effectiveOffset,
       q: debouncedSearch || undefined,
       provenance: (provenanceFilter || undefined) as RegistryProvenance | undefined,
+      category: activeTab === 'licences' ? categoryFilter || undefined : undefined,
+      status: activeTab === 'licences' ? statusFilter || undefined : undefined,
     };
     try {
       let res;
@@ -184,7 +377,9 @@ export default function RegistryPage() {
   }, [queryScope]);
 
   const visibleData = loadedScope === queryScope ? dataList : [];
-  const hasActiveFilters = Boolean(debouncedSearch || provenanceFilter);
+  const hasActiveFilters = Boolean(
+    debouncedSearch || provenanceFilter || (activeTab === 'licences' && (categoryFilter || statusFilter))
+  );
   const currentPage = Math.floor(offset / REGISTRY_PAGE_SIZE) + 1;
   const totalPages = Math.max(1, Math.ceil(totalCount / REGISTRY_PAGE_SIZE));
   const rangeStart = totalCount === 0 ? 0 : offset + 1;
@@ -193,7 +388,7 @@ export default function RegistryPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if(!canManage||submitting||queryScope!==currentScope.current)return;
-    if(activeTab==='licences'&&(!formData.holderId||!formData.issuerId||formData.holderId===formData.issuerId)){setFormError('Choose a holder and a different issuing authority from the search results.');return;}
+    if(activeTab==='licences'&&(!formData.holderId||!formData.issuerId||formData.holderId===formData.issuerId)){setFormError(fl.licencePrincipalError);return;}
     setSubmitting(true);
     setFormError(null);
     try {
@@ -207,6 +402,7 @@ export default function RegistryPage() {
           middleName: formData.middleName?.trim() || undefined,
           familyName,
           dateOfBirth: formData.dateOfBirth || undefined,
+          nationality: formData.nationality?.trim() || undefined,
           description: formData.notes?.trim() || undefined,
           aliases: formData.alias ? [formData.alias.trim()] : [],
           emails: formData.email ? [{ value: formData.email.trim(), label: 'Primary', primary: true }] : [],
@@ -216,6 +412,7 @@ export default function RegistryPage() {
         res = await apiClient.createOrganisation(eventId, {
           name: formData.name?.trim(),
           shortName: formData.shortName?.trim() || undefined,
+          legalName: formData.legalName?.trim() || undefined,
           email: formData.email?.trim() || undefined,
           phone: formData.phone?.trim() || undefined,
           website: formData.website?.trim() || undefined,
@@ -354,13 +551,13 @@ export default function RegistryPage() {
           width: '160px',
         },
         {
-          header: c.entityType,
-          accessor: (item) => <span className="badge badge-neutral">{item.type || 'COMMERCIAL'}</span>,
-          width: '130px',
+          header: fl.legalShortCol,
+          accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.legalName || item.shortName || '—'}</span>,
+          width: '160px',
         },
         {
           header: c.notes,
-          accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.notes || '—'}</span>,
+          accessor: (item) => <span style={{ fontSize: '12px', color: 'var(--color-text-dim)' }}>{item.description || '—'}</span>,
         },
       ];
     }
@@ -373,7 +570,19 @@ export default function RegistryPage() {
         {header:licenceDict.tableColNumber,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.licenceNumber || '—'}</span>},
         {header:licenceDict.tableColValidFrom,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validFrom}</span>},
         {header:licenceDict.tableColValidUntil,accessor:item=><span style={{fontFamily:'var(--font-mono)',fontSize:'12px'}}>{item.validUntil || '—'}</span>},
-        {header:licenceDict.tableColEffective,accessor:item=><span className="badge badge-neutral" title={item.asOfDate||''}>{item.effectiveStatus ? (licenceDict.effectiveStatuses[item.effectiveStatus] ?? item.effectiveStatus) : '—'}</span>},
+        {
+          header: licenceDict.tableColEffective,
+          accessor: (item) => (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="badge badge-neutral" title={item.asOfDate || ''}>
+                {item.effectiveStatus ? (licenceDict.effectiveStatuses[item.effectiveStatus] ?? item.effectiveStatus) : '—'}
+              </span>
+              {item.expiringSoon && (
+                <span className="badge badge-warning">{licenceDict.expiringSoonBadge}</span>
+              )}
+            </span>
+          ),
+        },
         {header:licenceDict.tableColStatus,accessor:item=>licenceDict.statuses[item.status] ?? item.status},
       ];
     }
@@ -574,6 +783,8 @@ export default function RegistryPage() {
                   setSearch('');
                   setDebouncedSearch('');
                   setProvenanceFilter('');
+                  setCategoryFilter('');
+                  setStatusFilter('');
                   setOffset(0);
                 }}
                 className={styles.tab}
@@ -618,11 +829,48 @@ export default function RegistryPage() {
                 setOffset(0);
               },
             },
+            ...(activeTab === 'licences'
+              ? [
+                  {
+                    key: 'category',
+                    label: licenceDict.categoryLabel,
+                    value: categoryFilter,
+                    options: [
+                      { label: licenceDict.allCategories, value: '' },
+                      ...(['DRIVING', 'FIREARMS', 'PROFESSIONAL', 'BUSINESS', 'SECURITY', 'OTHER'] as const).map(
+                        (cat) => ({ label: licenceDict.categories[cat] ?? cat, value: cat })
+                      ),
+                    ],
+                    onChange: (val: string) => {
+                      setCategoryFilter(val);
+                      setOffset(0);
+                    },
+                  },
+                  {
+                    key: 'status',
+                    label: licenceDict.storedStatusLabel,
+                    value: statusFilter,
+                    options: [
+                      { label: licenceDict.allStatuses, value: '' },
+                      ...(['ISSUED', 'SUSPENDED', 'REVOKED', 'ARCHIVED'] as const).map((st) => ({
+                        label: licenceDict.statuses[st] ?? st,
+                        value: st,
+                      })),
+                    ],
+                    onChange: (val: string) => {
+                      setStatusFilter(val);
+                      setOffset(0);
+                    },
+                  },
+                ]
+              : []),
           ]}
           onReset={() => {
             setSearch('');
             setDebouncedSearch('');
             setProvenanceFilter('');
+            setCategoryFilter('');
+            setStatusFilter('');
             setOffset(0);
           }}
           totalResults={!loading && !error && loadedScope === queryScope ? totalCount : undefined}
@@ -735,7 +983,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          First Name *
+                          {fl.firstName}
                         </label>
                         <input
                           type="text"
@@ -749,7 +997,7 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Last Name *
+                          {fl.lastName}
                         </label>
                         <input
                           type="text"
@@ -763,41 +1011,41 @@ export default function RegistryPage() {
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Middle Name
+                        {fl.middleName}
                         <input className="input-field" value={formData.middleName || ''} onChange={(e) => setFormData({ ...formData, middleName: e.target.value })} />
                       </label>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Alias
+                        {fl.alias}
                         <input className="input-field" value={formData.alias || ''} onChange={(e) => setFormData({ ...formData, alias: e.target.value })} />
                       </label>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Primary email
+                        {fl.primaryEmail}
                         <input type="email" className="input-field" value={formData.email || ''} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
                       </label>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Primary phone
+                        {fl.primaryPhone}
                         <input className="input-field" value={formData.phone || ''} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
                       </label>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          National ID / Passport
+                          {fl.nationality}
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. 880512/1234"
-                          value={formData.nationalId || ''}
-                          onChange={(e) => setFormData({ ...formData, nationalId: e.target.value })}
+                          placeholder="CZ"
+                          value={formData.nationality || ''}
+                          onChange={(e) => setFormData({ ...formData, nationality: e.target.value })}
                           className="input-field"
                           style={{ width: '100%' }}
                         />
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Date of Birth
+                          {fl.dateOfBirth}
                         </label>
                         <input
                           type="date"
@@ -810,7 +1058,7 @@ export default function RegistryPage() {
                     </div>
                     <div style={{ marginBottom: '16px' }}>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                        Intelligence Notes / Aliases
+                        {fl.notes}
                       </label>
                       <textarea
                         rows={3}
@@ -827,7 +1075,7 @@ export default function RegistryPage() {
                   <>
                     <div style={{ marginBottom: '14px' }}>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                        Organisation Name *
+                        {fl.orgName}
                       </label>
                       <input
                         type="text"
@@ -842,28 +1090,28 @@ export default function RegistryPage() {
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Short name
+                        {fl.shortName}
                         <input className="input-field" value={formData.shortName || ''} onChange={(e) => setFormData({ ...formData, shortName: e.target.value })} />
                       </label>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Email
+                        {fl.email}
                         <input type="email" className="input-field" value={formData.email || ''} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
                       </label>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Phone
+                        {fl.phone}
                         <input className="input-field" value={formData.phone || ''} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
                       </label>
                       <label style={{ display: 'grid', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-dim)' }}>
-                        Website
+                        {fl.website}
                         <input type="url" className="input-field" value={formData.website || ''} onChange={(e) => setFormData({ ...formData, website: e.target.value })} />
                       </label>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          IČO / Registration #
+                          {fl.regNumber}
                         </label>
                         <input
                           type="text"
@@ -876,25 +1124,20 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Entity Type
+                          {fl.legalName}
                         </label>
-                        <select
-                          value={formData.type || 'CORPORATION'}
-                          onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                          className="select-field"
+                        <input
+                          type="text"
+                          value={formData.legalName || ''}
+                          onChange={(e) => setFormData({ ...formData, legalName: e.target.value })}
+                          className="input-field"
                           style={{ width: '100%' }}
-                        >
-                          <option value="CORPORATION">Corporation</option>
-                          <option value="GOVERNMENT">Government Agency</option>
-                          <option value="NGO">NGO</option>
-                          <option value="ACADEMIC">Academic</option>
-                          <option value="CRITICAL_INFRASTRUCTURE">Critical Infrastructure</option>
-                        </select>
+                        />
                       </div>
                     </div>
                     <div style={{ marginBottom: '16px' }}>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                        Context / Description
+                        {fl.notes}
                       </label>
                       <textarea
                         rows={3}
@@ -912,7 +1155,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          License Plate (SPZ) *
+                          {fl.licensePlate}
                         </label>
                         <input
                           type="text"
@@ -927,11 +1170,10 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Color
+                          {fl.color}
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. Dark Grey"
                           value={formData.color || ''}
                           onChange={(e) => setFormData({ ...formData, color: e.target.value })}
                           className="input-field"
@@ -942,7 +1184,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Make *
+                          {fl.make}
                         </label>
                         <input
                           type="text"
@@ -956,7 +1198,7 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Model *
+                          {fl.model}
                         </label>
                         <input
                           type="text"
@@ -971,7 +1213,7 @@ export default function RegistryPage() {
                     </div>
                     <div style={{ marginBottom: '16px' }}>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                        VIN
+                        {fl.vin}
                       </label>
                       <input
                         type="text"
@@ -990,7 +1232,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Device Type *
+                          {fl.deviceType}
                         </label>
                         <select
                           value={formData.deviceType || 'LAPTOP'}
@@ -1008,11 +1250,10 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Serial Number
+                          {fl.serialNumber}
                         </label>
                         <input
                           type="text"
-                          placeholder="Hardware SN"
                           value={formData.serialNumber || ''}
                           onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })}
                           className="input-field"
@@ -1023,7 +1264,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Make & Model
+                          {fl.makeModel}
                         </label>
                         <input
                           type="text"
@@ -1036,7 +1277,7 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          IP / MAC Address
+                          {fl.ipMac}
                         </label>
                         <input
                           type="text"
@@ -1055,7 +1296,7 @@ export default function RegistryPage() {
                   <>
                     <div style={{ marginBottom: '14px' }}>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                        Location Name *
+                        {fl.locationName}
                       </label>
                       <input
                         type="text"
@@ -1071,11 +1312,10 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px', marginBottom: '14px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Address
+                          {fl.address}
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. Technologická 2"
                           value={formData.address || ''}
                           onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                           className="input-field"
@@ -1084,7 +1324,7 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          City
+                          {fl.city}
                         </label>
                         <input
                           type="text"
@@ -1099,7 +1339,7 @@ export default function RegistryPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Latitude
+                          {fl.latitude}
                         </label>
                         <input
                           type="number"
@@ -1113,7 +1353,7 @@ export default function RegistryPage() {
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                          Longitude
+                          {fl.longitude}
                         </label>
                         <input
                           type="number"
@@ -1146,18 +1386,18 @@ export default function RegistryPage() {
                 {activeTab === 'weapons' && (
                   <>
                     <div style={{ marginBottom: '14px' }}>
-                      <label className="form-label">Category / Type *</label>
+                      <label className="form-label">{fl.weaponCategory}</label>
                       <input required className="input-field" style={{ width: '100%' }} value={formData.category || ''} onChange={(e) => setFormData({ ...formData, category: e.target.value })} autoFocus />
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                      <div><label className="form-label">Manufacturer</label><input className="input-field" style={{ width: '100%' }} value={formData.manufacturer || ''} onChange={(e) => setFormData({ ...formData, manufacturer: e.target.value })} /></div>
-                      <div><label className="form-label">Model</label><input className="input-field" style={{ width: '100%' }} value={formData.model || ''} onChange={(e) => setFormData({ ...formData, model: e.target.value })} /></div>
+                      <div><label className="form-label">{fl.manufacturer}</label><input className="input-field" style={{ width: '100%' }} value={formData.manufacturer || ''} onChange={(e) => setFormData({ ...formData, manufacturer: e.target.value })} /></div>
+                      <div><label className="form-label">{fl.weaponModel}</label><input className="input-field" style={{ width: '100%' }} value={formData.model || ''} onChange={(e) => setFormData({ ...formData, model: e.target.value })} /></div>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                      <div><label className="form-label">Serial number</label><input className="input-field" style={{ width: '100%' }} value={formData.serialNumber || ''} onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })} /></div>
-                      <div><label className="form-label">Calibre / descriptor</label><input className="input-field" style={{ width: '100%' }} value={formData.calibre || ''} onChange={(e) => setFormData({ ...formData, calibre: e.target.value })} /></div>
+                      <div><label className="form-label">{fl.serialNumber}</label><input className="input-field" style={{ width: '100%' }} value={formData.serialNumber || ''} onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })} /></div>
+                      <div><label className="form-label">{fl.calibre}</label><input className="input-field" style={{ width: '100%' }} value={formData.calibre || ''} onChange={(e) => setFormData({ ...formData, calibre: e.target.value })} /></div>
                     </div>
-                    <div><label className="form-label">Notes</label><textarea rows={3} className="input-field" style={{ width: '100%', resize: 'vertical' }} value={formData.notes || ''} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} /></div>
+                    <div><label className="form-label">{fl.notes}</label><textarea rows={3} className="input-field" style={{ width: '100%', resize: 'vertical' }} value={formData.notes || ''} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} /></div>
                   </>
                 )}
 
@@ -1168,10 +1408,10 @@ export default function RegistryPage() {
                     className="btn btn-secondary"
                     disabled={submitting}
                   >
-                    Cancel
+                    {fl.cancel}
                   </button>
                   <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    {submitting ? 'Registering...' : 'Register Entity'}
+                    {submitting ? fl.submitting : fl.submit}
                   </button>
                 </div>
               </form>

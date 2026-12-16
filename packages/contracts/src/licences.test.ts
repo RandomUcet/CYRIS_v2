@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CreateLicenceRequestSchema, UpdateLicenceRequestSchema, effectiveLicenceStatus, licenceDatesOrdered, licenceExerciseDate } from './registry.js';
+import { CreateLicenceRequestSchema, UpdateLicenceRequestSchema, effectiveLicenceStatus, isLicenceExpiringSoon, licenceDatesOrdered, licenceExerciseDate } from './registry.js';
 const input = {title:'Fictional licence',category:'DRIVING',holderId:'00000000-0000-4000-8000-000000000001',issuerId:'00000000-0000-4000-8000-000000000002',validFrom:'2026-01-01',validUntil:'2026-12-31'};
 test('licence validates calendar dates and distinct principals', () => {
   assert.equal(CreateLicenceRequestSchema.safeParse(input).success,true);
@@ -15,6 +15,9 @@ test('licence validity uses exercise date and inclusive end date', () => {
   assert.equal(effectiveLicenceStatus('ISSUED',input.validFrom,input.validUntil,'2026-12-31'),'VALID');
   assert.equal(effectiveLicenceStatus('ISSUED',input.validFrom,input.validUntil,'2027-01-01'),'EXPIRED');
   assert.equal(effectiveLicenceStatus('REVOKED',input.validFrom,input.validUntil,'2026-04-01'),'REVOKED');
+  assert.equal(isLicenceExpiringSoon('VALID','2026-12-31','2026-12-01'),true);
+  assert.equal(isLicenceExpiringSoon('VALID','2026-12-31','2026-10-01'),false);
+  assert.equal(isLicenceExpiringSoon('EXPIRED','2026-12-31','2027-01-01'),false);
 });
 
 test('exercise date uses event timezone, including midnight and daylight saving',()=>{

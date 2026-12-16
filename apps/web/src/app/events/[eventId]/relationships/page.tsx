@@ -95,6 +95,9 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   const [selectedEntity, setSelectedEntity] = useState<RelationshipEndpointSummary | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerSource, setComposerSource] = useState<SearchResultItem | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState('');
   const inspector = useRef<HTMLElement>(null);
   const inspectorHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -129,6 +132,63 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   }
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
+
+  async function handleRemoveRelationship(relationshipId: string) {
+    if (!canCreate || !relationshipId || removingId) return;
+    setRemovingId(relationshipId);
+    setRemoveError('');
+    try {
+      const res = await apiClient.removeRelationship(eventId, relationshipId);
+      if (!res.ok) {
+        setRemoveError(res.error || copy.removeFailed);
+        return;
+      }
+      setConfirmRemoveId(null);
+      setRevision((n) => n + 1);
+    } catch {
+      setRemoveError(copy.removeFailed);
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  function renderDeleteControl(relationshipId?: string) {
+    if (!canCreate || !relationshipId) return null;
+    if (confirmRemoveId === relationshipId) {
+      return (
+        <span className={styles.rowActions}>
+          <button
+            type="button"
+            className={styles.rowActionDangerBtn}
+            disabled={removingId === relationshipId}
+            onClick={() => void handleRemoveRelationship(relationshipId)}
+          >
+            {removingId === relationshipId ? copy.removing : copy.confirmRemove}
+          </button>
+          <button
+            type="button"
+            className={styles.rowActionBtn}
+            disabled={removingId === relationshipId}
+            onClick={() => setConfirmRemoveId(null)}
+          >
+            {copy.cancel}
+          </button>
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className={styles.rowActionBtn}
+        onClick={() => {
+          setRemoveError('');
+          setConfirmRemoveId(relationshipId);
+        }}
+      >
+        {copy.removeRelation}
+      </button>
+    );
+  }
 
   useEffect(() => {
     let active = true;
@@ -610,6 +670,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                     {copy.inspect}
                                   </button>
                                 )}
+                                {renderDeleteControl(row.id)}
                               </div>
                             </td>
                           </tr>
@@ -712,6 +773,12 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                     )}
                   </div>
 
+                  {removeError && (
+                    <p role="alert" className={styles.removeErrorText}>
+                      {removeError}
+                    </p>
+                  )}
+
                   {/* Outgoing Connections */}
                   <div className={styles.connSection}>
                     <div className={styles.connHeading}>
@@ -740,6 +807,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>
                               </button>
+                              {renderDeleteControl(entry.edgeId)}
                             </li>
                           );
                         })}
@@ -775,6 +843,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>
                               </button>
+                              {renderDeleteControl(entry.edgeId)}
                             </li>
                           );
                         })}

@@ -2,6 +2,7 @@ import {
   LicenceCategorySchema,
   LicenceStatusSchema,
   effectiveLicenceStatus,
+  isLicenceExpiringSoon,
   licenceExerciseDate,
   type LicenceEffectiveStatus,
 } from '@cyris/contracts';
@@ -246,6 +247,45 @@ export function parseLicenceListExtraFilters(raw?: unknown): ParseResult<Licence
   return { success: true, data: { category, status } };
 }
 
+export interface RenewLicenceRequest {
+  validUntil: string;
+  reason?: string;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseRenewLicence(raw: unknown): ParseResult<RenewLicenceRequest> {
+  const obj = asPlainObject(raw);
+  if (!obj) return { success: false, message: 'Invalid licence renewal payload' };
+  const unknownKey = rejectUnknownKeys(obj, ['validUntil', 'reason']);
+  if (unknownKey) return { success: false, message: unknownKey };
+
+  if (typeof obj.validUntil !== 'string' || !ISO_DATE_RE.test(obj.validUntil)) {
+    return { success: false, message: 'validUntil must be a YYYY-MM-DD date' };
+  }
+  const parsedDate = new Date(`${obj.validUntil}T00:00:00Z`);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== obj.validUntil) {
+    return { success: false, message: 'validUntil must be a valid calendar date' };
+  }
+
+  let reason: string | undefined;
+  if (obj.reason !== undefined && obj.reason !== null) {
+    if (typeof obj.reason !== 'string') {
+      return { success: false, message: 'Renewal reason must be a string' };
+    }
+    const trimmed = obj.reason.trim();
+    if (trimmed.length > 0 && trimmed.length < 3) {
+      return { success: false, message: 'Renewal reason must be at least 3 characters when provided' };
+    }
+    if (trimmed.length > 1000) {
+      return { success: false, message: 'Renewal reason must be at most 1000 characters' };
+    }
+    reason = trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  return { success: true, data: { validUntil: obj.validUntil, reason } };
+}
+
 export function canTransitionLicenceStatus(from: LicenceStatus, to: LicenceStatus): boolean {
   return LICENCE_STATUS_TRANSITIONS[from].includes(to);
 }
@@ -309,6 +349,7 @@ export type LicenceAuthorityReasonCode =
 
 export interface LicenceAuthorityEvaluation {
   effectiveStatus: LicenceEffectiveStatus | null;
+  expiringSoon: boolean;
   hasActiveLegalAuthority: boolean;
   reasonCode: LicenceAuthorityReasonCode;
   ownershipDistinctNotice: true;
@@ -324,6 +365,7 @@ export function evaluateLicenceAuthority(
   if (!parsedStatus.success || !asOfDate) {
     return {
       effectiveStatus: null,
+      expiringSoon: false,
       hasActiveLegalAuthority: false,
       reasonCode: 'CLOCK_UNAVAILABLE',
       ownershipDistinctNotice: true,
@@ -342,6 +384,7 @@ export function evaluateLicenceAuthority(
 
   return {
     effectiveStatus,
+    expiringSoon: isLicenceExpiringSoon(effectiveStatus, validUntil, asOfDate),
     hasActiveLegalAuthority: effectiveStatus === 'VALID',
     reasonCode: reasonCodeMap[effectiveStatus],
     ownershipDistinctNotice: true,

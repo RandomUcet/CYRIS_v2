@@ -23,7 +23,9 @@ import {
   addLicenceObjectLink,
   fetchLicenceDossier,
   reassignLicencePrincipals,
+  renewLicence,
   transitionLicenceStatus,
+  unlinkLicenceObject,
 } from './licence-client';
 import { LicencePrintView } from './LicencePrintView';
 import styles from './LicenceWorkspaceSection.module.css';
@@ -72,6 +74,18 @@ export function LicenceWorkspaceSection({
   const [transitionReason, setTransitionReason] = useState('');
   const [transitionBusy, setTransitionBusy] = useState(false);
   const [transitionError, setTransitionError] = useState<string | null>(null);
+
+  // Renew validity state
+  const [showRenew, setShowRenew] = useState(false);
+  const [renewValidUntil, setRenewValidUntil] = useState('');
+  const [renewReason, setRenewReason] = useState('');
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
+
+  // Unlink regulated object state
+  const [confirmUnlinkId, setConfirmUnlinkId] = useState<string | null>(null);
+  const [unlinkBusy, setUnlinkBusy] = useState(false);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
 
   // Reassign modal state
   const [showReassign, setShowReassign] = useState(false);
@@ -222,6 +236,45 @@ export function LicenceWorkspaceSection({
     }
   };
 
+  const handleConfirmRenew = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (renewBusy || !canEdit || !renewValidUntil) return;
+    if (renewReason.trim().length > 0 && renewReason.trim().length < 3) {
+      setRenewError(dict.reasonRequiredHint);
+      return;
+    }
+    setRenewBusy(true);
+    setRenewError(null);
+    const res = await renewLicence(eventId, licenceId, {
+      validUntil: renewValidUntil,
+      reason: renewReason.trim() || undefined,
+    });
+    setRenewBusy(false);
+    if (res.ok && res.data) {
+      setDossier(res.data);
+      setShowRenew(false);
+      setRenewReason('');
+      onMutated();
+    } else {
+      setRenewError(res.error || dict.loadError);
+    }
+  };
+
+  const handleConfirmUnlink = async (relationshipId: string) => {
+    if (unlinkBusy || !canManageLinks) return;
+    setUnlinkBusy(true);
+    setUnlinkError(null);
+    const res = await unlinkLicenceObject(eventId, licenceId, relationshipId);
+    setUnlinkBusy(false);
+    if (res.ok && res.data) {
+      setDossier(res.data);
+      setConfirmUnlinkId(null);
+      onMutated();
+    } else {
+      setUnlinkError(res.error || dict.loadError);
+    }
+  };
+
   const renderPrincipal = (principal: LicenceDossierData['holder']) => {
     if (!principal) {
       return <span style={{ color: 'var(--color-text-dim)', fontWeight: 400 }}>{dict.notVisibleOrUnassigned}</span>;
@@ -260,6 +313,11 @@ export function LicenceWorkspaceSection({
                 <span className={`${styles.badge} ${toneClass(validity.tone)}`}>
                   {validity.badgeLabel}
                 </span>
+                {validity.expiringSoon && (
+                  <span className={`${styles.badge} ${styles.toneWarning}`}>
+                    {dict.expiringSoonBadge}
+                  </span>
+                )}
                 <span
                   className={`${styles.badge} ${
                     validity.hasActiveLegalAuthority ? styles.toneValid : styles.toneDanger
@@ -308,10 +366,27 @@ export function LicenceWorkspaceSection({
           </div>
           <p className={styles.simNote}>{dict.simulationNotice}</p>
 
-          {/* Lifecycle transition buttons */}
-          {allowedTransitions.length > 0 && (
+          {/* Lifecycle transition & renewal actions */}
+          {(allowedTransitions.length > 0 ||
+            (canEdit && dossier.licence.status !== 'REVOKED' && dossier.licence.status !== 'ARCHIVED')) && (
             <div className={styles.lifecycleBar}>
               <span className={styles.panelTitle}>{dict.lifecycleTitle}:</span>
+              {canEdit && dossier.licence.status !== 'REVOKED' && dossier.licence.status !== 'ARCHIVED' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: 12 }}
+                  onClick={() => {
+                    setPendingTransition(null);
+                    setShowRenew(true);
+                    setRenewValidUntil(dossier.licence.validUntil || dossier.licence.validFrom);
+                    setRenewReason('');
+                    setRenewError(null);
+                  }}
+                >
+                  {dict.renewButton}
+                </button>
+              )}
               {allowedTransitions.map((targetStatus) => (
                 <button
                   key={targetStatus}
@@ -323,6 +398,7 @@ export function LicenceWorkspaceSection({
                     color: targetStatus === 'REVOKED' ? 'var(--status-danger, #b4232b)' : undefined,
                   }}
                   onClick={() => {
+                    setShowRenew(false);
                     setPendingTransition(targetStatus);
                     setTransitionReason('');
                     setTransitionError(null);
@@ -332,6 +408,51 @@ export function LicenceWorkspaceSection({
                 </button>
               ))}
             </div>
+          )}
+
+          {showRenew && (
+            <form className={styles.inlineForm} onSubmit={handleConfirmRenew}>
+              <div style={{ fontSize: 12, fontWeight: 650 }}>{dict.renewDialogTitle}</div>
+              {renewError && (
+                <div role="alert" className={styles.errorAlert}>
+                  {renewError}
+                </div>
+              )}
+              <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+                {dict.renewValidUntilLabel}
+                <input
+                  type="date"
+                  className="input-field"
+                  required
+                  min={dossier.licence.validFrom}
+                  value={renewValidUntil}
+                  onChange={(e) => setRenewValidUntil(e.target.value)}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+                {dict.reasonLabel}
+                <textarea
+                  rows={2}
+                  className="input-field"
+                  placeholder={dict.reasonPlaceholder}
+                  value={renewReason}
+                  onChange={(e) => setRenewReason(e.target.value)}
+                />
+              </label>
+              <div className={styles.inlineFormActions}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={renewBusy}
+                  onClick={() => setShowRenew(false)}
+                >
+                  {dict.cancel}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={renewBusy || !renewValidUntil}>
+                  {renewBusy ? dict.working : dict.submitRenew}
+                </button>
+              </div>
+            </form>
           )}
 
           {pendingTransition && (
@@ -528,6 +649,11 @@ export function LicenceWorkspaceSection({
           )}
         </div>
         <div className={styles.panelBody}>
+          {unlinkError && (
+            <div role="alert" className={styles.errorAlert} style={{ marginBottom: 10 }}>
+              {unlinkError}
+            </div>
+          )}
           {dossier.linkedObjects.length === 0 ? (
             <p className={styles.emptyText}>{dict.noLinkedObjects}</p>
           ) : (
@@ -539,6 +665,7 @@ export function LicenceWorkspaceSection({
                     <th>{dict.linkTargetLabel}</th>
                     <th>{dict.linkTypeLabel}</th>
                     <th>{dict.effectiveStatusLabel}</th>
+                    {canManageLinks && dossier.licence.status !== 'ARCHIVED' && <th />}
                   </tr>
                 </thead>
                 <tbody>
@@ -575,6 +702,44 @@ export function LicenceWorkspaceSection({
                             {item.confersAuthority ? dict.confersAuthorityYes : dict.confersAuthorityNo}
                           </span>
                         </td>
+                        {canManageLinks && dossier.licence.status !== 'ARCHIVED' && (
+                          <td>
+                            {confirmUnlinkId === item.relationshipId ? (
+                              <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ fontSize: 11, padding: '2px 7px', color: 'var(--status-danger, #b4232b)' }}
+                                  disabled={unlinkBusy}
+                                  onClick={() => void handleConfirmUnlink(item.relationshipId)}
+                                >
+                                  {unlinkBusy ? dict.working : dict.confirmUnlink}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost"
+                                  style={{ fontSize: 11, padding: '2px 7px' }}
+                                  disabled={unlinkBusy}
+                                  onClick={() => setConfirmUnlinkId(null)}
+                                >
+                                  {dict.cancel}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost"
+                                style={{ fontSize: 11, padding: '2px 7px' }}
+                                onClick={() => {
+                                  setUnlinkError(null);
+                                  setConfirmUnlinkId(item.relationshipId);
+                                }}
+                              >
+                                {dict.unlinkObjectButton}
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}

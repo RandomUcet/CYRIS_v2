@@ -5,6 +5,8 @@
 export type RelationshipRecordLocator = {id:string;type:string;route?:string};
 const routes:Record<string,string>={
   case:'cases',incident:'incidents',evidence:'evidence',lab_analysis:'lab',
+  forensic_analysis:'forensics',medical_encounter:'medical',court_case:'court',
+  document:'documents',task:'tasks',operational_task:'tasks',technical_indicator:'forensics/indicators',
   person:'registry/persons',organisation:'registry/organisations',
   organization:'registry/organisations',vehicle:'registry/vehicles',
   device:'registry/devices',location:'registry/locations',weapon:'registry/weapons',licence:'registry/licences',
@@ -17,5 +19,6 @@ export function relationshipRecordHref(eventId:string, node:RelationshipRecordLo
     !node.route.includes('\\') && !node.route.includes('//')) return node.route;
   const type=node.type.toLowerCase().trim().replace(/[\s-]+/g,'_').replace(/^registry_/,'');
   const path=routes[type];
-  return path ? base+path+'/'+encodeURIComponent(node.id) : null;
+  if (!path) return null;
+  return path === 'forensics/indicators' ? base + path : base + path + '/' + encodeURIComponent(node.id);
 }

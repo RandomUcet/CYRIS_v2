@@ -18,6 +18,12 @@ export const ENTITY_TYPE_COLORS: Record<string, string> = {
   case: '#ea580c',
   evidence: '#0d9488',
   lab_analysis: '#9333ea',
+  forensic_analysis: '#7c3aed',
+  medical_encounter: '#0ea5e9',
+  court_case: '#b45309',
+  document: '#475569',
+  task: '#2563eb',
+  technical_indicator: '#0f766e',
   resource: '#64748b',
 };
 
@@ -34,6 +40,8 @@ export function normalizeEntityType(type?: string | null): string {
   if (cleaned === 'licences' || cleaned === 'licenses' || cleaned === 'license') return 'licence';
   if (cleaned === 'cases') return 'case';
   if (cleaned === 'incidents') return 'incident';
+  if (cleaned === 'operational_task' || cleaned === 'tasks') return 'task';
+  if (cleaned === 'documents') return 'document';
   return cleaned || 'resource';
 }
 
@@ -50,6 +58,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Případ',
     evidence: 'Důkaz',
     lab_analysis: 'Laboratorní rozbor',
+    forensic_analysis: 'Forenzní analýza',
+    medical_encounter: 'Zdravotnický záznam',
+    court_case: 'Soudní řízení',
+    document: 'Dokument',
+    task: 'Úkol',
+    technical_indicator: 'Technický indikátor',
     resource: 'Záznam',
   },
   en: {
@@ -64,6 +78,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Case',
     evidence: 'Evidence',
     lab_analysis: 'Lab analysis',
+    forensic_analysis: 'Forensic analysis',
+    medical_encounter: 'Medical record',
+    court_case: 'Court case',
+    document: 'Document',
+    task: 'Task',
+    technical_indicator: 'Technical indicator',
     resource: 'Record',
   },
   de: {
@@ -78,6 +98,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Fall',
     evidence: 'Beweismittel',
     lab_analysis: 'Laboranalyse',
+    forensic_analysis: 'Forensische Analyse',
+    medical_encounter: 'Medizinischer Fall',
+    court_case: 'Gerichtsverfahren',
+    document: 'Dokument',
+    task: 'Aufgabe',
+    technical_indicator: 'Technischer Indikator',
     resource: 'Datensatz',
   },
   pl: {
@@ -92,6 +118,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Sprawa',
     evidence: 'Dowód',
     lab_analysis: 'Analiza laboratoryjna',
+    forensic_analysis: 'Analiza kryminalistyczna',
+    medical_encounter: 'Karta medyczna',
+    court_case: 'Sprawa sądowa',
+    document: 'Dokument',
+    task: 'Zadanie',
+    technical_indicator: 'Wskaźnik techniczny',
     resource: 'Rekord',
   },
 };
@@ -122,6 +154,9 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Odkazuje na',
     ISSUED_BY: 'Vydáno',
     HELD_BY: 'Držitel',
+    AUTHORIZES: 'Opravňuje',
+    LICENSED_FOR: 'Povoleno pro',
+    SUPPORTED_BY: 'Doloženo',
   },
   en: {
     RELATED_TO: 'Related to',
@@ -148,6 +183,9 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'References',
     ISSUED_BY: 'Issued by',
     HELD_BY: 'Held by',
+    AUTHORIZES: 'Authorizes',
+    LICENSED_FOR: 'Licensed for',
+    SUPPORTED_BY: 'Supported by',
   },
   de: {
     RELATED_TO: 'Verbunden mit',
@@ -174,6 +212,9 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Verweist auf',
     ISSUED_BY: 'Ausgestellt von',
     HELD_BY: 'Inhaber',
+    AUTHORIZES: 'Berechtigt',
+    LICENSED_FOR: 'Zugelassen für',
+    SUPPORTED_BY: 'Gestützt durch',
   },
   pl: {
     RELATED_TO: 'Powiązany z',
@@ -200,6 +241,9 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Odwołuje się do',
     ISSUED_BY: 'Wydany przez',
     HELD_BY: 'Posiadacz',
+    AUTHORIZES: 'Uprawnia',
+    LICENSED_FOR: 'Licencja na',
+    SUPPORTED_BY: 'Poparte przez',
   },
 };
 
@@ -297,6 +341,10 @@ export interface RelationshipsCopy {
   edgeLabels: string;
   entitiesLegend: string;
   highlightNeighbors: string;
+  removeRelation: string;
+  confirmRemove: string;
+  removing: string;
+  removeFailed: string;
 }
 
 const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
@@ -380,6 +428,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Popisky vazeb',
     entitiesLegend: 'Subjekty',
     highlightNeighbors: 'Zvýraznit okolí',
+    removeRelation: 'Odebrat vazbu',
+    confirmRemove: 'Potvrdit odebrání',
+    removing: 'Odebírám…',
+    removeFailed: 'Vazbu se nepodařilo odebrat.',
   },
   en: {
     breadcrumbSection: 'Investigation',
@@ -461,6 +513,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Edge labels',
     entitiesLegend: 'Entities',
     highlightNeighbors: 'Highlight neighbors',
+    removeRelation: 'Remove',
+    confirmRemove: 'Confirm remove',
+    removing: 'Removing…',
+    removeFailed: 'Unable to remove relationship.',
   },
   de: {
     breadcrumbSection: 'Ermittlung',
@@ -542,6 +598,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Kantenbeschriftung',
     entitiesLegend: 'Objekte',
     highlightNeighbors: 'Nachbarn hervorheben',
+    removeRelation: 'Entfernen',
+    confirmRemove: 'Entfernen bestätigen',
+    removing: 'Wird entfernt…',
+    removeFailed: 'Beziehung konnte nicht entfernt werden.',
   },
   pl: {
     breadcrumbSection: 'Dochodzenie',
@@ -623,6 +683,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Etykiety krawędzi',
     entitiesLegend: 'Podmioty',
     highlightNeighbors: 'Wyróżnij sąsiadów',
+    removeRelation: 'Usuń',
+    confirmRemove: 'Potwierdź usunięcie',
+    removing: 'Usuwanie…',
+    removeFailed: 'Nie udało się usunąć powiązania.',
   },
 };
 

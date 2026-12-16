@@ -18,6 +18,7 @@ import { LicenceWorkspaceSection } from '@/components/registry/LicenceWorkspaceS
 import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import { registryReturnHref } from '@/lib/registry-list-return';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
+import { relationshipTypeLabel } from '@/lib/investigation-copy';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import {
@@ -242,7 +243,7 @@ export default function RegistryEntityDetailPage() {
       : entityType === 'devices' ? apiClient.updateDevice(eventId, id, payload)
       : entityType === 'licences' ? apiClient.updateLicence(eventId,id,{
         title:editData.title,category:editData.category,licenceNumber:editData.licenceNumber || null,
-        validFrom:editData.validFrom,validUntil:editData.validUntil || null,status:editData.status,description:editData.description || null,
+        validFrom:editData.validFrom,validUntil:editData.validUntil || null,description:editData.description || null,
       })
       : apiClient.updateWeapon(eventId, id, payload);
     try {
@@ -415,7 +416,7 @@ export default function RegistryEntityDetailPage() {
     locations: [['name', 'Name'], ['locationType', 'Type'], ['addressText', 'Address'], ['city', 'City'], ['region', 'Region'], ['postalCode', 'Postal code'], ['country', 'Country'], ['description', 'Notes']],
     vehicles: [['label', 'Label'], ['registrationPlate', 'Registration plate'], ['make', 'Manufacturer'], ['model', 'Model'], ['variant', 'Variant'], ['modelYear', 'Year'], ['colour', 'Colour'], ['description', 'Notes']],
     devices: [['label', 'Label'], ['deviceType', 'Type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['assetTag', 'Asset tag'], ['hostname', 'Hostname'], ['operatingSystem', 'Operating system'], ['macAddress', 'MAC address'], ['ipAddress', 'IP address'], ['description', 'Notes']],
-    licences: [['title', licenceDict.tableColTitle],['category', licenceDict.categoryLabel],['licenceNumber', licenceDict.licenceNumberLabel],['validFrom', licenceDict.validFromLabel],['validUntil', licenceDict.validUntilLabel],['status', licenceDict.storedStatusLabel],['description', licenceDict.descriptionLabel]],
+    licences: [['title', licenceDict.tableColTitle],['category', licenceDict.categoryLabel],['licenceNumber', licenceDict.licenceNumberLabel],['validFrom', licenceDict.validFromLabel],['validUntil', licenceDict.validUntilLabel],['description', licenceDict.descriptionLabel]],
     weapons: [['category', 'Category / type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['calibre', 'Calibre / descriptor'], ['description', 'Notes']],
   };
 
@@ -563,7 +564,7 @@ export default function RegistryEntityDetailPage() {
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
                     {Object.entries(entityData)
-                      .filter(([k]) => !['id', 'createdAt', 'updatedAt', 'eventId', 'owningUnitId'].includes(k))
+                      .filter(([k]) => !k.endsWith('Id') && !['id', 'createdAt', 'updatedAt', 'generationSeed', 'generationBatchId', 'expiringSoon'].includes(k))
                       .map(([key, val]) => (
                         <div key={key} style={{ padding: '8px 12px', background: 'var(--color-bg-panel)', borderRadius: 'var(--radius-sm)' }}>
                           <div style={{ fontSize: '10px', textTransform: 'uppercase', color: 'var(--color-text-dim)', fontWeight: 600, letterSpacing: '0.05em' }}>
@@ -637,7 +638,7 @@ export default function RegistryEntityDetailPage() {
                                 borderRadius: '3px',
                               }}
                             >
-                              {rel.relationshipType}
+                              {relationshipTypeLabel(locale, rel.relationshipType)}
                             </span>
                             {(() => {
                               const other = rel.targetResourceId === id ? rel.source : rel.target;
@@ -851,12 +852,11 @@ export default function RegistryEntityDetailPage() {
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="EMPLOYED_BY">EMPLOYED_BY</option>
-                    <option value="OWNS">OWNS</option>
-                    <option value="LOCATED_AT">LOCATED_AT</option>
-                    <option value="COMMUNICATED_WITH">COMMUNICATED_WITH</option>
-                    <option value="ASSOCIATED_WITH">ASSOCIATED_WITH</option>
+                    {(['RELATED_TO', 'EMPLOYED_BY', 'OWNS', 'LOCATED_AT', 'COMMUNICATED_WITH', 'ASSOCIATED_WITH'] as const).map((code) => (
+                      <option key={code} value={code}>
+                        {relationshipTypeLabel(locale, code)}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -886,11 +886,13 @@ export default function RegistryEntityDetailPage() {
                 {(editFields[entityType] || []).map(([key, label]) => (
                   <label key={key} style={{ display: 'grid', gap: 4, fontSize: 12 }}>
                     {label}
-                    {entityType === 'licences' && (key === 'category' || key === 'status') ?
+                    {entityType === 'licences' && key === 'category' ? (
                       <select className="input-field" value={editData[key] || ''} onChange={event=>setEditData({...editData,[key]:event.target.value})}>
-                        {(key==='category'?['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER']:['ISSUED','SUSPENDED','REVOKED','ARCHIVED']).map(value=><option key={value}>{value}</option>)}
-                      </select> :
-                      <input type={entityType==='licences' && ['validFrom','validUntil'].includes(key)?'date':'text'} className="input-field" value={editData[key] || ''} onChange={(event) => setEditData({ ...editData, [key]: event.target.value })} />}
+                        {['DRIVING','FIREARMS','PROFESSIONAL','BUSINESS','SECURITY','OTHER'].map(value=><option key={value} value={value}>{licenceDict.categories[value] ?? value}</option>)}
+                      </select>
+                    ) : (
+                      <input type={entityType==='licences' && ['validFrom','validUntil'].includes(key)?'date':'text'} className="input-field" value={editData[key] || ''} onChange={(event) => setEditData({ ...editData, [key]: event.target.value })} />
+                    )}
                   </label>
                 ))}
                 {entityType === 'persons' && (['emails', 'phones'] as const).map((kind) => (

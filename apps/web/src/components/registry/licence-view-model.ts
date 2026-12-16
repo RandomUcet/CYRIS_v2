@@ -1,5 +1,6 @@
 import {
   effectiveLicenceStatus,
+  isLicenceExpiringSoon,
   LicenceStatusSchema,
   type LicenceEffectiveStatus,
   type LicenceResponse,
@@ -108,6 +109,7 @@ export type ValidityBadgeTone = 'valid' | 'warning' | 'danger' | 'muted';
 
 export interface LicenceValidityViewModel {
   effectiveStatus: LicenceEffectiveStatus | null;
+  expiringSoon: boolean;
   badgeLabel: string;
   tone: ValidityBadgeTone;
   hasActiveLegalAuthority: boolean;
@@ -134,7 +136,7 @@ export function toneForEffectiveStatus(status: LicenceEffectiveStatus | null): V
 }
 
 export function buildLicenceValidityViewModel(
-  licence: Pick<LicenceResponse, 'status' | 'validFrom' | 'validUntil' | 'asOfDate' | 'effectiveStatus'>,
+  licence: Pick<LicenceResponse, 'status' | 'validFrom' | 'validUntil' | 'asOfDate' | 'effectiveStatus' | 'expiringSoon'>,
   checkDate: string,
   localeInput: string | null | undefined
 ): LicenceValidityViewModel {
@@ -148,6 +150,8 @@ export function buildLicenceValidityViewModel(
 
   const badgeLabel = effectiveStatus ? (dict.effectiveStatuses[effectiveStatus] ?? effectiveStatus) : '—';
   const tone = toneForEffectiveStatus(effectiveStatus);
+  const expiringSoon =
+    licence.expiringSoon ?? isLicenceExpiringSoon(effectiveStatus, licence.validUntil, licence.asOfDate);
   const hasActiveLegalAuthority = effectiveStatus === 'VALID';
   const authorityLabel = hasActiveLegalAuthority
     ? dict.legalAuthorityActive
@@ -170,6 +174,7 @@ export function buildLicenceValidityViewModel(
 
   return {
     effectiveStatus,
+    expiringSoon,
     badgeLabel,
     tone,
     hasActiveLegalAuthority,
