@@ -9,6 +9,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -17,7 +18,8 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { caseSearchTerms, matchesCaseSearch } from '@/lib/case-list-search';
 import { CASE_LIST_SEARCH_MAX, caseHrefFromList, caseListParams } from '@/lib/case-list-location';
 import { getCasesCopy } from '@/lib/investigation-copy';
-import { Briefcase, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
+import { ArrowRight, Briefcase, Eye, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
 import { WritingAssistModal } from '@/components/intelligence/WritingAssistModal';
 
 interface CaseItem {
@@ -59,6 +61,8 @@ function CasesWorkspace({ eventId }: { eventId: string }) {
   const [search, setSearch] = useState(() => initialFilters.get('q') || '');
   const [statusFilter, setStatusFilter] = useState(() => initialFilters.get('status') || '');
   const [priorityFilter, setPriorityFilter] = useState(() => initialFilters.get('priority') || '');
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const qCopy = getQueueInspectorCopy(locale);
   const caseHref = (id: string) => caseHrefFromList(eventId, id, { q: search, status: statusFilter, priority: priorityFilter });
 
   useEffect(() => {
@@ -216,6 +220,28 @@ function CasesWorkspace({ eventId }: { eventId: string }) {
       sortKey: 'createdAt',
       width: '110px',
     },
+    {
+      header: '',
+      accessor: (item) => {
+        const isSelected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            aria-label={`${qCopy.inspect}: ${item.caseNumber || item.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedId((prev) => (prev === item.id ? null : item.id));
+            }}
+          >
+            <Eye size={13} />
+            {qCopy.inspect}
+          </button>
+        );
+      },
+      width: '105px',
+    },
   ];
 
   return (
@@ -337,43 +363,82 @@ function CasesWorkspace({ eventId }: { eventId: string }) {
             actionLabel={canCreate ? copy.emptyAction : undefined}
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div
-            style={{
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-            }}
-          >
-            <DataTable
-              columns={columns}
-              data={filteredCases}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(caseHref(item.id))}
-              compact={{
-                label: copy.title,
-                renderRow: item => (
-                  <article className={styles.caseEntry}>
-                    <Link href={caseHref(item.id)} className={styles.caseLink}>
-                      <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
-                      <strong>{item.title}</strong>
-                    </Link>
-                    {item.summary && <p className={styles.summary}>{item.summary}</p>}
-                    <div className={styles.metadata}>
-                      <StatusBadge status={item.status} />
-                      <PriorityBadge priority={item.priority} />
-                      <span className={styles.opened}>{copy.colOpened}: <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
+        ) : (() => {
+          const selectedCase = filteredCases.find((c) => c.id === selectedId) ?? null;
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={columns}
+                data={filteredCases}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedCase?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={(item) => router.push(caseHref(item.id))}
+                compact={{
+                  label: copy.title,
+                  renderRow: item => (
+                    <article className={styles.caseEntry}>
+                      <Link href={caseHref(item.id)} className={styles.caseLink}>
+                        <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
+                        <strong>{item.title}</strong>
+                      </Link>
+                      {item.summary && <p className={styles.summary}>{item.summary}</p>}
+                      <div className={styles.metadata}>
+                        <StatusBadge status={item.status} />
+                        <PriorityBadge priority={item.priority} />
+                        <span className={styles.opened}>{copy.colOpened}: <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
+                      </div>
+                    </article>
+                  ),
+                }}
+                emptyMessage={copy.emptyFiltered}
+                pageSize={50}
+                pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
+              />
+            </div>
+          );
+          if (!selectedCase) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedCase.title}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedCase.caseNumber || '—', copyable: Boolean(selectedCase.caseNumber) },
+                    { label: qCopy.createdAt, value: formatDate(selectedCase.createdAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <Link href={caseHref(selectedCase.id)} className="btn btn-primary btn-sm">
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </Link>
+                      <Link href={`/events/${eventId}/relationships?focus=${selectedCase.id}`} className="btn btn-secondary btn-sm">
+                        {qCopy.openRelationships}
+                      </Link>
                     </div>
-                  </article>
-                ),
-              }}
-              emptyMessage={copy.emptyFiltered}
-              pageSize={50}
-              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
-            />
-          </div>
-        )}
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedCase.status} />
+                    <PriorityBadge priority={selectedCase.priority} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.summary}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedCase.summary || qCopy.noDescription}
+                    </p>
+                  </div>
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {showCreateModal && (
           <div

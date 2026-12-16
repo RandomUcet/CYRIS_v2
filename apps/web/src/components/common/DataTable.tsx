@@ -32,6 +32,7 @@ export interface DataTableProps<T> {
   keyField?: keyof T | ((row: T) => string);
   keyExtractor?: (row: T) => string;
   onRowClick?: (row: T, trigger: HTMLTableRowElement) => void;
+  onRowSelect?: (row: T) => void;
   selectedRowId?: string | null;
   loading?: boolean;
   emptyTitle?: string;
@@ -50,6 +51,7 @@ export function DataTable<T extends Record<string, any>>({
   keyField,
   keyExtractor,
   onRowClick,
+  onRowSelect,
   selectedRowId,
   loading = false,
   emptyTitle,
@@ -175,17 +177,31 @@ export function DataTable<T extends Record<string, any>>({
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {visible.map((row) => {
+          {visible.map((row, rowIndex) => {
             const rowId = getRowId(row);
             const isSelected = selectedRowId === rowId;
             return (
               <tr
                 key={rowId} role="row"
+                aria-selected={selectedRowId !== undefined ? isSelected : undefined}
                 className={`${onRowClick ? 'clickable' : ''} ${isSelected ? 'selected' : ''}`}
                 onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row, event.currentTarget); }}
-                tabIndex={onRowClick ? 0 : undefined}
+                tabIndex={onRowClick || onRowSelect ? 0 : undefined}
                 onKeyDown={(e) => {
-                  if (onRowClick && e.target===e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    const delta = e.key === 'ArrowDown' ? 1 : -1;
+                    const nextIndex = rowIndex + delta;
+                    if (nextIndex >= 0 && nextIndex < visible.length) {
+                      e.preventDefault();
+                      const rows = e.currentTarget.parentElement?.querySelectorAll('tr[tabindex="0"]');
+                      const targetTr = rows?.[nextIndex] as HTMLTableRowElement | undefined;
+                      targetTr?.focus();
+                      onRowSelect?.(visible[nextIndex]);
+                    }
+                    return;
+                  }
+                  if (onRowClick && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
                     onRowClick(row, e.currentTarget);
                   }

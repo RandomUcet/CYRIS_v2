@@ -2,6 +2,7 @@
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useEvidenceView } from './evidence-view';
 import { AppShell } from '@/components/layout/AppShell';
@@ -9,14 +10,16 @@ import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
 import {EvidenceStatusSchema,evidenceChecklistItems,evidenceChecklistV1,type EvidenceStatus,type EvidenceChecklistSubmission,type PendingEvidenceCustody,type ResolvedTeamChecklist} from '@cyris/contracts';
-import { FolderOpen, Plus, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, Eye, FolderOpen, Plus, RefreshCw, X } from 'lucide-react';
 
 const evidenceTypes = {
   DIGITAL: { cs: 'Digitální', en: 'Digital' },
@@ -68,6 +71,10 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
   const { formatDate,locale,t } = usePreferences();
   const cs=locale==='cs';
   const evCopy = getEvidenceDomainCopy(locale);
+  const qCopy = getQueueInspectorCopy(locale);
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const canRequestLab = !viewAs && hasPermission('lab.request', eventId);
+  const canRequestForensics = !viewAs && hasPermission('forensics.request', eventId);
   const [checklist,setChecklist]=useState<Record<string,{state:EvidenceChecklistSubmission['answers'][number]['state'];note:string}>>({});
   const [activeChecklist, setActiveChecklist] = useState<ResolvedTeamChecklist | null>(null);
 
@@ -383,6 +390,28 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
       sortKey: 'createdAt',
       width: '105px',
     },
+    {
+      header: '',
+      accessor: (item) => {
+        const isSelected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            aria-label={`${qCopy.inspect}: ${item.evidenceNumber || item.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedId((prev) => (prev === item.id ? null : item.id));
+            }}
+          >
+            <Eye size={13} />
+            {qCopy.inspect}
+          </button>
+        );
+      },
+      width: '105px',
+    },
   ];
 
   return (
@@ -490,27 +519,91 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
             actionLabel={canCreate ? evCopy.emptyAction : undefined}
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
-            <DataTable
-              columns={columns}
-              data={filteredEvidence}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => {
-                const query = new URLSearchParams();
-                if (search.trim()) query.set('q', search.trim());
-                if (typeFilter) query.set('type', typeFilter);
-                if (statusFilter) query.set('status', statusFilter);
-                if (custodyFilter) query.set('custody', custodyFilter);
-                rememberView({ evidenceId: item.id, query: query.toString() });
-                router.push(`/events/${eventId}/evidence/${item.id}`);
-              }}
-              emptyMessage={evCopy.emptyFiltered}
-              pageSize={50}
-              pageResetKey={`${search}|${typeFilter}|${statusFilter}|${custodyFilter}`}
-            />
-          </div>
-        )}
+        ) : (() => {
+          const selectedEvidence = filteredEvidence.find((item) => item.id === selectedId) ?? null;
+          const openEvidenceDetail = (item: EvidenceItem) => {
+            const query = new URLSearchParams();
+            if (search.trim()) query.set('q', search.trim());
+            if (typeFilter) query.set('type', typeFilter);
+            if (statusFilter) query.set('status', statusFilter);
+            if (custodyFilter) query.set('custody', custodyFilter);
+            rememberView({ evidenceId: item.id, query: query.toString() });
+            router.push(`/events/${eventId}/evidence/${item.id}`);
+          };
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={columns}
+                data={filteredEvidence}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedEvidence?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={openEvidenceDetail}
+                emptyMessage={evCopy.emptyFiltered}
+                pageSize={50}
+                pageResetKey={`${search}|${typeFilter}|${statusFilter}|${custodyFilter}`}
+              />
+            </div>
+          );
+          if (!selectedEvidence) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedEvidence.title}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedEvidence.evidenceNumber || '—', copyable: Boolean(selectedEvidence.evidenceNumber) },
+                    { label: qCopy.type, value: evCopy.types[selectedEvidence.evidenceType] ?? selectedEvidence.evidenceType },
+                    { label: qCopy.holder, value: selectedEvidence.currentHolderName || evCopy.holderUnavailable },
+                    ...(selectedEvidence.pendingCustody
+                      ? [{
+                          label: qCopy.pendingCustody,
+                          value: `${selectedEvidence.pendingCustody.canAccept ? evCopy.receiptRequired : selectedEvidence.pendingCustody.canCancel ? evCopy.sentAwaiting : evCopy.awaitingReceipt}${selectedEvidence.pendingCustody.recipientName ? ' · ' + selectedEvidence.pendingCustody.recipientName : ''}`,
+                        }]
+                      : []),
+                    { label: qCopy.createdAt, value: formatDate(selectedEvidence.createdAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openEvidenceDetail(selectedEvidence)}>
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </button>
+                      {canRequestLab && (
+                        <Link href={`/events/${eventId}/lab?fromEvidence=${encodeURIComponent(selectedEvidence.id)}`} className="btn btn-secondary btn-sm">
+                          {qCopy.requestLab}
+                        </Link>
+                      )}
+                      {canRequestForensics && (
+                        <Link href={`/events/${eventId}/forensics?fromEvidence=${encodeURIComponent(selectedEvidence.id)}`} className="btn btn-secondary btn-sm">
+                          {qCopy.requestForensics}
+                        </Link>
+                      )}
+                      <Link href={`/events/${eventId}/relationships?focus=${selectedEvidence.id}`} className="btn btn-secondary btn-sm">
+                        {qCopy.openRelationships}
+                      </Link>
+                    </div>
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedEvidence.status} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.description}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedEvidence.description || qCopy.noDescription}
+                    </p>
+                  </div>
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Modal: Register Evidence */}
         {showCreateModal && canCreate && (

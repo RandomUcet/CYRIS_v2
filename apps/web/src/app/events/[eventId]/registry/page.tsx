@@ -1,18 +1,22 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
+import workStyles from '@/components/common/OperationalWorkspace.module.css';
 import styles from './RegistryWorkspace.module.css';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import { getRegistryCopy } from '@/lib/investigation-copy';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
 import { DEFAULT_REGISTRY_PAGE_LIMIT, MAX_REGISTRY_PAGE_OFFSET, type RegistryListQueryInput, type RegistryProvenance } from '@cyris/contracts';
 import { parseRegistryOffset, rememberRegistryList } from '@/lib/registry-list-return';
 import { useAuth } from '@/contexts/AuthContext';
@@ -29,6 +33,7 @@ import {
   X,
   ArrowRight,
   Share2,
+  Eye,
 } from 'lucide-react';
 
 type RegistryTab = 'persons' | 'organisations' | 'vehicles' | 'devices' | 'locations' | 'weapons' | 'licences';
@@ -214,6 +219,7 @@ export default function RegistryPage() {
   const fl = REGISTRY_FORM_LABELS[lang];
   const licenceDict=getLicenceDictionary(locale);
   const regCopy = getRegistryCopy(locale);
+  const qCopy = getQueueInspectorCopy(locale);
   const tabLabel = (tab: RegistryTab): string => (tab === 'licences' ? licenceDict.tabLabel : regCopy.tabs[tab]);
   const tr=(cz:string,en:string)=>cs?cz:en;
 
@@ -242,6 +248,7 @@ export default function RegistryPage() {
   const [provenanceFilter, setProvenanceFilter] = useState(initialProvenance);
   const [categoryFilter, setCategoryFilter] = useState(initialCategory);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -786,6 +793,7 @@ export default function RegistryPage() {
                   setCategoryFilter('');
                   setStatusFilter('');
                   setOffset(0);
+                  setSelectedId(null);
                 }}
                 className={styles.tab}
                 aria-pressed={isActive}
@@ -888,49 +896,166 @@ export default function RegistryPage() {
             actionLabel={canManage ? regCopy.emptyAction(activeTabLabel) : undefined}
             onAction={canManage ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
-            <DataTable
-              columns={getColumns()}
-              data={visibleData}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => {
-                rememberRegistryList({ eventId, entityType: activeTab, recordId: item.id, accountId: currentUser?.user.id, previewId: viewAs?.id },
-                  { q: debouncedSearch, provenance: provenanceFilter, offset });
-                router.push(`/events/${eventId}/registry/${activeTab}/${item.id}?from=registry`);
-              }}
-              emptyMessage={regCopy.emptyFiltered(activeTabLabel)}
-            />
-            {totalCount > 0 && (
-              <nav className="data-table-pagination" aria-label={regCopy.paginationAria}>
-                <span role="status">
-                  {regCopy.showingRange(rangeStart, rangeEnd, totalCount)}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={offset === 0 || loading}
-                  onClick={() => setOffset(Math.max(0, offset - REGISTRY_PAGE_SIZE))}
+        ) : (() => {
+          const selectedRecord = visibleData.find((item) => item.id === selectedId) ?? null;
+          const openRegistryRecord = (item: any) => {
+            rememberRegistryList({ eventId, entityType: activeTab, recordId: item.id, accountId: currentUser?.user.id, previewId: viewAs?.id },
+              { q: debouncedSearch, provenance: provenanceFilter, offset });
+            router.push(`/events/${eventId}/registry/${activeTab}/${item.id}?from=registry`);
+          };
+          const tableColumns: Column<any>[] = [
+            ...getColumns(),
+            {
+              header: '',
+              accessor: (item) => {
+                const isSelected = selectedId === item.id;
+                const label = item.displayName || item.name || item.title || item.registrationPlate || item.identifier || item.id;
+                return (
+                  <button
+                    type="button"
+                    className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+                    aria-pressed={isSelected}
+                    aria-label={`${qCopy.inspect}: ${label}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedId((prev) => (prev === item.id ? null : item.id));
+                    }}
+                  >
+                    <Eye size={13} />
+                    {qCopy.inspect}
+                  </button>
+                );
+              },
+              width: '105px',
+            },
+          ];
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={tableColumns}
+                data={visibleData}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedRecord?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={openRegistryRecord}
+                emptyMessage={regCopy.emptyFiltered(activeTabLabel)}
+              />
+              {totalCount > 0 && (
+                <nav className="data-table-pagination" aria-label={regCopy.paginationAria}>
+                  <span role="status">
+                    {regCopy.showingRange(rangeStart, rangeEnd, totalCount)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={offset === 0 || loading}
+                    onClick={() => setOffset(Math.max(0, offset - REGISTRY_PAGE_SIZE))}
+                  >
+                    {regCopy.previous}
+                  </button>
+                  <span>
+                    {currentPage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!hasMore || nextOffset === null || loading}
+                    onClick={() => {
+                      if (nextOffset !== null) setOffset(nextOffset);
+                    }}
+                  >
+                    {regCopy.next}
+                  </button>
+                </nav>
+              )}
+            </div>
+          );
+          if (!selectedRecord) return tableNode;
+
+          const c = regCopy.cols;
+          const recordTitle =
+            activeTab === 'persons' ? (selectedRecord.displayName || selectedRecord.identifier || qCopy.previewTitle)
+            : activeTab === 'organisations' || activeTab === 'locations' ? (selectedRecord.name || selectedRecord.identifier || qCopy.previewTitle)
+            : activeTab === 'vehicles' ? ([selectedRecord.make, selectedRecord.model].filter(Boolean).join(' ') || selectedRecord.registrationPlate || selectedRecord.identifier || qCopy.previewTitle)
+            : activeTab === 'devices' ? ([selectedRecord.manufacturer, selectedRecord.model].filter(Boolean).join(' ') || selectedRecord.deviceType || selectedRecord.identifier || qCopy.previewTitle)
+            : activeTab === 'weapons' ? ([selectedRecord.category, selectedRecord.manufacturer, selectedRecord.model].filter(Boolean).join(' ') || selectedRecord.identifier || qCopy.previewTitle)
+            : (selectedRecord.title || selectedRecord.identifier || qCopy.previewTitle);
+
+          const previewRows = [
+            { label: qCopy.identifier, value: selectedRecord.identifier || selectedRecord.id, copyable: Boolean(selectedRecord.identifier) },
+            ...(activeTab === 'persons' ? [
+              { label: c.contactEmail, value: selectedRecord.emails?.[0]?.value || '—' },
+              { label: c.dateOfBirth, value: selectedRecord.dateOfBirth ? formatDate(selectedRecord.dateOfBirth) : '—' },
+              { label: c.aliasesNotes, value: selectedRecord.aliases?.join(', ') || '—' },
+            ] : activeTab === 'organisations' ? [
+              { label: c.regNumber, value: selectedRecord.registrationNumber || '—' },
+              { label: fl.legalShortCol, value: selectedRecord.legalName || selectedRecord.shortName || '—' },
+            ] : activeTab === 'vehicles' ? [
+              { label: c.licensePlate, value: selectedRecord.registrationPlate || '—' },
+              { label: c.color, value: selectedRecord.colour || '—' },
+              { label: c.vin, value: selectedRecord.vin || '—' },
+            ] : activeTab === 'devices' ? [
+              { label: c.deviceType, value: selectedRecord.deviceType || 'DEVICE' },
+              { label: c.serialNumber, value: selectedRecord.serialNumber || '—' },
+              { label: c.ipMac, value: selectedRecord.ipAddress || selectedRecord.macAddress || '—' },
+            ] : activeTab === 'locations' ? [
+              { label: c.streetAddress, value: selectedRecord.addressText || '—' },
+              { label: c.city, value: selectedRecord.city || '—' },
+              { label: c.coordinates, value: selectedRecord.latitude && selectedRecord.longitude ? `${selectedRecord.latitude}, ${selectedRecord.longitude}` : '—' },
+            ] : activeTab === 'weapons' ? [
+              { label: c.category, value: selectedRecord.category || '—' },
+              { label: c.serial, value: selectedRecord.serialNumber || '—' },
+              { label: c.status, value: selectedRecord.status || '—' },
+            ] : [
+              { label: licenceDict.tableColCategory, value: licenceDict.categories[selectedRecord.category] ?? selectedRecord.category ?? '—' },
+              { label: licenceDict.tableColNumber, value: selectedRecord.licenceNumber || '—' },
+              { label: licenceDict.tableColValidFrom, value: selectedRecord.validFrom || '—' },
+              { label: licenceDict.tableColValidUntil, value: selectedRecord.validUntil || '—' },
+              { label: licenceDict.tableColEffective, value: selectedRecord.effectiveStatus ? (licenceDict.effectiveStatuses[selectedRecord.effectiveStatus] ?? selectedRecord.effectiveStatus) : '—' },
+              { label: licenceDict.tableColStatus, value: licenceDict.statuses[selectedRecord.status] ?? selectedRecord.status ?? '—' },
+            ]),
+          ];
+
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={recordTitle}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={previewRows}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openRegistryRecord(selectedRecord)}>
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </button>
+                      <Link href={`/events/${eventId}/relationships?focus=${selectedRecord.id}`} className="btn btn-secondary btn-sm">
+                        {qCopy.openRelationships}
+                      </Link>
+                    </div>
+                  }
                 >
-                  {regCopy.previous}
-                </button>
-                <span>
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={!hasMore || nextOffset === null || loading}
-                  onClick={() => {
-                    if (nextOffset !== null) setOffset(nextOffset);
-                  }}
-                >
-                  {regCopy.next}
-                </button>
-              </nav>
-            )}
-          </div>
-        )}
+                  <div className={workStyles.inspectorBadges}>
+                    <span className="badge badge-neutral">{activeTabLabel}</span>
+                    {activeTab === 'licences' && selectedRecord.expiringSoon && (
+                      <span className="badge badge-warning">{licenceDict.expiringSoonBadge}</span>
+                    )}
+                  </div>
+                  {selectedRecord.description && (
+                    <div className={workStyles.inspectorSection}>
+                      <h4 className={workStyles.inspectorSectionTitle}>{qCopy.description}</h4>
+                      <p className={workStyles.inspectorSummary}>{selectedRecord.description}</p>
+                    </div>
+                  )}
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Modal: Register Entity */}
         {showCreateModal && canManage && (

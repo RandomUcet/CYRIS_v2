@@ -3,11 +3,13 @@ import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
@@ -15,7 +17,8 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getLabDomainCopy } from '@/lib/domain-workspaces-copy';
-import { FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
+import { ArrowRight, Eye, FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
 
 type LabItem = import('@cyris/contracts').LabAnalysisResponse;
 
@@ -41,7 +44,8 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   const { hasPermission, user, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getLabDomainCopy(locale);
-  const sourceEvidence = useSearchParams().get('fromEvidence');
+  const searchParams = useSearchParams();
+  const sourceEvidence = searchParams.get('fromEvidence');
   const [evidenceLabel, setEvidenceLabel] = useState('');
 
   const [analyses, setAnalyses] = useState<LabItem[]>([]);
@@ -54,6 +58,8 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   // Filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const qCopy = getQueueInspectorCopy(locale);
 
   // Request form
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -284,6 +290,28 @@ function LabWorkspace({ eventId }: { eventId: string }) {
       sortKey: 'createdAt',
       width: '110px',
     },
+    {
+      header: '',
+      accessor: (item) => {
+        const isSelected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            aria-label={`${qCopy.inspect}: ${item.analysisNumber || item.analysisType}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedId((prev) => (prev === item.id ? null : item.id));
+            }}
+          >
+            <Eye size={13} />
+            {qCopy.inspect}
+          </button>
+        );
+      },
+      width: '105px',
+    },
   ];
 
   return (
@@ -416,26 +444,64 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             actionLabel={canRequest ? copy.emptyAction : undefined}
             onAction={canRequest ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div
-            style={{
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-            }}
-          >
-            <DataTable
-              columns={columns}
-              data={filteredAnalyses}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/lab/${item.id}`)}
-              emptyMessage={copy.emptyFiltered}
-              pageSize={25}
-              pageResetKey={JSON.stringify([workspace, selectedUnitId, search, statusFilter])}
-            />
-          </div>
-        )}
+        ) : (() => {
+          const selectedAnalysis = filteredAnalyses.find((item) => item.id === selectedId) ?? null;
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={columns}
+                data={filteredAnalyses}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedAnalysis?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={(item) => router.push(`/events/${eventId}/lab/${item.id}`)}
+                emptyMessage={copy.emptyFiltered}
+                pageSize={25}
+                pageResetKey={JSON.stringify([workspace, selectedUnitId, search, statusFilter])}
+              />
+            </div>
+          );
+          if (!selectedAnalysis) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedAnalysis.analysisNumber || selectedAnalysis.analysisType}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedAnalysis.analysisNumber || '—', copyable: Boolean(selectedAnalysis.analysisNumber) },
+                    { label: qCopy.type, value: selectedAnalysis.analysisType },
+                    { label: qCopy.unit, value: selectedAnalysis.unitName || '—' },
+                    { label: qCopy.analyst, value: selectedAnalysis.analystName || (selectedAnalysis.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst) },
+                    { label: qCopy.requestedAt, value: formatDate(selectedAnalysis.createdAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <Link href={`/events/${eventId}/lab/${selectedAnalysis.id}`} className="btn btn-primary btn-sm">
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </Link>
+                    </div>
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedAnalysis.status} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.purpose}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedAnalysis.purpose || qCopy.noDescription}
+                    </p>
+                  </div>
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Modal: Request Analysis */}
         {showCreateModal && (
