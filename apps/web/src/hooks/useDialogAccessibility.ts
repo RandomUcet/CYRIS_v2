@@ -30,6 +30,9 @@ export function useDialogAccessibility(open: boolean, onRequestClose: () => void
     )).filter(node => node.getClientRects().length > 0 && !node.hasAttribute('inert'));
 
     const frame = requestAnimationFrame(() => {
+      // A user may already have selected a field before this deferred focus
+      // callback runs. Never move their focus while they are editing.
+      if (dialog.contains(document.activeElement)) return;
       const fields = focusable();
       const firstField = fields.find(node =>
         node.matches('input:not([type="hidden"]), select, textarea, [autofocus]'));

@@ -51,36 +51,45 @@ export async function checkCommandReportReadiness(browser, base) {
     const save = dialog.getByRole('button', { name: 'Generate & Archive SITREP', exact: true });
     const refresh = dialog.getByRole('button', { name: 'Refresh report data', exact: true });
     const notes = dialog.locator('#sitrep-summary-input');
-    await notes.fill('Draft survives the interrupted exercise data refresh.');
+    const draft = 'Draft survives the interrupted exercise data refresh.';
+    await notes.fill(draft);
+    assert.equal(await notes.inputValue(), draft, 'The newly opened dialog must accept input without stealing focus');
     const unavailable = dialog.getByText('Load the current picture before saving. Your draft is kept.', { exact: true });
     const medicalOmitted = dialog.getByText(/The medical summary is unavailable and will not be included/);
     await medicalOmitted.waitFor();
-    mode = 'outage';
-    await refresh.click();
+    assert.equal(await notes.inputValue(), draft, 'Initial picture refresh must retain the draft');
+    const refreshPicture = async (nextMode, expectedStatus) => {
+      mode = nextMode;
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/command/operational-picture') && response.status() === expectedStatus),
+        refresh.click(),
+      ]);
+    };
+    await refreshPicture('outage', 503);
     await unavailable.waitFor();
     await page.getByText(/Showing the last verified picture/).waitFor();
     assert.equal(await save.isDisabled(), true);
     assert.equal(await medicalOmitted.count(), 0);
     assert.equal(writes.length, 0);
-    mode = 'partial';
-    await refresh.click();
+    assert.equal(await notes.inputValue(), draft, 'Outage must retain the draft');
+    await refreshPicture('partial', 200);
     await unavailable.waitFor();
     assert.equal(await save.isDisabled(), true);
-    mode = 'denied';
-    await refresh.click();
+    await refresh.waitFor();
+    assert.equal(await notes.inputValue(), draft, 'Partial picture must retain the draft');
+    await refreshPicture('denied', 403);
     await update.waitFor({ state: 'hidden' });
     await unavailable.waitFor();
     assert.equal(await save.isDisabled(), true);
-    assert.equal(await notes.inputValue(), 'Draft survives the interrupted exercise data refresh.');
+    assert.equal(await notes.inputValue(), draft, 'Denied picture refresh must retain the draft');
     assert.equal(writes.length, 0);
-    mode = 'ok';
-    await refresh.click();
+    await refreshPicture('ok', 200);
     await medicalOmitted.waitFor();
     await save.click();
     await dialog.getByRole('status').filter({ hasText: 'SIT-01' }).waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].includeMedicalSummary, false);
-    assert.equal(writes[0].summary, 'Draft survives the interrupted exercise data refresh.');
+    assert.equal(writes[0].summary, draft);
     const openReport = dialog.getByRole('link', { name: 'Open saved report', exact: true });
     await openReport.waitFor();
     assert.equal(await save.count(), 0, 'A saved report is not a second editable form');
