@@ -27,18 +27,16 @@
 .presentationSurface :global(.wall-title) h1{letter-spacing:-.015em}
 @media(max-width:700px){.heading h1,.overviewHeader h1{font-size:20px}.actions :is(button,a),.view,.medicalFilters :is(input,select){min-height:44px}.medicalFilters{width:100%}.medicalFilters>div{flex:1 1 200px}.medicalFilters input{width:100%}}
 
-.splitWorkspace{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px;align-items:start}
+.splitWorkspace{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;align-items:start}
 .splitMain{min-width:0}
 .splitPanel{background:var(--bg-panel);border:1px solid var(--border-default);border-radius:var(--radius-sm);overflow-x:auto;overflow-y:visible}
 .splitInspector{position:sticky;top:16px;min-width:0}
-@media(min-width:1025px){
-  .splitInspector :global(.inspector-backdrop){display:none!important}
-  .splitInspector :global(.record-inspector-pane){position:static!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:calc(100vh - 96px)!important;border:1px solid var(--border-default)!important;border-left:1px solid var(--border-default)!important;border-radius:var(--radius-sm)!important;box-shadow:none!important;z-index:1!important}
-}
+div.splitInspector :global(.inspector-backdrop){display:none!important}
+div.splitInspector :global(.record-inspector-pane){position:static!important;top:auto!important;right:auto!important;bottom:auto!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:calc(100vh - 96px)!important;border:1px solid var(--border-default)!important;border-left:1px solid var(--border-default)!important;border-radius:var(--radius-sm)!important;box-shadow:none!important;z-index:1!important}
 @media(max-width:1024px){
   .splitWorkspace{grid-template-columns:minmax(0,1fr)}
-  .splitInspector :global(.inspector-backdrop){z-index:1190!important}
-  .splitInspector :global(.record-inspector-pane){top:0!important;height:100dvh!important;max-height:100dvh!important;z-index:1200!important}
+  div.splitInspector{position:static;order:-1}
+  div.splitInspector :global(.record-inspector-pane){max-height:none!important}
 }
 .rowInspectBtn{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border-default);border-radius:3px;background:var(--bg-surface);color:var(--text-secondary);font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s ease,border-color .12s ease,color .12s ease}
 .rowInspectBtn:hover{background:var(--bg-surface-hover);color:var(--text-primary);border-color:var(--border-strong)}
