@@ -33,8 +33,16 @@ test('seven local team accounts are exercise-scoped and a second setup preserves
         assert.equal(row?.id, accounts[team.login]!.id);
         assert.match(String(row?.password_hash), /^\$argon2id\$/);
       }
-      const markers = await tx.execute(sql`SELECT user_id, enabled, generation FROM preview_team_accounts ORDER BY user_id`);
+      const markers = await tx.execute(sql`
+        SELECT p.user_id, p.enabled, p.generation
+        FROM preview_team_accounts p
+        JOIN event_memberships m ON m.user_id = p.user_id
+        WHERE m.event_id = ${eventId}
+        ORDER BY p.user_id
+      `);
       assert.equal(markers.length, previewTeams.length);
+      assert.deepEqual(markers.map(marker => String(marker.user_id)).sort(),
+        Object.values(accounts).map(account => account.id).sort());
       assert(markers.every(marker => marker.enabled === false && marker.generation));
       const staff = await tx.execute(sql`
         SELECT p.permission_key FROM role_permissions p JOIN role_assignments a ON a.role_id=p.role_id
