@@ -1,21 +1,27 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import React, { useEffect, useRef, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { RecordHeader } from '@/components/common/RecordHeader';
 import { RecordTabs } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
 import { TimelineView } from '@/components/common/TimelineView';
 import { RelationshipGraph } from '@/components/common/RelationshipGraph';
+import type { CaseWorkspaceLink } from '@cyris/contracts';
+import { getRelationshipsCopy, relationshipTypeLabel } from '@/lib/investigation-copy';
+import { relationshipRecordHref } from '@/lib/relationship-routing';
+import { caseListHref, evidenceHrefFromCase } from '@/lib/case-list-location';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Briefcase,
   AlertTriangle,
@@ -31,6 +37,7 @@ import {
   FileText,
   Activity,
   CheckCircle2,
+  Printer,
   X,
   Sparkles,
 } from 'lucide-react';
@@ -42,9 +49,16 @@ export default function CaseDetailPage() {
   const router = useRouter();
   const eventId = params.eventId as string;
   const caseId = params.caseId as string;
+  const searchParams = useSearchParams();
+  const returnHref = caseListHref(eventId, searchParams);
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, locale } = usePreferences();
   const cs = locale === 'cs';
+  const tr = (c: string, e: string, d: string, p: string) =>
+    locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
+  const caseListLabel = { cs: 'Případy', en: 'Cases', de: 'Fälle', pl: 'Sprawy' }[locale];
+  const returnLabel = { cs: 'Zpět na případy', en: 'Back to Cases', de: 'Zurück zu den Fällen', pl: 'Wróć do spraw' }[locale];
+  const relationshipCopy = getRelationshipsCopy(locale);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'evidence' | 'relations'>('overview');
   const [loading, setLoading] = useState(true);
@@ -56,7 +70,11 @@ export default function CaseDetailPage() {
   const [timelineError, setTimelineError] = useState<string | null>(null);
 
   // Inspector toggle
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  useEffect(() => {
+    // At narrow widths RecordInspector is a modal overlay; don't cover the case on entry.
+    setInspectorOpen(window.matchMedia('(min-width: 1025px)').matches);
+  }, []);
 
   // Edit Case Modal
   const [showEditModal, setShowEditModal] = useState(false);
@@ -65,6 +83,26 @@ export default function CaseDetailPage() {
   const [editDescription, setEditDescription] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const draftRestoredRef = useRef(false);
+
+  const isCaseDraftDirty = Boolean(
+    caseData &&
+      (editStatus !== (caseData.status || 'OPEN') ||
+        editPriority !== (caseData.priority || 'MEDIUM') ||
+        editDescription !== (caseData.summary || ''))
+  );
+
+  const { hasRestoredDraft: hasCaseDraft, clearDraft: clearCaseDraft } = useUnsavedDraft({
+    storageKey: `case-edit:${eventId}:${caseId}`,
+    value: { status: editStatus, priority: editPriority, description: editDescription },
+    isDirty: isCaseDraftDirty,
+    onRestore: (saved: { status?: string; priority?: string; description?: string }) => {
+      draftRestoredRef.current = true;
+      if (saved.status) setEditStatus(saved.status);
+      if (saved.priority) setEditPriority(saved.priority);
+      if (typeof saved.description === 'string') setEditDescription(saved.description);
+    },
+  });
 
   // Add Relationship Modal
   const [showRelModal, setShowRelModal] = useState(false);
@@ -140,17 +178,15 @@ export default function CaseDetailPage() {
           incidents: workspace.related?.incidents ?? [],
           entities: workspace.related?.entities ?? [],
           tasks: workspace.related?.tasks ?? [],
-          relationships: [
-            ...(workspace.related?.incidents ?? []),
-            ...(workspace.related?.evidence ?? []),
-            ...(workspace.related?.entities ?? []),
-          ],
+          relationshipGraph: workspace.relationshipGraph,
           allowedTransitions: workspace.allowedTransitions ?? [],
           recentActivity: workspace.recentActivity ?? [],
         });
-        setEditStatus(workspace.case.status || 'OPEN');
-        setEditPriority(workspace.case.priority || 'MEDIUM');
-        setEditDescription(workspace.case.summary || '');
+        if (!draftRestoredRef.current) {
+          setEditStatus(workspace.case.status || 'OPEN');
+          setEditPriority(workspace.case.priority || 'MEDIUM');
+          setEditDescription(workspace.case.summary || '');
+        }
       } else {
         setError(res.error || 'Failed to load case');
       }
@@ -274,6 +310,8 @@ export default function CaseDetailPage() {
         summary: editDescription,
       });
       if (res.ok) {
+        draftRestoredRef.current = false;
+        clearCaseDraft();
         setShowEditModal(false);
         setEditError(null);
         fetchCaseDetails();
@@ -319,13 +357,13 @@ export default function CaseDetailPage() {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
-          { label: 'Loading...' },
+          { label: tr('Operace', 'Operations', 'Einsatzbereich', 'Operacje'), href: `/events/${eventId}/overview` },
+          { label: caseListLabel, href: returnHref },
+          { label: tr('Načítání…', 'Loading...', 'Wird geladen...', 'Wczytywanie...') },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <LoadingState message="Retrieving operational case workspace..." />
+          <LoadingState message={tr('Načítám pracovní prostor případu…', 'Retrieving operational case workspace...', 'Fallbereich wird geladen...', 'Wczytywanie przestrzeni sprawy...')} />
         </div>
       </AppShell>
     );
@@ -335,13 +373,13 @@ export default function CaseDetailPage() {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations', href: `/events/${eventId}/overview` },
-          { label: 'Cases', href: `/events/${eventId}/cases` },
-          { label: 'Error' },
+          { label: tr('Operace', 'Operations', 'Einsatzbereich', 'Operacje'), href: `/events/${eventId}/overview` },
+          { label: caseListLabel, href: returnHref },
+          { label: tr('Chyba', 'Error', 'Fehler', 'Błąd') },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <ErrorState message={error || 'Case not found'} onRetry={fetchCaseDetails} />
+          <ErrorState message={error || tr('Případ nenalezen', 'Case not found', 'Fall nicht gefunden', 'Nie znaleziono sprawy')} onRetry={fetchCaseDetails} />
         </div>
       </AppShell>
     );
@@ -349,24 +387,29 @@ export default function CaseDetailPage() {
 
   const linkedIncident = caseData.incident;
   const linkedEvidence = caseData.evidence || [];
-  const relationships = caseData.relationships || [];
+  const relationships: CaseWorkspaceLink[] | undefined = caseData.relationshipGraph;
+  const specialistLinks = (relationships ?? []).filter((rel) =>
+    ['lab_analysis', 'forensic_analysis', 'court_case', 'medical_encounter'].includes(
+      rel.target.type.toLowerCase()
+    )
+  );
   const owningUnitLabel =
     caseData.owningUnitName ||
     (caseData.owningUnitId ? unitNames[caseData.owningUnitId] : undefined) ||
-    (cs ? 'Vyšetřovací tým' : 'Investigation unit');
+    tr('Vyšetřovací tým', 'Investigation unit', 'Ermittlungsteam', 'Zespół dochodzeniowy');
   const leadUserLabel =
     caseData.leadUserDisplayName ||
     (caseData.leadUserId ? memberNames[caseData.leadUserId] : undefined) ||
-    (cs ? 'Nepřiděleno' : 'Unassigned');
+    tr('Nepřiděleno', 'Unassigned', 'Nicht zugewiesen', 'Nieprzypisano');
 
   const evidenceColumns: Column<any>[] = [
     {
-      header: 'Identifier',
+      header: tr('Identifikátor', 'Identifier', 'Kennung', 'Identyfikator'),
       accessor: (item) => <RecordIdentifier id={item.evidenceNumber || item.id} prefix="" />,
       width: '130px',
     },
     {
-      header: 'Title & Summary',
+      header: tr('Název a popis', 'Title & Summary', 'Titel & Zusammenfassung', 'Tytuł i opis'),
       accessor: (item) => (
         <div>
           <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</span>
@@ -377,24 +420,24 @@ export default function CaseDetailPage() {
       ),
     },
     {
-      header: 'Type',
+      header: tr('Typ', 'Type', 'Typ', 'Typ'),
       accessor: (item) => <span className="badge badge-neutral">{item.type}</span>,
       width: '110px',
     },
     {
-      header: 'Status',
+      header: tr('Stav', 'Status', 'Status', 'Status'),
       accessor: (item) => <StatusBadge status={item.status} />,
       width: '110px',
     },
     {
-      header: 'Actions',
+      header: tr('Akce', 'Actions', 'Aktionen', 'Akcje'),
       accessor: (item) => (
         <Link
           href={`/events/${eventId}/evidence/${item.id}`}
           className="btn btn-secondary"
           style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
         >
-          Inspect <ArrowRight size={12} />
+          {tr('Otevřít', 'Inspect', 'Prüfen', 'Otwórz')} <ArrowRight size={12} />
         </Link>
       ),
       width: '100px',
@@ -404,8 +447,8 @@ export default function CaseDetailPage() {
   return (
     <AppShell
       breadcrumbs={[
-        { label: 'Operations', href: `/events/${eventId}/overview` },
-        { label: 'Cases', href: `/events/${eventId}/cases` },
+        { label: tr('Operace', 'Operations', 'Einsatzbereich', 'Operacje'), href: `/events/${eventId}/overview` },
+        { label: caseListLabel, href: returnHref },
         { label: caseData.caseNumber || caseData.id },
       ]}
     >
@@ -420,27 +463,39 @@ export default function CaseDetailPage() {
           lead={leadUserLabel}
           actions={
             <div style={{ display: 'flex', gap: '8px' }}>
-              <Link href={`/events/${eventId}/cases`} className="btn btn-ghost" style={{ fontSize: '12px' }}>
-                Back to Cases
+              <Link href={returnHref} className="btn btn-ghost" style={{ fontSize: '12px' }}>
+                {returnLabel}
+              </Link>
+              <Link
+                href={`/events/${eventId}/cases/${caseId}/print`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <Printer size={13} />
+                {locale === 'cs' ? 'Tisk / PDF' : locale === 'de' ? 'Druck / PDF' : locale === 'pl' ? 'Druk / PDF' : 'Print / PDF'}
               </Link>
               <button
                 onClick={() => setInspectorOpen(!inspectorOpen)}
                 className={`btn ${inspectorOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 style={{ fontSize: '12px' }}
-                title="Toggle Context Inspector"
+                title={tr('Přepnout boční panel', 'Toggle Context Inspector', 'Detailansicht umschalten', 'Przełącz panel szczegółów')}
               >
                 <Layers size={13} style={{ marginRight: '4px' }} />
-                {inspectorOpen ? 'Hide Inspector' : 'Show Inspector'}
+                {inspectorOpen
+                  ? tr('Skrýt detail', 'Hide Inspector', 'Details ausblenden', 'Ukryj szczegóły')
+                  : tr('Zobrazit detail', 'Show Inspector', 'Details einblenden', 'Pokaż szczegóły')}
               </button>
               <button
                 type="button"
                 onClick={() => setShowSummarizeModal(true)}
                 className="btn btn-secondary"
                 style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                title="Synthesize case facts, correlations, and lab findings using CYRIS Intelligence"
+                title={tr('Shrnout fakta případu, souvislosti a nálezy pomocí CYRIS Intelligence', 'Synthesize case facts, correlations, and lab findings using CYRIS Intelligence', 'Fallfakten und Befunde mit CYRIS Intelligence zusammenfassen', 'Podsumuj fakty i ustalenia sprawy za pomocą CYRIS Intelligence')}
               >
                 <FileText size={13} style={{ color: 'var(--color-accent)' }} />
-                Summarize Case
+                {tr('Shrnout případ', 'Summarize Case', 'Fall zusammenfassen', 'Podsumuj sprawę')}
               </button>
               {canUpdate && (
                 <button
@@ -449,7 +504,7 @@ export default function CaseDetailPage() {
                   style={{ fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
                   <Edit2 size={13} />
-                  Modify Case
+                  {tr('Upravit případ', 'Modify Case', 'Fall bearbeiten', 'Edytuj sprawę')}
                 </button>
               )}
             </div>
@@ -459,10 +514,10 @@ export default function CaseDetailPage() {
         {/* Local Navigation Tabs */}
         <RecordTabs
           tabs={[
-            { id: 'overview', label: 'Overview', icon: <Briefcase size={14} /> },
-            { id: 'timeline', label: 'Timeline', count: timelineItems.length, icon: <Clock size={14} /> },
-            { id: 'evidence', label: 'Evidence', count: linkedEvidence.length, icon: <FolderOpen size={14} /> },
-            { id: 'relations', label: 'Relations', count: relationships.length, icon: <Share2 size={14} /> },
+            { id: 'overview', label: tr('Přehled', 'Overview', 'Übersicht', 'Przegląd'), icon: <Briefcase size={14} /> },
+            { id: 'timeline', label: tr('Časová osa', 'Timeline', 'Zeitachse', 'Oś czasu'), count: timelineItems.length, icon: <Clock size={14} /> },
+            { id: 'evidence', label: tr('Důkazy', 'Evidence', 'Beweismittel', 'Dowody'), count: linkedEvidence.length, icon: <FolderOpen size={14} /> },
+            { id: 'relations', label: relationshipCopy.breadcrumbPage, count: relationships?.length, icon: <Share2 size={14} /> },
           ]}
           activeTab={activeTab}
           onChange={(tab) => setActiveTab(tab as any)}
@@ -478,16 +533,54 @@ export default function CaseDetailPage() {
               padding: '20px 24px',
             }}
           >
-            {/* OVERVIEW TAB */}
+            {hasCaseDraft && canUpdate && !showEditModal && (
+              <div className="draft-notice" role="status">
+                <span>
+                  {locale === 'cs'
+                    ? 'Byly obnoveny neuložené úpravy tohoto případu.'
+                    : locale === 'de'
+                      ? 'Nicht gespeicherte Falländerungen wurden wiederhergestellt.'
+                      : locale === 'pl'
+                        ? 'Przywrócono niezapisane zmiany w tej sprawie.'
+                        : 'Unsaved edits were restored for this case.'}
+                </span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ minHeight: '26px', fontSize: '11px', padding: '2px 8px' }}
+                    onClick={() => setShowEditModal(true)}
+                  >
+                    {locale === 'cs' ? 'Otevřít koncept' : locale === 'de' ? 'Entwurf öffnen' : locale === 'pl' ? 'Otwórz szkic' : 'Open draft'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ minHeight: '26px', fontSize: '11px', padding: '2px 8px' }}
+                    onClick={() => {
+                      draftRestoredRef.current = false;
+                      clearCaseDraft();
+                      setEditStatus(caseData.status || 'OPEN');
+                      setEditPriority(caseData.priority || 'MEDIUM');
+                      setEditDescription(caseData.summary || '');
+                    }}
+                  >
+                    {locale === 'cs' ? 'Zahodit koncept' : locale === 'de' ? 'Verwerfen' : locale === 'pl' ? 'Odrzuć' : 'Discard draft'}
+                  </button>
+                </div>
+              </div>
+            )}
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', maxWidth: '960px' }}>
+                <CaseLegalNotes eventId={eventId} targetType="INVESTIGATION_CASE" targetId={caseId} />
+
                 {/* Summary & Operational Context */}
                 <div>
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Summary & Operational Context
+                      {tr('Shrnutí a operační kontext', 'Summary & Operational Context', 'Zusammenfassung & Einsatzkontext', 'Podsumowanie i kontekst operacyjny')}
                     </span>
                   </div>
                   <div
@@ -498,7 +591,7 @@ export default function CaseDetailPage() {
                       whiteSpace: 'pre-wrap',
                     }}
                   >
-                    {caseData.summary || 'No operational summary provided for this case.'}
+                    {caseData.summary || tr('K tomuto případu není uveden operační popis.', 'No operational summary provided for this case.', 'Keine operative Zusammenfassung für diesen Fall angegeben.', 'Brak opisu operacyjnego dla tej sprawy.')}
                   </div>
                 </div>
 
@@ -507,7 +600,7 @@ export default function CaseDetailPage() {
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Operational Assignments
+                      {tr('Operační přiřazení', 'Operational Assignments', 'Zuständigkeiten', 'Przydziały operacyjne')}
                     </span>
                   </div>
                   <div
@@ -587,7 +680,7 @@ export default function CaseDetailPage() {
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Secured Evidence Items ({linkedEvidence.length})
+                      {tr('Zajištěné důkazy', 'Secured Evidence Items', 'Gesicherte Beweismittel', 'Zabezpieczone dowody')} ({linkedEvidence.length})
                     </span>
                     <button
                       onClick={() => setActiveTab('evidence')}
@@ -599,13 +692,13 @@ export default function CaseDetailPage() {
                         cursor: 'pointer',
                       }}
                     >
-                      All Items →
+                      {tr('Všechny položky →', 'All Items →', 'Alle Einträge →', 'Wszystkie pozycje →')}
                     </button>
                   </div>
                   <div className="workspace-sheet">
                     {linkedEvidence.length === 0 ? (
                       <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                        No physical or digital evidence attached to this case.
+                        {tr('K tomuto případu nejsou připojeny žádné fyzické ani digitální důkazy.', 'No physical or digital evidence attached to this case.', 'Diesem Fall sind keine physischen oder digitalen Beweismittel zugeordnet.', 'Do tej sprawy nie dołączono żadnych dowodów fizycznych ani cyfrowych.')}
                       </div>
                     ) : (
                       linkedEvidence.slice(0, 5).map((e: any) => (
@@ -627,16 +720,58 @@ export default function CaseDetailPage() {
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Case Tasks ({(caseData.tasks || []).length})
+                      {tr('Navázané odborné a soudní záznamy', 'Related Specialist & Court Records', 'Verknüpfte Fach- & Gerichtsakten', 'Powiązane akta specjalistyczne i sądowe')} ({specialistLinks.length})
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <Link href={`/events/${eventId}/forensics`} className="btn btn-secondary">
+                        {tr('Digitální forenzika', 'Digital Forensics', 'Digitale Forensik', 'Kryminalistyka cyfrowa')}
+                      </Link>
+                      <Link href={`/events/${eventId}/lab`} className="btn btn-secondary">
+                        {tr('Laboratoř', 'Laboratory', 'Labor', 'Laboratorium')}
+                      </Link>
+                    </div>
+                  </div>
+                  <div className="workspace-sheet">
+                    {specialistLinks.length === 0 ? (
+                      <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
+                        {tr('Zatím nejsou propojeny žádné forenzní, laboratorní ani soudní záznamy.', 'No forensic, laboratory, medical, or court records linked yet.', 'Noch keine Forensik-, Labor-, Medizin- oder Gerichtsakten verknüpft.', 'Brak powiązanych akt kryminalistycznych, laboratoryjnych, medycznych lub sądowych.')}
+                      </div>
+                    ) : (
+                      specialistLinks.slice(0, 8).map((rel) => {
+                        const targetHref = relationshipRecordHref(eventId, rel.target);
+                        return (
+                          <div key={rel.id} className="workspace-row">
+                            <span className="badge badge-neutral">{rel.target.type.toUpperCase()}</span>
+                            <div style={{ flex: 1, fontWeight: 500 }}>
+                              {rel.target.identifier ? `${rel.target.identifier} · ` : ''}
+                              {rel.target.title}
+                            </div>
+                            {targetHref && (
+                              <Link href={targetHref} className="btn btn-secondary">
+                                {tr('Otevřít', 'Open', 'Öffnen', 'Otwórz')} <ArrowRight size={12} />
+                              </Link>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="cyris-section-header">
+                    <span className="cyris-section-title">
+                      <span className="cyris-signal-marker" />
+                      {tr('Úkoly případu', 'Case Tasks', 'Fallaufgaben', 'Zadania sprawy')} ({(caseData.tasks || []).length})
                     </span>
                     <Link href={`/events/${eventId}/tasks?sourceResourceId=${caseId}`} className="btn btn-secondary">
-                      <Plus size={13} /> Create Task
+                      <Plus size={13} /> {tr('Vytvořit úkol', 'Create Task', 'Aufgabe erstellen', 'Utwórz zadanie')}
                     </Link>
                   </div>
                   <div className="workspace-sheet">
                     {(caseData.tasks || []).length === 0 ? (
                       <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                        No tasks have been created from this case.
+                        {tr('Z tohoto případu nebyly vytvořeny žádné úkoly.', 'No tasks have been created from this case.', 'Für diesen Fall wurden keine Aufgaben erstellt.', 'Nie utworzono żadnych zadań dla tej sprawy.')}
                       </div>
                     ) : (
                       caseData.tasks.slice(0, 5).map((task: any) => (
@@ -654,13 +789,13 @@ export default function CaseDetailPage() {
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Related Entities ({(caseData.entities || []).length})
+                      {tr('Související subjekty', 'Related Entities', 'Verknüpfte Einträge', 'Powiązane podmioty')} ({(caseData.entities || []).length})
                     </span>
                   </div>
                   <div className="workspace-sheet">
                     {(caseData.entities || []).length === 0 ? (
                       <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                        No registry entities are linked to this case.
+                        {tr('K tomuto případu nejsou připojeny žádné záznamy z registrů.', 'No registry entities are linked to this case.', 'Diesem Fall sind keine Registereinträge zugeordnet.', 'Do tej sprawy nie przypisano żadnych podmiotów z rejestru.')}
                       </div>
                     ) : (
                       caseData.entities.slice(0, 8).map((entity: any) => (
@@ -678,7 +813,7 @@ export default function CaseDetailPage() {
                   <div className="cyris-section-header">
                     <span className="cyris-section-title">
                       <span className="cyris-signal-marker" />
-                      Recent Case Activity
+                      {tr('Nedávná aktivita případu', 'Recent Case Activity', 'Letzte Fallaktivität', 'Ostatnia aktywność w sprawie')}
                     </span>
                     <button
                       onClick={() => setActiveTab('timeline')}
@@ -690,18 +825,18 @@ export default function CaseDetailPage() {
                         cursor: 'pointer',
                       }}
                     >
-                      Full Chronology →
+                      {tr('Celá chronologie →', 'Full Chronology →', 'Vollständige Chronik →', 'Pełna chronologia →')}
                     </button>
                   </div>
                   {timelineLoading ? (
                     <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                      Loading activity spine...
+                      {tr('Načítám časovou osu…', 'Loading activity spine...', 'Aktivitätsverlauf wird geladen...', 'Ładowanie osi aktywności...')}
                     </div>
                   ) : timelineError ? (
                     <ErrorState message={timelineError} onRetry={fetchTimeline} />
                   ) : timelineItems.length === 0 ? (
                     <div style={{ padding: '14px', fontSize: '12px', color: 'var(--text-dim)' }}>
-                      No activity recorded for this case yet.
+                      {tr('Pro tento případ zatím není zaznamenána žádná aktivita.', 'No activity recorded for this case yet.', 'Für diesen Fall liegt noch keine Aktivität vor.', 'Brak zarejestrowanej aktywności dla tej sprawy.')}
                     </div>
                   ) : (
                     <TimelineView items={timelineItems.slice(0, 4)} />
@@ -787,7 +922,7 @@ export default function CaseDetailPage() {
                       columns={evidenceColumns}
                       data={linkedEvidence}
                       keyExtractor={(item) => item.id}
-                      onRowClick={(item) => router.push(`/events/${eventId}/evidence/${item.id}`)}
+                      onRowClick={(item) => router.push(evidenceHrefFromCase(eventId, item.id, caseId, searchParams))}
                     />
                   </div>
                 )}
@@ -806,7 +941,7 @@ export default function CaseDetailPage() {
                   }}
                 >
                   <div style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                    Resource topology and relationship graph centered on this case.
+                    {relationshipCopy.subtitle}
                   </div>
                   {canLink && (
                     <button
@@ -819,14 +954,37 @@ export default function CaseDetailPage() {
                   )}
                 </div>
 
-                <RelationshipGraph
-                  eventId={eventId}
-                  centerResourceId={caseId}
-                  relationships={relationships}
-                  currentResourceTitle={caseData.title}
-                  currentResourceType="CASE"
-                  height="540px"
-                />
+                {relationships?.length ? (
+                  <>
+                    <ul aria-label={relationshipCopy.listView} style={{ margin: '0 0 14px', paddingInlineStart: '20px', overflowWrap: 'anywhere' }}>
+                      {relationships.map(({ id, target, relationshipType }) => {
+                        const recordHref = relationshipRecordHref(eventId, target);
+                        const href = recordHref && target.type.toLowerCase() === 'evidence'
+                          ? evidenceHrefFromCase(eventId, target.id, caseId, searchParams)
+                          : recordHref;
+                        const title = [target.identifier, target.title].filter(Boolean).join(' · ');
+                        return (
+                          <li key={id} style={{ marginBottom: '6px' }}>
+                            {href ? <Link href={href}>{title}</Link> : <span>{title}</span>}
+                            {' · '}{relationshipTypeLabel(locale, relationshipType)}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <RelationshipGraph
+                      eventId={eventId}
+                      centerResourceId={caseId}
+                      relationships={relationships}
+                      currentResourceTitle={caseData.title}
+                      currentResourceType="CASE"
+                      height="540px"
+                    />
+                  </>
+                ) : relationships ? (
+                  <EmptyState title={relationshipCopy.emptyTitle} description={relationshipCopy.emptyNone} />
+                ) : (
+                  <ErrorState message={relationshipCopy.caseLinksUnavailable} onRetry={fetchCaseDetails} />
+                )}
               </div>
             )}
           </div>
@@ -1235,13 +1393,13 @@ export default function CaseDetailPage() {
                     className="select-field"
                     style={{ width: '100%' }}
                   >
-                    <option value="RELATED_TO">RELATED_TO</option>
-                    <option value="INVESTIGATES">INVESTIGATES</option>
-                    <option value="AFFECTS">AFFECTS</option>
-                    <option value="SUSPECT_IN">SUSPECT_IN</option>
-                    <option value="VICTIM_OF">VICTIM_OF</option>
-                    <option value="USED_IN">USED_IN</option>
-                    <option value="COMMUNICATED_WITH">COMMUNICATED_WITH</option>
+                    <option value="RELATED_TO">{relationshipTypeLabel(locale, 'RELATED_TO')}</option>
+                    <option value="INVESTIGATES">{relationshipTypeLabel(locale, 'INVESTIGATES')}</option>
+                    <option value="AFFECTS">{relationshipTypeLabel(locale, 'AFFECTS')}</option>
+                    <option value="SUSPECT_IN">{relationshipTypeLabel(locale, 'SUSPECT_IN')}</option>
+                    <option value="VICTIM_OF">{relationshipTypeLabel(locale, 'VICTIM_OF')}</option>
+                    <option value="USED_IN">{relationshipTypeLabel(locale, 'USED_IN')}</option>
+                    <option value="COMMUNICATED_WITH">{relationshipTypeLabel(locale, 'COMMUNICATED_WITH')}</option>
                   </select>
                 </div>
 

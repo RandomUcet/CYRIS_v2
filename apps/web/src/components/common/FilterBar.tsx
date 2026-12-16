@@ -49,10 +49,14 @@ export function FilterBar({
   const currentSearch = searchValue ?? searchQuery ?? '';
   const clearHandler = onReset ?? onClearAll;
 
-  const activeCount =
-    Object.values(selectedFilters).filter(Boolean).length +
-    filters.filter((f) => f.value && f.value !== '').length +
-    (currentSearch ? 1 : 0);
+  // Count each effective filter once, including controlled filters that
+  // override a value supplied by selectedFilters.
+  const effectiveFilters = { ...selectedFilters };
+  filters.forEach((filter, idx) => {
+    const key = filter.key || filter.label || String(idx);
+    if (filter.value !== undefined) effectiveFilters[key] = filter.value;
+  });
+  const activeCount = Object.values(effectiveFilters).filter(Boolean).length + (currentSearch ? 1 : 0);
 
   return (
     <div
@@ -67,11 +71,13 @@ export function FilterBar({
         borderRadius: 'var(--radius-sm)',
         flexWrap: 'wrap',
         marginBottom: '14px',
+        minWidth: 0,
+        maxWidth: '100%',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: 1 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: '1 1 240px', minWidth: 0 }}>
         {onSearchChange && (
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 200px', minWidth: 0, maxWidth: '320px' }}>
             <Search
               size={13}
               style={{ position: 'absolute', left: '8px', color: 'var(--color-text-dim)', pointerEvents: 'none' }}
@@ -85,10 +91,11 @@ export function FilterBar({
               className="input-field"
               style={{
                 paddingLeft: '28px',
-                paddingRight: currentSearch ? '24px' : '8px',
-                height: '28px',
-                fontSize: '12px',
-                width: '240px',
+                paddingRight: currentSearch ? '36px' : '8px',
+                minHeight: '36px',
+                fontSize: '13px',
+                width: '100%',
+                minWidth: 0,
               }}
             />
             {currentSearch && (
@@ -101,8 +108,8 @@ export function FilterBar({
                   position: 'absolute',
                   right: '2px',
                   padding: '2px',
-                  height: '20px',
-                  width: '20px',
+                  height: '30px',
+                  width: '30px',
                   minWidth: 'auto',
                 }}
               >
@@ -130,11 +137,13 @@ export function FilterBar({
               }}
               className="select-field"
               style={{
-                height: '28px',
-                fontSize: '12px',
+                minHeight: '36px',
+                maxWidth: '100%',
+                minWidth: 0,
+                fontSize: '13px',
                 padding: '2px 8px',
                 borderColor: filterVal ? 'var(--color-accent-ops)' : 'var(--color-border-subtle)',
-                backgroundColor: filterVal ? 'rgba(2, 132, 199, 0.1)' : 'var(--color-bg-panel)',
+                backgroundColor: filterVal ? 'var(--accent-subtle)' : 'var(--color-bg-panel)',
               }}
             >
               {filter.options.map((opt) => (
@@ -151,17 +160,24 @@ export function FilterBar({
             type="button"
             onClick={clearHandler}
             className="btn btn-ghost"
-            style={{ height: '28px', fontSize: '11px', padding: '0 8px', color: 'var(--color-text-dim)' }}
+            style={{ minHeight: '36px', fontSize: '12px', padding: '0 8px', color: 'var(--color-text-dim)' }}
           >
             {workspaceLabel(locale, 'Clear')} ({activeCount})
           </button>
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' }}>
         {totalResults !== undefined && (
           <span style={{ fontSize: '11px', color: 'var(--color-text-dim)', fontFamily: 'var(--font-mono)' }}>
-            {totalResults} {locale === 'cs' ? (totalResults === 1 ? 'záznam' : totalResults >= 2 && totalResults <= 4 ? 'záznamy' : 'záznamů') : totalResults === 1 ? 'record' : 'records'}
+            {totalResults.toLocaleString(locale)}{' '}
+            {locale === 'cs'
+              ? totalResults === 1 ? 'záznam' : totalResults >= 2 && totalResults <= 4 ? 'záznamy' : 'záznamů'
+              : locale === 'de'
+                ? totalResults === 1 ? 'Eintrag' : 'Einträge'
+                : locale === 'pl'
+                  ? totalResults === 1 ? 'rekord' : totalResults % 10 >= 2 && totalResults % 10 <= 4 && !(totalResults % 100 >= 12 && totalResults % 100 <= 14) ? 'rekordy' : 'rekordów'
+                  : totalResults === 1 ? 'record' : 'records'}
           </span>
         )}
         {extraActions}

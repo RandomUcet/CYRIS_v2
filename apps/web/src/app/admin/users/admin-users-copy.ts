@@ -6,6 +6,8 @@ export interface AdminUsersCopy {
   previewBlockedDesc: string;
   loadMembersError: string;
   membersUnavailable: string;
+  refreshingRoster: string;
+  staleRoster: string;
   loadRolesError: string;
   confirmRevokeRole: string;
   roleUpdateFailed: string;
@@ -51,6 +53,8 @@ export interface AdminUsersCopy {
   unavailableAccount: string;
   teamFilterAria: string;
   allTeams: string;
+  roleFilterAria: string;
+  allRoles: string;
   clearFilters: string;
   refresh: string;
   updated: string;
@@ -84,6 +88,7 @@ export interface AdminUsersCopy {
   previewReason: string;
   cancel: string;
   startPreview: string;
+  accountsTab: string;
 }
 
 const COPY: Record<AdminLocale, AdminUsersCopy> = {
@@ -93,6 +98,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewBlockedDesc: 'Správa uživatelů není v režimu náhledu dostupná. Ukončete náhled pro návrat do administrace.',
     loadMembersError: 'Účastníky se nepodařilo načíst.',
     membersUnavailable: 'Seznam účastníků je nedostupný.',
+    refreshingRoster: 'Seznam se ověřuje. Změny jsou dočasně vypnuté.',
+    staleRoster: 'Seznam se nepodařilo obnovit. Zobrazený stav je z posledního načtení; změny jsou vypnuté.',
     loadRolesError: 'Role se nepodařilo načíst.',
     confirmRevokeRole: 'Odebrat toto konkrétní přiřazení role?',
     roleUpdateFailed: 'Změna role se nezdařila.',
@@ -138,6 +145,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Nedostupný účet',
     teamFilterAria: 'Filtrovat podle týmu',
     allTeams: 'Všechny týmy',
+    roleFilterAria: 'Filtrovat podle role',
+    allRoles: 'Všechny role',
     clearFilters: 'Vymazat filtry',
     refresh: 'Obnovit',
     updated: 'Aktualizováno',
@@ -171,6 +180,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Důvod náhledu',
     cancel: 'Zrušit',
     startPreview: 'Spustit náhled',
+    accountsTab: 'Lokální a platformní účty',
   },
   en: {
     pageTitle: 'Users & access',
@@ -178,6 +188,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewBlockedDesc: 'User management is unavailable in participant preview. Exit preview to return to administration.',
     loadMembersError: 'Unable to load participants.',
     membersUnavailable: 'Participant list unavailable.',
+    refreshingRoster: 'Checking the roster. Changes are temporarily disabled.',
+    staleRoster: 'The roster could not be refreshed. Showing the last loaded roster; changes are disabled.',
     loadRolesError: 'Unable to load roles.',
     confirmRevokeRole: 'Remove this specific role assignment?',
     roleUpdateFailed: 'Role update failed.',
@@ -223,6 +235,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Unavailable account',
     teamFilterAria: 'Filter by team',
     allTeams: 'All teams',
+    roleFilterAria: 'Filter by role',
+    allRoles: 'All roles',
     clearFilters: 'Clear filters',
     refresh: 'Refresh',
     updated: 'Updated',
@@ -256,6 +270,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Reason for preview',
     cancel: 'Cancel',
     startPreview: 'Start preview',
+    accountsTab: 'Local & platform accounts',
   },
   de: {
     pageTitle: 'Benutzer & Zugriffe',
@@ -263,6 +278,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewBlockedDesc: 'Die Benutzerverwaltung ist im Vorschaumodus nicht verfügbar. Beenden Sie die Vorschau, um zurückzukehren.',
     loadMembersError: 'Teilnehmer konnten nicht geladen werden.',
     membersUnavailable: 'Teilnehmerliste nicht verfügbar.',
+    refreshingRoster: 'Teilnehmerliste wird geprüft. Änderungen sind vorübergehend deaktiviert.',
+    staleRoster: 'Die Teilnehmerliste konnte nicht aktualisiert werden. Der letzte Stand wird angezeigt; Änderungen sind deaktiviert.',
     loadRolesError: 'Rollen konnten nicht geladen werden.',
     confirmRevokeRole: 'Diese spezifische Rollenzuweisung entfernen?',
     roleUpdateFailed: 'Rollenänderung fehlgeschlagen.',
@@ -308,6 +325,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Nicht verfügbares Konto',
     teamFilterAria: 'Nach Team filtern',
     allTeams: 'Alle Teams',
+    roleFilterAria: 'Nach Rolle filtern',
+    allRoles: 'Alle Rollen',
     clearFilters: 'Filter zurücksetzen',
     refresh: 'Aktualisieren',
     updated: 'Aktualisiert',
@@ -341,6 +360,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Grund für die Vorschau',
     cancel: 'Abbrechen',
     startPreview: 'Vorschau starten',
+    accountsTab: 'Lokale & Plattformkonten',
   },
   pl: {
     pageTitle: 'Użytkownicy i dostępy',
@@ -348,6 +368,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewBlockedDesc: 'Zarządzanie użytkownikami jest niedostępne w trybie podglądu. Zakończ podgląd, aby wrócić do administracji.',
     loadMembersError: 'Nie udało się załadować uczestników.',
     membersUnavailable: 'Lista uczestników jest niedostępna.',
+    refreshingRoster: 'Trwa sprawdzanie listy uczestników. Zmiany są tymczasowo wyłączone.',
+    staleRoster: 'Nie udało się odświeżyć listy. Wyświetlana jest ostatnia wczytana lista; zmiany są wyłączone.',
     loadRolesError: 'Nie udało się załadować ról.',
     confirmRevokeRole: 'Usunąć to konkretne przypisanie roli?',
     roleUpdateFailed: 'Zmiana roli nie powiodła się.',
@@ -393,6 +415,8 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     unavailableAccount: 'Niedostępne konto',
     teamFilterAria: 'Filtruj według zespołu',
     allTeams: 'Wszystkie zespoły',
+    roleFilterAria: 'Filtruj według roli',
+    allRoles: 'Wszystkie role',
     clearFilters: 'Wyczyść filtry',
     refresh: 'Odśwież',
     updated: 'Zaktualizowano',
@@ -426,6 +450,7 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     previewReason: 'Powód podglądu',
     cancel: 'Anuluj',
     startPreview: 'Uruchom podgląd',
+    accountsTab: 'Konta lokalne i platformowe',
   },
 };
 

@@ -202,6 +202,41 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
           ))
         )}
       </PrintSection>
+
+      {data.intakeChecklistSnapshot && (
+        <PrintSection
+          title={`${tr('Vstupní kontrolní seznam', 'Forensic Intake Checklist', 'Forensische Aufnahmeliste', 'Lista przyjęcia kryminalistycznego')} (${data.intakeChecklistSnapshot.templateTitle} · ${data.intakeChecklistSnapshot.version})`}
+        >
+          <PrintField
+            label={tr('Zapsáno', 'Recorded at', 'Erfasst am', 'Zapisano')}
+            value={at(data.intakeChecklistSnapshot.recordedAt)}
+          />
+          <table>
+            <thead>
+              <tr>
+                <th>{tr('Kontrolní krok', 'Checklist step', 'Prüfschritt', 'Krok kontrolny')}</th>
+                <th>{tr('Stav', 'Status', 'Status', 'Stan')}</th>
+                <th>{tr('Poznámka', 'Note', 'Hinweis', 'Uwaga')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.intakeChecklistSnapshot.answers.map((ans) => (
+                <tr key={ans.id}>
+                  <td>{(ans as Record<string, string | undefined>)[locale] ?? ans.en ?? ans.cs}</td>
+                  <td>
+                    {ans.state === 'DONE'
+                      ? t('lab.intake.done')
+                      : ans.state === 'NOT_APPLICABLE'
+                        ? t('lab.intake.na')
+                        : t('lab.intake.notDone')}
+                  </td>
+                  <td>{ans.note || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PrintSection>
+      )}
     </PrintSheet>
   );
 }

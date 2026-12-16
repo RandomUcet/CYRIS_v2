@@ -354,6 +354,19 @@ export function effectiveLicenceStatus(status: z.infer<typeof LicenceStatusSchem
   return 'VALID';
 }
 
+export function isLicenceExpiringSoon(
+  effectiveStatus: z.infer<typeof LicenceEffectiveStatusSchema> | null | undefined,
+  until: string | null | undefined,
+  exerciseDate: string | null | undefined,
+  windowDays = 30
+): boolean {
+  if (effectiveStatus !== 'VALID' || !until || !exerciseDate) return false;
+  if (!LicenceDateSchema.safeParse(until).success || !LicenceDateSchema.safeParse(exerciseDate).success) return false;
+  if (until < exerciseDate) return false;
+  const diffDays = (Date.parse(`${until}T00:00:00Z`) - Date.parse(`${exerciseDate}T00:00:00Z`)) / 86_400_000;
+  return diffDays >= 0 && diffDays <= windowDays;
+}
+
 /** Date of the exercise instant in its configured time zone, not the viewer/host date. */
 export function licenceExerciseDate(instant:Date,timeZone:string):string|null{
   if(!Number.isFinite(instant.getTime()))return null;
@@ -384,6 +397,7 @@ export const LicenceResponseSchema = z.object({
   visibility: z.string(),
   asOfDate: z.string().nullable(),
   effectiveStatus: LicenceEffectiveStatusSchema.nullable(),
+  expiringSoon: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -434,6 +448,8 @@ export interface RegistryListQueryInput {
   offset?: number;
   q?: string;
   provenance?: RegistryProvenance;
+  category?: string;
+  status?: string;
 }
 
 export interface RegistryPage<T> {

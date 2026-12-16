@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import type { SearchResultItem } from '@cyris/contracts';
 import {
   RefreshCw,
   Search,
@@ -14,11 +15,13 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Layers,
+  Link2,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { RelationshipGraph, type GraphNode } from '@/components/common/RelationshipGraph';
 import { RelationshipComposer } from '@/components/common/RelationshipComposer';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
+import { RecordIdentifier } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
 import {
   filterRelationships,
@@ -59,36 +62,134 @@ export default function DedicatedRelationshipsPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { currentUser, viewAs } = useAuth();
   return (
-    <RelationshipsWorkspace
-      key={JSON.stringify([eventId, currentUser?.user.id, viewAs?.id])}
-      eventId={eventId}
-    />
+    <Suspense fallback={null}>
+      <RelationshipsWorkspace
+        key={JSON.stringify([eventId, currentUser?.user.id, viewAs?.id])}
+        eventId={eventId}
+      />
+    </Suspense>
   );
 }
 
 function RelationshipsWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { locale } = usePreferences();
   const { isPlatformAdmin, hasPermission, viewAs } = useAuth();
   const copy = getRelationshipsCopy(locale);
 
   const [relationships, setRelationships] = useState<RelationshipRecord[]>([]);
   const [loadedEvent, setLoadedEvent] = useState('');
-  const [relationFilter, setRelationFilter] = useState('ALL');
-  const [entityFilter, setEntityFilter] = useState('ALL');
-  const [clusterMode, setClusterMode] = useState('ALL');
-  const [search, setSearch] = useState('');
+  const [relationFilter, setRelationFilter] = useState(() => searchParams.get('rel') || 'ALL');
+  const [entityFilter, setEntityFilter] = useState(() => searchParams.get('entity') || 'ALL');
+  const [clusterMode, setClusterMode] = useState(() => searchParams.get('cluster') || 'ALL');
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [mode, setMode] = useState<'GRAPH' | 'LIST'>('GRAPH');
+  const [mode, setMode] = useState<'GRAPH' | 'LIST'>(() => (searchParams.get('mode') === 'LIST' ? 'LIST' : 'GRAPH'));
   const [focus, setFocus] = useState<{ id: string; title: string } | null>(null);
-  const [hops, setHops] = useState<1 | 2>(1);
+  const [pendingFocusId, setPendingFocusId] = useState(() => searchParams.get('focus') ?? '');
+  const [hops, setHops] = useState<1 | 2>(() => (searchParams.get('hops') === '2' ? 2 : 1));
   const [page, setPage] = useState(1);
   const [selectedEntity, setSelectedEntity] = useState<RelationshipEndpointSummary | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerSource, setComposerSource] = useState<SearchResultItem | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState('');
+  const inspector = useRef<HTMLElement>(null);
+  const inspectorHeading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const detailOpener = useRef<HTMLElement | null>(null);
+  const focusInspector = useRef(false);
+
+  useEffect(() => {
+    if (!selectedEntity || !focusInspector.current) return;
+    focusInspector.current = false;
+    inspectorHeading.current?.focus();
+  }, [selectedEntity]);
+
+  function inspectRecord(record: RelationshipEndpointSummary) {
+    // At this breakpoint the inspector is below the graph or table, not alongside it.
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      const active = document.activeElement;
+      if (!inspector.current?.contains(active)) {
+        detailOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      }
+      focusInspector.current = true;
+    }
+    setSelectedEntity({ ...record });
+  }
+
+  function closeInspector() {
+    setSelectedEntity(null);
+    const opener = detailOpener.current;
+    detailOpener.current = null;
+    if (window.matchMedia('(max-width: 1040px)').matches) {
+      (opener?.isConnected && opener.getClientRects().length ? opener : searchInput.current)?.focus();
+    }
+  }
 
   const canCreate = !viewAs && (isPlatformAdmin || hasPermission('registry.relationship.manage', eventId));
+
+  async function handleRemoveRelationship(relationshipId: string) {
+    if (!canCreate || !relationshipId || removingId) return;
+    setRemovingId(relationshipId);
+    setRemoveError('');
+    try {
+      const res = await apiClient.removeRelationship(eventId, relationshipId);
+      if (!res.ok) {
+        setRemoveError(res.error || copy.removeFailed);
+        return;
+      }
+      setConfirmRemoveId(null);
+      setRevision((n) => n + 1);
+    } catch {
+      setRemoveError(copy.removeFailed);
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  function renderDeleteControl(relationshipId?: string) {
+    if (!canCreate || !relationshipId) return null;
+    if (confirmRemoveId === relationshipId) {
+      return (
+        <span className={styles.rowActions}>
+          <button
+            type="button"
+            className={styles.rowActionDangerBtn}
+            disabled={removingId === relationshipId}
+            onClick={() => void handleRemoveRelationship(relationshipId)}
+          >
+            {removingId === relationshipId ? copy.removing : copy.confirmRemove}
+          </button>
+          <button
+            type="button"
+            className={styles.rowActionBtn}
+            disabled={removingId === relationshipId}
+            onClick={() => setConfirmRemoveId(null)}
+          >
+            {copy.cancel}
+          </button>
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className={styles.rowActionBtn}
+        onClick={() => {
+          setRemoveError('');
+          setConfirmRemoveId(relationshipId);
+        }}
+      >
+        {copy.removeRelation}
+      </button>
+    );
+  }
 
   useEffect(() => {
     let active = true;
@@ -193,14 +294,59 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     setClusterMode('ALL');
     setSearch('');
     setFocus(null);
+    setPendingFocusId('');
   };
+
+  useEffect(() => {
+    if (!pendingFocusId || focus || endpointIndex.size === 0) return;
+    const known = endpointIndex.get(pendingFocusId);
+    if (known) {
+      setFocus({ id: known.id, title: known.title });
+      setSelectedEntity(known);
+      setPendingFocusId('');
+    }
+  }, [pendingFocusId, focus, endpointIndex]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (search.trim()) next.set('q', search.trim());
+    if (relationFilter !== 'ALL') next.set('rel', relationFilter);
+    if (entityFilter !== 'ALL') next.set('entity', entityFilter);
+    if (clusterMode !== 'ALL') next.set('cluster', clusterMode);
+    if (mode !== 'GRAPH') next.set('mode', mode);
+    const activeFocusId = focus?.id || pendingFocusId;
+    if (activeFocusId) next.set('focus', activeFocusId);
+    if (hops !== 1) next.set('hops', String(hops));
+    const qs = next.toString();
+    const current = searchParams.toString();
+    if (qs !== current) {
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+    // Sync filter state outward into the URL without re-running on query updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, relationFilter, entityFilter, clusterMode, mode, focus?.id, pendingFocusId, hops, pathname, router]);
 
   function focusRecord(endpoint: { id: string; title: string }) {
     setFocus(endpoint);
+    setPendingFocusId('');
     setClusterMode('ALL');
     setPage(1);
     const known = endpointIndex.get(endpoint.id);
-    if (known) setSelectedEntity(known);
+    if (known) inspectRecord(known);
+  }
+
+  function startLinkFromSelected(entity: RelationshipEndpointSummary) {
+    setComposerSource({
+      id: entity.id,
+      canonicalId: entity.id,
+      type: entity.type,
+      title: entity.title,
+      subtitle: entity.identifier || undefined,
+      eventId,
+      highlights: [],
+      tags: [],
+    });
+    setComposerOpen(true);
   }
 
   function handleGraphSelectNode(node: GraphNode | null) {
@@ -209,7 +355,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
       return;
     }
     const known = endpointIndex.get(node.id);
-    setSelectedEntity(
+    inspectRecord(
       known ?? {
         id: node.id,
         title: node.label,
@@ -234,7 +380,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
     const summary: RelationshipEndpointSummary = { ...endpoint, type: normType };
     return (
       <div className={styles.endpointCell}>
-        <button type="button" className={styles.endpointBtn} onClick={() => setSelectedEntity(summary)}>
+        <button type="button" className={styles.endpointBtn} onClick={() => inspectRecord(summary)}>
           <span className={styles.dot} style={{ background: color }} aria-hidden="true" />
           <span>{endpoint.title}</span>
         </button>
@@ -285,7 +431,10 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                 <button
                   type="button"
                   className={composerOpen ? 'btn btn-secondary' : 'btn btn-primary'}
-                  onClick={() => setComposerOpen((v) => !v)}
+                  onClick={() => {
+                    if (!composerOpen) setComposerSource(null);
+                    setComposerOpen((v) => !v);
+                  }}
                   aria-expanded={composerOpen}
                 >
                   {composerOpen ? <X size={14} /> : <Plus size={14} />}
@@ -308,7 +457,11 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
         <RelationshipComposer
           eventId={eventId}
           controlledOpen={composerOpen}
-          onOpenChange={setComposerOpen}
+          initialSource={composerSource}
+          onOpenChange={(nextOpen) => {
+            setComposerOpen(nextOpen);
+            if (!nextOpen) setComposerSource(null);
+          }}
           onCreated={() => setRevision((v) => v + 1)}
         />
 
@@ -317,6 +470,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
           <div className={styles.searchField}>
             <Search size={14} className={styles.searchIcon} aria-hidden="true" />
             <input
+              ref={searchInput}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -429,7 +583,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                   <option value={2}>{copy.twoHops}</option>
                 </select>
               </label>
-              <button type="button" className="btn btn-secondary" onClick={() => setFocus(null)} style={{ minHeight: '30px', fontSize: '12px' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => { setFocus(null); setPendingFocusId(''); }} style={{ minHeight: '30px', fontSize: '12px' }}>
                 {copy.wholeNetwork}
               </button>
             </div>
@@ -511,12 +665,13 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                                     type="button"
                                     className={styles.rowActionBtn}
                                     onClick={() =>
-                                      setSelectedEntity({ ...tgt, type: normalizeEntityType(tgt.type) })
+                                      inspectRecord({ ...tgt, type: normalizeEntityType(tgt.type) })
                                     }
                                   >
                                     {copy.inspect}
                                   </button>
                                 )}
+                                {renderDeleteControl(row.id)}
                               </div>
                             </td>
                           </tr>
@@ -551,14 +706,14 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
           </div>
 
           {/* Docked Entity Detail & Cluster Navigator Inspector */}
-          <aside className={styles.inspector} aria-label={copy.inspectorTitle}>
+          <aside ref={inspector} className={styles.inspector} aria-label={copy.inspectorTitle}>
             <div className={styles.inspectorHead}>
-              <h2>{copy.inspectorTitle}</h2>
+              <h2 ref={inspectorHeading} tabIndex={-1}>{copy.inspectorTitle}</h2>
               {selectedEntity && (
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => setSelectedEntity(null)}
+                  onClick={closeInspector}
                   aria-label={copy.closeInspector}
                   style={{ padding: '2px 5px', minHeight: '24px' }}
                 >
@@ -582,7 +737,9 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                     </div>
                     <h3 className={styles.selectedTitle}>{selectedEntity.title}</h3>
                     {selectedEntity.identifier && (
-                      <div className={styles.selectedId}>{selectedEntity.identifier}</div>
+                      <div style={{ marginTop: 4 }}>
+                        <RecordIdentifier id={selectedEntity.identifier} prefix="" />
+                      </div>
                     )}
                   </div>
 
@@ -595,6 +752,16 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                       <Crosshair size={13} />
                       {copy.exploreConnections}
                     </button>
+                    {canCreate && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => startLinkFromSelected(selectedEntity)}
+                      >
+                        <Link2 size={13} />
+                        {copy.linkFromSelected}
+                      </button>
+                    )}
                     {selectedHref ? (
                       <button
                         type="button"
@@ -605,9 +772,15 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                         {copy.openRecord}
                       </button>
                     ) : (
-                      <span className={styles.emptyHint}>{copy.noLinkedPage}</span>
+                      <div className={styles.unavailableNotice} role="status">{copy.noLinkedPage}</div>
                     )}
                   </div>
+
+                  {removeError && (
+                    <p role="alert" className={styles.removeErrorText}>
+                      {removeError}
+                    </p>
+                  )}
 
                   {/* Outgoing Connections */}
                   <div className={styles.connSection}>
@@ -628,15 +801,16 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectRecord({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
-                                  {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
+                                  → {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
                                   {entityTypeLabel(locale, normType)}
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>
                               </button>
+                              {renderDeleteControl(entry.edgeId)}
                             </li>
                           );
                         })}
@@ -663,15 +837,16 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               <button
                                 type="button"
                                 className={styles.connSelectBtn}
-                                onClick={() => setSelectedEntity({ ...entry.other, type: normType })}
+                                onClick={() => inspectRecord({ ...entry.other, type: normType })}
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
-                                  {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
+                                  ← {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
                                   {entityTypeLabel(locale, normType)}
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>
                               </button>
+                              {renderDeleteControl(entry.edgeId)}
                             </li>
                           );
                         })}
@@ -705,7 +880,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                           className={styles.hubCard}
                           onClick={() => {
                             const ep = endpointIndex.get(cluster.hubId);
-                            if (ep) setSelectedEntity(ep);
+                            if (ep) inspectRecord(ep);
                             if (allClusters.length > 1) setClusterMode(cluster.id);
                           }}
                         >

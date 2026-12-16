@@ -1,0 +1,1348 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { KeyRound, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import type {
+  AdminAccountCredentialResponse,
+  AdminAccountSourceFilter,
+  AdminAccountStatusFilter,
+  AdminAccountSummary,
+  AdminAccountValidityFilter,
+  AdminAccountValidityMode,
+  EventResponse,
+  RoleResponse,
+} from '@cyris/contracts';
+import { apiClient } from '@/lib/api-client';
+import { usePreferences } from '@/contexts/PreferencesContext';
+import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { DataTable, type Column } from '@/components/common/DataTable';
+import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
+import { resolveAdminLocale, type AdminLocale } from '@/app/admin/units/admin-units-copy';
+
+interface AccountsCopy {
+  heading: string;
+  subtitle: string;
+  createBtn: string;
+  searchAria: string;
+  searchPlaceholder: string;
+  statusFilter: string;
+  sourceFilter: string;
+  validityFilter: string;
+  all: string;
+  active: string;
+  disabled: string;
+  expired: string;
+  permanent: string;
+  temporary: string;
+  refresh: string;
+  totalLabel: (shown: number, total: number) => string;
+  colUser: string;
+  colSource: string;
+  colValidity: string;
+  colStatus: string;
+  colLastLogin: string;
+  colActions: string;
+  platformAdminTag: string;
+  yourAccount: string;
+  noLoginYet: string;
+  exercisesCount: (n: number) => string;
+  expiresPrefix: string;
+  noExpiry: string;
+  emptyTitle: string;
+  emptyDesc: string;
+  loadError: string;
+  actionActivate: string;
+  actionDisable: string;
+  actionValidity: string;
+  actionResetPassword: string;
+  actionRevokeSessions: string;
+  actionEnroll: string;
+  credentialsTitle: string;
+  credentialsHint: string;
+  copyPassword: string;
+  copied: string;
+  dismiss: string;
+  createTitle: string;
+  emailLabel: string;
+  displayNameLabel: string;
+  validityLabel: string;
+  hoursLabel: string;
+  optionalEnrollment: string;
+  exerciseLabel: string;
+  noInitialExercise: string;
+  unitLabel: string;
+  roleLabel: string;
+  selectUnit: string;
+  selectRole: string;
+  cancel: string;
+  save: string;
+  createSubmit: string;
+  validityModalTitle: string;
+  confirmDisableTitle: string;
+  confirmDisableDesc: (name: string) => string;
+  confirmResetTitle: string;
+  confirmResetDesc: (name: string) => string;
+  confirmRevokeTitle: string;
+  confirmRevokeDesc: (name: string) => string;
+  enrollTitle: string;
+  prevPage: string;
+  nextPage: string;
+  pageOf: (page: number, pages: number) => string;
+  statusUpdated: string;
+  sessionsRevoked: string;
+  enrolledSuccess: string;
+}
+
+const COPY: Record<AdminLocale, AccountsCopy> = {
+  cs: {
+    heading: 'Uživatelské účty platformy',
+    subtitle: 'Trvalé i dočasné lokální účty nezávislé na LDAP, správa životního cyklu a odvolání relací.',
+    createBtn: 'Nový lokální účet',
+    searchAria: 'Vyhledat účet',
+    searchPlaceholder: 'Jméno nebo e-mail…',
+    statusFilter: 'Stav účtu',
+    sourceFilter: 'Zdroj účtu',
+    validityFilter: 'Platnost účtu',
+    all: 'Vše',
+    active: 'Aktivní',
+    disabled: 'Deaktivovaný',
+    expired: 'Vypršelý',
+    permanent: 'Trvalý',
+    temporary: 'Dočasný',
+    refresh: 'Obnovit',
+    totalLabel: (shown, total) => `Zobrazeno ${shown} z ${total} účtů`,
+    colUser: 'Uživatel',
+    colSource: 'Zdroj',
+    colValidity: 'Platnost',
+    colStatus: 'Stav',
+    colLastLogin: 'Poslední přihlášení',
+    colActions: 'Akce',
+    platformAdminTag: 'Správce platformy',
+    yourAccount: 'Váš účet',
+    noLoginYet: 'Dosud nepřihlášen',
+    exercisesCount: (n) => `Cvičení: ${n}`,
+    expiresPrefix: 'Do:',
+    noExpiry: 'Bez časového omezení',
+    emptyTitle: 'Žádné odpovídající účty',
+    emptyDesc: 'Upravte vyhledávání nebo založte nový lokální účet.',
+    loadError: 'Seznam uživatelských účtů se nepodařilo načíst.',
+    actionActivate: 'Aktivovat',
+    actionDisable: 'Deaktivovat',
+    actionValidity: 'Platnost',
+    actionResetPassword: 'Obnovit heslo',
+    actionRevokeSessions: 'Odhlásit relace',
+    actionEnroll: 'Přiřadit do cvičení',
+    credentialsTitle: 'Jednorázové přihlašovací údaje',
+    credentialsHint: 'Heslo se zobrazuje pouze jednou a nikam se neukládá v čitelné podobě.',
+    copyPassword: 'Kopírovat heslo',
+    copied: 'Zkopírováno',
+    dismiss: 'Rozumím, skrýt',
+    createTitle: 'Vytvořit lokální uživatelský účet',
+    emailLabel: 'E-mail (přihlašovací identifikátor)',
+    displayNameLabel: 'Zobrazované jméno',
+    validityLabel: 'Režim platnosti',
+    hoursLabel: 'Doba platnosti (hodiny, 1–8760)',
+    optionalEnrollment: 'Volitelné počáteční zařazení do cvičení',
+    exerciseLabel: 'Cvičení',
+    noInitialExercise: 'Zatím nezařazovat do cvičení',
+    unitLabel: 'Jednotka / tým',
+    roleLabel: 'Role ve cvičení',
+    selectUnit: 'Vyberte jednotku…',
+    selectRole: 'Vyberte roli…',
+    cancel: 'Zrušit',
+    save: 'Uložit změnu',
+    createSubmit: 'Vytvořit účet',
+    validityModalTitle: 'Upravit platnost lokálního účtu',
+    confirmDisableTitle: 'Deaktivovat uživatelský účet',
+    confirmDisableDesc: (name) => `Opravdu deaktivovat účet „${name}“ a okamžitě ukončit všechny jeho aktivní relace?`,
+    confirmResetTitle: 'Vygenerovat nové heslo',
+    confirmResetDesc: (name) => `Účtu „${name}“ bude nastaveno nové heslo a stávající relace budou ukončeny.`,
+    confirmRevokeTitle: 'Ukončit aktivní relace',
+    confirmRevokeDesc: (name) => `Odhlásit uživatele „${name}“ ze všech aktivních prohlížečů?`,
+    enrollTitle: 'Zařadit účet do cvičení',
+    prevPage: 'Předchozí',
+    nextPage: 'Další',
+    pageOf: (page, pages) => `Strana ${page} z ${pages}`,
+    statusUpdated: 'Účet byl aktualizován.',
+    sessionsRevoked: 'Aktivní relace byly ukončeny.',
+    enrolledSuccess: 'Účet byl zařazen do cvičení.',
+  },
+  en: {
+    heading: 'Platform user accounts',
+    subtitle: 'Permanent and temporary local accounts independent of LDAP, lifecycle controls, and session revocation.',
+    createBtn: 'New local account',
+    searchAria: 'Search accounts',
+    searchPlaceholder: 'Name or email…',
+    statusFilter: 'Account status',
+    sourceFilter: 'Account source',
+    validityFilter: 'Account validity',
+    all: 'All',
+    active: 'Active',
+    disabled: 'Disabled',
+    expired: 'Expired',
+    permanent: 'Permanent',
+    temporary: 'Temporary',
+    refresh: 'Refresh',
+    totalLabel: (shown, total) => `Showing ${shown} of ${total} accounts`,
+    colUser: 'User',
+    colSource: 'Source',
+    colValidity: 'Validity',
+    colStatus: 'Status',
+    colLastLogin: 'Last sign-in',
+    colActions: 'Actions',
+    platformAdminTag: 'Platform admin',
+    yourAccount: 'Your account',
+    noLoginYet: 'Never signed in',
+    exercisesCount: (n) => `Exercises: ${n}`,
+    expiresPrefix: 'Expires:',
+    noExpiry: 'No expiration',
+    emptyTitle: 'No matching accounts',
+    emptyDesc: 'Adjust filters or create a new local account.',
+    loadError: 'Unable to load user accounts.',
+    actionActivate: 'Activate',
+    actionDisable: 'Disable',
+    actionValidity: 'Validity',
+    actionResetPassword: 'Reset password',
+    actionRevokeSessions: 'Revoke sessions',
+    actionEnroll: 'Assign to exercise',
+    credentialsTitle: 'One-time sign-in credentials',
+    credentialsHint: 'This password is shown only once and is not stored in plaintext.',
+    copyPassword: 'Copy password',
+    copied: 'Copied',
+    dismiss: 'Credentials saved, hide',
+    createTitle: 'Create local user account',
+    emailLabel: 'Email (sign-in identifier)',
+    displayNameLabel: 'Display name',
+    validityLabel: 'Validity mode',
+    hoursLabel: 'Lifetime (hours, 1–8760)',
+    optionalEnrollment: 'Optional initial exercise assignment',
+    exerciseLabel: 'Exercise',
+    noInitialExercise: 'Do not assign to an exercise yet',
+    unitLabel: 'Unit / team',
+    roleLabel: 'Exercise role',
+    selectUnit: 'Select unit…',
+    selectRole: 'Select role…',
+    cancel: 'Cancel',
+    save: 'Save changes',
+    createSubmit: 'Create account',
+    validityModalTitle: 'Update local account validity',
+    confirmDisableTitle: 'Disable user account',
+    confirmDisableDesc: (name) => `Disable account "${name}" and revoke all of its active sessions immediately?`,
+    confirmResetTitle: 'Reset local password',
+    confirmResetDesc: (name) => `Generate a new one-time password for "${name}" and revoke all active sessions?`,
+    confirmRevokeTitle: 'Revoke active sessions',
+    confirmRevokeDesc: (name) => `Sign "${name}" out from all active sessions?`,
+    enrollTitle: 'Assign account to exercise',
+    prevPage: 'Previous',
+    nextPage: 'Next',
+    pageOf: (page, pages) => `Page ${page} of ${pages}`,
+    statusUpdated: 'Account updated.',
+    sessionsRevoked: 'Active sessions revoked.',
+    enrolledSuccess: 'Account assigned to exercise.',
+  },
+  de: {
+    heading: 'Plattform-Benutzerkonten',
+    subtitle: 'Dauerhafte und temporäre lokale Konten unabhängig von LDAP, Lebenszyklusverwaltung und Sitzungswiderruf.',
+    createBtn: 'Neues lokales Konto',
+    searchAria: 'Konten durchsuchen',
+    searchPlaceholder: 'Name oder E-Mail…',
+    statusFilter: 'Kontostatus',
+    sourceFilter: 'Kontoquelle',
+    validityFilter: 'Gültigkeit',
+    all: 'Alle',
+    active: 'Aktiv',
+    disabled: 'Deaktiviert',
+    expired: 'Abgelaufen',
+    permanent: 'Dauerhaft',
+    temporary: 'Temporär',
+    refresh: 'Aktualisieren',
+    totalLabel: (shown, total) => `${shown} von ${total} Konten angezeigt`,
+    colUser: 'Benutzer',
+    colSource: 'Quelle',
+    colValidity: 'Gültigkeit',
+    colStatus: 'Status',
+    colLastLogin: 'Letzte Anmeldung',
+    colActions: 'Aktionen',
+    platformAdminTag: 'Plattform-Admin',
+    yourAccount: 'Ihr Konto',
+    noLoginYet: 'Noch nie angemeldet',
+    exercisesCount: (n) => `Übungen: ${n}`,
+    expiresPrefix: 'Bis:',
+    noExpiry: 'Unbefristet',
+    emptyTitle: 'Keine passenden Konten',
+    emptyDesc: 'Filter anpassen oder ein neues lokales Konto anlegen.',
+    loadError: 'Benutzerkonten konnten nicht geladen werden.',
+    actionActivate: 'Aktivieren',
+    actionDisable: 'Deaktivieren',
+    actionValidity: 'Gültigkeit',
+    actionResetPassword: 'Passwort zurücksetzen',
+    actionRevokeSessions: 'Sitzungen widerrufen',
+    actionEnroll: 'Übung zuweisen',
+    credentialsTitle: 'Einmalige Anmeldedaten',
+    credentialsHint: 'Dieses Passwort wird nur einmal angezeigt und nicht im Klartext gespeichert.',
+    copyPassword: 'Passwort kopieren',
+    copied: 'Kopiert',
+    dismiss: 'Gespeichert, ausblenden',
+    createTitle: 'Lokales Benutzerkonto erstellen',
+    emailLabel: 'E-Mail (Anmeldekennung)',
+    displayNameLabel: 'Anzeigename',
+    validityLabel: 'Gültigkeitsmodus',
+    hoursLabel: 'Laufzeit (Stunden, 1–8760)',
+    optionalEnrollment: 'Optionale erste Übungszuweisung',
+    exerciseLabel: 'Übung',
+    noInitialExercise: 'Noch keiner Übung zuweisen',
+    unitLabel: 'Einheit / Team',
+    roleLabel: 'Übungsrolle',
+    selectUnit: 'Einheit wählen…',
+    selectRole: 'Rolle wählen…',
+    cancel: 'Abbrechen',
+    save: 'Änderungen speichern',
+    createSubmit: 'Konto erstellen',
+    validityModalTitle: 'Gültigkeit des lokalen Kontos ändern',
+    confirmDisableTitle: 'Benutzerkonto deaktivieren',
+    confirmDisableDesc: (name) => `Konto „${name}“ deaktivieren und alle aktiven Sitzungen sofort widerrufen?`,
+    confirmResetTitle: 'Lokales Passwort zurücksetzen',
+    confirmResetDesc: (name) => `Neues Einmalpasswort für „${name}“ erzeugen und alle Sitzungen widerrufen?`,
+    confirmRevokeTitle: 'Aktive Sitzungen widerrufen',
+    confirmRevokeDesc: (name) => `„${name}“ von allen aktiven Sitzungen abmelden?`,
+    enrollTitle: 'Konto einer Übung zuweisen',
+    prevPage: 'Zurück',
+    nextPage: 'Weiter',
+    pageOf: (page, pages) => `Seite ${page} von ${pages}`,
+    statusUpdated: 'Konto aktualisiert.',
+    sessionsRevoked: 'Aktive Sitzungen widerrufen.',
+    enrolledSuccess: 'Konto der Übung zugewiesen.',
+  },
+  pl: {
+    heading: 'Konta użytkowników platformy',
+    subtitle: 'Stałe i tymczasowe konta lokalne niezależne od LDAP, zarządzanie cyklem życia oraz unieważnianie sesji.',
+    createBtn: 'Nowe konto lokalne',
+    searchAria: 'Szukaj kont',
+    searchPlaceholder: 'Imię lub e-mail…',
+    statusFilter: 'Status konta',
+    sourceFilter: 'Źródło konta',
+    validityFilter: 'Ważność konta',
+    all: 'Wszystkie',
+    active: 'Aktywne',
+    disabled: 'Wyłączone',
+    expired: 'Wygasłe',
+    permanent: 'Stałe',
+    temporary: 'Tymczasowe',
+    refresh: 'Odśwież',
+    totalLabel: (shown, total) => `Wyświetlono ${shown} z ${total} kont`,
+    colUser: 'Użytkownik',
+    colSource: 'Źródło',
+    colValidity: 'Ważność',
+    colStatus: 'Status',
+    colLastLogin: 'Ostatnie logowanie',
+    colActions: 'Akcje',
+    platformAdminTag: 'Admin platformy',
+    yourAccount: 'Twoje konto',
+    noLoginYet: 'Brak logowań',
+    exercisesCount: (n) => `Ćwiczenia: ${n}`,
+    expiresPrefix: 'Do:',
+    noExpiry: 'Bezterminowo',
+    emptyTitle: 'Brak pasujących kont',
+    emptyDesc: 'Zmień filtry lub utwórz nowe konto lokalne.',
+    loadError: 'Nie udało się pobrać listy kont.',
+    actionActivate: 'Aktywuj',
+    actionDisable: 'Wyłącz',
+    actionValidity: 'Ważność',
+    actionResetPassword: 'Resetuj hasło',
+    actionRevokeSessions: 'Wyloguj sesje',
+    actionEnroll: 'Przypisz do ćwiczenia',
+    credentialsTitle: 'Jednorazowe dane logowania',
+    credentialsHint: 'Hasło jest widoczne tylko raz i nie jest przechowywane w postaci jawnej.',
+    copyPassword: 'Kopiuj hasło',
+    copied: 'Skopiowano',
+    dismiss: 'Zapisano, ukryj',
+    createTitle: 'Utwórz lokalne konto użytkownika',
+    emailLabel: 'E-mail (identyfikator logowania)',
+    displayNameLabel: 'Nazwa wyświetlana',
+    validityLabel: 'Tryb ważności',
+    hoursLabel: 'Okres ważności (godziny, 1–8760)',
+    optionalEnrollment: 'Opcjonalne wstępne przypisanie do ćwiczenia',
+    exerciseLabel: 'Ćwiczenie',
+    noInitialExercise: 'Nie przypisuj jeszcze do ćwiczenia',
+    unitLabel: 'Jednostka / zespół',
+    roleLabel: 'Rola w ćwiczeniu',
+    selectUnit: 'Wybierz jednostkę…',
+    selectRole: 'Wybierz rolę…',
+    cancel: 'Anuluj',
+    save: 'Zapisz zmiany',
+    createSubmit: 'Utwórz konto',
+    validityModalTitle: 'Zmień ważność konta lokalnego',
+    confirmDisableTitle: 'Wyłącz konto użytkownika',
+    confirmDisableDesc: (name) => `Czy na pewno wyłączyć konto „${name}” i natychmiast zakończyć wszystkie jego sesje?`,
+    confirmResetTitle: 'Wygeneruj nowe hasło',
+    confirmResetDesc: (name) => `Wygenerować nowe hasło jednorazowe dla „${name}” i wylogować aktywne sesje?`,
+    confirmRevokeTitle: 'Unieważnij aktywne sesje',
+    confirmRevokeDesc: (name) => `Wylogować użytkownika „${name}” ze wszystkich aktywnych sesji?`,
+    enrollTitle: 'Przypisz konto do ćwiczenia',
+    prevPage: 'Poprzednia',
+    nextPage: 'Następna',
+    pageOf: (page, pages) => `Strona ${page} z ${pages}`,
+    statusUpdated: 'Konto zostało zaktualizowane.',
+    sessionsRevoked: 'Aktywne sesje zostały unieważnione.',
+    enrolledSuccess: 'Konto przypisano do ćwiczenia.',
+  },
+};
+
+export function AdminAccountsManager({
+  actorId,
+  events,
+  onChanged,
+}: {
+  actorId: string;
+  events: EventResponse[];
+  onChanged: () => void;
+}) {
+  const { locale, formatTime } = usePreferences();
+  const formatStamp = (value: string) => formatTime(value);
+  const copy = COPY[resolveAdminLocale(locale)];
+
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<AdminAccountStatusFilter>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<AdminAccountSourceFilter>('ALL');
+  const [validityFilter, setValidityFilter] = useState<AdminAccountValidityFilter>('ALL');
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
+
+  const [items, setItems] = useState<AdminAccountSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [revision, setRevision] = useState(0);
+
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [credentials, setCredentials] = useState<AdminAccountCredentialResponse | null>(null);
+  const [copiedPwd, setCopiedPwd] = useState(false);
+
+  // Create modal state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createEmail, setCreateEmail] = useState('');
+  const [createName, setCreateName] = useState('');
+  const [createMode, setCreateMode] = useState<AdminAccountValidityMode>('PERMANENT');
+  const [createHours, setCreateHours] = useState(72);
+  const [createEventId, setCreateEventId] = useState('');
+  const [createUnitId, setCreateUnitId] = useState('');
+  const [createRoleId, setCreateRoleId] = useState('');
+  const [eventUnits, setEventUnits] = useState<Array<{ id: string; name: string }>>([]);
+  const [eventRoles, setEventRoles] = useState<Array<{ id: string; name: string }>>([]);
+
+  // Confirm / Edit modals
+  const [confirmState, setConfirmState] = useState<
+    | { kind: 'disable'; account: AdminAccountSummary }
+    | { kind: 'reset'; account: AdminAccountSummary }
+    | { kind: 'revoke'; account: AdminAccountSummary }
+    | null
+  >(null);
+  const [validityTarget, setValidityTarget] = useState<AdminAccountSummary | null>(null);
+  const [editMode, setEditMode] = useState<AdminAccountValidityMode>('PERMANENT');
+  const [editHours, setEditHours] = useState(72);
+
+  const [enrollTarget, setEnrollTarget] = useState<AdminAccountSummary | null>(null);
+  const [enrollEventId, setEnrollEventId] = useState('');
+  const [enrollUnitId, setEnrollUnitId] = useState('');
+  const [enrollRoleId, setEnrollRoleId] = useState('');
+
+  const lockRef = useRef(false);
+
+  useDialogAccessibility(createOpen, () => {
+    if (!busy) setCreateOpen(false);
+  });
+  useDialogAccessibility(Boolean(confirmState), () => {
+    if (!busy) setConfirmState(null);
+  });
+  useDialogAccessibility(Boolean(validityTarget), () => {
+    if (!busy) setValidityTarget(null);
+  });
+  useDialogAccessibility(Boolean(enrollTarget), () => {
+    if (!busy) setEnrollTarget(null);
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    const timer = window.setTimeout(() => {
+      void apiClient
+        .listAdminAccounts(
+          {
+            q: query.trim() || undefined,
+            status: statusFilter,
+            source: sourceFilter,
+            validity: validityFilter,
+            page,
+            pageSize,
+          },
+          controller.signal
+        )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          if (!res.ok || !res.data) {
+            setLoadError(res.error || copy.loadError);
+            setItems([]);
+            setTotal(0);
+            return;
+          }
+          setItems(res.data.items);
+          setTotal(res.data.total);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLoadError(copy.loadError);
+            setItems([]);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, query.trim() ? 180 : 0);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query, statusFilter, sourceFilter, validityFilter, page, revision, copy.loadError]);
+
+  const activeEvents = events.filter((ev) => !['CLOSED', 'ARCHIVED'].includes(ev.status));
+  const selectedExerciseId = createOpen ? createEventId : enrollTarget ? enrollEventId : '';
+
+  useEffect(() => {
+    setEventUnits([]);
+    setEventRoles([]);
+    if (!selectedExerciseId) return;
+    const controller = new AbortController();
+    void Promise.all([
+      apiClient.getUnits(selectedExerciseId),
+      apiClient.getRoles(selectedExerciseId, controller.signal),
+    ]).then(([unitsRes, rolesRes]) => {
+      if (controller.signal.aborted) return;
+      if (unitsRes.ok && Array.isArray(unitsRes.data)) {
+        setEventUnits(unitsRes.data.filter((u) => !u.archivedAt).map((u) => ({ id: u.id, name: u.name })));
+      }
+      if (rolesRes.ok && Array.isArray(rolesRes.data)) {
+        setEventRoles(
+          (rolesRes.data as RoleResponse[])
+            .filter((r) => r.eventId === selectedExerciseId && (r.permissions?.length ?? 1) > 0)
+            .map((r) => ({ id: r.id, name: r.name }))
+        );
+      }
+    });
+    return () => controller.abort();
+  }, [selectedExerciseId]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    setActionError('');
+    setBanner('');
+    try {
+      const payload = {
+        email: createEmail.trim(),
+        displayName: createName.trim(),
+        validityMode: createMode,
+        ...(createMode === 'TEMPORARY' ? { validHours: createHours } : {}),
+        ...(createEventId && createUnitId && createRoleId
+          ? { eventId: createEventId, unitId: createUnitId, roleId: createRoleId }
+          : {}),
+      };
+      const res = await apiClient.createAdminLocalAccount(payload);
+      if (!res.ok || !res.data) {
+        setActionError(res.error || copy.loadError);
+        return;
+      }
+      setCredentials(res.data);
+      setCopiedPwd(false);
+      setCreateOpen(false);
+      setCreateEmail('');
+      setCreateName('');
+      setCreateEventId('');
+      setCreateUnitId('');
+      setCreateRoleId('');
+      setPage(1);
+      setRevision((v) => v + 1);
+      onChanged();
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleActivate(account: AdminAccountSummary) {
+    if (lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    setActionError('');
+    setBanner('');
+    try {
+      const res = await apiClient.updateAdminAccount(account.id, { status: 'ACTIVE' });
+      if (!res.ok) {
+        setActionError(res.error || copy.loadError);
+        return;
+      }
+      setBanner(copy.statusUpdated);
+      setRevision((v) => v + 1);
+      onChanged();
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmedAction() {
+    if (!confirmState || lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    setActionError('');
+    setBanner('');
+    try {
+      if (confirmState.kind === 'disable') {
+        const res = await apiClient.updateAdminAccount(confirmState.account.id, { status: 'DISABLED' });
+        if (!res.ok) {
+          setActionError(res.error || copy.loadError);
+          return;
+        }
+        setBanner(copy.statusUpdated);
+      } else if (confirmState.kind === 'reset') {
+        const res = await apiClient.resetAdminAccountPassword(confirmState.account.id);
+        if (!res.ok || !res.data) {
+          setActionError(res.error || copy.loadError);
+          return;
+        }
+        setCredentials(res.data);
+        setCopiedPwd(false);
+      } else {
+        const res = await apiClient.revokeAdminAccountSessions(confirmState.account.id);
+        if (!res.ok) {
+          setActionError(res.error || copy.loadError);
+          return;
+        }
+        setBanner(copy.sessionsRevoked);
+      }
+      setConfirmState(null);
+      setRevision((v) => v + 1);
+      onChanged();
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveValidity(e: React.FormEvent) {
+    e.preventDefault();
+    if (!validityTarget || lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    setActionError('');
+    setBanner('');
+    try {
+      const res = await apiClient.updateAdminAccount(validityTarget.id, {
+        validityMode: editMode,
+        ...(editMode === 'TEMPORARY' ? { validHours: editHours } : {}),
+      });
+      if (!res.ok) {
+        setActionError(res.error || copy.loadError);
+        return;
+      }
+      setValidityTarget(null);
+      setBanner(copy.statusUpdated);
+      setRevision((v) => v + 1);
+      onChanged();
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleEnrollSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!enrollTarget || !enrollEventId || !enrollUnitId || !enrollRoleId || lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    setActionError('');
+    setBanner('');
+    try {
+      const res = await apiClient.assignAdminAccountMembership(enrollTarget.id, {
+        eventId: enrollEventId,
+        unitId: enrollUnitId,
+        roleId: enrollRoleId,
+      });
+      if (!res.ok) {
+        setActionError(res.error || copy.loadError);
+        return;
+      }
+      setEnrollTarget(null);
+      setEnrollEventId('');
+      setEnrollUnitId('');
+      setEnrollRoleId('');
+      setBanner(copy.enrolledSuccess);
+      setRevision((v) => v + 1);
+      onChanged();
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  const columns: Column<AdminAccountSummary>[] = [
+    {
+      header: copy.colUser,
+      accessor: (row) => (
+        <div style={{ display: 'grid', gap: 2 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <strong>{row.displayName}</strong>
+            {row.isPlatformAdmin && <span className="badge badge-warning">{copy.platformAdminTag}</span>}
+            {row.id === actorId && <span className="badge badge-neutral">{copy.yourAccount}</span>}
+          </div>
+          <small style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{row.email}</small>
+          <small style={{ color: 'var(--text-muted)' }}>{copy.exercisesCount(row.membershipCount)}</small>
+        </div>
+      ),
+    },
+    {
+      header: copy.colSource,
+      accessor: (row) => (
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {row.sources.length ? row.sources.map((src) => (
+            <span key={src} className="badge badge-neutral">{src}</span>
+          )) : '—'}
+        </div>
+      ),
+    },
+    {
+      header: copy.colValidity,
+      accessor: (row) => (
+        <div style={{ display: 'grid', gap: 2 }}>
+          <span className={`badge ${row.validity === 'PERMANENT' ? 'badge-success' : 'badge-neutral'}`}>
+            {row.validity === 'PERMANENT' ? copy.permanent : copy.temporary}
+          </span>
+          <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+            {row.expiresAt ? `${copy.expiresPrefix} ${formatStamp(row.expiresAt)}` : copy.noExpiry}
+          </small>
+        </div>
+      ),
+    },
+    {
+      header: copy.colStatus,
+      accessor: (row) => (
+        <span
+          className={`badge ${
+            row.effectiveStatus === 'ACTIVE'
+              ? 'badge-success'
+              : row.effectiveStatus === 'EXPIRED'
+                ? 'badge-warning'
+                : 'badge-danger'
+          }`}
+        >
+          {row.effectiveStatus === 'ACTIVE'
+            ? copy.active
+            : row.effectiveStatus === 'EXPIRED'
+              ? copy.expired
+              : copy.disabled}
+        </span>
+      ),
+    },
+    {
+      header: copy.colLastLogin,
+      accessor: (row) => (
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+          {row.lastLoginAt ? formatStamp(row.lastLoginAt) : copy.noLoginYet}
+        </span>
+      ),
+    },
+    {
+      header: copy.colActions,
+      accessor: (row) => {
+        const isLocal = row.sources.includes('LOCAL');
+        return (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {row.status === 'ACTIVE' ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy || row.id === actorId}
+                onClick={() => setConfirmState({ kind: 'disable', account: row })}
+              >
+                {copy.actionDisable}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => void handleToggleActivate(row)}
+              >
+                {copy.actionActivate}
+              </button>
+            )}
+            {isLocal && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setValidityTarget(row);
+                    setEditMode(row.validity);
+                    setEditHours(72);
+                  }}
+                >
+                  {copy.actionValidity}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => setConfirmState({ kind: 'reset', account: row })}
+                >
+                  <KeyRound size={13} />
+                  {copy.actionResetPassword}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy}
+              onClick={() => setConfirmState({ kind: 'revoke', account: row })}
+            >
+              {copy.actionRevokeSessions}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy || activeEvents.length === 0}
+              onClick={() => {
+                setEnrollTarget(row);
+                setEnrollEventId(activeEvents[0]?.id ?? '');
+                setEnrollUnitId('');
+                setEnrollRoleId('');
+              }}
+            >
+              <UserPlus size={13} />
+              {copy.actionEnroll}
+            </button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  return (
+    <section className="preview-access" aria-label={copy.heading}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+        <div>
+          <h2 style={{ margin: 0 }}>{copy.heading}</h2>
+          <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: 13 }}>{copy.subtitle}</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy}
+          onClick={() => {
+            setActionError('');
+            setCreateOpen(true);
+          }}
+        >
+          <Plus size={15} />
+          {copy.createBtn}
+        </button>
+      </div>
+
+      {credentials && (
+        <div
+          role="status"
+          style={{
+            padding: 14,
+            marginBottom: 14,
+            border: '1px solid var(--accent-primary, #E15C19)',
+            background: 'var(--bg-elevated, var(--color-surface-elevated))',
+            borderRadius: 6,
+            display: 'grid',
+            gap: 6,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={16} />
+            <strong>{copy.credentialsTitle}</strong>
+          </div>
+          <p style={{ margin: 0, fontSize: 13 }}>{copy.credentialsHint}</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontSize: 13 }}>
+            <span><strong>{credentials.account.email}</strong></span>
+            <span>
+              ({credentials.account.validity === 'PERMANENT' ? copy.permanent : copy.temporary}
+              {credentials.account.expiresAt ? ` · ${formatStamp(credentials.account.expiresAt)}` : ''})
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <code style={{ padding: '4px 8px', background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', overflowWrap: 'anywhere' }}>
+              {credentials.password}
+            </code>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                void navigator.clipboard?.writeText(credentials.password).then(() => setCopiedPwd(true)).catch(() => undefined);
+              }}
+            >
+              {copiedPwd ? copy.copied : copy.copyPassword}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setCredentials(null)}>
+              {copy.dismiss}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {banner && <p role="status" className="roster-caption">{banner}</p>}
+      {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+
+      <div className="roster-toolbar">
+        <label className="roster-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            aria-label={copy.searchAria}
+            placeholder={copy.searchPlaceholder}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
+          />
+        </label>
+        <select
+          aria-label={copy.sourceFilter}
+          value={sourceFilter}
+          onChange={(e) => {
+            setSourceFilter(e.target.value as AdminAccountSourceFilter);
+            setPage(1);
+          }}
+        >
+          <option value="ALL">{copy.sourceFilter}: {copy.all}</option>
+          <option value="LOCAL">LOCAL</option>
+          <option value="LDAP">LDAP</option>
+          <option value="OIDC">OIDC</option>
+        </select>
+        <select
+          aria-label={copy.validityFilter}
+          value={validityFilter}
+          onChange={(e) => {
+            setValidityFilter(e.target.value as AdminAccountValidityFilter);
+            setPage(1);
+          }}
+        >
+          <option value="ALL">{copy.validityFilter}: {copy.all}</option>
+          <option value="PERMANENT">{copy.permanent}</option>
+          <option value="TEMPORARY">{copy.temporary}</option>
+        </select>
+        <select
+          aria-label={copy.statusFilter}
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value as AdminAccountStatusFilter);
+            setPage(1);
+          }}
+        >
+          <option value="ALL">{copy.statusFilter}: {copy.all}</option>
+          <option value="ACTIVE">{copy.active}</option>
+          <option value="DISABLED">{copy.disabled}</option>
+          <option value="EXPIRED">{copy.expired}</option>
+        </select>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={loading || busy}
+          onClick={() => setRevision((v) => v + 1)}
+        >
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          {copy.refresh}
+        </button>
+      </div>
+
+      <p className="roster-caption">{copy.totalLabel(items.length, total)}</p>
+
+      {loading && items.length === 0 ? (
+        <LoadingState />
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={() => setRevision((v) => v + 1)} />
+      ) : items.length === 0 ? (
+        <EmptyState icon={<ShieldAlert size={28} />} title={copy.emptyTitle} description={copy.emptyDesc} />
+      ) : (
+        <>
+          <DataTable
+            columns={columns}
+            data={items}
+            keyField="id"
+            pageSize={pageSize}
+            emptyTitle={copy.emptyTitle}
+            emptyDescription={copy.emptyDesc}
+          />
+          {totalPages > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                {copy.prevPage}
+              </button>
+              <span style={{ fontSize: 13 }}>{copy.pageOf(page, totalPages)}</span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                {copy.nextPage}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {createOpen && (
+        <div className="modal-backdrop">
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="create-account-title" style={{ maxWidth: 560 }}>
+            <div className="modal-header">
+              <h2 id="create-account-title">{copy.createTitle}</h2>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setCreateOpen(false)} aria-label={copy.cancel}>
+                ×
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreate(e)} style={{ display: 'grid', gap: 12 }}>
+              <label className="form-label">
+                {copy.emailLabel}
+                <input
+                  type="email"
+                  required
+                  maxLength={255}
+                  className="input-field"
+                  style={{ width: '100%' }}
+                  value={createEmail}
+                  disabled={busy}
+                  onChange={(e) => setCreateEmail(e.target.value)}
+                />
+              </label>
+              <label className="form-label">
+                {copy.displayNameLabel}
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={100}
+                  className="input-field"
+                  style={{ width: '100%' }}
+                  value={createName}
+                  disabled={busy}
+                  onChange={(e) => setCreateName(e.target.value)}
+                />
+              </label>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+                <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="create-validity"
+                    checked={createMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setCreateMode('PERMANENT')}
+                  />
+                  {copy.permanent}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="create-validity"
+                    checked={createMode === 'TEMPORARY'}
+                    disabled={busy}
+                    onChange={() => setCreateMode('TEMPORARY')}
+                  />
+                  {copy.temporary}
+                </label>
+              </fieldset>
+              {createMode === 'TEMPORARY' && (
+                <label className="form-label">
+                  {copy.hoursLabel}
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={8760}
+                    className="input-field"
+                    style={{ width: '100%' }}
+                    value={createHours}
+                    disabled={busy}
+                    onChange={(e) => setCreateHours(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {activeEvents.length > 0 && (
+                <div style={{ display: 'grid', gap: 8, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
+                  <strong style={{ fontSize: 12 }}>{copy.optionalEnrollment}</strong>
+                  <label className="form-label">
+                    {copy.exerciseLabel}
+                    <select
+                      className="input-field"
+                      style={{ width: '100%' }}
+                      value={createEventId}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setCreateEventId(e.target.value);
+                        setCreateUnitId('');
+                        setCreateRoleId('');
+                      }}
+                    >
+                      <option value="">{copy.noInitialExercise}</option>
+                      {activeEvents.map((ev) => (
+                        <option key={ev.id} value={ev.id}>{ev.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {createEventId && (
+                    <>
+                      <label className="form-label">
+                        {copy.unitLabel}
+                        <select
+                          required
+                          className="input-field"
+                          style={{ width: '100%' }}
+                          value={createUnitId}
+                          disabled={busy}
+                          onChange={(e) => setCreateUnitId(e.target.value)}
+                        >
+                          <option value="">{copy.selectUnit}</option>
+                          {eventUnits.map((u) => (
+                            <option key={u.id} value={u.id}>{u.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-label">
+                        {copy.roleLabel}
+                        <select
+                          required
+                          className="input-field"
+                          style={{ width: '100%' }}
+                          value={createRoleId}
+                          disabled={busy}
+                          onChange={(e) => setCreateRoleId(e.target.value)}
+                        >
+                          <option value="">{copy.selectRole}</option>
+                          {eventRoles.map((r) => (
+                            <option key={r.id} value={r.id}>{r.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+              {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setCreateOpen(false)}>
+                  {copy.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    busy ||
+                    !createEmail.trim() ||
+                    createName.trim().length < 3 ||
+                    (Boolean(createEventId) && (!createUnitId || !createRoleId))
+                  }
+                >
+                  {copy.createSubmit}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {validityTarget && (
+        <div className="modal-backdrop">
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-validity-title" style={{ maxWidth: 460 }}>
+            <div className="modal-header">
+              <h2 id="edit-validity-title">{copy.validityModalTitle}</h2>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setValidityTarget(null)} aria-label={copy.cancel}>
+                ×
+              </button>
+            </div>
+            <p><strong>{validityTarget.displayName}</strong> · {validityTarget.email}</p>
+            <form onSubmit={(e) => void handleSaveValidity(e)} style={{ display: 'grid', gap: 12 }}>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+                <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="edit-validity"
+                    checked={editMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setEditMode('PERMANENT')}
+                  />
+                  {copy.permanent}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="edit-validity"
+                    checked={editMode === 'TEMPORARY'}
+                    disabled={busy}
+                    onChange={() => setEditMode('TEMPORARY')}
+                  />
+                  {copy.temporary}
+                </label>
+              </fieldset>
+              {editMode === 'TEMPORARY' && (
+                <label className="form-label">
+                  {copy.hoursLabel}
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={8760}
+                    className="input-field"
+                    style={{ width: '100%' }}
+                    value={editHours}
+                    disabled={busy}
+                    onChange={(e) => setEditHours(Number(e.target.value))}
+                  />
+                </label>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setValidityTarget(null)}>
+                  {copy.cancel}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {copy.save}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {enrollTarget && (
+        <div className="modal-backdrop">
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="enroll-account-title" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <h2 id="enroll-account-title">{copy.enrollTitle}</h2>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEnrollTarget(null)} aria-label={copy.cancel}>
+                ×
+              </button>
+            </div>
+            <p><strong>{enrollTarget.displayName}</strong> · {enrollTarget.email}</p>
+            <form onSubmit={(e) => void handleEnrollSubmit(e)} style={{ display: 'grid', gap: 12 }}>
+              <label className="form-label">
+                {copy.exerciseLabel}
+                <select
+                  required
+                  className="input-field"
+                  style={{ width: '100%' }}
+                  value={enrollEventId}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setEnrollEventId(e.target.value);
+                    setEnrollUnitId('');
+                    setEnrollRoleId('');
+                  }}
+                >
+                  {activeEvents.map((ev) => (
+                    <option key={ev.id} value={ev.id}>{ev.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label">
+                {copy.unitLabel}
+                <select
+                  required
+                  className="input-field"
+                  style={{ width: '100%' }}
+                  value={enrollUnitId}
+                  disabled={busy}
+                  onChange={(e) => setEnrollUnitId(e.target.value)}
+                >
+                  <option value="">{copy.selectUnit}</option>
+                  {eventUnits.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-label">
+                {copy.roleLabel}
+                <select
+                  required
+                  className="input-field"
+                  style={{ width: '100%' }}
+                  value={enrollRoleId}
+                  disabled={busy}
+                  onChange={(e) => setEnrollRoleId(e.target.value)}
+                >
+                  <option value="">{copy.selectRole}</option>
+                  {eventRoles.map((r) => (
+                    <option key={r.id} value={r.id}>{r.name}</option>
+                  ))}
+                </select>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setEnrollTarget(null)}>
+                  {copy.cancel}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={busy || !enrollEventId || !enrollUnitId || !enrollRoleId}>
+                  {copy.save}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {confirmState && (
+        <div className="modal-backdrop">
+          <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-account-action-title" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <h2 id="confirm-account-action-title">
+                {confirmState.kind === 'disable'
+                  ? copy.confirmDisableTitle
+                  : confirmState.kind === 'reset'
+                    ? copy.confirmResetTitle
+                    : copy.confirmRevokeTitle}
+              </h2>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirmState(null)} aria-label={copy.cancel}>
+                ×
+              </button>
+            </div>
+            <p>
+              {confirmState.kind === 'disable'
+                ? copy.confirmDisableDesc(confirmState.account.displayName)
+                : confirmState.kind === 'reset'
+                  ? copy.confirmResetDesc(confirmState.account.displayName)
+                  : copy.confirmRevokeDesc(confirmState.account.displayName)}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirmState(null)}>
+                {copy.cancel}
+              </button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleConfirmedAction()}>
+                {confirmState.kind === 'disable'
+                  ? copy.actionDisable
+                  : confirmState.kind === 'reset'
+                    ? copy.actionResetPassword
+                    : copy.actionRevokeSessions}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

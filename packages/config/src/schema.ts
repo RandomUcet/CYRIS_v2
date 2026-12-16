@@ -6,6 +6,23 @@ export const SmtpMailboxSchema = z.string().email().max(254);
 const optionalSmtpAddress = z.preprocess(emptyToUndefined, SmtpMailboxSchema.optional());
 const captureHosts = new Set(['localhost', '127.0.0.1', '::1', 'mailpit']);
 
+/** Explicit additional browser origins; never infer trust from request headers. */
+export function trustedWebOrigins(publicWebUrl: string, additional?: string, production = false): string[] {
+  const canonical = new URL(publicWebUrl).origin;
+  if (additional === undefined || additional === '') return [canonical];
+  const entries = additional.split(',').map(value => value.trim());
+  if (entries.length > 16) throw new Error('At most 16 explicit web origins are supported');
+  const validate = (value: string): string => {
+    const url = new URL(value);
+    if (value.includes('*') || url.origin !== value || !['https:', 'http:'].includes(url.protocol)
+      || (production && url.protocol !== 'https:')) {
+      throw new Error('Use exact HTTP(S) origins without paths, credentials, wildcards or query strings; production requires HTTPS');
+    }
+    return url.origin;
+  };
+  return [...new Set([validate(canonical), ...entries.map(validate)])];
+}
+
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(4000),
@@ -54,6 +71,7 @@ export const EnvSchema = z.object({
 
   // Public Web App URL
   PUBLIC_WEB_URL: z.string().default('http://localhost:3000'),
+  CYRIS_ALLOWED_ORIGINS: z.preprocess(emptyToUndefined, z.string().max(4096).optional()),
 }).transform((config) => {
   const mode = config.SMTP_MODE ?? (config.NODE_ENV === 'production' ? 'disabled' : 'capture');
   return {
@@ -67,6 +85,13 @@ export const EnvSchema = z.object({
 }).superRefine((config, ctx) => {
   const issue = (key: string, message: string) => ctx.addIssue({ code: 'custom', path: [key], message });
   const { SMTP_MODE: mode, SMTP_HOST: host, SMTP_USER: user, SMTP_PASSWORD: password } = config;
+  if (config.CYRIS_ALLOWED_ORIGINS !== undefined) {
+    try {
+      trustedWebOrigins(config.PUBLIC_WEB_URL, config.CYRIS_ALLOWED_ORIGINS, config.NODE_ENV === 'production');
+    } catch {
+      issue('CYRIS_ALLOWED_ORIGINS', 'Configure up to 16 exact HTTP(S) origins, without wildcards, credentials, paths or query strings; production requires HTTPS');
+    }
+  }
 
   if (mode === 'capture') {
     if (config.NODE_ENV === 'production') issue('SMTP_MODE', 'Capture is only available outside production');

@@ -14,6 +14,25 @@ interface ReadinessRecord {
 
 const EMPTY_RECORD: ReadinessRecord = { scope: '', snapshot: null, stale: false };
 
+const DEFCON_CHANNEL = 'cyris-defcon-sync';
+const DEFCON_PING_KEY = 'cyris.defcon.ping';
+
+/** Notifies same-tab and cross-tab listeners to refresh readiness immediately. */
+export function broadcastDefconUpdate(eventId: string): void {
+  if (typeof window === 'undefined' || !eventId) return;
+  window.dispatchEvent(new Event('cyris:defcon-updated'));
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(DEFCON_CHANNEL);
+      channel.postMessage({ eventId, at: Date.now() });
+      channel.close();
+    }
+  } catch {}
+  try {
+    window.localStorage.setItem(DEFCON_PING_KEY, JSON.stringify({ eventId, at: Date.now() }));
+  } catch {}
+}
+
 export function useDefconReadiness(eventId: string, scopeKey = eventId) {
   const [record, setRecord] = useState<ReadinessRecord>(EMPTY_RECORD);
 
@@ -67,7 +86,29 @@ export function useDefconReadiness(eventId: string, scopeKey = eventId) {
       },
     });
 
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(DEFCON_CHANNEL);
+        channel.onmessage = (event: MessageEvent<{ eventId?: string }>) => {
+          if (event.data?.eventId === eventId) void poller.trigger({ force: true });
+        };
+      }
+    } catch {}
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== DEFCON_PING_KEY || !event.newValue) return;
+      try {
+        const payload = JSON.parse(event.newValue) as { eventId?: string };
+        if (payload.eventId === eventId) void poller.trigger({ force: true });
+      } catch {}
+    };
+    window.addEventListener('storage', onStorage);
+
     return () => {
+      window.removeEventListener('storage', onStorage);
+      try {
+        channel?.close();
+      } catch {}
       poller.stop();
     };
   }, [eventId, scopeKey]);

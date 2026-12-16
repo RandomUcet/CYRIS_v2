@@ -108,7 +108,7 @@ export function buildCourtResourceHref(eventId: string, resourceType: string, re
     case 'case':
       return `/events/${eventId}/cases/${resourceId}`;
     case 'document':
-      return `/events/${eventId}/documents`;
+      return `/events/${eventId}/documents?document=${encodeURIComponent(resourceId)}`;
     case 'person':
     case 'organisation':
       return `/events/${eventId}/registry`;
@@ -218,6 +218,16 @@ export interface CourtPrintableReportView {
   requests: CourtRequestReportView[];
   disclosures: CourtDisclosureView[];
   auditHistory: CourtAuditEntryView[];
+}
+
+export function isCompleteCourtReport(data: CourtPrintableReportView | undefined, eventId: string, id: string): data is CourtPrintableReportView {
+  const c = data?.courtCase;
+  return Boolean(data && data.simulationOnly === true && typeof data.generatedAt === 'string' &&
+    typeof data.generatedBy === 'string' && typeof data.redactionNotice === 'string' &&
+    typeof data.requestsIncluded === 'boolean' &&
+    c && c.id === id && c.eventId === eventId && typeof c.courtCaseNumber === 'string' && typeof c.title === 'string' &&
+    [data.requests,data.disclosures,data.auditHistory,c.parties,c.charges,c.exhibits,c.hearings,c.filings,c.decisions].every(Array.isArray) &&
+    data.requests.every(request => Array.isArray(request?.history)));
 }
 
 /**

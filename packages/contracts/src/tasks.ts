@@ -198,16 +198,22 @@ export type TaskQueryFilters = z.infer<typeof TaskQueryFiltersSchema>;
 export type TaskPriority = TaskPriorityType;
 export type TaskStatus = TaskStatusType;
 
-export const MyWorkViewSchema = z.enum(['personal', 'unit', 'event','requested','approval']);
+export const MyWorkViewSchema = z.enum(['personal', 'unit', 'event', 'requested', 'approval', 'completed']);
 export type MyWorkView = z.infer<typeof MyWorkViewSchema>;
 
 export const MyWorkKindSchema=z.enum(['TASK','LAB_ANALYSIS','FORENSIC_ANALYSIS','COURT_REQUEST','MEDICAL_ENCOUNTER']);
 export type MyWorkKind=z.infer<typeof MyWorkKindSchema>;
 
+export const MyWorkSortSchema = z.enum(['updated', 'urgency']);
+export type MyWorkSort = z.infer<typeof MyWorkSortSchema>;
+
 export const MyWorkQuerySchema = z.object({
   kind:MyWorkKindSchema.optional(),
   view: MyWorkViewSchema.default('personal'),
   unitId: z.string().uuid().optional(),
+  sort: MyWorkSortSchema.optional(),
+  q: z.string().max(120).optional(),
+  overdueOnly: z.coerce.boolean().optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(50),
 });
@@ -240,5 +246,12 @@ export const MyWorkResponseSchema = z.object({
   availableKinds: z.array(MyWorkKindSchema).optional(),
   availableViews: z.array(MyWorkViewSchema).default(['personal']),
   availableUnits: z.array(z.object({ id: z.string().uuid(), name: z.string() })).default([]),
+  summary: z.object({
+    urgentCount: z.number().int().nonnegative(),
+    overdueCount: z.number().int().nonnegative(),
+    pendingBriefingsCount: z.number().int().nonnegative(),
+    unreadMessagesCount: z.number().int().nonnegative(),
+    resultsReadyCount: z.number().int().nonnegative(),
+  }).optional(),
 });
 export type MyWorkResponse = z.infer<typeof MyWorkResponseSchema>;

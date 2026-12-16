@@ -9,6 +9,7 @@ import {
   parseCreateLicenceLink,
   parseLicenceListExtraFilters,
   parseReassignLicencePrincipals,
+  parseRenewLicence,
   parseTransitionLicenceStatus,
   resolveExerciseClockSnapshot,
 } from './licence-policy.js';
@@ -210,4 +211,14 @@ test('input parsers reject OWNS on licence links, unknown keys, and invalid filt
   assert.equal(parseLicenceListExtraFilters({ category: 'FIREARMS', status: 'ISSUED' }).success, true);
   assert.equal(parseLicenceListExtraFilters({ category: 'INVALID' }).success, false);
   assert.equal(parseLicenceListExtraFilters({ status: 'BOGUS' }).success, false);
+
+  assert.equal(parseRenewLicence({ validUntil: '2028-12-31', reason: 'Extended inspection pass' }).success, true);
+  assert.equal(parseRenewLicence({ validUntil: '2028-02-30' }).success, false);
+  assert.equal(parseRenewLicence({ validUntil: '2028-12-31', reason: 'ab' }).success, false);
+  assert.equal(parseRenewLicence({ validUntil: '2028-12-31', extra: true }).success, false);
+
+  const soonEval = evaluateLicenceAuthority('ISSUED', '2026-01-01', '2026-06-25', '2026-06-10');
+  assert.equal(soonEval.expiringSoon, true);
+  const laterEval = evaluateLicenceAuthority('ISSUED', '2026-01-01', '2026-09-01', '2026-06-10');
+  assert.equal(laterEval.expiringSoon, false);
 });

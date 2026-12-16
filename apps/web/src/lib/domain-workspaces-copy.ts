@@ -202,16 +202,31 @@ export interface EvidenceDomainCopy {
   closeLabel: string;
   fieldTitle: string;
   fieldTitlePlaceholder: string;
+  registration: { typeLabel: string; descriptionLabel: string; descriptionPlaceholder: string; cancel: string; submit: string; submitting: string };
   titleRequired: string;
   loadError: string;
   createError: string;
   networkError: string;
   types: Record<string, string>;
+  casePicker: {
+    label: string; none: string; loading: string; failed: string;
+    empty: string; unverified: string; retry: string; unlink: string;
+  };
   statuses: Record<EvidenceStatus, string>;
 }
 
 const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
   cs: {
+    casePicker: {
+      label: 'Propojený případ (nepovinné)',
+      none: 'Bez propojeného případu',
+      loading: 'Načítám dostupné případy…',
+      failed: 'Případy se nepodařilo načíst.',
+      empty: 'Nejsou k dispozici žádné případy k propojení.',
+      unverified: 'Vybraný případ nelze ověřit.',
+      retry: 'Načíst případy znovu',
+      unlink: 'Pokračovat bez propojení',
+    },
     breadcrumbSection: 'Vyšetřování a podpora',
     breadcrumbPage: 'Důkazy',
     title: 'Registr důkazů',
@@ -248,6 +263,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zavřít',
     fieldTitle: 'Název důkazu *',
     fieldTitlePlaceholder: 'Např. USB disk 64 GB zajištěný v serverovně',
+    registration: {
+      typeLabel: 'Typ důkazu',
+      descriptionLabel: 'Popis / okolnosti zajištění',
+      descriptionPlaceholder: 'Fyzický stav, sériová čísla, okolnosti zajištění…',
+      cancel: 'Zrušit',
+      submit: 'Zaregistrovat důkaz',
+      submitting: 'Registruji…',
+    },
     titleRequired: 'Název důkazu je povinný.',
     loadError: 'Nepodařilo se načíst registr důkazů.',
     createError: 'Nepodařilo se zaregistrovat důkaz.',
@@ -271,6 +294,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   en: {
+    casePicker: {
+      label: 'Linked case (optional)',
+      none: 'No linked case',
+      loading: 'Loading available cases…',
+      failed: 'Unable to load cases.',
+      empty: 'No cases are available to link.',
+      unverified: 'The selected case could not be verified.',
+      retry: 'Retry loading cases',
+      unlink: 'Continue without linking',
+    },
     breadcrumbSection: 'Operations support',
     breadcrumbPage: 'Evidence',
     title: 'Evidence register',
@@ -307,6 +340,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Close',
     fieldTitle: 'Evidence title *',
     fieldTitlePlaceholder: 'E.g. 64GB USB drive recovered from server room',
+    registration: {
+      typeLabel: 'Evidence type',
+      descriptionLabel: 'Description / Seizure notes',
+      descriptionPlaceholder: 'Physical condition, serial numbers, seizure circumstances…',
+      cancel: 'Cancel',
+      submit: 'Secure & Register',
+      submitting: 'Registering…',
+    },
     titleRequired: 'Evidence title is required.',
     loadError: 'Failed to load evidence register.',
     createError: 'Failed to register evidence.',
@@ -330,6 +371,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   de: {
+    casePicker: {
+      label: 'Verknüpfter Fall (optional)',
+      none: 'Kein verknüpfter Fall',
+      loading: 'Verfügbare Fälle werden geladen…',
+      failed: 'Fälle konnten nicht geladen werden.',
+      empty: 'Keine Fälle zum Verknüpfen verfügbar.',
+      unverified: 'Der ausgewählte Fall konnte nicht bestätigt werden.',
+      retry: 'Fälle erneut laden',
+      unlink: 'Ohne Verknüpfung fortfahren',
+    },
     breadcrumbSection: 'Einsatzunterstützung',
     breadcrumbPage: 'Beweismittel',
     title: 'Beweismittelregister',
@@ -366,6 +417,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Schließen',
     fieldTitle: 'Bezeichnung *',
     fieldTitlePlaceholder: 'Z. B. USB-Stick 64 GB aus dem Serverraum',
+    registration: {
+      typeLabel: 'Art des Beweismittels',
+      descriptionLabel: 'Beschreibung / Umstände der Sicherstellung',
+      descriptionPlaceholder: 'Physischer Zustand, Seriennummern, Umstände der Sicherstellung…',
+      cancel: 'Abbrechen',
+      submit: 'Beweismittel erfassen',
+      submitting: 'Wird erfasst…',
+    },
     titleRequired: 'Bezeichnung ist erforderlich.',
     loadError: 'Beweismittelregister konnte nicht geladen werden.',
     createError: 'Beweismittel konnte nicht erfasst werden.',
@@ -389,6 +448,16 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     },
   },
   pl: {
+    casePicker: {
+      label: 'Powiązana sprawa (opcjonalnie)',
+      none: 'Brak powiązanej sprawy',
+      loading: 'Wczytywanie dostępnych spraw…',
+      failed: 'Nie udało się wczytać spraw.',
+      empty: 'Brak spraw dostępnych do powiązania.',
+      unverified: 'Nie można potwierdzić wybranej sprawy.',
+      retry: 'Wczytaj sprawy ponownie',
+      unlink: 'Kontynuuj bez powiązania',
+    },
     breadcrumbSection: 'Wsparcie operacyjne',
     breadcrumbPage: 'Dowody',
     title: 'Rejestr dowodów',
@@ -425,6 +494,14 @@ const EVIDENCE_COPY: Record<DomainLocale, EvidenceDomainCopy> = {
     closeLabel: 'Zamknij',
     fieldTitle: 'Nazwa dowodu *',
     fieldTitlePlaceholder: 'Np. Pendrive 64 GB zabezpieczony w serwerowni',
+    registration: {
+      typeLabel: 'Rodzaj dowodu',
+      descriptionLabel: 'Opis / okoliczności zabezpieczenia',
+      descriptionPlaceholder: 'Stan fizyczny, numery seryjne, okoliczności zabezpieczenia…',
+      cancel: 'Anuluj',
+      submit: 'Zarejestruj dowód',
+      submitting: 'Rejestrowanie…',
+    },
     titleRequired: 'Nazwa dowodu jest wymagana.',
     loadError: 'Nie udało się załadować rejestru dowodów.',
     createError: 'Nie udało się zarejestrować dowodu.',
@@ -514,7 +591,7 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     allStages: 'Všechny fáze',
     stages: { REQUESTED: 'Požadováno', ACCEPTED: 'Přijato', IN_PROGRESS: 'Zpracovává se', COMPLETED: 'Dokončeno', APPROVED: 'Schváleno' },
     workViewAria: 'Pracovní pohled laboratoře',
-    views: { all: 'Vše dostupné', mine: 'Moje práce', requested: 'Moje žádanky', unassigned: 'Nepřevzaté', unit: 'Práce týmu', completed: 'Dokončené' },
+    views: { all: 'Vše dostupné', mine: 'Moje práce', requested: 'Moje žádanky', unassigned: 'Bez technika', unit: 'Podle pracoviště', completed: 'Dokončené' },
     labUnitAria: 'Laboratorní pracoviště',
     allUnits: 'Všechna laboratorní pracoviště',
     colIdentifier: 'Identifikátor',
@@ -561,7 +638,7 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     allStages: 'All stages',
     stages: { REQUESTED: 'Requested', ACCEPTED: 'Accepted', IN_PROGRESS: 'In progress', COMPLETED: 'Completed', APPROVED: 'Approved' },
     workViewAria: 'Laboratory work view',
-    views: { all: 'All accessible', mine: 'My work', requested: 'My requests', unassigned: 'Unassigned', unit: 'Unit work', completed: 'Completed' },
+    views: { all: 'All accessible', mine: 'My work', requested: 'My requests', unassigned: 'No analyst', unit: 'By laboratory unit', completed: 'Completed' },
     labUnitAria: 'Laboratory unit',
     allUnits: 'All laboratory units',
     colIdentifier: 'Identifier',
@@ -608,7 +685,7 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     allStages: 'Alle Phasen',
     stages: { REQUESTED: 'Angefordert', ACCEPTED: 'Angenommen', IN_PROGRESS: 'In Bearbeitung', COMPLETED: 'Abgeschlossen', APPROVED: 'Freigegeben' },
     workViewAria: 'Laboransicht',
-    views: { all: 'Alle verfügbaren', mine: 'Meine Arbeit', requested: 'Meine Anträge', unassigned: 'Nicht zugewiesen', unit: 'Teamarbeit', completed: 'Abgeschlossen' },
+    views: { all: 'Alle verfügbaren', mine: 'Meine Arbeit', requested: 'Meine Anträge', unassigned: 'Ohne Analyst', unit: 'Nach Laboreinheit', completed: 'Abgeschlossen' },
     labUnitAria: 'Laboreinheit',
     allUnits: 'Alle Laboreinheiten',
     colIdentifier: 'Kennung',
@@ -655,7 +732,7 @@ const LAB_COPY: Record<DomainLocale, LabDomainCopy> = {
     allStages: 'Wszystkie etapy',
     stages: { REQUESTED: 'Zlecono', ACCEPTED: 'Przyjęto', IN_PROGRESS: 'W trakcie', COMPLETED: 'Zakończono', APPROVED: 'Zatwierdzono' },
     workViewAria: 'Widok pracy laboratorium',
-    views: { all: 'Wszystkie dostępne', mine: 'Moja praca', requested: 'Moje zlecenia', unassigned: 'Nieprzypisane', unit: 'Praca zespołu', completed: 'Zakończone' },
+    views: { all: 'Wszystkie dostępne', mine: 'Moja praca', requested: 'Moje zlecenia', unassigned: 'Bez analityka', unit: 'Według jednostki', completed: 'Zakończone' },
     labUnitAria: 'Jednostka laboratoryjna',
     allUnits: 'Wszystkie jednostki laboratoryjne',
     colIdentifier: 'Identyfikator',

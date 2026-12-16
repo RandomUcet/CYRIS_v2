@@ -5,6 +5,11 @@ export interface CommandCopy {
   heading: string;
   subtitle: string;
   updatedLabel: string;
+  lastVerified: string;
+  stalePicture: string;
+  refreshPicture: string;
+  sitrepRequiresPicture: string;
+  medicalNotIncluded: string;
   refresh: string;
   availability: string;
   runSheet: string;
@@ -48,6 +53,7 @@ export interface CommandCopy {
   sitrepArchiveLine: string;
   sitrepCreated: (ref: string) => string;
   sitrepFailed: string;
+  openSavedReport: string;
   cancel: string;
   publishing: string;
   generateArchive: string;
@@ -62,6 +68,11 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     heading: 'Operační situace',
     subtitle: 'Aktuální přehled incidentů, prioritních úkolů a událostí ze zdrojových záznamů operace.',
     updatedLabel: 'Aktualizováno',
+    lastVerified: 'Naposledy ověřeno',
+    stalePicture: 'Zobrazuje se poslední ověřený přehled; aktuální stav se nepodařilo načíst.',
+    refreshPicture: 'Načíst podklady zprávy',
+    sitrepRequiresPicture: 'Zprávu lze uložit až po načtení aktuálních podkladů. Rozepsaný text zůstává.',
+    medicalNotIncluded: 'Zdravotnický souhrn není k dispozici a nebude přiložen.',
     refresh: 'Obnovit',
     availability: 'Dostupnost',
     runSheet: 'Režie scénáře',
@@ -105,6 +116,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Uloženo jako verzovaný dokument SITREP s návaznostmi',
     sitrepCreated: (ref) => `SITREP vytvořen: ${ref}`,
     sitrepFailed: 'Publikování SITREP se nezdařilo.',
+    openSavedReport: 'Otevřít uloženou zprávu',
     cancel: 'Zrušit',
     publishing: 'Publikuji…',
     generateArchive: 'Vytvořit a uložit SITREP',
@@ -117,6 +129,11 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     heading: 'Command Operational Picture',
     subtitle: 'Live synthesis of critical incidents, priority tasks, and timeline activity from canonical operation records.',
     updatedLabel: 'Updated',
+    lastVerified: 'Last verified',
+    stalePicture: 'Showing the last verified picture; the current picture could not be loaded.',
+    refreshPicture: 'Refresh report data',
+    sitrepRequiresPicture: 'Load the current picture before saving. Your draft is kept.',
+    medicalNotIncluded: 'The medical summary is unavailable and will not be included.',
     refresh: 'Refresh',
     availability: 'Availability',
     runSheet: 'Run sheet',
@@ -160,6 +177,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Stored as canonical SITREP document with version tracking and relationships',
     sitrepCreated: (ref) => `SITREP created: ${ref}`,
     sitrepFailed: 'Failed to publish SITREP.',
+    openSavedReport: 'Open saved report',
     cancel: 'Cancel',
     publishing: 'Publishing…',
     generateArchive: 'Generate & Archive SITREP',
@@ -172,6 +190,11 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     heading: 'Operatives Lagebild',
     subtitle: 'Aktuelle Übersicht über kritische Vorfälle, prioritäre Aufgaben und Ereignisse des Einsatzes.',
     updatedLabel: 'Aktualisiert',
+    lastVerified: 'Zuletzt bestätigt',
+    stalePicture: 'Die letzte bestätigte Übersicht wird angezeigt; die aktuelle Übersicht konnte nicht geladen werden.',
+    refreshPicture: 'Berichtsdaten neu laden',
+    sitrepRequiresPicture: 'Zum Speichern muss die aktuelle Übersicht geladen werden. Ihr Entwurf bleibt erhalten.',
+    medicalNotIncluded: 'Die medizinische Übersicht ist nicht verfügbar und wird nicht beigefügt.',
     refresh: 'Aktualisieren',
     availability: 'Verfügbarkeit',
     runSheet: 'Regieplan',
@@ -215,6 +238,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Gespeichert als versioniertes SITREP-Dokument mit Verknüpfungen',
     sitrepCreated: (ref) => `SITREP erstellt: ${ref}`,
     sitrepFailed: 'Veröffentlichung des SITREP fehlgeschlagen.',
+    openSavedReport: 'Gespeicherten Bericht öffnen',
     cancel: 'Abbrechen',
     publishing: 'Wird veröffentlicht…',
     generateArchive: 'SITREP erstellen & archivieren',
@@ -227,6 +251,11 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     heading: 'Obraz sytuacji operacyjnej',
     subtitle: 'Bieżący przegląd krytycznych incydentów, priorytetowych zadań i zdarzeń operacji.',
     updatedLabel: 'Zaktualizowano',
+    lastVerified: 'Ostatnia weryfikacja',
+    stalePicture: 'Wyświetlono ostatni zweryfikowany obraz sytuacji. Nie udało się wczytać aktualnego.',
+    refreshPicture: 'Wczytaj dane raportu',
+    sitrepRequiresPicture: 'Wczytaj aktualny obraz sytuacji przed zapisaniem. Szkic został zachowany.',
+    medicalNotIncluded: 'Podsumowanie medyczne jest niedostępne i nie zostanie dołączone.',
     refresh: 'Odśwież',
     availability: 'Dostępność',
     runSheet: 'Harmonogram',
@@ -270,6 +299,7 @@ const COPY: Record<CommandLocale, CommandCopy> = {
     sitrepArchiveLine: 'Zapisane jako wersjonowany dokument SITREP z powiązaniami',
     sitrepCreated: (ref) => `Utworzono SITREP: ${ref}`,
     sitrepFailed: 'Nie udało się opublikować raportu SITREP.',
+    openSavedReport: 'Otwórz zapisany raport',
     cancel: 'Anuluj',
     publishing: 'Publikowanie…',
     generateArchive: 'Utwórz i zapisz SITREP',

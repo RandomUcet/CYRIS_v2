@@ -410,10 +410,10 @@ export class CommunicationsService implements OnApplicationShutdown {
     const docIds = byType.get('document')?.filter((id) => accessibleIds.has(id)) ?? [];
     if (docIds.length > 0) {
       const rows = await this.db.client
-        .select({ id: documents.id, title: documents.title })
+        .select({ id: documents.id, number: documents.documentNumber, title: documents.title })
         .from(documents)
         .where(inArray(documents.id, docIds));
-      for (const r of rows) labels.set(r.id, r.title);
+      for (const r of rows) labels.set(r.id, r.number ? `${r.number} · ${r.title}` : r.title);
     }
     const courtIds = byType.get('court_case')?.filter((id) => accessibleIds.has(id)) ?? [];
     if (courtIds.length > 0) {

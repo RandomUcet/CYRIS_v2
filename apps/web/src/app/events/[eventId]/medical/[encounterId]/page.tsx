@@ -2,7 +2,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useMedicalRunSheetView } from '../medical-run-sheet-view';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './MedicalDetail.module.css';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -149,11 +152,19 @@ export default function MedicalDetailPage() {
 
 function MedicalDetail() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const eventId = params.eventId as string;
   const encounterId = params.encounterId as string;
+  const { origin } = useMedicalRunSheetView();
+  const returnView = origin?.encounterId === encounterId ? origin.view : 'active';
+  const medicalReturnHref = `/events/${eventId}/medical${returnView === 'active' ? '' : `?view=${returnView}`}`;
+  const workReturnHref = myWorkDetailReturnHref(eventId, searchParams);
+  const returnHref = workReturnHref ?? medicalReturnHref;
+
   const { user, hasPermission, viewAs } = useAuth();
   const {formatTime, locale, t} = usePreferences();
+  const loc = resolveParticipantLocale(locale);
   const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value
     : locale === 'de' || locale === 'pl' ? medicalDialogAdditionalTranslations[value]?.[locale] ?? value : value;
   const tr = (csText: string, enText: string, deText: string, plText: string): string =>
@@ -196,6 +207,9 @@ function MedicalDetail() {
   });
 
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closeStatus, setCloseStatus] = useState<'CLOSED' | 'DECEASED'>('CLOSED');
+  const [closeDisposition, setCloseDisposition] = useState('');
   const [transferForm, setTransferForm] = useState<{
     disposition: string;
     transferNotes?: string;
@@ -262,7 +276,7 @@ function MedicalDetail() {
 
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  useDialogAccessibility(!loading && !error && (showTriageModal || showObservationModal || showInterventionModal || showTransferModal), () => { if (!actionPending) { setShowTriageModal(false); setShowObservationModal(false); setShowInterventionModal(false); setShowTransferModal(false); setActionError(null); } });
+  useDialogAccessibility(!loading && !error && (showTriageModal || showObservationModal || showInterventionModal || showTransferModal || showCloseModal), () => { if (!actionPending) { setShowTriageModal(false); setShowObservationModal(false); setShowInterventionModal(false); setShowTransferModal(false); setShowCloseModal(false); setActionError(null); } });
 
   const canTriage = !viewAs && hasPermission('medical.triage', eventId);
   const canObserve = !viewAs && hasPermission('medical.observe', eventId);
@@ -468,17 +482,22 @@ function MedicalDetail() {
     }
   };
 
-  const handleClose = async () => {
+  const handleCloseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!detailReady || !canClose || !clinicalActionsAvailable || actionPending) return;
     setActionPending(true);
     setActionError(null);
     try {
       const res = await apiClient.closeMedicalEncounter(eventId, encounterId, {
-        status: 'CLOSED',
-        disposition: 'Discharged / Closed by medical officer',
+        status: closeStatus,
+        disposition: closeDisposition.trim() || (closeStatus === 'DECEASED'
+          ? 'Deceased / Confirmed by medical officer'
+          : 'Discharged / Closed by medical officer'),
       });
       if (res.ok && res.data) {
         setEncounter(res.data);
+        setShowCloseModal(false);
+        setCloseDisposition('');
       } else {
         setActionError(res.error || 'Failed to close encounter');
       }
@@ -493,13 +512,13 @@ function MedicalDetail() {
     <AppShell
       title={detailReady && encounter ? `${encounter.medicalNumber} — ${tr('Zdravotnický záznam', 'Casualty Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}` : tr('Zdravotnický záznam', 'Medical Encounter', 'Sanitätseinsatz', 'Zdarzenie medyczne')}
       breadcrumbs={[
-        { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: `/events/${eventId}/medical` },
+        { label: tr('Zdravotnická služba', 'Medical', 'Sanitätsdienst', 'Służba medyczna'), href: returnHref },
         { label: (detailReady ? encounter?.medicalNumber : undefined) || tr('Detail', 'Detail', 'Detail', 'Szczegóły'), href: `/events/${eventId}/medical/${encounterId}` },
       ]}
       actions={
         <div className={styles.actionsBar}>
-          <Link href={`/events/${eventId}/medical`} className="btn btn-ghost">
-            {tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
+          <Link href={returnHref} className="btn btn-ghost">
+            {workReturnHref ? myWorkReturnLabel[loc] : tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
           </Link>
           {detailReady && <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
             target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
@@ -561,7 +580,12 @@ function MedicalDetail() {
           {detailReady && canClose && encounter && ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED'].includes(encounter.status) && (
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => {
+                setActionError(null);
+                setCloseStatus('CLOSED');
+                setCloseDisposition(encounter.disposition || '');
+                setShowCloseModal(true);
+              }}
               disabled={actionPending}
               className="btn btn-secondary"
             >
@@ -592,7 +616,11 @@ function MedicalDetail() {
                     <RecordIdentifier code={encounter.medicalNumber} />
                     <span aria-hidden="true">·</span>
                     <h2 className={styles.patientTitle}>
-                      {encounter.personDisplayName || (
+                      {encounter.personId && encounter.personDisplayName ? (
+                        <Link href={`/events/${eventId}/registry/persons/${encounter.personId}`} style={{ color: 'inherit', textDecoration: 'underline' }}>
+                          {encounter.personDisplayName}
+                        </Link>
+                      ) : encounter.personDisplayName || (
                         <span className={styles.patientUnknown}>
                           {tr('Neidentifikovaná osoba', 'Unknown casualty', 'Unbekannte Person', 'Osoba niezidentyfikowana')}
                         </span>
@@ -613,6 +641,22 @@ function MedicalDetail() {
                           {tr('Zasahující tým', 'Unit', 'Einheit', 'Zespół')}:{' '}
                           <strong className={styles.metaStrong}>{encounter.assignedUnitName}</strong>
                         </span>
+                      </>
+                    )}
+                    {encounter.incidentId && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <Link href={`/events/${eventId}/incidents/${encounter.incidentId}`} style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
+                          {encounter.incidentNumber || tr('Incident', 'Incident', 'Vorfall', 'Incydent')}
+                        </Link>
+                      </>
+                    )}
+                    {encounter.locationId && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <Link href={`/events/${eventId}/registry/locations/${encounter.locationId}`} style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
+                          {encounter.locationName || tr('Místo', 'Location', 'Ort', 'Lokalizacja')}
+                        </Link>
                       </>
                     )}
                   </div>
@@ -1250,6 +1294,63 @@ function MedicalDetail() {
                 className="btn btn-primary"
               >
                 {actionPending ? trDialog('Transferring...') : trDialog('Execute Transfer')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {detailReady && showCloseModal && (
+        <div className="dialog-overlay medical-dialog-overlay" role="presentation">
+          <form
+            onSubmit={handleCloseSubmit}
+            className="dialog-surface medical-dialog-surface" role="dialog" aria-modal="true" aria-labelledby="close-dialog-title"
+          >
+            <div className="dialog-header medical-dialog-header">
+              <h4 id="close-dialog-title">{tr('Uzavřít zdravotnický záznam', 'Close Medical Record', 'Sanitätsfall abschließen', 'Zamknij kartę medyczną')}</h4>
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(false)}
+                className="medical-dialog-dismiss" aria-label={trDialog('Close')}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="dialog-body medical-dialog-body">
+              <div>
+                <label className="medical-dialog-label" htmlFor="medical-close-outcome">{tr('Výsledek péče', 'Final Outcome', 'Abschlussstatus', 'Wynik opieki')}</label>
+                <select
+                  id="medical-close-outcome"
+                  value={closeStatus}
+                  onChange={(e) => setCloseStatus(e.target.value as 'CLOSED' | 'DECEASED')}
+                  className="medical-dialog-control"
+                  disabled={actionPending}
+                >
+                  <option value="CLOSED">{tr('Propuštěn / péče ukončena', 'Discharged / Closed', 'Entlassen / Abgeschlossen', 'Wypisany / zakończono')}</option>
+                  <option value="DECEASED">{tr('Úmrtí (EX)', 'Deceased', 'Verstorben', 'Zgon')}</option>
+                </select>
+              </div>
+              <div>
+                <label className="medical-dialog-label" htmlFor="medical-close-disposition">{tr('Poznámka k propuštění / dispozici', 'Disposition Note', 'Verbleib / Notiz', 'Uwagi do dyspozycji')}</label>
+                <input
+                  id="medical-close-disposition"
+                  type="text"
+                  maxLength={255}
+                  value={closeDisposition}
+                  onChange={(e) => setCloseDisposition(e.target.value)}
+                  placeholder={tr('Např. Propuštěn do domácího ošetření', 'e.g. Discharged in stable condition', 'z. B. Stabil entlassen', 'np. Wypisany w stanie stabilnym')}
+                  className="medical-dialog-control"
+                  disabled={actionPending}
+                />
+              </div>
+            </div>
+            {actionError && <p className="medical-dialog-error" role="alert">{actionError}</p>}
+            <div className="dialog-footer medical-dialog-footer">
+              <button type="button" onClick={() => setShowCloseModal(false)} className="btn btn-secondary" disabled={actionPending}>
+                {trDialog('Cancel')}
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={actionPending}>
+                {actionPending ? tr('Ukládám…', 'Closing…', 'Wird abgeschlossen…', 'Zamykanie…') : tr('Potvrdit uzavření', 'Confirm Closure', 'Abschluss bestätigen', 'Potwierdź zamknięcie')}
               </button>
             </div>
           </form>

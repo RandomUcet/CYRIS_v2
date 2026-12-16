@@ -1,4 +1,6 @@
 import { Global, Module } from '@nestjs/common';
+import { AdminAccountsController } from './admin-accounts.controller.js';
+import { AdminAccountsService } from './admin-accounts.service.js';
 import { LocalTestAccountsController } from './local-test-accounts.controller.js';
 import { PreviewAccessController } from './preview-access.controller.js';
 import { AuthController } from './auth.controller.js';
@@ -14,9 +16,10 @@ import { ViewAsController } from './view-as.controller.js';
 
 @Global()
 @Module({
-  controllers: [AuthController, ViewAsController, PreviewAccessController, LocalTestAccountsController],
+  controllers: [AuthController, ViewAsController, PreviewAccessController, LocalTestAccountsController, AdminAccountsController],
   providers: [
     AuthService,
+    AdminAccountsService,
     SessionService,
     RateLimitService,
     LocalIdentityProvider,
@@ -25,6 +28,6 @@ import { ViewAsController } from './view-as.controller.js';
     AuthGuard,
     ViewAsService,
   ],
-  exports: [AuthService, SessionService, ViewAsService, RateLimitService, LocalIdentityProvider, LdapIdentityProvider, OidcIdentityProvider, AuthGuard],
+  exports: [AuthService, AdminAccountsService, SessionService, ViewAsService, RateLimitService, LocalIdentityProvider, LdapIdentityProvider, OidcIdentityProvider, AuthGuard],
 })
 export class AuthModule {}

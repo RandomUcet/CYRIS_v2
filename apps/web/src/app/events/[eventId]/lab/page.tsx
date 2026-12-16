@@ -1,12 +1,15 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
@@ -14,7 +17,8 @@ import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getLabDomainCopy } from '@/lib/domain-workspaces-copy';
-import { FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
+import { ArrowRight, Eye, FlaskConical, Plus, RefreshCw, X } from 'lucide-react';
 
 type LabItem = import('@cyris/contracts').LabAnalysisResponse;
 
@@ -40,7 +44,8 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   const { hasPermission, user, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getLabDomainCopy(locale);
-  const sourceEvidence = useSearchParams().get('fromEvidence');
+  const searchParams = useSearchParams();
+  const sourceEvidence = searchParams.get('fromEvidence');
   const [evidenceLabel, setEvidenceLabel] = useState('');
 
   const [analyses, setAnalyses] = useState<LabItem[]>([]);
@@ -53,6 +58,8 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   // Filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const qCopy = getQueueInspectorCopy(locale);
 
   // Request form
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -69,6 +76,24 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   });
 
   const canRequest = !viewAs && hasPermission('lab.request', eventId);
+  const requestAbort = useRef<AbortController | null>(null);
+  const isLabDraftDirty = Boolean(
+    formData.analysisType.trim() || formData.purpose.trim() || formData.evidenceId.trim() || formData.assignedUnitId
+  );
+  const { hasRestoredDraft: hasLabDraft, clearDraft: clearLabDraft } = useUnsavedDraft({
+    storageKey: `lab-create:${eventId}`,
+    value: { ...formData, evidenceLabel },
+    isDirty: isLabDraftDirty,
+    onRestore: (saved: typeof formData & { evidenceLabel?: string }) => {
+      setFormData({
+        analysisType: saved.analysisType ?? '',
+        purpose: saved.purpose ?? '',
+        evidenceId: saved.evidenceId ?? '',
+        assignedUnitId: saved.assignedUnitId ?? '',
+      });
+      if (saved.evidenceLabel) setEvidenceLabel(saved.evidenceLabel);
+    },
+  });
 
   useEffect(() => {
     if (!sourceEvidence || !canRequest) return;
@@ -91,28 +116,47 @@ function LabWorkspace({ eventId }: { eventId: string }) {
   }, [sourceEvidence, canRequest, eventId, router]);
 
   const fetchAnalyses = async () => {
+    requestAbort.current?.abort();
+    const controller = new AbortController();
+    requestAbort.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getLabAnalyses(eventId);
-      if (res.ok && res.data) {
-        setAnalyses(res.data);
+      const [analysesRes, unitsRes] = await Promise.allSettled([
+        apiClient.getLabAnalyses(eventId, undefined, controller.signal),
+        apiClient.getLabUnits(eventId, controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+      if (analysesRes.status === 'fulfilled' && analysesRes.value.ok && analysesRes.value.data) {
+        setAnalyses(analysesRes.value.data);
       } else {
-        setError(res.error || copy.loadError);
+        const message =
+          analysesRes.status === 'fulfilled'
+            ? analysesRes.value.error || copy.loadError
+            : analysesRes.reason instanceof Error
+              ? analysesRes.reason.message
+              : copy.networkError;
+        setError(message);
       }
-      const units = await apiClient.getLabUnits(eventId);
-      if (units.ok && units.data) setLabUnits(units.data);
+      if (unitsRes.status === 'fulfilled' && unitsRes.value.ok && unitsRes.value.data) {
+        setLabUnits(unitsRes.value.data);
+      }
     } catch (err: any) {
-      setError(err.message || copy.networkError);
+      if (!controller.signal.aborted) {
+        setError(err.message || copy.networkError);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (eventId) {
-      fetchAnalyses();
+      void fetchAnalyses();
     }
+    return () => requestAbort.current?.abort();
   }, [eventId]);
 
   const viewCounts = useMemo(() => {
@@ -134,7 +178,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
         (workspace === 'mine' && a.assignedToUserId === user?.user.id) ||
         (workspace === 'requested' && a.requestedByUserId === user?.user.id) ||
         (workspace === 'unassigned' && !a.assignedToUserId) ||
-        (workspace === 'unit' && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
+        (workspace === 'unit' && Boolean(a.assignedUnitId) && (!selectedUnitId || a.assignedUnitId === selectedUnitId)) ||
         (workspace === 'completed' && ['COMPLETED', 'APPROVED'].includes(a.status));
       const q = search.trim().toLowerCase();
       const matchSearch =
@@ -171,6 +215,7 @@ function LabWorkspace({ eventId }: { eventId: string }) {
       });
 
       if (res.ok && res.data) {
+        clearLabDraft();
         setShowCreateModal(false);
         setEvidenceLabel('');
         setFormData({ analysisType: '', purpose: '', evidenceId: '', assignedUnitId: '' });
@@ -226,11 +271,16 @@ function LabWorkspace({ eventId }: { eventId: string }) {
     {
       header: copy.colAnalyst,
       accessor: (item) => (
-        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-          {item.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst}
-        </span>
+        <div>
+          <span style={{ fontSize: '12px', color: item.analystName ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: item.analystName ? 500 : 400 }}>
+            {item.analystName || (item.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst)}
+          </span>
+          {item.unitName && (
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{item.unitName}</div>
+          )}
+        </div>
       ),
-      width: '150px',
+      width: '180px',
     },
     {
       header: copy.colRequested,
@@ -239,6 +289,28 @@ function LabWorkspace({ eventId }: { eventId: string }) {
       ),
       sortKey: 'createdAt',
       width: '110px',
+    },
+    {
+      header: '',
+      accessor: (item) => {
+        const isSelected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            aria-label={`${qCopy.inspect}: ${item.analysisNumber || item.analysisType}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedId((prev) => (prev === item.id ? null : item.id));
+            }}
+          >
+            <Eye size={13} />
+            {qCopy.inspect}
+          </button>
+        );
+      },
+      width: '105px',
     },
   ];
 
@@ -273,6 +345,37 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             )}
           </div>
         </header>
+
+        {hasLabDraft && canRequest && !showCreateModal && (
+          <div className="draft-notice" role="status">
+            <span>
+              {locale === 'cs'
+                ? 'Rozpracovaná žádanka o laboratorní rozbor byla obnovena.'
+                : locale === 'de'
+                  ? 'Ein ungespeicherter Laborauftrags-Entwurf wurde wiederhergestellt.'
+                  : locale === 'pl'
+                    ? 'Przywrócono niezapisaną wersję roboczą zlecenia laboratoryjnego.'
+                    : 'An unsaved laboratory request draft was restored.'}
+            </span>
+            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+              <button type="button" className="btn btn-secondary" style={{ fontSize: '11px', padding: '3px 10px' }} onClick={() => setShowCreateModal(true)}>
+                {copy.requestBtn}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: '11px', padding: '3px 8px' }}
+                onClick={() => {
+                  clearLabDraft();
+                  setEvidenceLabel('');
+                  setFormData({ analysisType: '', purpose: '', evidenceId: '', assignedUnitId: '' });
+                }}
+              >
+                {copy.cancel}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Queue Work Views with live counters */}
         <div className={workStyles.views} role="group" aria-label={copy.workViewAria}>
@@ -341,24 +444,64 @@ function LabWorkspace({ eventId }: { eventId: string }) {
             actionLabel={canRequest ? copy.emptyAction : undefined}
             onAction={canRequest ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div
-            style={{
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-            }}
-          >
-            <DataTable
-              columns={columns}
-              data={filteredAnalyses}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/lab/${item.id}`)}
-              emptyMessage={copy.emptyFiltered}
-            />
-          </div>
-        )}
+        ) : (() => {
+          const selectedAnalysis = filteredAnalyses.find((item) => item.id === selectedId) ?? null;
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={columns}
+                data={filteredAnalyses}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedAnalysis?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={(item) => router.push(`/events/${eventId}/lab/${item.id}`)}
+                emptyMessage={copy.emptyFiltered}
+                pageSize={25}
+                pageResetKey={JSON.stringify([workspace, selectedUnitId, search, statusFilter])}
+              />
+            </div>
+          );
+          if (!selectedAnalysis) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedAnalysis.analysisNumber || selectedAnalysis.analysisType}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedAnalysis.analysisNumber || '—', copyable: Boolean(selectedAnalysis.analysisNumber) },
+                    { label: qCopy.type, value: selectedAnalysis.analysisType },
+                    { label: qCopy.unit, value: selectedAnalysis.unitName || '—' },
+                    { label: qCopy.analyst, value: selectedAnalysis.analystName || (selectedAnalysis.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst) },
+                    { label: qCopy.requestedAt, value: formatDate(selectedAnalysis.createdAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <Link href={`/events/${eventId}/lab/${selectedAnalysis.id}`} className="btn btn-primary btn-sm">
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </Link>
+                    </div>
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedAnalysis.status} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.purpose}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedAnalysis.purpose || qCopy.noDescription}
+                    </p>
+                  </div>
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Modal: Request Analysis */}
         {showCreateModal && (

@@ -73,7 +73,7 @@ test('observation links enforce canonical record access on creation, later viewi
     ]);
     await db.insert(users).values([author, reviewer, participant]);
     const authorRole = await addRole(author, [
-      Permissions.EVALUATION_OBSERVE, Permissions.EVALUATION_READ, Permissions.EVIDENCE_READ,
+      Permissions.EVALUATION_OBSERVE, Permissions.EVALUATION_READ, Permissions.EVALUATION_MANAGE, Permissions.EVIDENCE_READ,
       Permissions.REGISTRY_READ, Permissions.DOCUMENT_READ,
     ]);
     await addRole(reviewer, [Permissions.EVALUATION_READ]);
@@ -108,6 +108,36 @@ test('observation links enforce canonical record access on creation, later viewi
     assert.deepEqual(await service.listObservations(eventId, query, author), []);
     assert.deepEqual(await db.select().from(auditEvents).where(eq(auditEvents.eventId, eventId)), []);
 
+    const objective = await service.createObjective(eventId, {
+      code: 'RUBRIC-01', title: 'Operational handover', description: 'Complete handover', weight: 1, status: 'ACTIVE',
+    }, author);
+    const criterion = await service.createCriterion(eventId, objective.id, {
+      description: 'Handover is complete', measurementType: 'SCORE', maximumScore: 5, sequence: 0,
+    }, author);
+    const rubricObservation = CreateEvaluationObservationRequestSchema.parse({
+      objectiveId: objective.id, criterionId: criterion.id, observationType: 'CRITERION_EVALUATION',
+      note: 'Handover assessed', score: 0, result: 'NOT_MET',
+    });
+    const assessment = await service.createObservation(eventId, rubricObservation, author);
+    assert.equal(assessment.criterionDescription, criterion.description);
+    assert.equal(assessment.score, 0);
+    assert.equal((await service.getObjective(eventId, objective.id, author)).criteria[0]?.id, criterion.id);
+    await assert.rejects(service.createObservation(eventId, { ...rubricObservation, score: 6 }, author), BadRequestException);
+    await assert.rejects(service.updateObservation(eventId, assessment.id, { score: 6 }, author), BadRequestException);
+    assert.equal((await service.updateObservation(eventId, assessment.id, { score: 5 }, author)).score, 5);
+    const unusedCriterion = await service.createCriterion(eventId, objective.id, {
+      description: 'Unassessed objective criterion', measurementType: 'OBSERVATION', sequence: 1,
+    }, author);
+    await service.createObservation(eventId, {
+      ...rubricObservation, note: 'Follow-up assessment', score: undefined, result: 'UNOBSERVED',
+    }, author);
+    const rubricReport = await service.getAfterActionReview(eventId, reviewer);
+    assert.deepEqual(rubricReport.criterionSummaries, [{
+      criterionId: criterion.id, observationsCount: 2, scoresRecorded: 1,
+      met: 0, exceeded: 0, partiallyMet: 0, notMet: 1, unobserved: 1,
+    }]);
+    assert.ok(rubricReport.objectives[0]?.criteria.some(c => c.id === unusedCriterion.id));
+
     const saved = await service.createObservation(eventId, observation(publicEvidence), author);
     assert.equal(saved.relatedResourceId, publicEvidence);
     assert.equal(saved.relatedResourceType, 'evidence');
@@ -115,6 +145,15 @@ test('observation links enforce canonical record access on creation, later viewi
     assert.equal(saved.relatedResourceIdentifier, 'EV-OBS-01');
     const noLink = await service.createObservation(eventId, observation(), author);
     assert.equal(noLink.relatedResourceId, null);
+    const filtered = { objectiveId: objective.id, criterionId: criterion.id, limit: 1 };
+    const [pageOne, pageTwo] = await Promise.all([1, 2].map(page =>
+      service.listObservations(eventId, EvaluationQueryFiltersSchema.parse({ ...filtered, page }), reviewer)));
+    assert.equal(pageOne.length, 1);
+    assert.equal(pageTwo.length, 1);
+    assert.deepEqual(new Set([...pageOne, ...pageTwo].map(item => item.note)), new Set(['Handover assessed', 'Follow-up assessment']));
+    assert.deepEqual(await service.listObservations(eventId,
+      EvaluationQueryFiltersSchema.parse({ ...filtered, criterionId: unusedCriterion.id }), reviewer), []);
+
     await assert.rejects(service.listObservations(eventId, query, participant), ForbiddenException);
 
     const readableNote = await service.getObservation(eventId, saved.id, reviewer);

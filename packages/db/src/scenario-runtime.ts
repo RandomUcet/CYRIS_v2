@@ -272,7 +272,8 @@ async function executeLockedRelease(tx: Transaction, inject: Inject, releaseType
     const preferredLocale = recipient.locale ?? event.defaultLocale ?? 'en';
     const translation = translations.find(t => t.locale.toLowerCase() === preferredLocale.toLowerCase());
     const title = translation?.participantTitle ?? participantTitle;
-    await tx.insert(scenarioDeliveries).values({ id: generateId(), eventId, releaseId, injectId: inject.id, recipientUserId: recipient.userId,
+    const deliveryId = generateId();
+    await tx.insert(scenarioDeliveries).values({ id: deliveryId, eventId, releaseId, injectId: inject.id, recipientUserId: recipient.userId,
       targetUnitId: null, locale: translation?.locale ?? event.defaultLocale, participantTitle: title,
       participantContent: translation?.participantContent ?? inject.participantContent, deliveredAt: now });
     await tx.insert(activityEvents).values({ eventId, activityType: 'briefing.delivered', title,
@@ -283,7 +284,7 @@ async function executeLockedRelease(tx: Transaction, inject: Inject, releaseType
     if (inject.requiresAcknowledgement || channels?.inApp !== false) await tx.insert(notifications).values({
       id: generateId(), userId: recipient.userId, eventId, type: inject.requiresAcknowledgement ? 'BRIEFING_ACK_REQUIRED' : 'BRIEFING_NEW',
       severity: inject.requiresAcknowledgement ? 'ACTION' : 'INFO', templateKey: inject.requiresAcknowledgement ? 'briefing.requiresAcknowledgement' : 'briefing.new',
-      templateParams: { injectNumber: inject.injectNumber, title }, actionUrl: `/events/${eventId}/briefings`, sourceEventId: `briefing-delivery-${releaseId}-${recipient.userId}`,
+      templateParams: { injectNumber: inject.injectNumber, title }, actionUrl: `/events/${eventId}/briefings?delivery=${encodeURIComponent(deliveryId)}`, sourceEventId: `briefing-delivery-${releaseId}-${recipient.userId}`,
     }).onConflictDoNothing();
   }
   let disclosedResourcesCount = 0;

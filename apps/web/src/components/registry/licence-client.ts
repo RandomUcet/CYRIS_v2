@@ -110,3 +110,25 @@ export function addLicenceObjectLink(
     { method: 'POST', body: JSON.stringify(payload) }
   );
 }
+
+export function renewLicence(
+  eventId: string,
+  licenceId: string,
+  payload: { validUntil: string; reason?: string }
+): Promise<LicenceApiResult<LicenceDossierData>> {
+  return licenceRequest<LicenceDossierData>(
+    `/events/${encodeURIComponent(eventId)}/registry/licences/${encodeURIComponent(licenceId)}/renew`,
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+}
+
+export function unlinkLicenceObject(
+  eventId: string,
+  licenceId: string,
+  relationshipId: string
+): Promise<LicenceApiResult<LicenceDossierData>> {
+  return licenceRequest<LicenceDossierData>(
+    `/events/${encodeURIComponent(eventId)}/registry/licences/${encodeURIComponent(licenceId)}/links/${encodeURIComponent(relationshipId)}`,
+    { method: 'DELETE' }
+  );
+}

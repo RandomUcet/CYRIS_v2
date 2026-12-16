@@ -970,6 +970,88 @@ skipWithoutVerifiedDatabase(
           ForbiddenException
         );
 
+        // --- TEST C3: Renewal, expiringSoon flag, and audited unlinkObject ---
+        const renewedSoonDossier = await controller.renew(
+          eventA,
+          expiredLicence.id,
+          { validUntil: '2030-05-20', reason: 'Temporary 18-day renewal pending audit' },
+          freshUser(investigatorA)
+        );
+        assert.equal(renewedSoonDossier.licence.effectiveStatus, 'VALID');
+        assert.equal(renewedSoonDossier.licence.expiringSoon, true);
+        assert.ok(
+          renewedSoonDossier.history.some(
+            (h) =>
+              h.action === 'registry.licence.renewed' &&
+              h.reason === 'Temporary 18-day renewal pending audit'
+          )
+        );
+        const renewedLongDossier = await controller.renew(
+          eventA,
+          expiredLicence.id,
+          { validUntil: '2031-12-31', reason: 'Full annual renewal' },
+          freshUser(investigatorA)
+        );
+        assert.equal(renewedLongDossier.licence.expiringSoon, false);
+
+        await assert.rejects(
+          async () =>
+            controller.renew(
+              eventA,
+              createdLicence.id,
+              { validUntil: '2032-01-01', reason: 'Cannot renew archived' },
+              freshUser(organizerA)
+            ),
+          BadRequestException
+        );
+        await assert.rejects(
+          async () =>
+            controller.renew(
+              eventA,
+              expiredLicence.id,
+              { validUntil: '2032-01-01', reason: 'Observer cannot renew' },
+              freshUser(readOnlyA)
+            ),
+          ForbiddenException
+        );
+
+        const docLinkedDossier = await controller.addLinkedObject(
+          eventA,
+          expiredLicence.id,
+          { targetResourceId: docPublicId, relationshipType: 'SUPPORTED_BY', note: 'Attach supporting dossier' },
+          freshUser(investigatorA)
+        );
+        assert.equal(docLinkedDossier.linkedObjects.length, 1);
+        const linkedRelId = docLinkedDossier.linkedObjects[0]!.relationshipId;
+
+        if (docLinkedDossier.holder?.relationshipId) {
+          await assert.rejects(
+            async () =>
+              controller.unlinkObject(
+                eventA,
+                expiredLicence.id,
+                docLinkedDossier.holder!.relationshipId,
+                freshUser(organizerA)
+              ),
+            BadRequestException
+          );
+        }
+        await assert.rejects(
+          async () =>
+            controller.unlinkObject(eventA, expiredLicence.id, linkedRelId, freshUser(readOnlyA)),
+          ForbiddenException
+        );
+        const unlinkedDossier = await controller.unlinkObject(
+          eventA,
+          expiredLicence.id,
+          linkedRelId,
+          freshUser(investigatorA)
+        );
+        assert.equal(unlinkedDossier.linkedObjects.length, 0);
+        assert.ok(
+          unlinkedDossier.history.some((h) => h.action === 'registry.licence.object_unlinked')
+        );
+
         // --- TEST D: Bounded Pagination across 80+ Seeded Licences (Zero Leak!) ---
         const baseTs = Date.now() - 1_000_000;
         const seededEventVisibleIds = new Set<string>([

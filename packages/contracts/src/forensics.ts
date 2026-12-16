@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  BuiltinForensicIntakeChecklistSubmissionSchema,
+  TeamChecklistSubmissionSchema,
+  type ForensicIntakeChecklistSnapshot,
+} from './checklists.js';
 
 export const ForensicAnalysisType = {
   DISK_IMAGE: 'DISK_IMAGE',
@@ -188,7 +193,9 @@ export const ForensicAnalysisDetailSchema = ForensicAnalysisItemSchema.extend({
     canOpen: z.boolean().optional(),
   })).default([]),
 });
-export type ForensicAnalysisDetail = z.infer<typeof ForensicAnalysisDetailSchema>;
+export type ForensicAnalysisDetail = z.infer<typeof ForensicAnalysisDetailSchema> & {
+  intakeChecklistSnapshot?: ForensicIntakeChecklistSnapshot | null;
+};
 
 /* -------------------------------------------------------------------------- */
 /* Requests                                                                   */
@@ -223,6 +230,9 @@ export const UpdateForensicStatusRequestSchema = z.object({
   findings: z.string().optional(),
   conclusion: z.string().optional(),
   methodology: z.string().optional(),
+  intakeChecklist: z
+    .union([TeamChecklistSubmissionSchema, BuiltinForensicIntakeChecklistSubmissionSchema])
+    .optional(),
 });
 export type UpdateForensicStatusRequest = z.infer<typeof UpdateForensicStatusRequestSchema>;
 export const SaveForensicReportSchema=z.object({methodology:z.string().max(20000).optional(),findings:z.string().max(20000).optional(),conclusion:z.string().max(20000).optional()}).strict().refine(v=>Object.keys(v).length>0,'Provide report content');

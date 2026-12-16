@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import type { CommandDefconLevel, CommandDefconSnapshot } from '@cyris/contracts';
 import { acceptDefconSnapshot } from './defcon-live';
+import { broadcastDefconUpdate } from '@/hooks/useDefconReadiness';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { levelLabel, levels } from './team-displays';
 import styles from './DefconPanel.module.css';
@@ -249,7 +250,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
       if (id !== requestId.current) return;
       if (result.ok && result.data) {
         acceptSnapshot(result.data, id);
-        window.dispatchEvent(new Event('cyris:defcon-updated'));
+        broadcastDefconUpdate(eventId);
         setReason('');
         draftDirtyRef.current = false;
       } else {

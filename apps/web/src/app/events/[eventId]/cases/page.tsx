@@ -1,19 +1,25 @@
 'use client';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
+import styles from './CaseList.module.css';
+import Link from 'next/link';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { caseSearchTerms, matchesCaseSearch } from '@/lib/case-list-search';
+import { CASE_LIST_SEARCH_MAX, caseHrefFromList, caseListParams } from '@/lib/case-list-location';
 import { getCasesCopy } from '@/lib/investigation-copy';
-import { Briefcase, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
+import { ArrowRight, Briefcase, Eye, Plus, RefreshCw, X, Sparkles, Share2 } from 'lucide-react';
 import { WritingAssistModal } from '@/components/intelligence/WritingAssistModal';
 
 interface CaseItem {
@@ -29,31 +35,44 @@ interface CaseItem {
 }
 
 export default function CasesPage() {
-  const params = useParams();
+  const { eventId } = useParams<{ eventId: string }>();
+  const { currentUser, viewAs } = useAuth();
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
+  return <CasesWorkspace key={scope} eventId={eventId} />;
+}
+
+function CasesWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const eventId = params.eventId as string;
   const { hasPermission, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getCasesCopy(locale);
 
   const [cases, setCases] = useState<CaseItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<'failed' | 'forbidden' | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const listCurrent = !loading && !error;
 
   // Filters
-  const [search, setSearch] = useState(() => searchParams.get('q') || '');
-  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
-  const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
+  const initialFilters = caseListParams({ q: searchParams.get('q'), status: searchParams.get('status'), priority: searchParams.get('priority') });
+  const [search, setSearch] = useState(() => initialFilters.get('q') || '');
+  const [statusFilter, setStatusFilter] = useState(() => initialFilters.get('status') || '');
+  const [priorityFilter, setPriorityFilter] = useState(() => initialFilters.get('priority') || '');
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const qCopy = getQueueInspectorCopy(locale);
+  const caseHref = (id: string) => caseHrefFromList(eventId, id, { q: search, status: statusFilter, priority: priorityFilter });
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
-    if (search.trim()) next.set('q', search.trim());
-    else next.delete('q');
-    if (statusFilter) next.set('status', statusFilter);
-    else next.delete('status');
-    if (priorityFilter) next.set('priority', priorityFilter);
-    else next.delete('priority');
+    const filters = caseListParams({ q: search, status: statusFilter, priority: priorityFilter });
+    for (const key of ['q', 'status', 'priority']) {
+      const value = filters.get(key);
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
     const nextQuery = next.toString();
     if (nextQuery !== searchParams.toString()) {
       router.replace(nextQuery ? `/events/${eventId}/cases?${nextQuery}` : `/events/${eventId}/cases`, { scroll: false });
@@ -76,28 +95,32 @@ export default function CasesPage() {
 
   const canCreate = !viewAs && hasPermission('case.create', eventId);
 
-  const fetchCases = async () => {
+  const fetchCases = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError(null);
+    const fail = (status?: number) => {
+      setCases([]);
+      setError(status === 401 || status === 403 || status === 404 ? 'forbidden' : 'failed');
+    };
     try {
-      const res = await apiClient.getCases(eventId);
-      if (res.ok && res.data) {
-        setCases(res.data);
-      } else {
-        setError(res.error || copy.loadError);
-      }
-    } catch (err: any) {
-      setError(err.message || copy.networkError);
+      const res = await apiClient.getCases(eventId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (res.ok && Array.isArray(res.data)) setCases(res.data);
+      else fail(res.status);
+    } catch {
+      if (!controller.signal.aborted) fail();
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (eventId) {
-      fetchCases();
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [eventId]);
+
+  useEffect(() => {
+    void fetchCases();
+    return () => request.current?.abort();
+  }, [fetchCases]);
 
   const statusCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -106,13 +129,9 @@ export default function CasesPage() {
   }, [cases]);
 
   const filteredCases = useMemo(() => {
+    const terms = caseSearchTerms(search);
     return cases.filter((c) => {
-      const q = search.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        c.caseNumber?.toLowerCase().includes(q) ||
-        c.title?.toLowerCase().includes(q) ||
-        c.summary?.toLowerCase().includes(q);
+      const matchSearch = matchesCaseSearch(c, terms);
 
       const matchStatus = !statusFilter || c.status === statusFilter;
       const matchPriority = !priorityFilter || c.priority === priorityFilter;
@@ -201,6 +220,28 @@ export default function CasesPage() {
       sortKey: 'createdAt',
       width: '110px',
     },
+    {
+      header: '',
+      accessor: (item) => {
+        const isSelected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            aria-label={`${qCopy.inspect}: ${item.caseNumber || item.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedId((prev) => (prev === item.id ? null : item.id));
+            }}
+          >
+            <Eye size={13} />
+            {qCopy.inspect}
+          </button>
+        );
+      },
+      width: '105px',
+    },
   ];
 
   return (
@@ -245,7 +286,7 @@ export default function CasesPage() {
         </header>
 
         {/* Compact Status Quick-Pills */}
-        {cases.length > 0 && (
+        {listCurrent && cases.length > 0 && (
           <div className={workStyles.views} role="group" aria-label={copy.statusLabel}>
             <button
               type="button"
@@ -273,7 +314,7 @@ export default function CasesPage() {
 
         <FilterBar
           searchValue={search}
-          onSearchChange={setSearch}
+          onSearchChange={value => setSearch(value.slice(0, CASE_LIST_SEARCH_MAX))}
           searchPlaceholder={copy.searchPlaceholder}
           filters={[
             {
@@ -308,13 +349,13 @@ export default function CasesPage() {
             setStatusFilter('');
             setPriorityFilter('');
           }}
-          totalResults={filteredCases.length}
+          totalResults={listCurrent ? filteredCases.length : undefined}
         />
 
         {loading ? (
           <LoadingState message={copy.loading} />
         ) : error ? (
-          <ErrorState message={error} onRetry={fetchCases} />
+          <ErrorState message={error === 'forbidden' ? copy.listUnavailable : copy.loadError} onRetry={fetchCases} />
         ) : cases.length === 0 ? (
           <EmptyState
             title={copy.emptyTitle}
@@ -322,26 +363,82 @@ export default function CasesPage() {
             actionLabel={canCreate ? copy.emptyAction : undefined}
             onAction={canCreate ? () => setShowCreateModal(true) : undefined}
           />
-        ) : (
-          <div
-            style={{
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-sm)',
-              overflow: 'hidden',
-            }}
-          >
-            <DataTable
-              columns={columns}
-              data={filteredCases}
-              keyExtractor={(item) => item.id}
-              onRowClick={(item) => router.push(`/events/${eventId}/cases/${item.id}`)}
-              emptyMessage={copy.emptyFiltered}
-              pageSize={50}
-              pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
-            />
-          </div>
-        )}
+        ) : (() => {
+          const selectedCase = filteredCases.find((c) => c.id === selectedId) ?? null;
+          const tableNode = (
+            <div className={workStyles.splitPanel}>
+              <DataTable
+                columns={columns}
+                data={filteredCases}
+                keyExtractor={(item) => item.id}
+                selectedRowId={selectedCase?.id ?? null}
+                onRowSelect={(item) => {
+                  if (selectedId) setSelectedId(item.id);
+                }}
+                onRowClick={(item) => router.push(caseHref(item.id))}
+                compact={{
+                  label: copy.title,
+                  renderRow: item => (
+                    <article className={styles.caseEntry}>
+                      <Link href={caseHref(item.id)} className={styles.caseLink}>
+                        <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
+                        <strong>{item.title}</strong>
+                      </Link>
+                      {item.summary && <p className={styles.summary}>{item.summary}</p>}
+                      <div className={styles.metadata}>
+                        <StatusBadge status={item.status} />
+                        <PriorityBadge priority={item.priority} />
+                        <span className={styles.opened}>{copy.colOpened}: <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></span>
+                      </div>
+                    </article>
+                  ),
+                }}
+                emptyMessage={copy.emptyFiltered}
+                pageSize={50}
+                pageResetKey={`${search}|${statusFilter}|${priorityFilter}`}
+              />
+            </div>
+          );
+          if (!selectedCase) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedCase.title}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedCase.caseNumber || '—', copyable: Boolean(selectedCase.caseNumber) },
+                    { label: qCopy.createdAt, value: formatDate(selectedCase.createdAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <Link href={caseHref(selectedCase.id)} className="btn btn-primary btn-sm">
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </Link>
+                      <Link href={`/events/${eventId}/relationships?focus=${selectedCase.id}`} className="btn btn-secondary btn-sm">
+                        {qCopy.openRelationships}
+                      </Link>
+                    </div>
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedCase.status} />
+                    <PriorityBadge priority={selectedCase.priority} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.summary}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedCase.summary || qCopy.noDescription}
+                    </p>
+                  </div>
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {showCreateModal && (
           <div

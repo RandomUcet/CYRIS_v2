@@ -1,11 +1,19 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import styles from './DataTable.module.css';
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { LoadingState, EmptyState } from './StateViews';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { reconcileTablePage, isInteractiveTableTarget } from '@/lib/table-interaction';
+
+const PAGINATION_LABELS = {
+  cs: { aria: 'Stránkování tabulky', prev: 'Předchozí', next: 'Další' },
+  en: { aria: 'Table pagination', prev: 'Previous', next: 'Next' },
+  de: { aria: 'Tabellennavigation', prev: 'Zurück', next: 'Weiter' },
+  pl: { aria: 'Stronicowanie tabeli', prev: 'Poprzednia', next: 'Następna' },
+} as const;
 
 export interface Column<T> {
   key?: string;
@@ -23,7 +31,8 @@ export interface DataTableProps<T> {
   data: T[];
   keyField?: keyof T | ((row: T) => string);
   keyExtractor?: (row: T) => string;
-  onRowClick?: (row: T) => void;
+  onRowClick?: (row: T, trigger: HTMLTableRowElement) => void;
+  onRowSelect?: (row: T) => void;
   selectedRowId?: string | null;
   loading?: boolean;
   emptyTitle?: string;
@@ -32,6 +41,8 @@ export interface DataTableProps<T> {
   /** Opt-in client pagination; sorting always applies to the whole dataset. */
   pageSize?:number;
   pageResetKey?:string;
+  /** Optional narrow-screen list using the same filtered, sorted and paginated rows. */
+  compact?: { label: string; renderRow: (row: T) => React.ReactNode };
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -40,11 +51,12 @@ export function DataTable<T extends Record<string, any>>({
   keyField,
   keyExtractor,
   onRowClick,
+  onRowSelect,
   selectedRowId,
   loading = false,
   emptyTitle,
   emptyDescription,
-  emptyMessage,pageSize,pageResetKey='',
+  emptyMessage,pageSize,pageResetKey='',compact,
 }: DataTableProps<T>) {
   const { t, locale } = usePreferences();
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -89,8 +101,8 @@ export function DataTable<T extends Record<string, any>>({
   // Persist reset and clamp even if a previous filter is restored later.
   if(nextPaging!==paging)setPaging(nextPaging);
   const page=nextPaging.page;
+  const paginationLabels = PAGINATION_LABELS[locale] ?? PAGINATION_LABELS.en;
   const visible=pageSize?sortedData.slice((page-1)*size,page*size):sortedData;
-  const cs=locale==='cs';
   const getRowId = (row: T): string => {
     if (keyExtractor) {
       return keyExtractor(row);
@@ -119,10 +131,15 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <React.Fragment>
-    <div className="data-table-container">
-      <table className="data-table">
-        <thead>
-          <tr>
+    {compact && (
+      <ul className={styles.compact} role="list" aria-label={compact.label}>
+        {visible.map(row => <li key={getRowId(row)}>{compact.renderRow(row)}</li>)}
+      </ul>
+    )}
+    <div className={compact ? `data-table-container ${styles.full}` : 'data-table-container'}>
+      <table className="data-table" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((col, idx) => {
               const colKey = col.key || col.sortKey || String(idx);
               const sKey = col.sortKey || col.key;
@@ -130,7 +147,7 @@ export function DataTable<T extends Record<string, any>>({
 
               return (
                 <th
-                  key={colKey}
+                  key={colKey} role="columnheader" scope="col" data-column={colKey}
                   style={{
                     width: col.width,
                     textAlign: col.align || 'left',
@@ -159,20 +176,34 @@ export function DataTable<T extends Record<string, any>>({
             })}
           </tr>
         </thead>
-        <tbody>
-          {visible.map((row) => {
+        <tbody role="rowgroup">
+          {visible.map((row, rowIndex) => {
             const rowId = getRowId(row);
             const isSelected = selectedRowId === rowId;
             return (
               <tr
-                key={rowId}
+                key={rowId} role="row"
+                aria-selected={selectedRowId !== undefined ? isSelected : undefined}
                 className={`${onRowClick ? 'clickable' : ''} ${isSelected ? 'selected' : ''}`}
-                onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row); }}
-                tabIndex={onRowClick ? 0 : undefined}
+                onClick={(event) => { if (onRowClick && !isInteractiveTableTarget(event.target,event.currentTarget)) onRowClick(row, event.currentTarget); }}
+                tabIndex={onRowClick || onRowSelect ? 0 : undefined}
                 onKeyDown={(e) => {
-                  if (onRowClick && e.target===e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    const delta = e.key === 'ArrowDown' ? 1 : -1;
+                    const nextIndex = rowIndex + delta;
+                    if (nextIndex >= 0 && nextIndex < visible.length) {
+                      e.preventDefault();
+                      const rows = e.currentTarget.parentElement?.querySelectorAll('tr[tabindex="0"]');
+                      const targetTr = rows?.[nextIndex] as HTMLTableRowElement | undefined;
+                      targetTr?.focus();
+                      onRowSelect?.(visible[nextIndex]);
+                    }
+                    return;
+                  }
+                  if (onRowClick && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    onRowClick(row);
+                    onRowClick(row, e.currentTarget);
                   }
                 }}
               >
@@ -180,7 +211,7 @@ export function DataTable<T extends Record<string, any>>({
                   const colKey = col.key || col.sortKey || String(idx);
                   const renderFn = col.accessor || col.render;
                   return (
-                    <td key={colKey} style={{ textAlign: col.align || 'left' }}>
+                    <td key={colKey} role="cell" data-column={colKey} style={{ textAlign: col.align || 'left' }}>
                       {renderFn ? renderFn(row) : (col.key && row[col.key] != null ? String(row[col.key]) : '—')}
                     </td>
                   );
@@ -191,11 +222,11 @@ export function DataTable<T extends Record<string, any>>({
         </tbody>
       </table>
     </div>
-    {pageSize&&pages>1&&<nav className="data-table-pagination" aria-label={cs?'Stránkování tabulky':'Table pagination'}>
+    {pageSize&&pages>1&&<nav className="data-table-pagination" aria-label={paginationLabels.aria}>
       <span role="status">{(page-1)*size+1}–{Math.min(page*size,sortedData.length)} / {sortedData.length}</span>
-      <button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPaging({key:pagingKey,page:page-1})}>{cs?'Předchozí':'Previous'}</button>
+      <button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPaging({key:pagingKey,page:page-1})}>{paginationLabels.prev}</button>
       <span>{page} / {pages}</span>
-      <button type="button" className="btn btn-secondary" disabled={page===pages} onClick={()=>setPaging({key:pagingKey,page:page+1})}>{cs?'Další':'Next'}</button>
+      <button type="button" className="btn btn-secondary" disabled={page===pages} onClick={()=>setPaging({key:pagingKey,page:page+1})}>{paginationLabels.next}</button>
     </nav>}
     </React.Fragment>
   );

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, Optional } from '@nestjs/common';
 import { eq, desc, and, or, isNull, gt, asc, sql, inArray } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
@@ -8,6 +8,7 @@ import { IdentifierAllocatorService } from '../resources/identifier-allocator.se
 import { AuditService } from '../audit/audit.service.js';
 import { ActivityService } from '../resources/activity.service.js';
 import { SearchIndexerService } from '../search/search-indexer.service.js';
+import { ChecklistsService } from '../checklists/checklists.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,
@@ -24,6 +25,7 @@ import type {
   UpdateEvidenceRequest,
   TransferEvidenceRequest,
   EvidenceResponse,
+  EvidenceChecklistReceipt,
   EvidenceCustodyTransferResponse,CustodyRecipientQuery,CustodyRecipient,
   DispatchEvidenceRequest,ResolveEvidenceDispatchRequest,EvidenceCustodyDispatchResponse,PendingEvidenceCustody,
 } from '@cyris/contracts';
@@ -41,7 +43,8 @@ export class EvidenceService {
     private readonly auditService: AuditService,
     private readonly activityService: ActivityService,
     private readonly searchIndexerService: SearchIndexerService,
-    private readonly authorizationService: AuthorizationService
+    private readonly authorizationService: AuthorizationService,
+    @Optional() private readonly checklistsService?: ChecklistsService
   ) {}
 
   private get db() {
@@ -95,8 +98,28 @@ export class EvidenceService {
   ): Promise<EvidenceResponse> {
     await this.authorizationService.assertAuthorized({user,permission:Permissions.EVIDENCE_CREATE,context:{eventId,unitId:data.owningUnitId,resourceOwnerId:user.id}});
     const evidenceId = generateId();
-    const checklist=data.collectionChecklist?createEvidenceChecklistReceipt(data.evidenceType,data.collectionChecklist,user.id,new Date().toISOString()):null;
-    if(data.collectionChecklist&&!checklist)throw new BadRequestException('Checklist must match the evidence type, with unique answers and reasons for exceptions');
+    const nowIso = new Date().toISOString();
+    let checklist: EvidenceChecklistReceipt | null = null;
+    if (data.collectionChecklist) {
+      if ('templateId' in data.collectionChecklist) {
+        if (!this.checklistsService) {
+          throw new BadRequestException('Checklist template service unavailable');
+        }
+        checklist = (await this.checklistsService.buildSubmissionSnapshot(
+          eventId,
+          'EVIDENCE_COLLECTION',
+          data.collectionChecklist,
+          user.id,
+          nowIso,
+          data.evidenceType
+        )) as EvidenceChecklistReceipt;
+      } else {
+        checklist = createEvidenceChecklistReceipt(data.evidenceType, data.collectionChecklist, user.id, nowIso);
+        if (!checklist) {
+          throw new BadRequestException('Checklist must match the evidence type, with unique answers and reasons for exceptions');
+        }
+      }
+    }
 
     return this.db.transaction(async (tx) => {
       const [event]=await tx.select({status:events.status}).from(events).where(eq(events.id,eventId)).for('update').limit(1);

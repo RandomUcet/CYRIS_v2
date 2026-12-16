@@ -64,10 +64,10 @@ export class ExerciseBroadcastPlansService {
     return time;
   }
 
-  async list(eventId:string,actor:AuthenticatedUser):Promise<ExerciseBroadcastPlanResponse[]> {
+  async list(eventId:string,actor:AuthenticatedUser,status?: 'FAILED'):Promise<ExerciseBroadcastPlanResponse[]> {
     await this.assertOrganizer(eventId,actor);
     const records=await this.database.client.select().from(exerciseBroadcastPlans)
-      .where(eq(exerciseBroadcastPlans.eventId,eventId))
+      .where(and(eq(exerciseBroadcastPlans.eventId,eventId), status ? eq(exerciseBroadcastPlans.status,status) : undefined))
       .orderBy(desc(exerciseBroadcastPlans.createdAt)).limit(100);
     return records.map(r=>this.response(r));
   }

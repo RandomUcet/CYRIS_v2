@@ -98,6 +98,15 @@ export interface LicenceDictionary {
   tableColValidUntil: string;
   tableColEffective: string;
   tableColStatus: string;
+  expiringSoonBadge: string;
+  renewButton: string;
+  renewDialogTitle: string;
+  renewValidUntilLabel: string;
+  submitRenew: string;
+  unlinkObjectButton: string;
+  confirmUnlink: string;
+  allCategories: string;
+  allStatuses: string;
   categories: Record<string, string>;
   statuses: Record<string, string>;
   effectiveStatuses: Record<string, string>;
@@ -203,6 +212,15 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     tableColValidUntil: 'Valid until',
     tableColEffective: 'Exercise validity',
     tableColStatus: 'Status',
+    expiringSoonBadge: 'Expiring soon (≤30d)',
+    renewButton: 'Renew / extend validity',
+    renewDialogTitle: 'Extend Licence Validity',
+    renewValidUntilLabel: 'New expiry date *',
+    submitRenew: 'Extend validity',
+    unlinkObjectButton: 'Unlink',
+    confirmUnlink: 'Confirm unlink',
+    allCategories: 'All categories',
+    allStatuses: 'All statuses',
     categories: {
       DRIVING: 'Driving',
       FIREARMS: 'Firearms',
@@ -240,6 +258,8 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
       'registry.licence.archived': 'Licence archived',
       'registry.licence.reassigned': 'Holder / issuer reassigned',
       'registry.licence.linked': 'Object linked',
+      'registry.licence.object_unlinked': 'Object unlinked',
+      'registry.licence.renewed': 'Validity renewed / extended',
     },
     resourceTypes: {
       person: 'Person',
@@ -346,6 +366,15 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     tableColValidUntil: 'Platnost do',
     tableColEffective: 'Platnost ve scénáři',
     tableColStatus: 'Stav',
+    expiringSoonBadge: 'Brzy vyprší (≤30 d)',
+    renewButton: 'Prodloužit platnost',
+    renewDialogTitle: 'Prodloužení platnosti oprávnění',
+    renewValidUntilLabel: 'Nové datum platnosti do *',
+    submitRenew: 'Prodloužit platnost',
+    unlinkObjectButton: 'Odpojit',
+    confirmUnlink: 'Potvrdit odpojení',
+    allCategories: 'Všechny kategorie',
+    allStatuses: 'Všechny stavy',
     categories: {
       DRIVING: 'Řidičské',
       FIREARMS: 'Zbrojní',
@@ -383,6 +412,8 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
       'registry.licence.archived': 'Oprávnění archivováno',
       'registry.licence.reassigned': 'Změna držitele / vydavatele',
       'registry.licence.linked': 'Propojen objekt',
+      'registry.licence.object_unlinked': 'Objekt odpojen',
+      'registry.licence.renewed': 'Platnost prodloužena',
     },
     resourceTypes: {
       person: 'Osoba',
@@ -490,6 +521,15 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     tableColValidUntil: 'Gültig bis',
     tableColEffective: 'Übungsgültigkeit',
     tableColStatus: 'Status',
+    expiringSoonBadge: 'Läuft bald ab (≤30 T)',
+    renewButton: 'Gültigkeit verlängern',
+    renewDialogTitle: 'Lizenzgültigkeit verlängern',
+    renewValidUntilLabel: 'Neues Ablaufdatum *',
+    submitRenew: 'Verlängern',
+    unlinkObjectButton: 'Trennen',
+    confirmUnlink: 'Trennen bestätigen',
+    allCategories: 'Alle Kategorien',
+    allStatuses: 'Alle Status',
     categories: {
       DRIVING: 'Fahrerlaubnis',
       FIREARMS: 'Waffenrecht',
@@ -527,6 +567,8 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
       'registry.licence.archived': 'Lizenz archiviert',
       'registry.licence.reassigned': 'Inhaber / Aussteller geändert',
       'registry.licence.linked': 'Objekt verknüpft',
+      'registry.licence.object_unlinked': 'Objekt getrennt',
+      'registry.licence.renewed': 'Gültigkeit verlängert',
     },
     resourceTypes: {
       person: 'Person',
@@ -633,6 +675,15 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
     tableColValidUntil: 'Ważna do',
     tableColEffective: 'Ważność w scenariuszu',
     tableColStatus: 'Status',
+    expiringSoonBadge: 'Wkrótce wygasa (≤30 d)',
+    renewButton: 'Przedłuż ważność',
+    renewDialogTitle: 'Przedłużenie ważności licencji',
+    renewValidUntilLabel: 'Nowa data ważności *',
+    submitRenew: 'Przedłuż ważność',
+    unlinkObjectButton: 'Odłącz',
+    confirmUnlink: 'Potwierdź odłączenie',
+    allCategories: 'Wszystkie kategorie',
+    allStatuses: 'Wszystkie statusy',
     categories: {
       DRIVING: 'Prawo jazdy',
       FIREARMS: 'Pozwolenie na broń',
@@ -670,6 +721,8 @@ const DICTIONARIES: Record<LicenceLocale, LicenceDictionary> = {
       'registry.licence.archived': 'Licencja zarchiwizowana',
       'registry.licence.reassigned': 'Zmiana posiadacza / organu',
       'registry.licence.linked': 'Powiązano obiekt',
+      'registry.licence.object_unlinked': 'Obiekt odłączony',
+      'registry.licence.renewed': 'Przedłużono ważność',
     },
     resourceTypes: {
       person: 'Osoba',

@@ -48,3 +48,5 @@ export * from './communications.js';
 export * from './exercise-jobs.js';
 
 export * from './exercise-observations.js';
+
+export * from './checklists.js';

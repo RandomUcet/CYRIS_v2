@@ -122,6 +122,16 @@ export const AfterActionReviewResponseSchema = z.object({
     })
   ),
   objectives: z.array(EvaluationObjectiveItemSchema),
+  criterionSummaries: z.array(z.object({
+    criterionId: z.string().uuid(),
+    observationsCount: z.number().int().nonnegative(),
+    scoresRecorded: z.number().int().nonnegative(),
+    met: z.number().int().nonnegative(),
+    exceeded: z.number().int().nonnegative(),
+    partiallyMet: z.number().int().nonnegative(),
+    notMet: z.number().int().nonnegative(),
+    unobserved: z.number().int().nonnegative(),
+  })).optional(),
   recentObservations: z.array(EvaluationObservationItemSchema),
   generatedAt: z.string(),
 });
@@ -207,6 +217,7 @@ export type PublishEvaluationRequest = z.infer<typeof PublishEvaluationRequestSc
 export const EvaluationQueryFiltersSchema = z.object({
   eventId: z.string().uuid().optional(),
   objectiveId: z.string().uuid().optional(),
+  criterionId: z.string().uuid().optional(),
   targetUnitId: z.string().uuid().optional(),
   scenarioInjectId: z.string().uuid().optional(),
   observerUserId: z.string().uuid().optional(),

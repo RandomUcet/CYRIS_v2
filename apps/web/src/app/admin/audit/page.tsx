@@ -15,6 +15,8 @@ import { ShieldAlert, RefreshCw, Layers, FileCode, CheckCircle, AlertOctagon } f
 
 import type { AuditEventItem as AuditEntry } from '@cyris/contracts';
 
+const AUDIT_PAGE_SIZE = 100;
+
 export default function AdminAuditPage() {
   const {currentUser,viewAs,loading}=useAuth();
   if(loading)return <AppShell><LoadingState message="Loading audit workspace…"/></AppShell>;
@@ -64,9 +66,10 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
     setLoading(true);
     setSelectedEntry(null);
     setError(null);
+    let correctingPage = false;
     try {
       const res = await apiClient.getAudit({
-        limit: 100,
+        limit: AUDIT_PAGE_SIZE,
         page,
         resourceId: resourceFilter || undefined,
         eventId:eventFilter||undefined,
@@ -76,9 +79,17 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
       });
 
       if (request !== auditRequest.current) return;
-      if (res.ok && res.data) {
-        setEntries(res.data.items || []);
-        setTotal(res.data.total || 0);
+      if (res.ok && res.data && Array.isArray(res.data.items) && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
+        const lastPage = Math.max(1, Math.ceil(res.data.total / AUDIT_PAGE_SIZE));
+        if (page > lastPage) {
+          // A refresh can shrink the current result set. Do not render the old
+          // page as an empty audit; load the last valid page with the same filters.
+          correctingPage = true;
+          setPage(lastPage);
+          return;
+        }
+        setEntries(res.data.items);
+        setTotal(res.data.total);
       } else {
         setEntries([]);setTotal(0);
         setError(res.error || 'Failed to load institutional audit log');
@@ -89,7 +100,7 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
         setError(err instanceof Error ? err.message : 'Network error');
       }
     } finally {
-      if (request === auditRequest.current) setLoading(false);
+      if (request === auditRequest.current && !correctingPage) setLoading(false);
     }
   };
 
@@ -267,7 +278,7 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
               setPage(1);
               if(resourceFilter||eventFilter){setResourceFilter('');setEventFilter('');window.history.replaceState(null,'','/admin/audit');}
             }}
-            totalResults={total}
+            totalResults={!loading && !error && !searchPending ? total : undefined}
           />
         </div>
 
@@ -293,16 +304,16 @@ function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
                 onRowClick={(item) => setSelectedEntry(item)}
               />
             )}
-            {!loading&&!error&&total>100&&<nav aria-label={tr('Stránkování auditních záznamů','Audit pagination')}
+            {!loading&&!error&&!searchPending&&total>AUDIT_PAGE_SIZE&&<nav aria-label={tr('Stránkování auditních záznamů','Audit pagination')}
               style={{display:'flex',gap:12,alignItems:'center',justifyContent:'center',
                 padding:'14px 20px',borderTop:'1px solid var(--border-default)',flexWrap:'wrap'}}>
               <button type="button" className="btn btn-secondary" disabled={page<=1}
                 onClick={()=>{setSelectedEntry(null);setPage(value=>Math.max(1,value-1));}}>
                 {tr('Předchozí','Previous')}</button>
               <span style={{fontSize:'12px',color:'var(--text-secondary)'}}>
-                {tr('Strana','Page')} {page} / {Math.max(1,Math.ceil(total/100))}
+                {tr('Strana','Page')} {page} / {Math.max(1,Math.ceil(total/AUDIT_PAGE_SIZE))}
               </span>
-              <button type="button" className="btn btn-secondary" disabled={page>=Math.ceil(total/100)}
+              <button type="button" className="btn btn-secondary" disabled={page>=Math.ceil(total/AUDIT_PAGE_SIZE)}
                 onClick={()=>{setSelectedEntry(null);setPage(value=>value+1);}}>
                 {tr('Další','Next')}</button>
             </nav>}

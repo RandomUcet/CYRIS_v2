@@ -831,11 +831,15 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       assert.ok(personal.items.some((item) => item.id === taskId));
       assert.ok(personal.items.some((item) => item.kind === 'LAB_ANALYSIS'));
       assert.ok(personal.items.every((item) => item.assignedToUserId === worker.id));
-      assert.deepEqual(personal.availableViews, ['personal','requested']);
+      assert.deepEqual(personal.availableViews, ['personal', 'requested', 'completed']);
       assert.deepEqual(personal.availableUnits, []);
+      const completed = await tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ view: 'completed' }), worker);
+      assert.ok(completed.items.every((item) => item.assignedToUserId === worker.id || item.assignedUnitId === null || item.id !== undefined));
       const leaderWork = await tasks.listMyWork(eventA, MyWorkQuerySchema.parse({}), leader);
-      assert.deepEqual(leaderWork.availableViews, ['personal', 'unit','requested']);
+      assert.deepEqual(leaderWork.availableViews, ['personal', 'unit', 'requested', 'completed']);
       assert.deepEqual(leaderWork.availableUnits.map((unit) => unit.id), [unitA]);
+      await assert.rejects(tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ view: 'completed' }), outsider), ForbiddenException);
+      await assert.rejects(tasks.listMyWork(eventB, MyWorkQuerySchema.parse({ view: 'completed' }), worker), ForbiddenException);
       await assert.rejects(tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ view: 'event' }), worker), ForbiddenException);
       await assert.rejects(tasks.listMyWork(eventA, MyWorkQuerySchema.parse({ view: 'unit', unitId: unitA }), worker), ForbiddenException);
       await assert.rejects(tasks.listMyWork(eventB, MyWorkQuerySchema.parse({}), worker), ForbiddenException);

@@ -51,12 +51,22 @@ test('My Work excludes terminal task and laboratory statuses', () => {
 test('My Work view scope allows only personal, authorized unit, or authorized event views', () => {
   assert.equal(isMyWorkViewAllowed('personal', false, false, false), true);
   assert.equal(isMyWorkViewAllowed('requested',false,false,false),true);
+  assert.equal(isMyWorkViewAllowed('completed',false,false,false),true);
   assert.equal(isMyWorkViewAllowed('approval',true,true,true),false);
   assert.equal(isMyWorkViewAllowed('approval',false,false,false,true),true);
   assert.equal(isMyWorkViewAllowed('unit', true, false, true), true);
   assert.equal(isMyWorkViewAllowed('unit', true, false, false), false);
   assert.equal(isMyWorkViewAllowed('event', false, false, false), false);
   assert.equal(isMyWorkViewAllowed('event', false, true, false), true);
+});
+
+test('My Work urgency sorting prioritizes overdue and high-priority items', () => {
+  const nowMs = Date.parse('2026-06-01T12:00:00.000Z');
+  const recentLow = { ...item('low', '2026-06-01T11:59:00.000Z'), priority: 'LOW' as const, dueAt: '2026-06-10T00:00:00.000Z' };
+  const urgent = { ...item('urgent', '2026-05-30T00:00:00.000Z'), priority: 'URGENT' as const, dueAt: '2026-06-03T00:00:00.000Z' };
+  const overdue = { ...item('overdue', '2026-05-20T00:00:00.000Z'), priority: 'NORMAL' as const, dueAt: '2026-05-31T00:00:00.000Z' };
+  const res = sortAndPaginateMyWork([recentLow, urgent, overdue], 1, 10, 'urgency', nowMs);
+  assert.deepEqual(res.items.map(i => i.id), ['overdue', 'urgent', 'low']);
 });
 
 test('My Work controller route is declared before the dynamic task route', () => {

@@ -6,6 +6,7 @@ import fastifyMultipart from '@fastify/multipart';
 import { Logger } from '@nestjs/common';
 import { sanitizeRequestId } from './request-identity.js';
 import { permitsWriteOrigin } from './http-origin-policy.js';
+import { trustedWebOrigins } from '@cyris/config';
 import { AppModule } from './app.module.js';
 import { ConfigService } from './modules/config/config.service.js';
 import { MAX_DOCUMENT_FILE_BYTES } from './modules/documents/document-file-policy.js';
@@ -34,10 +35,15 @@ async function bootstrap(): Promise<void> {
   // Set X-Request-ID and standard security headers
   const fastifyInstance = app.getHttpAdapter().getInstance();
   const publicOrigin = new URL(configService.values.PUBLIC_WEB_URL).origin;
+  const allowedOrigins = trustedWebOrigins(
+    configService.values.PUBLIC_WEB_URL,
+    configService.values.CYRIS_ALLOWED_ORIGINS,
+    configService.isProduction,
+  );
 
   // Reject cross-origin state-changing browser requests before parsing request bodies.
   fastifyInstance.addHook('onRequest', async (request, reply) => {
-    if (!permitsWriteOrigin(request.method, request.headers, publicOrigin)) {
+    if (!permitsWriteOrigin(request.method, request.headers, allowedOrigins)) {
       return reply.code(403).send({statusCode:403, message:'Request origin is not allowed'});
     }
   });
@@ -83,7 +89,7 @@ async function bootstrap(): Promise<void> {
 
   // Enable CORS for Next.js web application and future frontend clients
   app.enableCors({
-    origin: [publicOrigin],
+    origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   });

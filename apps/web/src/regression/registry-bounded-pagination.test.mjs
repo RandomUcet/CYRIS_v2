@@ -4,14 +4,14 @@ import { readFileSync } from 'node:fs';
 
 test('registry workspace uses server-side bounded pagination and search across pages', () => {
   const page = readFileSync(new URL('../app/events/[eventId]/registry/page.tsx', import.meta.url), 'utf8');
-  assert.ok(page.includes('REGISTRY_PAGE_SIZE = 50'));
+  assert.ok(page.includes('REGISTRY_PAGE_SIZE = DEFAULT_REGISTRY_PAGE_LIMIT'));
   assert.ok(page.includes('apiClient.getPersons(eventId, listQuery, controller.signal)'));
   assert.ok(page.includes('apiClient.getLicences(eventId, listQuery, controller.signal)'));
   assert.ok(page.includes('res.data.items'));
   assert.ok(page.includes('res.data.total'));
   assert.ok(page.includes('res.data.hasMore'));
   assert.ok(page.includes('data-table-pagination'));
-  assert.ok(page.includes('totalResults={totalCount}'));
+  assert.ok(page.includes('totalResults={!loading && !error && loadedScope === queryScope ? totalCount : undefined}'));
 });
 
 test('case graph link modal uses canonical bounded registry search instead of unbounded list dumps', () => {

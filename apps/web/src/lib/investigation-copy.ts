@@ -18,6 +18,12 @@ export const ENTITY_TYPE_COLORS: Record<string, string> = {
   case: '#ea580c',
   evidence: '#0d9488',
   lab_analysis: '#9333ea',
+  forensic_analysis: '#7c3aed',
+  medical_encounter: '#0ea5e9',
+  court_case: '#b45309',
+  document: '#475569',
+  task: '#2563eb',
+  technical_indicator: '#0f766e',
   resource: '#64748b',
 };
 
@@ -34,6 +40,8 @@ export function normalizeEntityType(type?: string | null): string {
   if (cleaned === 'licences' || cleaned === 'licenses' || cleaned === 'license') return 'licence';
   if (cleaned === 'cases') return 'case';
   if (cleaned === 'incidents') return 'incident';
+  if (cleaned === 'operational_task' || cleaned === 'tasks') return 'task';
+  if (cleaned === 'documents') return 'document';
   return cleaned || 'resource';
 }
 
@@ -50,6 +58,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Případ',
     evidence: 'Důkaz',
     lab_analysis: 'Laboratorní rozbor',
+    forensic_analysis: 'Forenzní analýza',
+    medical_encounter: 'Zdravotnický záznam',
+    court_case: 'Soudní řízení',
+    document: 'Dokument',
+    task: 'Úkol',
+    technical_indicator: 'Technický indikátor',
     resource: 'Záznam',
   },
   en: {
@@ -64,6 +78,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Case',
     evidence: 'Evidence',
     lab_analysis: 'Lab analysis',
+    forensic_analysis: 'Forensic analysis',
+    medical_encounter: 'Medical record',
+    court_case: 'Court case',
+    document: 'Document',
+    task: 'Task',
+    technical_indicator: 'Technical indicator',
     resource: 'Record',
   },
   de: {
@@ -78,6 +98,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Fall',
     evidence: 'Beweismittel',
     lab_analysis: 'Laboranalyse',
+    forensic_analysis: 'Forensische Analyse',
+    medical_encounter: 'Medizinischer Fall',
+    court_case: 'Gerichtsverfahren',
+    document: 'Dokument',
+    task: 'Aufgabe',
+    technical_indicator: 'Technischer Indikator',
     resource: 'Datensatz',
   },
   pl: {
@@ -92,6 +118,12 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     case: 'Sprawa',
     evidence: 'Dowód',
     lab_analysis: 'Analiza laboratoryjna',
+    forensic_analysis: 'Analiza kryminalistyczna',
+    medical_encounter: 'Karta medyczna',
+    court_case: 'Sprawa sądowa',
+    document: 'Dokument',
+    task: 'Zadanie',
+    technical_indicator: 'Wskaźnik techniczny',
     resource: 'Rekord',
   },
 };
@@ -99,6 +131,15 @@ const ENTITY_LABELS: Record<InvestigationLocale, Record<string, string>> = {
 const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
   cs: {
     RELATED_TO: 'Souvisí s',
+    ATTACHED_TO: 'Připojeno k',
+    INVESTIGATES: 'Vyšetřuje',
+    AFFECTS: 'Ovlivňuje',
+    USED_IN: 'Použito v',
+    EXTRACTED_FROM: 'Získáno z',
+    FOUND_AT: 'Nalezeno na',
+    BELONGS_TO: 'Patří k',
+    TARGETS: 'Cílí na',
+    ORIGINATED_FROM: 'Pochází z',
     EMPLOYED_BY: 'Zaměstnán u',
     OWNS: 'Vlastní',
     LOCATED_AT: 'Nachází se na',
@@ -113,9 +154,21 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Odkazuje na',
     ISSUED_BY: 'Vydáno',
     HELD_BY: 'Držitel',
+    AUTHORIZES: 'Opravňuje',
+    LICENSED_FOR: 'Povoleno pro',
+    SUPPORTED_BY: 'Doloženo',
   },
   en: {
     RELATED_TO: 'Related to',
+    ATTACHED_TO: 'Attached to',
+    INVESTIGATES: 'Investigates',
+    AFFECTS: 'Affects',
+    USED_IN: 'Used in',
+    EXTRACTED_FROM: 'Extracted from',
+    FOUND_AT: 'Found at',
+    BELONGS_TO: 'Belongs to',
+    TARGETS: 'Targets',
+    ORIGINATED_FROM: 'Originated from',
     EMPLOYED_BY: 'Employed by',
     OWNS: 'Owns',
     LOCATED_AT: 'Located at',
@@ -130,9 +183,21 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'References',
     ISSUED_BY: 'Issued by',
     HELD_BY: 'Held by',
+    AUTHORIZES: 'Authorizes',
+    LICENSED_FOR: 'Licensed for',
+    SUPPORTED_BY: 'Supported by',
   },
   de: {
     RELATED_TO: 'Verbunden mit',
+    ATTACHED_TO: 'Angehängt an',
+    INVESTIGATES: 'Untersucht',
+    AFFECTS: 'Betrifft',
+    USED_IN: 'Verwendet in',
+    EXTRACTED_FROM: 'Extrahiert aus',
+    FOUND_AT: 'Gefunden bei',
+    BELONGS_TO: 'Gehört zu',
+    TARGETS: 'Zielt auf',
+    ORIGINATED_FROM: 'Stammt aus',
     EMPLOYED_BY: 'Beschäftigt bei',
     OWNS: 'Besitzt',
     LOCATED_AT: 'Befindet sich in',
@@ -147,9 +212,21 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Verweist auf',
     ISSUED_BY: 'Ausgestellt von',
     HELD_BY: 'Inhaber',
+    AUTHORIZES: 'Berechtigt',
+    LICENSED_FOR: 'Zugelassen für',
+    SUPPORTED_BY: 'Gestützt durch',
   },
   pl: {
     RELATED_TO: 'Powiązany z',
+    ATTACHED_TO: 'Dołączono do',
+    INVESTIGATES: 'Bada',
+    AFFECTS: 'Dotyczy',
+    USED_IN: 'Użyto w',
+    EXTRACTED_FROM: 'Pozyskano z',
+    FOUND_AT: 'Znaleziono w',
+    BELONGS_TO: 'Należy do',
+    TARGETS: 'Jest skierowane na',
+    ORIGINATED_FROM: 'Pochodzi z',
     EMPLOYED_BY: 'Zatrudniony w',
     OWNS: 'Posiada',
     LOCATED_AT: 'Zlokalizowany w',
@@ -164,6 +241,9 @@ const RELATION_LABELS: Record<InvestigationLocale, Record<string, string>> = {
     REFERENCES: 'Odwołuje się do',
     ISSUED_BY: 'Wydany przez',
     HELD_BY: 'Posiadacz',
+    AUTHORIZES: 'Uprawnia',
+    LICENSED_FOR: 'Licencja na',
+    SUPPORTED_BY: 'Poparte przez',
   },
 };
 
@@ -215,6 +295,7 @@ export interface RelationshipsCopy {
   wholeNetwork: string;
   largeNetworkNotice: string;
   loading: string;
+  caseLinksUnavailable: string;
   emptyTitle: string;
   emptyFiltered: string;
   emptyNone: string;
@@ -223,6 +304,7 @@ export interface RelationshipsCopy {
   targetCol: string;
   actionsCol: string;
   openRecord: string;
+  linkFromSelected: string;
   inspect: string;
   exploreConnections: string;
   paginationAria: string;
@@ -259,6 +341,10 @@ export interface RelationshipsCopy {
   edgeLabels: string;
   entitiesLegend: string;
   highlightNeighbors: string;
+  removeRelation: string;
+  confirmRemove: string;
+  removing: string;
+  removeFailed: string;
 }
 
 const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
@@ -296,6 +382,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Celá síť',
     largeNetworkNotice: 'Síť přesahuje čitelný limit grafu. Zobrazuji kompletní stránkovanou tabulku — vyberte skupinu, zúžte filtry nebo zaměřte konkrétní záznam.',
     loading: 'Načítám síť souvislostí…',
+    caseLinksUnavailable: 'Vazby případu teď nejsou dostupné.',
     emptyTitle: 'Žádné odpovídající vazby',
     emptyFiltered: 'Upravte vyhledávání, výběr skupiny nebo vymažte aktivní filtry.',
     emptyNone: 'Zatím nebyly zaznamenány žádné propojené záznamy.',
@@ -304,6 +391,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cíl',
     actionsCol: 'Akce',
     openRecord: 'Otevřít záznam',
+    linkFromSelected: 'Propojit z vybraného',
     inspect: 'Detail',
     exploreConnections: 'Zaměřit okolí',
     paginationAria: 'Stránkování tabulky vazeb',
@@ -340,6 +428,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Popisky vazeb',
     entitiesLegend: 'Subjekty',
     highlightNeighbors: 'Zvýraznit okolí',
+    removeRelation: 'Odebrat vazbu',
+    confirmRemove: 'Potvrdit odebrání',
+    removing: 'Odebírám…',
+    removeFailed: 'Vazbu se nepodařilo odebrat.',
   },
   en: {
     breadcrumbSection: 'Investigation',
@@ -375,6 +467,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Whole network',
     largeNetworkNotice: 'Network exceeds readable graph limits. Showing the complete paginated table — select a cluster, narrow filters, or focus a specific record.',
     loading: 'Loading relationship network…',
+    caseLinksUnavailable: 'Case relationships are not available right now.',
     emptyTitle: 'No matching relationships',
     emptyFiltered: 'Adjust your search, cluster selection, or clear active filters.',
     emptyNone: 'No linked records have been created yet.',
@@ -383,6 +476,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Target',
     actionsCol: 'Actions',
     openRecord: 'Open record',
+    linkFromSelected: 'Link from selected',
     inspect: 'Inspect',
     exploreConnections: 'Focus neighborhood',
     paginationAria: 'Relationship table pagination',
@@ -419,6 +513,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Edge labels',
     entitiesLegend: 'Entities',
     highlightNeighbors: 'Highlight neighbors',
+    removeRelation: 'Remove',
+    confirmRemove: 'Confirm remove',
+    removing: 'Removing…',
+    removeFailed: 'Unable to remove relationship.',
   },
   de: {
     breadcrumbSection: 'Ermittlung',
@@ -454,6 +552,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Gesamtes Netzwerk',
     largeNetworkNotice: 'Das Netzwerk überschreitet die übersichtliche Graph-Größe. Es wird die vollständige paginierte Tabelle angezeigt — wählen Sie eine Gruppe oder fokussieren Sie einen Datensatz.',
     loading: 'Beziehungsnetzwerk wird geladen…',
+    caseLinksUnavailable: 'Die Fallbeziehungen sind derzeit nicht verfügbar.',
     emptyTitle: 'Keine passenden Verbindungen',
     emptyFiltered: 'Passen Sie Suche oder Gruppenauswahl an oder setzen Sie Filter zurück.',
     emptyNone: 'Bisher wurden keine verknüpften Datensätze angelegt.',
@@ -462,6 +561,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Ziel',
     actionsCol: 'Aktionen',
     openRecord: 'Datensatz öffnen',
+    linkFromSelected: 'Von Auswahl verknüpfen',
     inspect: 'Details',
     exploreConnections: 'Umfeld fokussieren',
     paginationAria: 'Seitennavigation der Tabelle',
@@ -498,6 +598,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Kantenbeschriftung',
     entitiesLegend: 'Objekte',
     highlightNeighbors: 'Nachbarn hervorheben',
+    removeRelation: 'Entfernen',
+    confirmRemove: 'Entfernen bestätigen',
+    removing: 'Wird entfernt…',
+    removeFailed: 'Beziehung konnte nicht entfernt werden.',
   },
   pl: {
     breadcrumbSection: 'Dochodzenie',
@@ -533,6 +637,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     wholeNetwork: 'Cała sieć',
     largeNetworkNotice: 'Sieć przekracza czytelny limit grafu. Wyświetlono pełną stronicowaną tabelę — wybierz grupę, zawęź filtry lub skup się na konkretnym rekordzie.',
     loading: 'Ładowanie sieci powiązań…',
+    caseLinksUnavailable: 'Powiązania sprawy są teraz niedostępne.',
     emptyTitle: 'Brak pasujących powiązań',
     emptyFiltered: 'Zmień wyszukiwanie, wybór grupy lub wyczyść aktywne filtry.',
     emptyNone: 'Nie utworzono jeszcze żadnych powiązanych rekordów.',
@@ -541,6 +646,7 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     targetCol: 'Cel',
     actionsCol: 'Akcje',
     openRecord: 'Otwórz rekord',
+    linkFromSelected: 'Połącz z wybranym',
     inspect: 'Szczegóły',
     exploreConnections: 'Skup otoczenie',
     paginationAria: 'Stronicowanie tabeli powiązań',
@@ -577,6 +683,10 @@ const RELATIONSHIPS_COPY: Record<InvestigationLocale, RelationshipsCopy> = {
     edgeLabels: 'Etykiety krawędzi',
     entitiesLegend: 'Podmioty',
     highlightNeighbors: 'Wyróżnij sąsiadów',
+    removeRelation: 'Usuń',
+    confirmRemove: 'Potwierdź usunięcie',
+    removing: 'Usuwanie…',
+    removeFailed: 'Nie udało się usunąć powiązania.',
   },
 };
 
@@ -622,6 +732,7 @@ export interface CasesCopy {
   createSubmit: string;
   titleRequired: string;
   loadError: string;
+  listUnavailable: string;
   createError: string;
   networkError: string;
 }
@@ -665,6 +776,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Založit případ',
     titleRequired: 'Název případu je povinný.',
     loadError: 'Nepodařilo se načíst případy.',
+    listUnavailable: 'Seznam případů není pro tento přístup dostupný.',
     createError: 'Nepodařilo se založit případ.',
     networkError: 'Chyba sítě.',
   },
@@ -706,6 +818,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Create case',
     titleRequired: 'Title is required.',
     loadError: 'Failed to load cases.',
+    listUnavailable: 'The case list is not available with the current access.',
     createError: 'Failed to create case.',
     networkError: 'Network error.',
   },
@@ -747,6 +860,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Fall anlegen',
     titleRequired: 'Titel ist erforderlich.',
     loadError: 'Fälle konnten nicht geladen werden.',
+    listUnavailable: 'Die Fallliste ist mit dem aktuellen Zugriff nicht verfügbar.',
     createError: 'Fall konnte nicht erstellt werden.',
     networkError: 'Netzwerkfehler.',
   },
@@ -788,6 +902,7 @@ const CASES_COPY: Record<InvestigationLocale, CasesCopy> = {
     createSubmit: 'Utwórz sprawę',
     titleRequired: 'Tytuł jest wymagany.',
     loadError: 'Nie udało się załadować spraw.',
+    listUnavailable: 'Lista spraw nie jest dostępna przy obecnych uprawnieniach.',
     createError: 'Nie udało się utworzyć sprawy.',
     networkError: 'Błąd sieci.',
   },
@@ -826,6 +941,8 @@ export interface IncidentsCopy {
   titleRequired: string;
   createError: string;
   emptyFiltered: string;
+  listUnavailable: string;
+  listForbidden: string;
 }
 
 const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
@@ -837,7 +954,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Všechny stavy',
     priorityLabel: 'Priorita',
     allPriorities: 'Všechny priority',
-    statuses: { REPORTED: 'Nahlášeno', TRIAGED: 'Vyhodnoceno', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
+    listUnavailable: 'Seznam incidentů se nepodařilo načíst.',
+    listForbidden: 'Seznam incidentů není přístupný.',
+    statuses: { NEW: 'Nový', ACTIVE: 'Aktivní', CONTAINED: 'Izolováno', RESOLVED: 'Vyřešeno', CLOSED: 'Uzavřeno' },
     priorities: { CRITICAL: 'Kritická', HIGH: 'Vysoká', MEDIUM: 'Střední', LOW: 'Nízká' },
     colIdentifier: 'Identifikátor',
     colTitleImpact: 'Název a dopad incidentu',
@@ -867,7 +986,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'All statuses',
     priorityLabel: 'Priority',
     allPriorities: 'All priorities',
-    statuses: { REPORTED: 'Reported', TRIAGED: 'Triaged', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
+    listUnavailable: 'The incident list could not be loaded.',
+    listForbidden: 'The incident list is not accessible.',
+    statuses: { NEW: 'New', ACTIVE: 'Active', CONTAINED: 'Contained', RESOLVED: 'Resolved', CLOSED: 'Closed' },
     priorities: { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' },
     colIdentifier: 'Identifier',
     colTitleImpact: 'Incident title & impact',
@@ -897,7 +1018,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Alle Status',
     priorityLabel: 'Priorität',
     allPriorities: 'Alle Prioritäten',
-    statuses: { REPORTED: 'Gemeldet', TRIAGED: 'Bewertet', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
+    listUnavailable: 'Die Vorfallliste konnte nicht geladen werden.',
+    listForbidden: 'Die Vorfallliste ist nicht zugänglich.',
+    statuses: { NEW: 'Neu', ACTIVE: 'Aktiv', CONTAINED: 'Eingedämmt', RESOLVED: 'Behoben', CLOSED: 'Geschlossen' },
     priorities: { CRITICAL: 'Kritisch', HIGH: 'Hoch', MEDIUM: 'Mittel', LOW: 'Niedrig' },
     colIdentifier: 'Kennung',
     colTitleImpact: 'Vorfall & Auswirkung',
@@ -927,7 +1050,9 @@ const INCIDENTS_COPY: Record<InvestigationLocale, IncidentsCopy> = {
     allStatuses: 'Wszystkie statusy',
     priorityLabel: 'Priorytet',
     allPriorities: 'Wszystkie priorytety',
-    statuses: { REPORTED: 'Zgłoszony', TRIAGED: 'Oceniony', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
+    listUnavailable: 'Nie udało się wczytać listy incydentów.',
+    listForbidden: 'Lista incydentów jest niedostępna.',
+    statuses: { NEW: 'Nowy', ACTIVE: 'Aktywny', CONTAINED: 'Odizolowany', RESOLVED: 'Rozwiązany', CLOSED: 'Zamknięty' },
     priorities: { CRITICAL: 'Krytyczny', HIGH: 'Wysoki', MEDIUM: 'Średni', LOW: 'Niski' },
     colIdentifier: 'Identyfikator',
     colTitleImpact: 'Tytuł i wpływ incydentu',

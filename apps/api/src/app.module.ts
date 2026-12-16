@@ -39,6 +39,7 @@ import { ScenarioDataModule } from './modules/scenario-data/scenario-data.module
 import { JsocModule } from './modules/jsoc/jsoc.module.js';
 import { SupportModule } from './modules/support/support.module.js';
 import { CommunicationsModule } from './modules/communications/communications.module.js';
+import { ChecklistsModule } from './modules/checklists/checklists.module.js';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { CommunicationsModule } from './modules/communications/communications.mo
     PreferencesModule,
     NotificationsModule,
     ScenarioDataModule,
+    ChecklistsModule,
   ],
   providers: [
     {

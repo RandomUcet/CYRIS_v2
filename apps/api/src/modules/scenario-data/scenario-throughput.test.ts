@@ -356,14 +356,16 @@ skipWithoutVerifiedDatabase('ScenarioGenerationService completes 108-record DETA
     assert.equal(injectedTruncateOnce, true, 'verified adaptive shrink recovery on TRUNCATED');
     assert.equal(injectedDupOnce, true, 'verified duplicate-name repair without wasting page');
 
-    // Check stored metrics & adaptivePageSize in DB (redacted from public view)
+    // Check stored metrics & adaptivePageSize in DB (measured metrics exposed, internal lease/page state redacted)
     const [rawBatch] = await db.select().from(scenarioDataBatches).where(eq(scenarioDataBatches.id, draft.id));
     const job = (rawBatch?.configuration as any)?.generationJob;
     assert.ok(job?.metrics?.waves >= 4);
     assert.ok(job?.metrics?.retries >= 1);
     assert.ok(job?.metrics?.repairedNames >= 1);
     assert.equal(job?.adaptivePageSize, 10);
-    assert.ok(!('metrics' in (finalDraft.generation ?? {})));
+    assert.deepEqual(finalDraft.generation?.metrics, job.metrics);
+    assert.ok(!('adaptivePageSize' in (finalDraft.generation ?? {})));
+    assert.ok(!('token' in (finalDraft.generation ?? {})));
 
     // Publish and verify all 40 unique persons & relationships persisted cleanly
     const published = await svc.publish(eventId, draft.id, user);

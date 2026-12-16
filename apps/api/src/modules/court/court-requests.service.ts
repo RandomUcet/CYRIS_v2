@@ -668,17 +668,42 @@ export class CourtRequestsService {
         metadata: { status: input.status, courtCaseId, linkedResourceId: input.linkedResourceId ?? null },
         txClient: tx,
       });
-      // Tell the request author that the addressed team answered. In-app only;
-      // sensitive medical/forensic content must never leak through an email preview.
-      if (request.requestedByUserId !== user.id) {
-        await tx.insert(notifications).values({
-          id: generateId(), userId: request.requestedByUserId, eventId,
+      // Tell the request author and authorized owning legal team that the addressed team answered.
+      const responderExcluded = new Set([user.id]);
+      const notifiedRecipients = new Set<string>();
+      if (!responderExcluded.has(request.requestedByUserId)) {
+        notifiedRecipients.add(request.requestedByUserId);
+      }
+      const [caseResource] = await tx.select({ owningUnitId: resources.owningUnitId })
+        .from(resources).where(and(eq(resources.id, courtCaseId), eq(resources.eventId, eventId))).limit(1);
+      if (caseResource?.owningUnitId && caseResource.owningUnitId !== request.requestedFromUnitId) {
+        const teamRows = await tx.selectDistinct({ userId: eventMemberships.userId })
+          .from(eventMemberships)
+          .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+          .innerJoin(roleAssignments, eq(roleAssignments.membershipId, eventMemberships.id))
+          .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+          .innerJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
+          .where(and(
+            eq(eventMemberships.eventId, eventId),
+            eq(eventMemberships.status, MembershipStatus.ACTIVE),
+            eq(membershipUnitAssignments.unitId, caseResource.owningUnitId),
+            eq(roles.eventId, eventId),
+            eq(rolePermissions.permissionKey, Permissions.COURT_REQUEST_READ),
+            or(isNull(roleAssignments.unitId), eq(roleAssignments.unitId, caseResource.owningUnitId)),
+          ));
+        for (const r of teamRows) {
+          if (!responderExcluded.has(r.userId)) notifiedRecipients.add(r.userId);
+        }
+      }
+      if (notifiedRecipients.size > 0) {
+        await tx.insert(notifications).values([...notifiedRecipients].map((userId) => ({
+          id: generateId(), userId, eventId,
           type: 'COURT_REQUEST_RESPONDED', severity: 'ACTION',
           templateKey: 'court.request.responded', templateParams: {},
           resourceId: courtCaseId,
           actionUrl: '/events/' + eventId + '/court/' + courtCaseId + '?tab=requests',
           sourceEventId: requestId + ':' + (input.expectedRevision + 1),
-        }).onConflictDoNothing();
+        }))).onConflictDoNothing();
       }
       return updated;
     });

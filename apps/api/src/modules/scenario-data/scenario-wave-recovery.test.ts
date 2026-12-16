@@ -122,12 +122,13 @@ test('a failed detailed wave retains retry diagnostics and resumes at its adapte
 
     await queue.tick({ autoContinue: false });
     const failed = await data.get(eventId, draft.id, user);
+    const failedJob = await storedJob();
     assert.equal(failed.generation?.state, 'FAILED');
     assert.equal(failed.generation.error, 'TRUNCATED');
     assert.equal(failed.prepared, 0);
-    assert.ok(!('metrics' in failed.generation));
+    assert.deepEqual(failed.generation.metrics, failedJob.metrics);
     assert.ok(!('adaptivePageSize' in failed.generation));
-    const failedJob = await storedJob();
+    assert.ok(!('token' in failed.generation));
 
     restored = true;
     assert.equal((await queue.enqueue(eventId, draft.id, user)).generation?.state, 'QUEUED');

@@ -15,3 +15,13 @@
 @media(max-width:700px){.header h1{font-size:20px}.viewButton{min-height:44px}}
 
 .emptyWork{display:grid;gap:8px;align-content:start}.emptyActions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px 16px}.emptyActions a,.emptyActions button{min-height:36px}@media(max-width:700px){.emptyActions{justify-content:flex-start}.emptyActions a,.emptyActions button{min-height:44px}}
+.triageStrip{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.triagePill{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--bg-panel);color:var(--text-primary);font-size:12.5px;font-weight:500;text-decoration:none;cursor:pointer}
+.triagePill:hover{border-color:var(--accent-primary);text-decoration:none}
+.triagePill[aria-pressed=true]{border-color:var(--status-warning);background:var(--status-warning-bg)}
+.triageCount{font-variant-numeric:tabular-nums;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--bg-surface);font-size:11.5px}
+.searchInput{min-width:190px;flex:1 1 200px}
+.overdueTag{display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:650;background:var(--status-danger-bg);color:var(--status-danger);border:1px solid var(--border-subtle)}
+.compactMetaRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 10px;font-size:12px;color:var(--text-secondary)}
+.compactStatusLink{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid var(--border-subtle);border-radius:999px;background:var(--bg-panel);color:var(--text-secondary);text-decoration:none}
+.compactStatusLink:hover{border-color:var(--accent-primary);color:var(--text-primary);text-decoration:none}

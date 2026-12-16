@@ -7,14 +7,17 @@ import Link from 'next/link';
 import { AppShell } from '@/components/layout/AppShell';
 import { ResourcePicker } from '@/components/common/ResourcePicker';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
+import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { DataTable, Column } from '@/components/common/DataTable';
 import { FilterBar } from '@/components/common/FilterBar';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { Cpu, Plus, RefreshCw, X, ArrowRight, Hash, HardDrive, Shield } from 'lucide-react';
+import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
+import { Cpu, Plus, RefreshCw, X, ArrowRight, Eye, Hash } from 'lucide-react';
 import type { ForensicAnalysisListItemDto, ForensicAnalysisType, ForensicPriority } from '@cyris/contracts';
 
 export default function ForensicsListPage() {
@@ -29,7 +32,10 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   const { formatDate,locale } = usePreferences();
   const cs=locale==='cs';
   const tr=(en:string,cz:string,de:string,pl:string)=>locale==='cs'?cz:locale==='de'?de:locale==='pl'?pl:en;
-  const sourceEvidence=useSearchParams().get('fromEvidence');
+  const searchParams = useSearchParams();
+  const sourceEvidence = searchParams.get('fromEvidence');
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
+  const qCopy = getQueueInspectorCopy(locale);
   const [scope,setScope]=useState<'all'|'requested'|'assigned'>('all');
   const [units,setUnits]=useState<Array<{id:string;name:string}>>([]),[unitId,setUnitId]=useState(''),[unitsLoading,setUnitsLoading]=useState(false);
 
@@ -70,6 +76,29 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
   const canRequest = !viewAs&&hasPermission('forensics.request',eventId);
   const alive=React.useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const isForensicDraftDirty = Boolean(
+    formData.purpose.trim() ||
+      formData.methodology.trim() ||
+      formData.evidenceId?.trim() ||
+      formData.deviceId?.trim() ||
+      formData.analysisType !== 'DISK_IMAGE' ||
+      formData.priority !== 'MEDIUM'
+  );
+  const { hasRestoredDraft: hasForensicDraft, clearDraft: clearForensicDraft } = useUnsavedDraft({
+    storageKey: `forensics-create:${eventId}`,
+    value: formData,
+    isDirty: isForensicDraftDirty,
+    onRestore: (saved) => {
+      setFormData({
+        analysisType: saved.analysisType ?? 'DISK_IMAGE',
+        priority: saved.priority ?? 'MEDIUM',
+        purpose: saved.purpose ?? '',
+        methodology: saved.methodology ?? '',
+        evidenceId: saved.evidenceId ?? '',
+        deviceId: saved.deviceId ?? '',
+      });
+    },
+  });
 
   useEffect(()=>{
     if(!showCreateModal||!canRequest)return;
@@ -132,6 +161,7 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
       const res = await apiClient.createForensicAnalysis(eventId, payload);
       if(!alive.current)return;
       if (res.ok && res.data) {
+        clearForensicDraft();
         setShowCreateModal(false);
         setFormData({
           analysisType: 'DISK_IMAGE',
@@ -204,16 +234,34 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
     },
     {
       header: '',
-      accessor: (row) => (
-        <Link
-          href={`/events/${eventId}/forensics/${row.id}`}
-          className="btn btn-secondary btn-sm"
-          style={{ padding: '3px 8px' }}
-        >
-          {tr('View', 'Otevřít', 'Öffnen', 'Otwórz')} <ArrowRight size={13} style={{ marginLeft: '4px' }} />
-        </Link>
-      ),
-      width: '80px',
+      accessor: (row) => {
+        const isSelected = selectedId === row.id;
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <button
+              type="button"
+              className={`${workStyles.rowInspectBtn} ${isSelected ? workStyles.rowInspectBtnActive : ''}`}
+              aria-pressed={isSelected}
+              aria-label={`${qCopy.inspect}: ${row.analysisNumber}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedId((prev) => (prev === row.id ? null : row.id));
+              }}
+            >
+              <Eye size={13} />
+              {qCopy.inspect}
+            </button>
+            <Link
+              href={`/events/${eventId}/forensics/${row.id}`}
+              className="btn btn-secondary btn-sm"
+              style={{ padding: '3px 8px' }}
+            >
+              {tr('View', 'Otevřít', 'Öffnen', 'Otwórz')} <ArrowRight size={13} style={{ marginLeft: '4px' }} />
+            </Link>
+          </div>
+        );
+      },
+      width: '185px',
     },
   ];
 
@@ -246,6 +294,42 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
             )}
           </div>
         </header>
+
+        {hasForensicDraft && canRequest && !showCreateModal && (
+          <div className="draft-notice" role="status">
+            <span>
+              {tr(
+                'An unsaved forensic analysis request draft was restored.',
+                'Rozpracovaná žádanka o forenzní analýzu byla obnovena.',
+                'Ein ungespeicherter Entwurf für eine forensische Analyse wurde wiederhergestellt.',
+                'Przywrócono niezapisaną wersję roboczą zlecenia kryminalistycznego.'
+              )}
+            </span>
+            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+              <button type="button" className="btn btn-secondary" style={{ fontSize: '11px', padding: '3px 10px' }} onClick={() => setShowCreateModal(true)}>
+                {tr('Open draft', 'Otevřít koncept', 'Entwurf öffnen', 'Otwórz wersję roboczą')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: '11px', padding: '3px 8px' }}
+                onClick={() => {
+                  clearForensicDraft();
+                  setFormData({
+                    analysisType: 'DISK_IMAGE',
+                    priority: 'MEDIUM',
+                    purpose: '',
+                    methodology: '',
+                    evidenceId: '',
+                    deviceId: '',
+                  });
+                }}
+              >
+                {tr('Discard', 'Zahodit', 'Verwerfen', 'Odrzuć')}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className={workStyles.views} role="group" aria-label={tr('Work view', 'Pracovní pohled', 'Arbeitsansicht', 'Widok pracy')}>{(['all','requested','assigned'] as const).map(value=><button key={value} className={workStyles.view} aria-pressed={scope===value} onClick={()=>{setScope(value);setPage(1);}}>{value==='all'?tr('All accessible','Vše dostupné','Alle zugänglichen','Wszystkie dostępne'):value==='requested'?tr('My requests','Moje žádanky','Meine Anfragen','Moje zlecenia'):tr('My work and unclaimed team requests','Moje práce a nepřevzaté žádanky týmu','Meine Arbeit & offene Teamanfragen','Moja praca i nieprzypisane zlecenia zespołu')}</button>)}</div>
         <FilterBar
@@ -309,16 +393,69 @@ function ForensicsWorkspace({eventId}:{eventId:string}) {
               ) : undefined
             }
           />
-        ) : (
-          <div style={{ marginTop: '16px' }}>
-            <DataTable
-              columns={columns}
-              data={filteredAnalyses}
-              keyExtractor={(row) => row.id}
-              onRowClick={(row) => router.push(`/events/${eventId}/forensics/${row.id}`)}
-            />
-          </div>
-        )}
+        ) : (() => {
+          const selectedAnalysis = filteredAnalyses.find((row) => row.id === selectedId) ?? null;
+          const tableNode = (
+            <div className={workStyles.splitPanel} style={selectedAnalysis ? undefined : { marginTop: '16px' }}>
+              <DataTable
+                columns={columns}
+                data={filteredAnalyses}
+                keyExtractor={(row) => row.id}
+                selectedRowId={selectedAnalysis?.id ?? null}
+                onRowSelect={(row) => {
+                  if (selectedId) setSelectedId(row.id);
+                }}
+                onRowClick={(row) => router.push(`/events/${eventId}/forensics/${row.id}`)}
+              />
+            </div>
+          );
+          if (!selectedAnalysis) return tableNode;
+          return (
+            <div className={workStyles.splitWorkspace} style={{ marginTop: '16px' }}>
+              <div className={workStyles.splitMain}>{tableNode}</div>
+              <div className={workStyles.splitInspector}>
+                <RecordInspector
+                  title={selectedAnalysis.analysisNumber || qCopy.previewTitle}
+                  isOpen
+                  onClose={() => setSelectedId(null)}
+                  rows={[
+                    { label: qCopy.identifier, value: selectedAnalysis.analysisNumber, copyable: true },
+                    { label: qCopy.type, value: selectedAnalysis.analysisType.replace(/_/g, ' ') },
+                    { label: qCopy.requestedAt, value: formatDate(selectedAnalysis.requestedAt) },
+                  ]}
+                  actions={
+                    <div className={workStyles.inspectorActions}>
+                      <Link href={`/events/${eventId}/forensics/${selectedAnalysis.id}`} className="btn btn-primary btn-sm">
+                        {qCopy.openFullRecord} <ArrowRight size={13} />
+                      </Link>
+                      <Link href={`/events/${eventId}/forensics/${selectedAnalysis.id}/indicators`} className="btn btn-secondary btn-sm">
+                        {qCopy.openIndicators}
+                      </Link>
+                    </div>
+                  }
+                >
+                  <div className={workStyles.inspectorBadges}>
+                    <StatusBadge status={selectedAnalysis.status} />
+                    <PriorityBadge priority={selectedAnalysis.priority} />
+                  </div>
+                  <div className={workStyles.inspectorSection}>
+                    <h4 className={workStyles.inspectorSectionTitle}>{qCopy.purpose}</h4>
+                    <p className={workStyles.inspectorSummary}>
+                      {selectedAnalysis.purpose || qCopy.noDescription}
+                    </p>
+                  </div>
+                  {selectedAnalysis.conclusion && (
+                    <div className={workStyles.inspectorSection}>
+                      <h4 className={workStyles.inspectorSectionTitle}>{tr('Conclusion', 'Závěr', 'Fazit', 'Wniosek')}</h4>
+                      <p className={workStyles.inspectorSummary}>{selectedAnalysis.conclusion}</p>
+                    </div>
+                  )}
+                  <p className={workStyles.inspectorHint}>{qCopy.keyboardHint}</p>
+                </RecordInspector>
+              </div>
+            </div>
+          );
+        })()}
 
         {!loading&&!error&&total>0&&<nav aria-label={cs?'Stránkování žádanek':'Queue pagination'} style={{display:'flex',gap:12,alignItems:'center',justifyContent:'flex-end',marginTop:16,flexWrap:'wrap'}}>
           <span>{cs?'Dostupných žádanek':'Accessible requests'}: {total}</span>

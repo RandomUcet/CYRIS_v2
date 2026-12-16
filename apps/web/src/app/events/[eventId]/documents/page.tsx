@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useEffect, useState, useRef, useId } from 'react';
-import { useParams } from 'next/navigation';
+import React, { useCallback, useEffect, useState, useRef, useId } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { DataTable, Column } from '@/components/common/DataTable';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
 import styles from './documents.module.css';
-import { DocumentType, DocumentStatus } from '@cyris/contracts';
+import { DocumentItemSchema, DocumentType, DocumentStatus } from '@cyris/contracts';
 import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
@@ -15,26 +15,36 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { FileText, Upload, Download, RefreshCw, X, History, FileCheck } from 'lucide-react';
 import type { DocumentItem, DocumentDetail } from '@cyris/contracts';
 
+const UploadedDocumentIdentity = DocumentItemSchema.pick({ id: true, eventId: true });
+
 /** Native modal top layer also isolates the nested version editor from its parent. */
-function DocumentDialog({children,title,onClose,busy=false,drawer=false}:{children:React.ReactNode;title:string;onClose:()=>void;busy?:boolean;drawer?:boolean}){
+function DocumentDialog({children,title,onClose,restoreFocus,busy=false,drawer=false}:{children:React.ReactNode;title:string;onClose:()=>void;restoreFocus?:()=>void;busy?:boolean;drawer?:boolean}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const dialog=ref.current;
     if(!dialog)return;
     const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
     dialog.showModal();
-    return()=>{dialog.close();if(previous?.isConnected)previous.focus();};
-  },[]);
+    return()=>{
+      dialog.close();
+      if(restoreFocus)restoreFocus();else if(previous?.isConnected)previous.focus();
+    };
+  },[restoreFocus]);
   return <dialog ref={ref} aria-label={title} className={drawer?styles.drawer:styles.modal} onCancel={event=>{event.preventDefault();if(!busy)onClose();}}>{children}</dialog>;
 }
 export default function DocumentsPage(){
   const {eventId}=useParams<{eventId:string}>();
   const {currentUser,viewAs}=useAuth();
-  return <DocumentsWorkspace key={[eventId,currentUser?.user.id??'',viewAs?.id??''].join(':')} eventId={eventId}/>;
+  const scope = JSON.stringify([eventId, currentUser?.user.id, viewAs?.id,
+    currentUser?.memberships.find(membership => membership.eventId === eventId),
+    currentUser?.platformPermissions]);
+  return <DocumentsWorkspace key={scope} eventId={eventId}/>;
 }
 function DocumentsWorkspace({eventId}:{eventId:string}){
+  const linkedId = useSearchParams().get('document');
+  const openedLink = useRef<string | null>(null);
   const {hasPermission,viewAs}=useAuth();
-  const { formatTime, t } = usePreferences();
+  const { formatTime, t, locale } = usePreferences();
   const labelValue=(prefix:string,value:string)=>{const key=prefix+value;const label=t(key);return label===key?value:label;};
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -49,15 +59,43 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
   const pageSize=20;
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const listScope = JSON.stringify([submitted, typeFilter, statusFilter, page]);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const scopeReady = loadedScope === listScope;
+  const showStaleList = Boolean(error && scopeReady && documents.length);
+  const staleNotice = locale === 'cs' ? 'Zobrazeny jsou dokumenty z posledního úspěšného načtení.'
+    : locale === 'de' ? 'Dokumente aus der letzten erfolgreichen Aktualisierung werden angezeigt.'
+    : locale === 'pl' ? 'Wyświetlono dokumenty z ostatniego udanego wczytania.'
+    : 'Showing documents from the last successful refresh.';
+
 
   // Selected document detail drawer
   const [selectedDoc, setSelectedDoc] = useState<DocumentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailFailure, setDetailFailure] = useState<{ retryId: string | null } | null>(null);
+  const detailOrigin = useRef<HTMLElement | null>(null);
+  const detailRetryButton = useRef<HTMLButtonElement>(null);
+  const catalogSearch = useRef<HTMLInputElement>(null);
+  const focusDocumentOrigin = useCallback(() => {
+    const row = detailOrigin.current;
+    if (row?.isConnected && row.tabIndex >= 0) row.focus();
+    else catalogSearch.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (detailFailure?.retryId && document.activeElement === detailOrigin.current) {
+      detailRetryButton.current?.focus();
+    }
+  }, [detailFailure]);
 
   // Upload Document Modal
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadReceipt, setUploadReceipt] = useState<{ id: string | null } | null>(null);
+  const uploadedDocumentButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!showUploadModal && uploadReceipt?.id) uploadedDocumentButton.current?.focus();
+  }, [showUploadModal, uploadReceipt]);
   const [uploadForm, setUploadForm] = useState({
     title: '',
     description: '',
@@ -84,7 +122,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     const request=++listRequest.current;
     setLoading(true);
     setError(null);
-    setDocuments([]);setTotal(0);
+    setDetailFailure(null);
     try {
       const res = await apiClient.listDocuments(eventId, {
         documentType: typeFilter || undefined,
@@ -92,11 +130,19 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         q:submitted || undefined,page,limit:pageSize,
       });
       if(!alive.current||request!==listRequest.current)return;
-      if (res.ok && res.data) {
+      if (res.ok && res.data && Array.isArray(res.data.items)
+        && res.data.items.every(item => item?.eventId === eventId)
+        && Number.isSafeInteger(res.data.total) && res.data.total >= 0
+        && res.data.page === page && res.data.limit === pageSize) {
         const last=Math.max(1,Math.ceil(res.data.total/pageSize));
         if(page>last){setPage(last);return;}
-        setDocuments(res.data.items);setTotal(res.data.total);
+        setDocuments(res.data.items);setTotal(res.data.total);setLoadedScope(listScope);
       } else {
+        if ([401, 403, 404].includes(res.status ?? 0)) {
+          setDocuments([]);setTotal(0);setLoadedScope(null);
+          detailRequest.current++;setSelectedDoc(null);setDetailLoading(false);
+          setShowVersionModal(false);setVersionFile(null);setVersionNote('');
+        }
         setError(res.error || t('docs.loadFailed'));
       }
     } catch (err: any) {
@@ -112,17 +158,33 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     }
   }, [eventId, typeFilter, statusFilter, submitted, page]);
 
-  const openDocumentDetail = async (docId: string) => {
+  const openDocumentDetail = useCallback(async (docId: string, origin?: HTMLElement) => {
     if(uploadLock.current)return;
-    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setError(null);
+    if(origin)detailOrigin.current=origin;
+    const request=++detailRequest.current;setSelectedDoc(null);setDetailLoading(true);setDetailFailure(null);
     try {
       const res=await apiClient.getDocument(eventId,docId);
       if(!alive.current||request!==detailRequest.current)return;
-      if(res.ok&&res.data&&res.data.id===docId)setSelectedDoc(res.data);
-      else setError(res.error||(t('docs.detailError')));
-    }catch{if(alive.current&&request===detailRequest.current)setError(t('docs.detailError'));}
+      if(res.ok&&res.data&&res.data.id===docId&&res.data.eventId===eventId)setSelectedDoc(res.data);
+      else {
+        const canRetry = !res.ok && (res.status == null || res.status >= 500 || res.status === 408 || res.status === 429);
+        setDetailFailure({ retryId: canRetry ? docId : null });
+      }
+    }catch{if(alive.current&&request===detailRequest.current)setDetailFailure({ retryId: docId });}
     finally{if(alive.current&&request===detailRequest.current)setDetailLoading(false);}
-  };
+  }, [eventId]);
+
+  useEffect(() => {
+    if (!linkedId) {
+      openedLink.current = null;
+      return;
+    }
+    if (openedLink.current === linkedId || loading || error || !scopeReady || uploadLock.current) return;
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linkedId)) return;
+    openedLink.current = linkedId;
+    detailOrigin.current = null;
+    void openDocumentDetail(linkedId);
+  }, [linkedId, loading, error, scopeReady, openDocumentDetail]);
 
   const handleFileRead = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -147,9 +209,11 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     }
     uploadLock.current=true;setUploading(true);
     setUploadError(null);
+    setUploadReceipt(null);
 
     try {
       const base64Data = await handleFileRead(uploadForm.file);
+      if (!alive.current) return;
       const res = await apiClient.uploadDocument(eventId, {
         title: uploadForm.title.trim() || uploadForm.file.name,
         description: uploadForm.description.trim() || undefined,
@@ -160,7 +224,10 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         data: base64Data,
       });
 
+      if (!alive.current) return;
       if (res.ok) {
+        const created = UploadedDocumentIdentity.safeParse(res.data);
+        setUploadReceipt({ id: created.success && created.data.eventId === eventId ? created.data.id : null });
         setShowUploadModal(false);
         setUploadForm({ title: '', description: '', documentType: 'REPORT', visibility: 'EVENT', file: null });
         fetchDocuments();
@@ -168,20 +235,23 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         setUploadError(res.error || t('docs.uploadFailed'));
       }
     } catch (err: any) {
-      setUploadError(err.message || t('docs.readFailed'));
+      if (alive.current) setUploadError(err.message || t('docs.readFailed'));
     } finally {
-      uploadLock.current=false;setUploading(false);
+      uploadLock.current=false;
+      if (alive.current) setUploading(false);
     }
   };
 
   const handleVersionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canVersion||uploading||uploadLock.current||!selectedDoc || !versionFile) return;
+    const request = detailRequest.current;
 
     uploadLock.current=true;setUploading(true);
     setUploadError(null);
     try {
       const base64Data = await handleFileRead(versionFile);
+      if (!alive.current || request !== detailRequest.current) return;
       const res = await apiClient.uploadDocumentVersion(eventId, selectedDoc.id, {
         filename: versionFile.name,
         mimeType: versionFile.type || 'application/octet-stream',
@@ -189,6 +259,7 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         changeNote: versionNote.trim() || undefined,
       });
 
+      if (!alive.current || request !== detailRequest.current) return;
       if (res.ok && res.data) {
         setSelectedDoc(res.data);
         setShowVersionModal(false);
@@ -329,6 +400,8 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
     },
   ];
 
+  const retryDetailId = detailFailure?.retryId;
+
   return (
     <AppShell
       breadcrumbs={[
@@ -345,15 +418,33 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
         </div>
       </header>
       <form className={styles.filters} onSubmit={e=>{e.preventDefault();setPage(1);setSubmitted(search.trim());}}>
-        <label className={styles.search}>{t('docs.search')}<input type="search" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <label className={styles.search}>{t('docs.search')}<input ref={catalogSearch} type="search" maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label>
         <label>{t('docs.category')}<select value={typeFilter} onChange={e=>{setPage(1);setTypeFilter(e.target.value);}}><option value="">{t('docs.allTypes')}</option>{Object.values(DocumentType).map(type=><option key={type} value={type}>{t('docs.type.'+type)}</option>)}</select></label>
         <label>{t('field.status')}<select value={statusFilter} onChange={e=>{setPage(1);setStatusFilter(e.target.value);}}><option value="">{t('events.allStatuses')}</option>{Object.values(DocumentStatus).map(status=><option key={status} value={status}>{status==='FINAL'?t('docs.final'):t('status.'+status.toLowerCase())}</option>)}</select></label>
         <button type="submit" className="btn btn-secondary">{t('docs.apply')}</button>
         <button type="button" className="btn btn-ghost" onClick={()=>{setSearch('');setSubmitted('');setTypeFilter('');setStatusFilter('');setPage(1);}}>{t('docs.clear')}</button>
       </form>
-      {loading ? (
+      {canUpload && uploadReceipt && <div className={styles.detailNotice}>
+        <span role="status">{t('docs.uploadSaved')}</span>
+        {uploadReceipt.id && <button ref={uploadedDocumentButton} className="btn btn-secondary" type="button"
+          disabled={uploading}
+          onClick={event => {
+            if (uploadReceipt.id) void openDocumentDetail(uploadReceipt.id, event.currentTarget);
+          }}>{t('docs.openUploaded')}</button>}
+      </div>}
+      {detailFailure && ((!loading && !error) || (uploadedDocumentButton.current && detailOrigin.current === uploadedDocumentButton.current)) && (
+        <div className={styles.detailNotice}>
+          <span role="alert">{t('docs.detailError')}</span>
+          {retryDetailId && <button ref={detailRetryButton} type="button" className="btn btn-secondary" onClick={() => openDocumentDetail(retryDetailId)}>{t('state.retry')}</button>}
+        </div>
+      )}
+      {showStaleList && !loading && <div className={styles.detailNotice}>
+        <span role="alert">{staleNotice} {error}</span>
+        <button type="button" className="btn btn-secondary" onClick={fetchDocuments}>{t('state.retry')}</button>
+      </div>}
+      {loading || (!scopeReady && !error) ? (
         <LoadingState message={t("docs.loading")} />
-      ) : error ? (
+      ) : error && !showStaleList ? (
         <ErrorState message={error} onRetry={fetchDocuments} />
       ) : documents.length === 0 ? (
         <EmptyState
@@ -366,16 +457,16 @@ function DocumentsWorkspace({eventId}:{eventId:string}){
           data={documents}
           pageSize={pageSize}
           keyExtractor={(d) => d.id}
-          onRowClick={(d) => openDocumentDetail(d.id)}
+          onRowClick={error ? undefined : (d, row) => openDocumentDetail(d.id, row)}
         />
       )}
 
-      {!loading&&!error&&<nav className={styles.pagination} aria-label={t('docs.count',{count:total})}><span role="status">{t('docs.count',{count:total})}</span><button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPage(n=>Math.max(1,n-1))}>{t('docs.previous')}</button><span>{t('docs.page',{page,total:Math.max(1,Math.ceil(total/pageSize))})}</span><button type="button" className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(n=>n+1)}>{t('docs.next')}</button></nav>}
+      {!loading&&!error&&scopeReady&&<nav className={styles.pagination} aria-label={t('docs.count',{count:total})}><span role="status">{t('docs.count',{count:total})}</span><button type="button" className="btn btn-secondary" disabled={page===1} onClick={()=>setPage(n=>Math.max(1,n-1))}>{t('docs.previous')}</button><span>{t('docs.page',{page,total:Math.max(1,Math.ceil(total/pageSize))})}</span><button type="button" className="btn btn-secondary" disabled={page*pageSize>=total} onClick={()=>setPage(n=>n+1)}>{t('docs.next')}</button></nav>}
       {detailLoading&&<p role="status">{t('docs.detailLoading')}</p>}
       </div>
       {/* DOCUMENT DETAIL DRAWER */}
       {selectedDoc && (
-        <DocumentDialog title={selectedDoc.title} onClose={closeDetail} busy={uploading} drawer>
+        <DocumentDialog title={selectedDoc.title} onClose={closeDetail} restoreFocus={focusDocumentOrigin} busy={uploading} drawer>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div style={{minWidth:0,overflowWrap:'anywhere'}}>
                 <span style={{ fontSize: '11px', color: 'var(--accent-primary)', fontWeight: 600, textTransform: 'uppercase' }}>

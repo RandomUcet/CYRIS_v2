@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ResourceVisibilitySchema } from './resources.js';
+import { ResolvedEntityIdentitySchema, ResourceVisibilitySchema } from './resources.js';
 
 export const IncidentStatusSchema = z.enum(['NEW', 'ACTIVE', 'CONTAINED', 'RESOLVED', 'CLOSED']);
 export type IncidentStatus = z.infer<typeof IncidentStatusSchema>;
@@ -60,7 +60,9 @@ export const IncidentResponseSchema = z.object({
   occurredAt: z.string().nullable().optional(),
   detectedAt: z.string().nullable().optional(),
   owningUnitId: z.string().uuid().nullable().optional(),
+  owningUnitName: z.string().nullable().optional(),
   leadUserId: z.string().uuid().nullable().optional(),
+  leadUserName: z.string().nullable().optional(),
   closedAt: z.string().nullable().optional(),
   visibility: z.string(),
   createdAt: z.string(),
@@ -97,7 +99,9 @@ export const CaseResponseSchema = z.object({
   status: z.string(),
   priority: z.string(),
   owningUnitId: z.string().uuid().nullable().optional(),
+  owningUnitName: z.string().nullable().optional(),
   leadUserId: z.string().uuid().nullable().optional(),
+  leadUserName: z.string().nullable().optional(),
   openedAt: z.string(),
   closedAt: z.string().nullable().optional(),
   visibility: z.string(),
@@ -106,6 +110,16 @@ export const CaseResponseSchema = z.object({
 });
 
 export type CaseResponse = z.infer<typeof CaseResponseSchema>;
+
+export const CaseWorkspaceLinkSchema = z.object({
+  id: z.string().uuid(),
+  sourceResourceId: z.string().uuid(),
+  targetResourceId: z.string().uuid(),
+  relationshipType: z.string(),
+  source: ResolvedEntityIdentitySchema,
+  target: ResolvedEntityIdentitySchema,
+});
+export type CaseWorkspaceLink = z.infer<typeof CaseWorkspaceLinkSchema>;
 
 export const CaseWorkspaceResponseSchema = z.object({
   case: CaseResponseSchema,
@@ -123,6 +137,7 @@ export const CaseWorkspaceResponseSchema = z.object({
     entities: z.array(z.record(z.unknown())),
     tasks: z.array(z.record(z.unknown())),
   }),
+  relationshipGraph: z.array(CaseWorkspaceLinkSchema).optional(),
   counts: z.record(z.number()),
   recentActivity: z.array(z.record(z.unknown())),
 });

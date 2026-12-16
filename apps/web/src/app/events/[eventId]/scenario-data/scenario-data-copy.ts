@@ -70,6 +70,14 @@ type CopyTable = {
   imagesUnit: string;
   attemptsLabel: string;
   updatedLabel: string;
+  measuredWork: string;
+  generationWaves: string;
+  generationCalls: string;
+  generationRetries: string;
+  generationQueue: string;
+  generationAdmission: string;
+  generationInference: string;
+  generationProcessing: string;
   pauseRequestedNote: string;
   pauseAction: string;
   resumeAction: string;
@@ -227,6 +235,14 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'obrázků',
     attemptsLabel: 'Pokus',
     updatedLabel: 'Aktualizace',
+    measuredWork: 'Naměřené časy (součet operací)',
+    generationWaves: 'Vlny',
+    generationCalls: 'Volání modelu',
+    generationRetries: 'Opakování',
+    generationQueue: 'Fronta',
+    generationAdmission: 'Čekání na model',
+    generationInference: 'Inference',
+    generationProcessing: 'Validace a zápis',
     pauseRequestedNote: 'pozastavení po aktuální vlně',
     pauseAction: 'Pozastavit',
     resumeAction: 'Pokračovat',
@@ -387,6 +403,14 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'images',
     attemptsLabel: 'Attempt',
     updatedLabel: 'Updated',
+    measuredWork: 'Measured time (sum of operations)',
+    generationWaves: 'Waves',
+    generationCalls: 'Model calls',
+    generationRetries: 'Retries',
+    generationQueue: 'Queue',
+    generationAdmission: 'Model admission',
+    generationInference: 'Inference',
+    generationProcessing: 'Validation and write',
     pauseRequestedNote: 'pausing after current wave',
     pauseAction: 'Pause',
     resumeAction: 'Resume',
@@ -547,6 +571,14 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'Bilder',
     attemptsLabel: 'Versuch',
     updatedLabel: 'Stand',
+    measuredWork: 'Gemessene Zeiten (Summe der Vorgänge)',
+    generationWaves: 'Wellen',
+    generationCalls: 'Modellaufrufe',
+    generationRetries: 'Wiederholungen',
+    generationQueue: 'Warteschlange',
+    generationAdmission: 'Modellfreigabe',
+    generationInference: 'Inferenz',
+    generationProcessing: 'Validierung und Schreiben',
     pauseRequestedNote: 'Pause nach aktueller Welle',
     pauseAction: 'Pausieren',
     resumeAction: 'Fortsetzen',
@@ -707,6 +739,14 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'obrazów',
     attemptsLabel: 'Próba',
     updatedLabel: 'Aktualizacja',
+    measuredWork: 'Zmierzony czas (suma operacji)',
+    generationWaves: 'Fale',
+    generationCalls: 'Wywołania modelu',
+    generationRetries: 'Ponowienia',
+    generationQueue: 'Kolejka',
+    generationAdmission: 'Oczekiwanie na model',
+    generationInference: 'Inferencja',
+    generationProcessing: 'Walidacja i zapis',
     pauseRequestedNote: 'wstrzymanie po bieżącej fali',
     pauseAction: 'Wstrzymaj',
     resumeAction: 'Wznów',

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import workStyles from '@/components/common/OperationalWorkspace.module.css';
@@ -13,13 +13,14 @@ import { apiClient } from '@/lib/api-client';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, parseTaskQueuePage, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
+import { isTaskOverdue } from '@/lib/task-deadline';
 import { workspaceLabel } from '@/lib/workspace-navigation';
 import { CheckSquare, Plus, RefreshCw, X, AlertTriangle, Search } from 'lucide-react';
 import type { OperationalTaskItem, TaskPriority } from '@cyris/contracts';
 
 const TASKS_PAGE_SIZE = 50;
-const TASK_QUICK_FILTERS = ['ALL', 'MINE', 'MY_TEAM', 'MY_SUBTEAM', 'UNASSIGNED', 'OPEN', 'BLOCKED', 'COMPLETED'] as const;
-type TaskQuickFilter = (typeof TASK_QUICK_FILTERS)[number];
+const searchFold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/ł/g,'l');
 
 const TASK_COPY: Record<
   string,
@@ -32,11 +33,19 @@ const TASK_COPY: Record<
     sourceDirect: string;
     close: string;
     modalAria: string;
+    clearFilters: string;
+    overdue: string;
+    overdueOnly: string;
+    noResults: string;
     medicalLabel: string;
     paginationAria: string;
     showingRange: (start: number, end: number, total: number) => string;
     previous: string;
     next: string;
+    reassign: string;
+    saveAssignment: string;
+    unassignedOption: string;
+    assignFailed: string;
   }
 > = {
   cs: {
@@ -48,11 +57,19 @@ const TASK_COPY: Record<
     sourceDirect: 'Zdrojový pokyn',
     close: 'Zavřít',
     modalAria: 'Vytvořit operační úkol',
+    clearFilters: 'Vymazat filtry',
+    overdue: 'Po termínu',
+    overdueOnly: 'Jen po termínu',
+    noResults: 'Žádný úkol neodpovídá filtrům',
     medicalLabel: 'Zdravotnický',
     paginationAria: 'Stránkování úkolů',
     showingRange: (s, e, total) => `Zobrazeno ${s}–${e} z ${total}`,
     previous: 'Předchozí',
     next: 'Další',
+    reassign: 'Přiřadit',
+    saveAssignment: 'Uložit',
+    unassignedOption: '— nepřiřazeno —',
+    assignFailed: 'Změna přiřazení se nezdařila.',
   },
   en: {
     titleRequired: 'Task title is required.',
@@ -63,11 +80,19 @@ const TASK_COPY: Record<
     sourceDirect: 'Operational Brief',
     close: 'Close',
     modalAria: 'Create Operational Task',
+    clearFilters: 'Clear filters',
+    overdue: 'Overdue',
+    overdueOnly: 'Overdue only',
+    noResults: 'No task matches the filters',
     medicalLabel: 'Medical',
     paginationAria: 'Tasks pagination',
     showingRange: (s, e, total) => `Showing ${s}–${e} of ${total}`,
     previous: 'Previous',
     next: 'Next',
+    reassign: 'Assign',
+    saveAssignment: 'Save',
+    unassignedOption: '— Unassigned —',
+    assignFailed: 'Failed to update assignment.',
   },
   de: {
     titleRequired: 'Aufgabentitel ist erforderlich.',
@@ -78,11 +103,19 @@ const TASK_COPY: Record<
     sourceDirect: 'Einsatzlage',
     close: 'Schließen',
     modalAria: 'Operative Aufgabe erstellen',
+    clearFilters: 'Filter zurücksetzen',
+    overdue: 'Überfällig',
+    overdueOnly: 'Nur überfällige',
+    noResults: 'Keine Aufgabe entspricht den Filtern',
     medicalLabel: 'Medizinisch',
     paginationAria: 'Aufgaben-Seitennavigation',
     showingRange: (s, e, total) => `${s}–${e} von ${total} angezeigt`,
     previous: 'Zurück',
     next: 'Weiter',
+    reassign: 'Zuweisen',
+    saveAssignment: 'Speichern',
+    unassignedOption: '— Nicht zugewiesen —',
+    assignFailed: 'Zuweisung fehlgeschlagen.',
   },
   pl: {
     titleRequired: 'Tytuł zadania jest wymagany.',
@@ -93,11 +126,19 @@ const TASK_COPY: Record<
     sourceDirect: 'Zlecenie operacyjne',
     close: 'Zamknij',
     modalAria: 'Utwórz zadanie operacyjne',
+    clearFilters: 'Wyczyść filtry',
+    overdue: 'Po terminie',
+    overdueOnly: 'Tylko po terminie',
+    noResults: 'Żadne zadanie nie pasuje do filtrów',
     medicalLabel: 'Medyczny',
     paginationAria: 'Stronicowanie zadań',
     showingRange: (s, e, total) => `Wyświetlono ${s}–${e} z ${total}`,
     previous: 'Poprzednia',
     next: 'Następna',
+    reassign: 'Przypisz',
+    saveAssignment: 'Zapisz',
+    unassignedOption: '— Nieprzypisane —',
+    assignFailed: 'Nie udało się zmienić przypisania.',
   },
 };
 
@@ -127,11 +168,36 @@ export default function TasksPage() {
   const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>(initialTab);
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [priorityFilter, setPriorityFilter] = useState(() => searchParams.get('priority') || '');
-  const [page, setPage] = useState(1);
-
+  const [overdueOnly, setOverdueOnly] = useState(() => searchParams.get('deadline') === 'overdue');
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    setPage(1);
-  }, [quickFilter, search, priorityFilter]);
+    const update = () => { if (!document.hidden) setNow(Date.now()); };
+    update();
+    const timer = window.setInterval(update, 30000);
+    document.addEventListener('visibilitychange', update);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', update); };
+  }, []);
+  const [page, setPage] = useState(() => parseTaskQueuePage(searchParams.get('page')));
+  const taskLink = (taskId: string) => {
+    const query = taskQueueParams({ tab: quickFilter, q: search, priority: priorityFilter, deadline: overdueOnly ? 'overdue' : null, page: String(safeTaskPage) });
+    if (query.size) query.set('from', 'task-queue');
+    return `/events/${eventId}/tasks/${taskId}` + (query.size ? '?' + query.toString() : '');
+  };
+  const searchField = useRef<HTMLInputElement>(null);
+  const hasFilters = Boolean(search.trim() || priorityFilter || overdueOnly || quickFilter !== 'ALL');
+  const clearFilters = () => {
+    setSearch(''); setPriorityFilter(''); setOverdueOnly(false); setQuickFilter('ALL'); setPage(1);
+    searchField.current?.focus();
+  };
+
+  const queueFilterKey = JSON.stringify([quickFilter, search, priorityFilter, overdueOnly]);
+  const lastQueueFilterKey = useRef(queueFilterKey);
+  useEffect(() => {
+    if (lastQueueFilterKey.current !== queueFilterKey) {
+      lastQueueFilterKey.current = queueFilterKey;
+      setPage(1);
+    }
+  }, [queueFilterKey]);
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -141,12 +207,16 @@ export default function TasksPage() {
     else next.delete('q');
     if (priorityFilter) next.set('priority', priorityFilter);
     else next.delete('priority');
+    if (overdueOnly) next.set('deadline', 'overdue');
+    else next.delete('deadline');
+    if (page > 1) next.set('page', String(page));
+    else next.delete('page');
     const nextQuery = next.toString();
     const currQuery = searchParams.toString();
     if (nextQuery !== currQuery) {
       router.replace(nextQuery ? `/events/${eventId}/tasks?${nextQuery}` : `/events/${eventId}/tasks`, { scroll: false });
     }
-  }, [quickFilter, search, priorityFilter, eventId, router, searchParams]);
+  }, [quickFilter, search, priorityFilter, overdueOnly, page, eventId, router, searchParams]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -172,6 +242,53 @@ export default function TasksPage() {
   });
 
   const canCreate = !readOnly && !viewAs && hasPermission('task.create', eventId);
+  const canAssign = !readOnly && !viewAs && hasPermission('task.assign', eventId);
+  const [reassignTaskId, setReassignTaskId] = useState<string | null>(null);
+  const [reassignUnitId, setReassignUnitId] = useState('');
+  const [reassignUserId, setReassignUserId] = useState('');
+  const [reassignOptions, setReassignOptions] = useState<{
+    units: Array<{ id: string; name: string }>;
+    assignees: Array<{ id: string; displayName: string; unitIds: string[] }>;
+    canAssignWithoutUnit: boolean;
+  } | null>(null);
+  const [reassignBusy, setReassignBusy] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
+
+  const openInlineReassign = async (item: OperationalTaskItem) => {
+    setReassignError(null);
+    setReassignTaskId(item.id);
+    setReassignUnitId(item.assignedUnitId ?? '');
+    setReassignUserId(item.assignedUserId ?? '');
+    setReassignOptions({
+      units: units.map((u) => ({ id: u.id, name: u.name })),
+      assignees: memberships.map((m) => ({ id: m.userId, displayName: m.user?.displayName ?? m.userId, unitIds: [] })),
+      canAssignWithoutUnit: true,
+    });
+    const opts = await apiClient.getTaskAssignmentOptions(eventId, item.id);
+    if (opts.ok && opts.data) {
+      setReassignOptions({
+        units: opts.data.units.map((u) => ({ id: u.id, name: u.name })),
+        assignees: opts.data.assignees.map((a) => ({ id: a.id, displayName: a.displayName, unitIds: a.unitIds })),
+        canAssignWithoutUnit: opts.data.canAssignWithoutUnit,
+      });
+    }
+  };
+
+  const submitInlineReassign = async (taskId: string) => {
+    setReassignBusy(true);
+    setReassignError(null);
+    const res = await apiClient.assignTask(eventId, taskId, {
+      assignedUnitId: reassignUnitId || null,
+      assignedUserId: reassignUserId || null,
+    });
+    setReassignBusy(false);
+    if (!res.ok) {
+      setReassignError(res.error || tc.assignFailed);
+      return;
+    }
+    setReassignTaskId(null);
+    void fetchTasks();
+  };
 
   const fetchTasks = async () => {
     setLoading(true);
@@ -179,7 +296,7 @@ export default function TasksPage() {
     try {
       const res = await apiClient.listTasks(eventId);
       if (res.ok && res.data) {
-        setTasks(res.data);
+        setTasks(res.data.filter(item => item.eventId === eventId));
       } else {
         setError(res.error || t('error.tasksLoad'));
       }
@@ -218,24 +335,21 @@ export default function TasksPage() {
   }, [searchParams, canCreate, eventId]);
 
   const filteredTasks = useMemo(() => {
+    const terms = searchFold(search).split(/\s+/).filter(Boolean);
     return tasks.filter((item) => {
-      if (search) {
-        const q = search.toLowerCase();
-        const matches =
-          item.taskNumber.toLowerCase().includes(q) ||
-          item.title.toLowerCase().includes(q) ||
-          (item.assignedUnitName && item.assignedUnitName.toLowerCase().includes(q)) ||
-          (item.owningUnitName && item.owningUnitName.toLowerCase().includes(q));
-        if (!matches) return false;
+      if (terms.length) {
+        const searchable = searchFold([item.taskNumber, item.title, item.sourceIdentifier, item.assignedUnitName, item.owningUnitName, item.assignedUserDisplayName].filter(Boolean).join(' '));
+        if (!terms.every(term => searchable.includes(term))) return false;
       }
 
       if (priorityFilter && item.priority !== priorityFilter) return false;
+      if (overdueOnly && (now === null || !isTaskOverdue(item, now))) return false;
 
       if (quickFilter === 'MINE') {
         return item.assignedUserId === user?.user?.id;
       }
       if (quickFilter === 'MY_TEAM' || quickFilter === 'MY_SUBTEAM') {
-        const myUnitIds = user?.memberships.flatMap((m) => m.unitIds) || [];
+        const myUnitIds = user?.memberships.filter(m => m.eventId === eventId && m.status === 'ACTIVE').flatMap((m) => m.unitIds) || [];
         const eligibleIds =
           quickFilter === 'MY_SUBTEAM'
             ? myUnitIds.filter((id) => units.find((unit) => unit.id === id)?.parentUnitId)
@@ -257,10 +371,13 @@ export default function TasksPage() {
 
       return true;
     });
-  }, [tasks, search, priorityFilter, quickFilter, user, units]);
+  }, [tasks, search, priorityFilter, overdueOnly, now, quickFilter, user, units, eventId]);
 
   const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / TASKS_PAGE_SIZE));
   const safeTaskPage = Math.min(page, totalTaskPages);
+  useEffect(() => {
+    if (!loading && !error) setPage(current => Math.min(current, totalTaskPages));
+  }, [loading, error, totalTaskPages]);
   const visibleTasks = useMemo(
     () => filteredTasks.slice((safeTaskPage - 1) * TASKS_PAGE_SIZE, safeTaskPage * TASKS_PAGE_SIZE),
     [filteredTasks, safeTaskPage]
@@ -303,6 +420,13 @@ export default function TasksPage() {
       setCreateSubmitting(false);
     }
   };
+
+  const deadlineLabel = (item: OperationalTaskItem) => item.dueAt ? (
+    <>
+      <time dateTime={item.dueAt}>{formatTime(item.dueAt)}</time>
+      {now !== null && isTaskOverdue(item, now) && <span className={styles.overdue}>{tc.overdue}</span>}
+    </>
+  ) : '—';
 
   return (
     <AppShell
@@ -377,7 +501,9 @@ export default function TasksPage() {
             <div className={styles.searchWrap}>
               <Search size={13} className={styles.searchIcon} aria-hidden="true" />
               <input
+                ref={searchField}
                 type="search"
+                maxLength={TASK_SEARCH_MAX_LENGTH}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 aria-label={t('tasks.searchPlaceholder')}
@@ -398,78 +524,169 @@ export default function TasksPage() {
               <option value="CRITICAL">{tr('Critical')}</option>
               <option value="URGENT">{tr('Urgent')}</option>
             </select>
+            <button type="button" className={`${styles.tab} ${styles.tabBlocked}`}
+              aria-pressed={overdueOnly} onClick={() => setOverdueOnly(value => !value)}>
+              {tc.overdueOnly}
+            </button>
+            {hasFilters && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{tc.clearFilters}</button>}
           </div>
         </div>
 
         {/* Content Area */}
-        {loading ? (
+        {loading || (overdueOnly && now === null) ? (
           <LoadingState message={t('tasks.loading')} />
         ) : error ? (
           <ErrorState message={error} onRetry={fetchTasks} />
         ) : filteredTasks.length === 0 ? (
-          <EmptyState title={t('empty.tasks')} description={t('empty.tasks.desc')} />
+          <EmptyState title={hasFilters ? tc.noResults : t('empty.tasks')} description={hasFilters ? undefined : t('empty.tasks.desc')} />
         ) : (
-          <div className={styles.tableWrap} role="region" aria-label={t('nav.tasks')} tabIndex={0}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th style={{ width: '115px' }}>{tr('Identifier')}</th>
-                  <th>{tr('Title & Summary')}</th>
-                  <th style={{ width: '125px' }}>{tr('Source')}</th>
-                  <th style={{ width: '95px' }}>{tr('Priority')}</th>
-                  <th style={{ width: '120px' }}>{tr('Status')}</th>
-                  <th style={{ width: '150px' }}>{tr('Assigned Unit')}</th>
-                  <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
-                  <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
-                  <th style={{ width: '120px' }}>{tr('Due')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleTasks.map((item) => {
-                  const href = `/events/${eventId}/tasks/${item.id}`;
-                  const isBlocked = item.status === 'BLOCKED';
-                  return (
-                    <tr
-                      key={item.id}
-                      onClick={() => router.push(href)}
-                      className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
-                    >
-                      <td>
-                        <RecordIdentifier code={item.taskNumber} />
-                      </td>
-                      <td>
-                        <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
-                          {item.title}
-                        </Link>
-                        {item.blockedReason && (
-                          <div className={styles.blockedNote}>
-                            <AlertTriangle size={11} />
-                            {item.blockedReason}
-                          </div>
+          <div className={styles.results}>
+            <ul className={styles.mobileTasks} role="list" aria-label={t('nav.tasks')}>
+              {visibleTasks.map((item) => (
+                <li key={item.id} className={item.status === 'BLOCKED' ? styles.rowBlocked : undefined}>
+                  <RecordIdentifier code={item.taskNumber} />
+                  <Link href={taskLink(item.id)} className={styles.mobileTitle}>
+                    {item.title}
+                  </Link>
+                  <div className={styles.mobileBadges}>
+                    <StatusBadge status={item.status} />
+                    <PriorityBadge priority={item.priority} />
+                  </div>
+                  {item.blockedReason && (
+                    <div className={styles.blockedNote}>
+                      <AlertTriangle size={11} aria-hidden="true" />
+                      {item.blockedReason}
+                    </div>
+                  )}
+                  <dl className={styles.mobileMeta}>
+                    {(item.sourceIdentifier || item.sourceType) && <div><dt>{tr('Source')}</dt><dd>{item.sourceIdentifier || item.sourceType}</dd></div>}
+                    {item.assignedUnitName && <div><dt>{tr('Assigned Unit')}</dt><dd>{item.assignedUnitName}</dd></div>}
+                    {item.assignedUserDisplayName && <div><dt>{tr('Assigned User')}</dt><dd>{item.assignedUserDisplayName}</dd></div>}
+                    {item.owningUnitName && <div><dt>{tr('Owning Unit')}</dt><dd>{item.owningUnitName}</dd></div>}
+                    {item.dueAt && <div><dt>{tr('Due')}</dt><dd>{deadlineLabel(item)}</dd></div>}
+                  </dl>
+                </li>
+              ))}
+            </ul>
+            <div className={styles.tableScroll} role="region" aria-label={t('nav.tasks')} tabIndex={0}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th style={{ width: '115px' }}>{tr('Identifier')}</th>
+                    <th>{tr('Title & Summary')}</th>
+                    <th style={{ width: '125px' }}>{tr('Source')}</th>
+                    <th style={{ width: '95px' }}>{tr('Priority')}</th>
+                    <th style={{ width: '120px' }}>{tr('Status')}</th>
+                    <th style={{ width: '150px' }}>{tr('Assigned Unit')}</th>
+                    <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
+                    <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
+                    <th style={{ width: '120px' }}>{tr('Due')}</th>
+                    {canAssign && <th style={{ width: '190px' }}>{tc.reassign}</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleTasks.map((item) => {
+                    const href = taskLink(item.id);
+                    const isBlocked = item.status === 'BLOCKED';
+                    const isReassigning = reassignTaskId === item.id;
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => { if (!isReassigning) router.push(href); }}
+                        className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
+                      >
+                        <td>
+                          <RecordIdentifier code={item.taskNumber} />
+                        </td>
+                        <td>
+                          <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
+                            {item.title}
+                          </Link>
+                          {item.blockedReason && (
+                            <div className={styles.blockedNote}>
+                              <AlertTriangle size={11} />
+                              {item.blockedReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className={styles.monoMeta}>{item.sourceIdentifier || item.sourceType || '—'}</td>
+                        <td>
+                          <PriorityBadge priority={item.priority} />
+                        </td>
+                        <td>
+                          <StatusBadge status={item.status} />
+                        </td>
+                        <td className={styles.monoMeta}>
+                          {item.assignedUnitName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td style={{ fontSize: '12px' }}>
+                          {item.assignedUserDisplayName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td className={styles.monoMeta}>
+                          {item.owningUnitName || <span className={styles.muted}>—</span>}
+                        </td>
+                        <td className={styles.monoMeta}>{deadlineLabel(item)}</td>
+                        {canAssign && (
+                          <td onClick={(e) => e.stopPropagation()}>
+                            {isReassigning ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                <select
+                                  aria-label={tr('Assigned Unit')}
+                                  value={reassignUnitId}
+                                  onChange={(e) => {
+                                    const nextUnit = e.target.value;
+                                    setReassignUnitId(nextUnit);
+                                    const stillEligible = (reassignOptions?.assignees ?? []).some(
+                                      (a) => a.id === reassignUserId && (!nextUnit || a.unitIds.includes(nextUnit)),
+                                    );
+                                    if (!stillEligible) setReassignUserId('');
+                                  }}
+                                  disabled={reassignBusy}
+                                >
+                                  {(reassignOptions?.canAssignWithoutUnit ?? true) && (
+                                    <option value="">{tc.unassignedOption}</option>
+                                  )}
+                                  {(reassignOptions?.units ?? []).map((u) => (
+                                    <option key={u.id} value={u.id}>{u.name}</option>
+                                  ))}
+                                </select>
+                                <select
+                                  aria-label={tr('Assigned User')}
+                                  value={reassignUserId}
+                                  onChange={(e) => setReassignUserId(e.target.value)}
+                                  disabled={reassignBusy}
+                                >
+                                  <option value="">{tc.unassignedOption}</option>
+                                  {(reassignOptions?.assignees ?? [])
+                                    .filter((a) => !reassignUnitId || a.unitIds.length === 0 || a.unitIds.includes(reassignUnitId))
+                                    .map((a) => (
+                                      <option key={a.id} value={a.id}>{a.displayName}</option>
+                                    ))}
+                                </select>
+                                {reassignError && <span role="alert" style={{ color: 'var(--status-danger)', fontSize: 11 }}>{reassignError}</span>}
+                                <div style={{ display: 'flex', gap: 4 }}>
+                                  <button type="button" className="btn btn-primary" disabled={reassignBusy} onClick={() => void submitInlineReassign(item.id)}>{tc.saveAssignment}</button>
+                                  <button type="button" className="btn btn-secondary" disabled={reassignBusy} onClick={() => setReassignTaskId(null)}>{tc.close}</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={['COMPLETED', 'CANCELLED'].includes(item.status)}
+                                onClick={() => void openInlineReassign(item)}
+                              >
+                                {tc.reassign}
+                              </button>
+                            )}
+                          </td>
                         )}
-                      </td>
-                      <td className={styles.monoMeta}>{item.sourceIdentifier || item.sourceType || '—'}</td>
-                      <td>
-                        <PriorityBadge priority={item.priority} />
-                      </td>
-                      <td>
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td className={styles.monoMeta}>
-                        {item.assignedUnitName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td style={{ fontSize: '12px' }}>
-                        {item.assignedUserDisplayName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td className={styles.monoMeta}>
-                        {item.owningUnitName || <span className={styles.muted}>—</span>}
-                      </td>
-                      <td className={styles.monoMeta}>{item.dueAt ? formatTime(item.dueAt) : '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             {filteredTasks.length > TASKS_PAGE_SIZE && (
               <nav className="data-table-pagination" aria-label={tc.paginationAria}>
                 <span role="status">
@@ -479,7 +696,7 @@ export default function TasksPage() {
                   type="button"
                   className="btn btn-secondary"
                   disabled={safeTaskPage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setPage(Math.max(1, safeTaskPage - 1))}
                 >
                   {tc.previous}
                 </button>
@@ -490,7 +707,7 @@ export default function TasksPage() {
                   type="button"
                   className="btn btn-secondary"
                   disabled={safeTaskPage >= totalTaskPages}
-                  onClick={() => setPage((p) => Math.min(totalTaskPages, p + 1))}
+                  onClick={() => setPage(Math.min(totalTaskPages, safeTaskPage + 1))}
                 >
                   {tc.next}
                 </button>
@@ -573,8 +790,8 @@ export default function TasksPage() {
                     <option value="LOW">{tr('Low')}</option>
                     <option value="NORMAL">{tr('Normal')}</option>
                     <option value="HIGH">{tr('High')}</option>
-                    <option value="CRITICAL">{tr('Critical')}</option>
-                    <option value="URGENT">{tr('Urgent')}</option>
+              <option value="CRITICAL">{tr('Critical')}</option>
+                          <option value="URGENT">{tr('Urgent')}</option>
                   </select>
                 </div>
 

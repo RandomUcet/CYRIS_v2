@@ -7,7 +7,7 @@ import { apiClient } from '@/lib/api-client';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { PrintSheet, PrintSection } from '@/components/print/PrintSheet';
-import { filterMedicalRunSheet, parseMedicalRunSheetView } from '@/lib/medical-run-sheet';
+import { filterMedicalRunSheet, parseMedicalRunSheetView, readMedicalRunSheet, MEDICAL_RUN_SHEET_ERROR } from '@/lib/medical-run-sheet';
 import styles from './medical-run-sheet.module.css';
 
 export default function PrintableMedicalRunSheet() {
@@ -18,50 +18,42 @@ export default function PrintableMedicalRunSheet() {
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
-  const [items, setItems] = useState<MedicalEncounterItem[] | null>(null);
-  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{
+    eventId: string;
+    retry: number;
+    items: MedicalEncounterItem[] | null;
+    error?: 'denied' | 'unavailable';
+  } | null>(null);
+  const scoped = result?.eventId === eventId && result.retry === retry ? result : null;
+  const items = scoped?.items;
 
   useEffect(() => {
     let active = true;
+    const failure = (error: 'denied' | 'unavailable') => {
+      if (active) setResult({ eventId, retry, items: null, error });
+    };
     void apiClient.listMedicalEncounters(eventId).then((response) => {
       if (!active) return;
-      if (!response.ok || !response.data) {
-        throw new Error(
-          response.error ||
-            tr(
-              'Zdravotnické záznamy nejsou přístupné',
-              'Medical records are unavailable',
-              'Sanitätsakten sind nicht zugänglich',
-              'Karty medyczne są niedostępne'
-            )
-        );
-      }
-      setItems(response.data);
-    }).catch((reason) => {
-      if (active) {
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : tr('Načítání selhalo', 'Loading failed', 'Laden fehlgeschlagen', 'Wczytywanie nie powiodło się')
-        );
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [eventId]);
+      const decoded = readMedicalRunSheet(eventId, response);
+      if (decoded.kind !== 'ready') { failure(decoded.kind); return; }
+      setResult({ eventId, retry, items: decoded.items });
+    }).catch(() => failure('unavailable'));
+    return () => { active = false; };
+  }, [eventId, retry]);
 
-  if (error) {
+  if (scoped?.error) {
     return (
-      <p role="alert">
-        {tr(
-          'Nelze vytvořit zdravotnický přehled:',
-          'Unable to create medical run sheet:',
-          'Sanitätsübersicht konnte nicht erstellt werden:',
-          'Nie można utworzyć zestawienia medycznego:'
-        )}{' '}
-        {error}
-      </p>
+      <div>
+        <p role="alert">
+          {MEDICAL_RUN_SHEET_ERROR[locale][scoped.error]}
+        </p>
+        {scoped.error === 'unavailable' && (
+          <button type="button" className="btn btn-secondary" onClick={() => setRetry(value => value + 1)}>
+            {tr('Zkusit znovu', 'Try again', 'Erneut versuchen', 'Spróbuj ponownie')}
+          </button>
+        )}
+      </div>
     );
   }
   if (!items) {
