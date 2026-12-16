@@ -42,6 +42,8 @@ export interface ExconOpsCopy {
   clockPaused: string;
   clockRealTime: string;
   clockScenarioMode: string;
+  clockActiveState: string;
+  clockModeScenario: string;
   activePhaseLabel: string;
   noActivePhase: string;
   teamsAndMembersLabel: string;
@@ -165,6 +167,8 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     clockPaused: 'Pozastaveno',
     clockRealTime: 'Reálný čas',
     clockScenarioMode: 'Scénářový režim',
+    clockActiveState: 'Aktivní',
+    clockModeScenario: 'Scénářový čas',
     activePhaseLabel: 'Fáze scénáře',
     noActivePhase: 'Žádná aktivní fáze',
     teamsAndMembersLabel: 'Týmy a členství',
@@ -292,6 +296,8 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     clockPaused: 'Paused',
     clockRealTime: 'Real time',
     clockScenarioMode: 'Scenario mode',
+    clockActiveState: 'Active',
+    clockModeScenario: 'Scenario time',
     activePhaseLabel: 'Scenario phases',
     noActivePhase: 'No active phase',
     teamsAndMembersLabel: 'Teams & memberships',
@@ -419,6 +425,8 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     clockPaused: 'Pausiert',
     clockRealTime: 'Echtzeit',
     clockScenarioMode: 'Szenariomodus',
+    clockActiveState: 'Aktiv',
+    clockModeScenario: 'Szenariozeit',
     activePhaseLabel: 'Szenariophasen',
     noActivePhase: 'Keine aktive Phase',
     teamsAndMembersLabel: 'Teams & Konten',
@@ -546,6 +554,8 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     clockPaused: 'Wstrzymany',
     clockRealTime: 'Czas rzeczywisty',
     clockScenarioMode: 'Tryb scenariusza',
+    clockActiveState: 'Aktywny',
+    clockModeScenario: 'Czas scenariusza',
     activePhaseLabel: 'Fazy scenariusza',
     noActivePhase: 'Brak aktywnej fazy',
     teamsAndMembersLabel: 'Zespoły i konta',

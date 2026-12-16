@@ -631,15 +631,23 @@ function DashboardPage({ eventId }: { eventId: string }) {
                     snapshot.event.timezone
                   )}
                 </p>
-                <p className={styles.statusHint}>
-                  {snapshot.scenarioClock
-                    ? snapshot.scenarioClock.paused
-                      ? copy.clockPaused
-                      : snapshot.scenarioClock.mode === 'REAL_TIME'
+                {snapshot.scenarioClock ? (
+                  <div className={styles.clockMetaRow}>
+                    <span
+                      className={styles.clockStatePill}
+                      data-state={snapshot.scenarioClock.paused ? 'paused' : 'active'}
+                    >
+                      {snapshot.scenarioClock.paused ? copy.clockPaused : copy.clockActiveState}
+                    </span>
+                    <span className={styles.clockModeBadge}>
+                      {snapshot.scenarioClock.mode === 'REAL_TIME'
                         ? copy.clockRealTime
-                        : `${copy.clockScenarioMode} · ${snapshot.scenarioClock.speedMultiplier}×`
-                    : '—'}
-                </p>
+                        : `${copy.clockModeScenario} · ${snapshot.scenarioClock.speedMultiplier}×`}
+                    </span>
+                  </div>
+                ) : (
+                  <p className={styles.statusHint}>—</p>
+                )}
               </article>
 
               <article className={styles.statusCell}>
@@ -953,20 +961,33 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         </Link>
                       </div>
                       {(snapshot.recentActivity?.length ?? 0) > 0 ? (
-                        snapshot.recentActivity!.map((act) => (
-                          <Link key={act.id} href={base + '/timeline'} className={styles.feedRow}>
-                            <div className={styles.feedMain}>
-                              <div className={styles.feedMeta}>
-                                <span className={styles.feedCode}>{act.activityType}</span>
-                                {act.actorName && <span>· {act.actorName}</span>}
+                        snapshot.recentActivity!.map((act) => {
+                          const lower = act.activityType.toLowerCase();
+                          const href = lower.startsWith('case.') || lower.startsWith('case_') ? `${base}/cases`
+                            : lower.startsWith('task.') || lower.startsWith('task_') ? `${base}/tasks`
+                            : lower.startsWith('incident.') || lower.startsWith('incident_') ? `${base}/incidents`
+                            : lower.startsWith('evidence.') || lower.startsWith('evidence_') ? `${base}/evidence`
+                            : lower.startsWith('briefing.') || lower.startsWith('briefing_') ? `${base}/briefings`
+                            : lower.startsWith('inject.') || lower.startsWith('inject_') ? `${base}/scenario/control`
+                            : lower.startsWith('lab.') || lower.startsWith('lab_') ? `${base}/lab`
+                            : lower.startsWith('forensic') ? `${base}/forensics`
+                            : `${base}/timeline`;
+                          return (
+                            <Link key={act.id} href={href} className={styles.feedRow}>
+                              <div className={styles.feedMain}>
+                                <div className={styles.feedMeta}>
+                                  <span className={styles.feedCode}>{act.activityType.replace(/[._]+/g, ' ')}</span>
+                                  {act.actorName && <span>· {act.actorName}</span>}
+                                </div>
+                                <p className={styles.feedTitle}>{act.title}</p>
+                                {act.summary && <p className={styles.activitySummary}>{act.summary}</p>}
                               </div>
-                              <p className={styles.feedTitle}>{act.title}</p>
-                            </div>
-                            <div className={styles.feedRight}>
-                              <span className={styles.time}>{format(act.occurredAt)}</span>
-                            </div>
-                          </Link>
-                        ))
+                              <div className={styles.feedRight}>
+                                <span className={styles.time}>{format(act.occurredAt)}</span>
+                              </div>
+                            </Link>
+                          );
+                        })
                       ) : (
                         <p className={styles.emptyText}>{copy.noRecentActivity}</p>
                       )}
@@ -995,16 +1016,48 @@ function DashboardPage({ eventId }: { eventId: string }) {
                           </tr>
                         </thead>
                         <tbody>
-                          {snapshot.teamProgress!.map((team) => (
-                            <tr key={team.unitId}>
-                              <td><strong>{team.name}</strong></td>
-                              <td>{team.memberCount}</td>
-                              <td>{team.openTasks}</td>
-                              <td>{team.blockedTasks} / {team.overdueTasks}</td>
-                              <td>{team.activeHolds}</td>
-                              <td>{team.briefingsAcknowledged} / {team.briefingsTotal}</td>
-                            </tr>
-                          ))}
+                          {snapshot.teamProgress!.map((team) => {
+                            const attentionTasks = team.blockedTasks + team.overdueTasks;
+                            const taskDenominator = Math.max(1, team.openTasks + team.overdueTasks);
+                            const attentionPct = attentionTasks > 0
+                              ? Math.min(100, Math.round((attentionTasks / taskDenominator) * 100))
+                              : 0;
+                            const ackPct = team.briefingsTotal > 0
+                              ? Math.min(100, Math.round((team.briefingsAcknowledged / team.briefingsTotal) * 100))
+                              : 0;
+                            return (
+                              <tr key={team.unitId}>
+                                <td><strong>{team.name}</strong></td>
+                                <td>{team.memberCount}</td>
+                                <td>{team.openTasks}</td>
+                                <td>
+                                  <div className={styles.miniBarWrap}>
+                                    <span>{team.blockedTasks} / {team.overdueTasks}</span>
+                                    {attentionTasks > 0 && (
+                                      <span className={styles.miniBarTrack} aria-hidden="true">
+                                        <span className={styles.miniBarFill} data-tone="warn" style={{ width: `${attentionPct}%` }} />
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td>{team.activeHolds}</td>
+                                <td>
+                                  <div className={styles.miniBarWrap}>
+                                    <span>{team.briefingsAcknowledged} / {team.briefingsTotal}</span>
+                                    {team.briefingsTotal > 0 && (
+                                      <span className={styles.miniBarTrack} aria-hidden="true">
+                                        <span
+                                          className={styles.miniBarFill}
+                                          data-tone={ackPct === 100 ? 'ok' : undefined}
+                                          style={{ width: `${ackPct}%` }}
+                                        />
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

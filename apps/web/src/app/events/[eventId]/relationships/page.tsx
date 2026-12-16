@@ -21,6 +21,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { RelationshipGraph, type GraphNode } from '@/components/common/RelationshipGraph';
 import { RelationshipComposer } from '@/components/common/RelationshipComposer';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
+import { RecordIdentifier } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
 import {
   filterRelationships,
@@ -736,7 +737,9 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                     </div>
                     <h3 className={styles.selectedTitle}>{selectedEntity.title}</h3>
                     {selectedEntity.identifier && (
-                      <div className={styles.selectedId}>{selectedEntity.identifier}</div>
+                      <div style={{ marginTop: 4 }}>
+                        <RecordIdentifier id={selectedEntity.identifier} prefix="" />
+                      </div>
                     )}
                   </div>
 
@@ -769,7 +772,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                         {copy.openRecord}
                       </button>
                     ) : (
-                      <span className={styles.emptyHint}>{copy.noLinkedPage}</span>
+                      <div className={styles.unavailableNotice} role="status">{copy.noLinkedPage}</div>
                     )}
                   </div>
 
@@ -802,7 +805,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
-                                  {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
+                                  → {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
                                   {entityTypeLabel(locale, normType)}
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>
@@ -838,7 +841,7 @@ function RelationshipsWorkspace({ eventId }: { eventId: string }) {
                               >
                                 <strong>{entry.other.title}</strong>
                                 <span>
-                                  {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
+                                  ← {relationshipTypeLabel(locale, entry.relationshipType)} ·{' '}
                                   {entityTypeLabel(locale, normType)}
                                   {entry.other.identifier ? ` · ${entry.other.identifier}` : ''}
                                 </span>

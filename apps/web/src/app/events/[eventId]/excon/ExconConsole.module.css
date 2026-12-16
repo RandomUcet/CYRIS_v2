@@ -997,3 +997,88 @@ a.feedRow:hover {
     border-bottom: 1px solid var(--border-subtle);
   }
 }
+
+.clockMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.clockStatePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border: 1px solid var(--border-subtle);
+}
+
+.clockStatePill[data-state='paused'] {
+  border-color: var(--status-warning);
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
+}
+
+.clockStatePill[data-state='active'] {
+  border-color: var(--status-success, #16a34a);
+  background: var(--status-success-bg, rgba(22, 163, 74, 0.1));
+  color: var(--status-success, #16a34a);
+}
+
+.clockModeBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.miniBarWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 72px;
+}
+
+.miniBarTrack {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.miniBarFill {
+  display: block;
+  height: 100%;
+  background: var(--accent-primary, #e15c19);
+  transition: width 0.2s ease;
+}
+
+.miniBarFill[data-tone='warn'] {
+  background: var(--status-warning);
+}
+
+.miniBarFill[data-tone='ok'] {
+  background: var(--status-success, #16a34a);
+}
+
+.activitySummary {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin: 2px 0 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 48ch;
+}

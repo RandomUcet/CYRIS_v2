@@ -578,6 +578,18 @@
   line-height: 1.45;
 }
 
+.unavailableNotice {
+  width: 100%;
+  margin-top: 2px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-default);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 @media (max-width: 1040px) {
   .workspace {
     grid-template-columns: 1fr;

@@ -18,7 +18,7 @@ import { LicenceWorkspaceSection } from '@/components/registry/LicenceWorkspaceS
 import { getLicenceDictionary } from '@/components/registry/licence-i18n';
 import { registryReturnHref } from '@/lib/registry-list-return';
 import { relationshipRecordHref } from '@/lib/relationship-routing';
-import { relationshipTypeLabel } from '@/lib/investigation-copy';
+import { relationshipTypeLabel, entityTypeLabel } from '@/lib/investigation-copy';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import {
@@ -48,6 +48,9 @@ export default function RegistryEntityDetailPage() {
   const { formatTime, formatDate, locale } = usePreferences();
   const cs = locale === 'cs';
   const tr = (cz: string, en: string) => cs ? cz : en;
+  const l4 = (cz: string, en: string, de: string, pl: string) =>
+    locale === 'cs' ? cz : locale === 'de' ? de : locale === 'pl' ? pl : en;
+  const localisedType = entityTypeLabel(locale, entityType);
   const scope=JSON.stringify([eventId,entityType,id,currentUser?.user.id,currentUser?.memberships,currentUser?.platformPermissions,viewAs?.id]);
   const scopeRef=useRef(scope);scopeRef.current=scope;
   const detailRequest=useRef(0);
@@ -358,13 +361,13 @@ export default function RegistryEntityDetailPage() {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Intelligence', href: returnHref },
-          { label: entityType, href: returnHref },
-          { label: 'Loading...' },
+          { label: l4('Rejstřík', 'Registry', 'Register', 'Rejestr'), href: returnHref },
+          { label: localisedType, href: returnHref },
+          { label: l4('Načítání…', 'Loading…', 'Wird geladen…', 'Ładowanie…') },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <LoadingState message={`Accessing ${entityType} intelligence record...`} />
+          <LoadingState message={l4('Načítám detail záznamu…', 'Loading registry record…', 'Registereintrag wird geladen…', 'Ładowanie rekordu rejestru…')} />
         </div>
       </AppShell>
     );
@@ -374,13 +377,13 @@ export default function RegistryEntityDetailPage() {
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Intelligence', href: returnHref },
-          { label: entityType, href: returnHref },
-          { label: 'Error' },
+          { label: l4('Rejstřík', 'Registry', 'Register', 'Rejestr'), href: returnHref },
+          { label: localisedType, href: returnHref },
+          { label: l4('Chyba', 'Error', 'Fehler', 'Błąd') },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <ErrorState message={error || 'Record not found'} onRetry={fetchEntityDetails} />
+          <ErrorState message={error || l4('Záznam nebyl nalezen.', 'Record not found', 'Eintrag nicht gefunden', 'Nie znaleziono rekordu')} onRetry={fetchEntityDetails} />
         </div>
       </AppShell>
     );
@@ -411,20 +414,78 @@ export default function RegistryEntityDetailPage() {
   };
 
   const editFields: Record<string, Array<[string, string]>> = {
-    persons: [['displayName', 'Display name'], ['givenName', 'Given name'], ['middleName', 'Middle name'], ['familyName', 'Family name'], ['dateOfBirth', 'Date of birth'], ['description', 'Notes']],
-    organisations: [['name', 'Name'], ['shortName', 'Short name'], ['email', 'Email'], ['phone', 'Phone'], ['website', 'Website'], ['description', 'Notes']],
-    locations: [['name', 'Name'], ['locationType', 'Type'], ['addressText', 'Address'], ['city', 'City'], ['region', 'Region'], ['postalCode', 'Postal code'], ['country', 'Country'], ['description', 'Notes']],
-    vehicles: [['label', 'Label'], ['registrationPlate', 'Registration plate'], ['make', 'Manufacturer'], ['model', 'Model'], ['variant', 'Variant'], ['modelYear', 'Year'], ['colour', 'Colour'], ['description', 'Notes']],
-    devices: [['label', 'Label'], ['deviceType', 'Type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['assetTag', 'Asset tag'], ['hostname', 'Hostname'], ['operatingSystem', 'Operating system'], ['macAddress', 'MAC address'], ['ipAddress', 'IP address'], ['description', 'Notes']],
-    licences: [['title', licenceDict.tableColTitle],['category', licenceDict.categoryLabel],['licenceNumber', licenceDict.licenceNumberLabel],['validFrom', licenceDict.validFromLabel],['validUntil', licenceDict.validUntilLabel],['description', licenceDict.descriptionLabel]],
-    weapons: [['category', 'Category / type'], ['manufacturer', 'Manufacturer'], ['model', 'Model'], ['serialNumber', 'Serial number'], ['calibre', 'Calibre / descriptor'], ['description', 'Notes']],
+    persons: [
+      ['displayName', l4('Zobrazované jméno', 'Display name', 'Anzeigename', 'Nazwa wyświetlana')],
+      ['givenName', l4('Jméno', 'Given name', 'Vorname', 'Imię')],
+      ['middleName', l4('Prostřední jméno', 'Middle name', 'Zweiter Vorname', 'Drugie imię')],
+      ['familyName', l4('Příjmení', 'Family name', 'Nachname', 'Nazwisko')],
+      ['dateOfBirth', l4('Datum narození', 'Date of birth', 'Geburtsdatum', 'Data urodzenia')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
+    organisations: [
+      ['name', l4('Název', 'Name', 'Name', 'Nazwa')],
+      ['shortName', l4('Zkrácený název', 'Short name', 'Kurzname', 'Nazwa skrócona')],
+      ['email', l4('E-mail', 'Email', 'E-Mail', 'E-mail')],
+      ['phone', l4('Telefon', 'Phone', 'Telefon', 'Telefon')],
+      ['website', l4('Web', 'Website', 'Website', 'Strona WWW')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
+    locations: [
+      ['name', l4('Název', 'Name', 'Name', 'Nazwa')],
+      ['locationType', l4('Typ místa', 'Type', 'Typ', 'Typ')],
+      ['addressText', l4('Adresa', 'Address', 'Adresse', 'Adres')],
+      ['city', l4('Město', 'City', 'Stadt', 'Miasto')],
+      ['region', l4('Kraj / region', 'Region', 'Region', 'Region')],
+      ['postalCode', l4('PSČ', 'Postal code', 'Postleitzahl', 'Kod pocztowy')],
+      ['country', l4('Stát', 'Country', 'Land', 'Kraj')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
+    vehicles: [
+      ['label', l4('Označení', 'Label', 'Bezeichnung', 'Etykieta')],
+      ['registrationPlate', l4('Registrační značka', 'Registration plate', 'Kennzeichen', 'Numer rejestracyjny')],
+      ['make', l4('Výrobce', 'Manufacturer', 'Hersteller', 'Producent')],
+      ['model', l4('Model', 'Model', 'Modell', 'Model')],
+      ['variant', l4('Varianta', 'Variant', 'Variante', 'Wariant')],
+      ['modelYear', l4('Rok výroby', 'Year', 'Baujahr', 'Rok')],
+      ['colour', l4('Barva', 'Colour', 'Farbe', 'Kolor')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
+    devices: [
+      ['label', l4('Označení', 'Label', 'Bezeichnung', 'Etykieta')],
+      ['deviceType', l4('Typ zařízení', 'Type', 'Typ', 'Typ urządzenia')],
+      ['manufacturer', l4('Výrobce', 'Manufacturer', 'Hersteller', 'Producent')],
+      ['model', l4('Model', 'Model', 'Modell', 'Model')],
+      ['serialNumber', l4('Sériové číslo', 'Serial number', 'Seriennummer', 'Numer seryjny')],
+      ['assetTag', l4('Inventární štítek', 'Asset tag', 'Inventarnummer', 'Tag zasobu')],
+      ['hostname', l4('Název hostitele', 'Hostname', 'Hostname', 'Nazwa hosta')],
+      ['operatingSystem', l4('Operační systém', 'Operating system', 'Betriebssystem', 'System operacyjny')],
+      ['macAddress', l4('MAC adresa', 'MAC address', 'MAC-Adresse', 'Adres MAC')],
+      ['ipAddress', l4('IP adresa', 'IP address', 'IP-Adresse', 'Adres IP')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
+    licences: [
+      ['title', licenceDict.tableColTitle],
+      ['category', licenceDict.categoryLabel],
+      ['licenceNumber', licenceDict.licenceNumberLabel],
+      ['validFrom', licenceDict.validFromLabel],
+      ['validUntil', licenceDict.validUntilLabel],
+      ['description', licenceDict.descriptionLabel],
+    ],
+    weapons: [
+      ['category', l4('Kategorie / typ', 'Category / type', 'Kategorie / Typ', 'Kategoria / typ')],
+      ['manufacturer', l4('Výrobce', 'Manufacturer', 'Hersteller', 'Producent')],
+      ['model', l4('Model', 'Model', 'Modell', 'Model')],
+      ['serialNumber', l4('Sériové číslo', 'Serial number', 'Seriennummer', 'Numer seryjny')],
+      ['calibre', l4('Ráže / popis', 'Calibre / descriptor', 'Kaliber / Beschreibung', 'Kaliber / opis')],
+      ['description', l4('Poznámky', 'Notes', 'Notizen', 'Notatki')],
+    ],
   };
 
   return (
     <AppShell
       breadcrumbs={[
-        { label: tr('Registry', 'Registry'), href: returnHref },
-        { label: entityType, href: returnHref },
+        { label: l4('Rejstřík', 'Registry', 'Register', 'Rejestr'), href: returnHref },
+        { label: localisedType, href: returnHref },
         { label: getEntityTitle() },
       ]}
     >
@@ -433,7 +494,7 @@ export default function RegistryEntityDetailPage() {
         <RecordHeader
           identifier={entityData.identifier || entityData.licenceNumber || getEntityPrefix()}
           title={getEntityTitle()}
-          status={<span className="badge badge-neutral">{entityType.slice(0, -1).toUpperCase()}</span>}
+          status={<span className="badge badge-neutral">{localisedType}</span>}
           priority={<span className="badge badge-neutral">{tr('ZÁZNAM REGISTRU', 'REGISTRY RECORD')}</span>}
           classification={<span className="badge badge-neutral">{tr('Viditelnost', 'Visibility')}: {entityData.visibility ?? '—'}</span>}
           actions={
@@ -599,20 +660,20 @@ export default function RegistryEntityDetailPage() {
                     }}
                   >
                     <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                      Connected Entities & Graph Links ({relationships.length})
+                      {l4('Propojené záznamy a vazby', 'Connected Entities & Graph Links', 'Verknüpfte Einträge & Beziehungen', 'Powiązane rekordy i relacje')} ({relationships.length})
                     </span>
                     <button
                       onClick={() => setActiveTab('relations')}
                       className="btn btn-ghost"
                       style={{ padding: '2px 6px', fontSize: '11px' }}
                     >
-                      View Graph →
+                      {l4('Zobrazit graf →', 'View Graph →', 'Graph anzeigen →', 'Pokaż graf →')}
                     </button>
                   </div>
                   <div style={{ padding: '8px 12px' }}>
                     {relationsLoadError ? <ErrorState message={relationsLoadError} onRetry={fetchEntityDetails}/> : relationships.length === 0 ? (
                       <div style={{ padding: '16px', textAlign: 'center', color: 'var(--color-text-dim)', fontSize: '12px' }}>
-                        No relationship links attached to this intelligence record.
+                        {l4('K tomuto záznamu zatím nejsou připojeny žádné vazby.', 'No relationship links attached to this record.', 'Diesem Eintrag sind noch keine Beziehungen zugeordnet.', 'Brak powiązań przypisanych do tego rekordu.')}
                       </div>
                     ) : (
                       relationships.slice(0, 5).map((rel) => (
@@ -713,7 +774,7 @@ export default function RegistryEntityDetailPage() {
                   {tr('Chronologický přehled událostí souvisejících se záznamem.', 'Chronological activity associated with this record.')}
                 </div>
                 {timelineLoading ? (
-                  <LoadingState message="Reconstructing entity timeline..." />
+                  <LoadingState message={l4('Načítám časovou osu záznamu…', 'Reconstructing entity timeline…', 'Zeitverlauf wird geladen…', 'Ładowanie osi czasu rekordu…')} />
                 ) : (
                   timelineError?<ErrorState message={timelineError} onRetry={fetchTimeline}/>:<TimelineView items={timelineItems} />
                 )}
@@ -730,7 +791,18 @@ export default function RegistryEntityDetailPage() {
               ...(entityData.identifier || entityData.licenceNumber
                 ? [{ label: tr('Identifikátor', 'Identifier'), value: entityData.identifier || entityData.licenceNumber, copyable: true }]
                 : []),
-              { label: tr('Typ záznamu', 'Entity Type'), value: entityType.slice(0, -1).toUpperCase() },
+              { label: tr('Typ záznamu', 'Entity Type'), value: localisedType },
+              ...(entityType === 'licences'
+                ? [
+                    { label: licenceDict.tableColValidUntil, value: entityData.validUntil || '—' },
+                    {
+                      label: licenceDict.tableColEffective,
+                      value: entityData.effectiveStatus
+                        ? (licenceDict.effectiveStatuses[entityData.effectiveStatus] ?? entityData.effectiveStatus)
+                        : '—',
+                    },
+                  ]
+                : []),
               { label: tr('Navázané vazby', 'Connected Links'), value: String(relationships.length) },
               { label: tr('Vytvořeno', 'Created At'), value: formatTime(entityData.createdAt) },
               { label: tr('Poslední úprava', 'Last Modified'), value: formatTime(entityData.updatedAt || entityData.createdAt) },
@@ -745,7 +817,13 @@ export default function RegistryEntityDetailPage() {
                 {tr('Vytvořit vazbu','Establish link')}
               </button>
             }
-          />
+          >
+            {entityType === 'licences' && entityData.expiringSoon && (
+              <div style={{ marginBottom: 10 }}>
+                <span className="badge badge-warning">{licenceDict.expiringSoonBadge}</span>
+              </div>
+            )}
+          </RecordInspector>
         </div>
 
         {/* Modal: Add Relationship */}
