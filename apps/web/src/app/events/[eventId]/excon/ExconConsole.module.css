@@ -857,3 +857,116 @@ a.feedRow:hover {
     border-bottom: 1px solid var(--border-subtle);
   }
 }
+
+.opsStrip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+
+.opsCell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  border-inline-end: 1px solid var(--border-subtle);
+  text-decoration: none;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.opsCell:last-child {
+  border-inline-end: 0;
+}
+
+.opsCell:hover {
+  background: var(--bg-surface-hover);
+  text-decoration: none;
+}
+
+.opsCellLabel {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.opsCellValue {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.opsCellMeta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.teamTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+}
+
+.teamTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.teamTable th,
+.teamTable td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.teamTable th {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  background: var(--bg-inset);
+}
+
+.teamTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.teamTable tbody tr:hover {
+  background: var(--bg-surface-hover);
+}
+
+.injectRowWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.injectQuickActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 820px) {
+  .opsStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .opsCell:nth-child(2n) {
+    border-inline-end: 0;
+  }
+  .opsCell:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}

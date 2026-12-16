@@ -87,6 +87,38 @@ export interface ExconOpsCopy {
   timelineEmpty: string;
   jobQueued: string;
   jobRunning: string;
+  opsStripLabel: string;
+  opsOpenTasks: string;
+  opsOverdueTasks: string;
+  opsUnassignedTasks: string;
+  opsCriticalIncidents: string;
+  opsOpenCases: string;
+  opsSpecialistQueues: string;
+  opsLabForensics: string;
+  opsMedicalCourt: string;
+  opsEvaluationLabel: string;
+  opsObservationsWord: string;
+  tabLiveActivity: string;
+  activityNote: string;
+  noRecentActivity: string;
+  openTimeline: string;
+  teamProgressHeading: string;
+  teamColumn: string;
+  membersColumn: string;
+  tasksColumn: string;
+  blockedOverdueColumn: string;
+  holdsColumn: string;
+  briefingAckColumn: string;
+  noTeamsYet: string;
+  releaseNow: string;
+  releaseConfirmTitle: string;
+  releaseInjectFailed: string;
+  timelineLink: string;
+  evaluationLink: string;
+  observationsLink: string;
+  afterActionLink: string;
+  composeNoticeLink: string;
+  unitHoldsNote: (unitCount: number, userCount: number) => string;
   attentionLabels: Record<string, string>;
 }
 
@@ -178,6 +210,38 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     timelineEmpty: 'Fáze scénáře dosud nejsou vytvořené.',
     jobQueued: 'Ve frontě',
     jobRunning: 'Zpracovává se',
+    opsStripLabel: 'Provozní statistiky operace',
+    opsOpenTasks: 'Aktivní úkoly',
+    opsOverdueTasks: 'Po termínu',
+    opsUnassignedTasks: 'Nepřiřazené',
+    opsCriticalIncidents: 'Kritické incidenty',
+    opsOpenCases: 'Otevřené spisy',
+    opsSpecialistQueues: 'Odborné fronty',
+    opsLabForensics: 'Lab / Forenzní',
+    opsMedicalCourt: 'Zdravotníci / Soud',
+    opsEvaluationLabel: 'Hodnocení',
+    opsObservationsWord: 'záznamů',
+    tabLiveActivity: 'Živá aktivita',
+    activityNote: 'Poslední zaznamenané operační události účastníků.',
+    noRecentActivity: 'Zatím nebyly zaznamenány žádné operační události.',
+    openTimeline: 'Celá časová osa',
+    teamProgressHeading: 'Výkon a zátěž týmů',
+    teamColumn: 'Tým',
+    membersColumn: 'Členové',
+    tasksColumn: 'Aktivní úkoly',
+    blockedOverdueColumn: 'Blok. / Po term.',
+    holdsColumn: 'Blokace',
+    briefingAckColumn: 'Briefingy (potvrz.)',
+    noTeamsYet: 'Zatím nejsou definovány aktivní týmy.',
+    releaseNow: 'Vydat ihned',
+    releaseConfirmTitle: 'Potvrdit okamžité vydání připraveného vstupu účastníkům?',
+    releaseInjectFailed: 'Vstup se nepodařilo vydat.',
+    timelineLink: 'Časová osa',
+    evaluationLink: 'Cíle hodnocení',
+    observationsLink: 'Pozorování',
+    afterActionLink: 'Poakční zpráva',
+    composeNoticeLink: 'Odeslat oznámení',
+    unitHoldsNote: (u, usr) => `Týmové blokace: ${u} · Uživatelské: ${usr}`,
     attentionLabels: {
       holds: 'Provozní blokace cvičení',
       failed: 'Neúspěšné plánované zprávy',
@@ -273,6 +337,38 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     timelineEmpty: 'No scenario phases have been created yet.',
     jobQueued: 'Queued',
     jobRunning: 'Running',
+    opsStripLabel: 'Operational workload & evaluation statistics',
+    opsOpenTasks: 'Active tasks',
+    opsOverdueTasks: 'Overdue',
+    opsUnassignedTasks: 'Unassigned',
+    opsCriticalIncidents: 'Critical incidents',
+    opsOpenCases: 'Open cases',
+    opsSpecialistQueues: 'Specialist queues',
+    opsLabForensics: 'Lab / Forensics',
+    opsMedicalCourt: 'Medical / Court',
+    opsEvaluationLabel: 'Evaluation',
+    opsObservationsWord: 'observations',
+    tabLiveActivity: 'Live activity',
+    activityNote: 'Most recent logged participant and operational events.',
+    noRecentActivity: 'No operational activity recorded yet.',
+    openTimeline: 'Full timeline',
+    teamProgressHeading: 'Team Progress & Workload',
+    teamColumn: 'Team',
+    membersColumn: 'Members',
+    tasksColumn: 'Active tasks',
+    blockedOverdueColumn: 'Blocked / Overdue',
+    holdsColumn: 'Holds',
+    briefingAckColumn: 'Briefings (ack)',
+    noTeamsYet: 'No active exercise teams configured yet.',
+    releaseNow: 'Release now',
+    releaseConfirmTitle: 'Confirm immediate release of ready inject to targeted participants?',
+    releaseInjectFailed: 'Failed to release inject.',
+    timelineLink: 'Live timeline',
+    evaluationLink: 'Evaluation',
+    observationsLink: 'Observations',
+    afterActionLink: 'After Action Review',
+    composeNoticeLink: 'Broadcast / Notices',
+    unitHoldsNote: (u, usr) => `Team holds: ${u} · User holds: ${usr}`,
     attentionLabels: {
       holds: 'Exercise operational holds',
       failed: 'Failed scheduled broadcasts',
@@ -368,6 +464,38 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     timelineEmpty: 'Noch keine Szenariophasen angelegt.',
     jobQueued: 'In Warteschlange',
     jobRunning: 'Läuft',
+    opsStripLabel: 'Operative Auslastungs- und Bewertungsstatistik',
+    opsOpenTasks: 'Aktive Aufgaben',
+    opsOverdueTasks: 'Überfällig',
+    opsUnassignedTasks: 'Nicht zugewiesen',
+    opsCriticalIncidents: 'Kritische Vorfälle',
+    opsOpenCases: 'Offene Akten',
+    opsSpecialistQueues: 'Fachwarteschlangen',
+    opsLabForensics: 'Labor / Forensik',
+    opsMedicalCourt: 'Sanität / Gericht',
+    opsEvaluationLabel: 'Bewertung',
+    opsObservationsWord: 'Beobachtungen',
+    tabLiveActivity: 'Live-Aktivität',
+    activityNote: 'Zuletzt protokollierte Teilnehmer- und Einsatzereignisse.',
+    noRecentActivity: 'Noch keine Einsatzaktivitäten protokolliert.',
+    openTimeline: 'Vollständige Zeitachse',
+    teamProgressHeading: 'Teamfortschritt & Auslastung',
+    teamColumn: 'Team',
+    membersColumn: 'Mitglieder',
+    tasksColumn: 'Aktive Aufg.',
+    blockedOverdueColumn: 'Block. / Überf.',
+    holdsColumn: 'Sperren',
+    briefingAckColumn: 'Briefings (best.)',
+    noTeamsYet: 'Noch keine aktiven Teams konfiguriert.',
+    releaseNow: 'Jetzt auslösen',
+    releaseConfirmTitle: 'Sofortige Auslösung dieser bereiten Einspielung bestätigen?',
+    releaseInjectFailed: 'Einspielung konnte nicht ausgelöst werden.',
+    timelineLink: 'Zeitachse',
+    evaluationLink: 'Bewertung',
+    observationsLink: 'Beobachtungen',
+    afterActionLink: 'Auswertungsbericht',
+    composeNoticeLink: 'Meldung senden',
+    unitHoldsNote: (u, usr) => `Teamsperren: ${u} · Nutzersperren: ${usr}`,
     attentionLabels: {
       holds: 'Betriebssperren der Übung',
       failed: 'Fehlgeschlagene geplante Meldungen',
@@ -463,6 +591,38 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     timelineEmpty: 'Nie utworzono jeszcze faz scenariusza.',
     jobQueued: 'W kolejce',
     jobRunning: 'Przetwarzanie',
+    opsStripLabel: 'Statystyki operacyjne i ewaluacja',
+    opsOpenTasks: 'Aktywne zadania',
+    opsOverdueTasks: 'Po terminie',
+    opsUnassignedTasks: 'Nieprzypisane',
+    opsCriticalIncidents: 'Krytyczne incydenty',
+    opsOpenCases: 'Otwarte sprawy',
+    opsSpecialistQueues: 'Kolejki specjalistyczne',
+    opsLabForensics: 'Lab / Kryminalistyka',
+    opsMedicalCourt: 'Medyczny / Sąd',
+    opsEvaluationLabel: 'Ewaluacja',
+    opsObservationsWord: 'obserwacji',
+    tabLiveActivity: 'Aktywność na żywo',
+    activityNote: 'Ostatnio zarejestrowane zdarzenia operacyjne uczestników.',
+    noRecentActivity: 'Nie zarejestrowano jeszcze żadnych zdarzeń.',
+    openTimeline: 'Pełna oś czasu',
+    teamProgressHeading: 'Postęp i obciążenie zespołów',
+    teamColumn: 'Zespół',
+    membersColumn: 'Członkowie',
+    tasksColumn: 'Aktywne zad.',
+    blockedOverdueColumn: 'Zabl. / Po term.',
+    holdsColumn: 'Blokady',
+    briefingAckColumn: 'Odprawy (potw.)',
+    noTeamsYet: 'Brak skonfigurowanych aktywnych zespołów.',
+    releaseNow: 'Wydaj teraz',
+    releaseConfirmTitle: 'Potwierdzić natychmiastowe wydanie gotowego zdarzenia uczestnikom?',
+    releaseInjectFailed: 'Nie udało się wydać zdarzenia.',
+    timelineLink: 'Oś czasu',
+    evaluationLink: 'Ewaluacja',
+    observationsLink: 'Obserwacje',
+    afterActionLink: 'Raport poakcyjny',
+    composeNoticeLink: 'Wyślij komunikat',
+    unitHoldsNote: (u, usr) => `Blokady zespołów: ${u} · Użytkowników: ${usr}`,
     attentionLabels: {
       holds: 'Blokady operacyjne ćwiczenia',
       failed: 'Nieudane zaplanowane komunikaty',

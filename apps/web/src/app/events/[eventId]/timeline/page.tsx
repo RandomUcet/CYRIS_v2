@@ -23,14 +23,24 @@ const TIMELINE_COPY = {
     typeLabel: 'Typ aktivity',
     all: 'Všechny aktivity',
     caseCreated: 'Spis založen',
-    caseUpdated: 'Spis aktualizován',
-    incidentReported: 'Incident nahlášen',
-    incidentTriaged: 'Incident zatříděn',
-    evidenceCreated: 'Důkaz zajištěn',
+    caseUpdated: 'Spis změněn',
+    incidentReported: 'Incident vytvořen',
+    incidentTriaged: 'Stav incidentu',
+    evidenceCreated: 'Důkaz registrován',
     evidenceTransferred: 'Důkaz předán',
+    evidenceDispatched: 'Důkaz odeslán',
     labRequested: 'Laboratorní požadavek',
     labCompleted: 'Laboratorní výsledek',
     labApproved: 'Laboratorní schválení',
+    forensicsRequested: 'Forenzní požadavek',
+    forensicsCompleted: 'Forenzní výsledek',
+    forensicsApproved: 'Forenzní schválení',
+    taskCreated: 'Úkol vytvořen',
+    medicalCreated: 'Zdravotnický záznam',
+    briefingAck: 'Briefing potvrzen',
+    sitrepCreated: 'Situační hlášení',
+    courtCreated: 'Soudní řízení',
+    liveAutoRefresh: 'Živě (20s)',
     loading: 'Načítání časové osy…',
     emptyTitle: 'Časová osa operace je prázdná',
     emptyDescription: 'Zatím nebyly zaznamenány žádné operační aktivity.',
@@ -50,14 +60,24 @@ const TIMELINE_COPY = {
     typeLabel: 'Activity Type',
     all: 'All Activities',
     caseCreated: 'Case Created',
-    caseUpdated: 'Case Updated',
-    incidentReported: 'Incident Reported',
-    incidentTriaged: 'Incident Triaged',
-    evidenceCreated: 'Evidence Secured',
+    caseUpdated: 'Case Status Changed',
+    incidentReported: 'Incident Created',
+    incidentTriaged: 'Incident Status Changed',
+    evidenceCreated: 'Evidence Registered',
     evidenceTransferred: 'Evidence Transferred',
+    evidenceDispatched: 'Custody Dispatched',
     labRequested: 'Lab Requested',
     labCompleted: 'Lab Completed',
     labApproved: 'Lab Approved',
+    forensicsRequested: 'Forensics Requested',
+    forensicsCompleted: 'Forensics Completed',
+    forensicsApproved: 'Forensics Approved',
+    taskCreated: 'Task Created',
+    medicalCreated: 'Medical Encounter',
+    briefingAck: 'Briefing Acknowledged',
+    sitrepCreated: 'SITREP Issued',
+    courtCreated: 'Court Case Created',
+    liveAutoRefresh: 'Live (20s)',
     loading: 'Loading chronological activity log…',
     emptyTitle: 'Operational timeline is empty',
     emptyDescription: 'No operational actions have been logged yet.',
@@ -77,14 +97,24 @@ const TIMELINE_COPY = {
     typeLabel: 'Aktivitätstyp',
     all: 'Alle Aktivitäten',
     caseCreated: 'Akte erstellt',
-    caseUpdated: 'Akte aktualisiert',
-    incidentReported: 'Vorfall gemeldet',
-    incidentTriaged: 'Vorfall gesichtet',
-    evidenceCreated: 'Beweismittel gesichert',
+    caseUpdated: 'Aktenstatus geändert',
+    incidentReported: 'Vorfall erstellt',
+    incidentTriaged: 'Vorfallstatus geändert',
+    evidenceCreated: 'Beweismittel registriert',
     evidenceTransferred: 'Beweismittel übergeben',
+    evidenceDispatched: 'Übergabe versendet',
     labRequested: 'Labor angefordert',
     labCompleted: 'Labor abgeschlossen',
     labApproved: 'Labor freigegeben',
+    forensicsRequested: 'Forensik angefordert',
+    forensicsCompleted: 'Forensik abgeschlossen',
+    forensicsApproved: 'Forensik freigegeben',
+    taskCreated: 'Aufgabe erstellt',
+    medicalCreated: 'Sanitätsfall',
+    briefingAck: 'Briefing bestätigt',
+    sitrepCreated: 'Lagebericht',
+    courtCreated: 'Gerichtsverfahren',
+    liveAutoRefresh: 'Live (20s)',
     loading: 'Chronologisches Protokoll wird geladen…',
     emptyTitle: 'Einsatz-Zeitachse ist leer',
     emptyDescription: 'Es wurden noch keine Einsatzaktivitäten protokolliert.',
@@ -104,14 +134,24 @@ const TIMELINE_COPY = {
     typeLabel: 'Typ aktywności',
     all: 'Wszystkie aktywności',
     caseCreated: 'Sprawa utworzona',
-    caseUpdated: 'Sprawa zaktualizowana',
-    incidentReported: 'Incydent zgłoszony',
-    incidentTriaged: 'Incydent zakwalifikowany',
-    evidenceCreated: 'Dowód zabezpieczony',
+    caseUpdated: 'Zmiana statusu sprawy',
+    incidentReported: 'Incydent utworzony',
+    incidentTriaged: 'Zmiana statusu incydentu',
+    evidenceCreated: 'Dowód zarejestrowany',
     evidenceTransferred: 'Dowód przekazany',
+    evidenceDispatched: 'Przekazanie wysłane',
     labRequested: 'Zlecenie laboratoryjne',
     labCompleted: 'Wynik laboratoryjny',
     labApproved: 'Zatwierdzenie laboratoryjne',
+    forensicsRequested: 'Zlecenie kryminalistyczne',
+    forensicsCompleted: 'Wynik kryminalistyczny',
+    forensicsApproved: 'Zatwierdzenie kryminalistyczne',
+    taskCreated: 'Zadanie utworzone',
+    medicalCreated: 'Zdarzenie medyczne',
+    briefingAck: 'Odprawa potwierdzona',
+    sitrepCreated: 'Raport sytuacyjny',
+    courtCreated: 'Sprawa sądowa',
+    liveAutoRefresh: 'Na żywo (20s)',
     loading: 'Ładowanie chronologicznego rejestru…',
     emptyTitle: 'Oś czasu operacji jest pusta',
     emptyDescription: 'Nie zarejestrowano jeszcze żadnych działań operacyjnych.',
@@ -141,6 +181,7 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
   const [requestState, setRequestState] = useState<'loading' | 'older' | 'ready' | 'error' | 'older-error'>('loading');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [explainActivity, setExplainActivity] = useState<ActivityEventItem | null>(null);
   const request = useRef<AbortController | null>(null);
 
@@ -188,6 +229,16 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
     if (eventId) void fetchTimeline();
     return () => request.current?.abort();
   }, [eventId, fetchTimeline]);
+
+  useEffect(() => {
+    if (!eventId || !autoRefresh) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden && requestState === 'ready' && (page?.items.length ?? 0) <= 50) {
+        void fetchTimeline();
+      }
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [eventId, autoRefresh, fetchTimeline, requestState, page]);
 
   const loading = requestState === 'loading' || (page != null && page.type !== typeFilter);
   const scopedPage = page?.type === typeFilter ? page : null;
@@ -240,7 +291,11 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
+              {copy.liveAutoRefresh}
+            </label>
             <button
               type="button"
               onClick={() => void fetchTimeline()}
@@ -265,14 +320,23 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
               options: [
                 { label: copy.all, value: '' },
                 { label: copy.caseCreated, value: 'case.created' },
-                { label: copy.caseUpdated, value: 'case.updated' },
-                { label: copy.incidentReported, value: 'incident.reported' },
-                { label: copy.incidentTriaged, value: 'incident.triaged' },
-                { label: copy.evidenceCreated, value: 'evidence.created' },
+                { label: copy.caseUpdated, value: 'case.status_changed' },
+                { label: copy.incidentReported, value: 'incident.created' },
+                { label: copy.incidentTriaged, value: 'incident.status_changed' },
+                { label: copy.evidenceCreated, value: 'evidence.registered' },
+                { label: copy.evidenceDispatched, value: 'evidence.custody.dispatched' },
                 { label: copy.evidenceTransferred, value: 'evidence.transferred' },
                 { label: copy.labRequested, value: 'lab.requested' },
                 { label: copy.labCompleted, value: 'lab.completed' },
                 { label: copy.labApproved, value: 'lab.approved' },
+                { label: copy.forensicsRequested, value: 'forensics.requested' },
+                { label: copy.forensicsCompleted, value: 'forensics.completed' },
+                { label: copy.forensicsApproved, value: 'forensics.approved' },
+                { label: copy.taskCreated, value: 'task.created' },
+                { label: copy.medicalCreated, value: 'medical.encounter.created' },
+                { label: copy.briefingAck, value: 'briefing.acknowledged' },
+                { label: copy.sitrepCreated, value: 'command.sitrep.created' },
+                { label: copy.courtCreated, value: 'court.case.created' },
               ],
               onChange: setTypeFilter,
             },

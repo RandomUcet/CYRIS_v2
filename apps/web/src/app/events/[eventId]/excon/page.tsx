@@ -34,10 +34,10 @@ import {
 import styles from './ExconConsole.module.css';
 
 type Dashboard = ExconDashboardResponse;
-type FeedTab = 'injects' | 'scheduled' | 'recent';
+type FeedTab = 'injects' | 'scheduled' | 'recent' | 'activity';
 type InfraState = 'checking' | 'stale' | ExconInfrastructureStatus;
 
-const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent'];
+const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent', 'activity'];
 
 function percentage(n: number, total: number) {
   return total > 0 ? Math.max(0, Math.min(100, Math.round((100 * n) / total))) : 0;
@@ -100,7 +100,11 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const [clockBusy, setClockBusy] = useState(false);
   const [clockError, setClockError] = useState('');
   const [clockConfirmAction, setClockConfirmAction] = useState<'PAUSE' | 'RESUME' | null>(null);
+  const [releasingInjectId, setReleasingInjectId] = useState<string | null>(null);
+  const [confirmInjectId, setConfirmInjectId] = useState<string | null>(null);
+  const [injectError, setInjectError] = useState('');
   const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
+  const canReleaseInject = allowed && !clockReadOnly && hasPermission('scenario.release', eventId);
 
   const [now, setNow] = useState(() => Date.now());
   const controllerRef = useRef<AbortController | null>(null);
@@ -108,6 +112,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
     injects: null,
     scheduled: null,
     recent: null,
+    activity: null,
   });
 
   useEffect(() => {
@@ -292,6 +297,22 @@ function DashboardPage({ eventId }: { eventId: string }) {
     }
   }
 
+  async function handleQuickRelease(injectId: string) {
+    if (!canReleaseInject || releasingInjectId) return;
+    setReleasingInjectId(injectId);
+    setInjectError('');
+    try {
+      const res = await apiClient.releaseScenarioInject(eventId, injectId);
+      if (!res.ok) throw new Error(res.error || copy.releaseInjectFailed);
+      setConfirmInjectId(null);
+      void refresh();
+    } catch (cause) {
+      setInjectError(cause instanceof Error ? cause.message : copy.releaseInjectFailed);
+    } finally {
+      setReleasingInjectId(null);
+    }
+  }
+
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: FeedTab) {
     const idx = FEED_TABS.indexOf(current);
     let nextIdx = -1;
@@ -406,7 +427,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
           </p>
         )}
 
-        {snapshot && (attention.length > 0 || snapshot.holds.active > 0) && (
+        {snapshot && (attention.length > 0 || snapshot.holds.active + (snapshot.holds.unitHolds ?? 0) + (snapshot.holds.userHolds ?? 0) > 0) && (
           <section
             className={styles.attentionBar}
             aria-label={copy.needsAttention}
@@ -440,19 +461,24 @@ function DashboardPage({ eventId }: { eventId: string }) {
               </div>
             )}
 
-            {snapshot.holds.active > 0 && (
+            {(snapshot.holds.active + (snapshot.holds.unitHolds ?? 0) + (snapshot.holds.userHolds ?? 0)) > 0 && (
               <div role="status" className={styles.holdsStrip}>
                 <div className={styles.holdsText}>
                   <ShieldAlert size={14} aria-hidden="true" />
                   <strong>
                     {copy.holdsActive} · {snapshot.holds.active}
                   </strong>
-                  <span>
-                    {copy.affectedModules}:{' '}
-                    {snapshot.holds.modules
-                      .map((mod) => formatHoldModule(mod, locale))
-                      .join(', ')}
-                  </span>
+                  {snapshot.holds.modules.length > 0 && (
+                    <span>
+                      {copy.affectedModules}:{' '}
+                      {snapshot.holds.modules
+                        .map((mod) => formatHoldModule(mod, locale))
+                        .join(', ')}
+                    </span>
+                  )}
+                  {((snapshot.holds.unitHolds ?? 0) > 0 || (snapshot.holds.userHolds ?? 0) > 0) && (
+                    <span>· {copy.unitHoldsNote(snapshot.holds.unitHolds ?? 0, snapshot.holds.userHolds ?? 0)}</span>
+                  )}
                   <span>· {copy.holdsDeliveryNote}</span>
                 </div>
                 {isPlatformAdmin && (
@@ -490,6 +516,26 @@ function DashboardPage({ eventId }: { eventId: string }) {
           {hasPermission('command.read', eventId) && (
             <Link href={base + '/command'}>
               {t('workspace.excon.command')}
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          )}
+          <Link href={base + '/broadcast'}>
+            {copy.composeNoticeLink}
+            <ArrowRight size={13} aria-hidden="true" />
+          </Link>
+          <Link href={base + '/timeline'}>
+            {copy.timelineLink}
+            <ArrowRight size={13} aria-hidden="true" />
+          </Link>
+          {hasPermission('evaluation.read', eventId) && (
+            <Link href={base + '/evaluation'}>
+              {copy.evaluationLink}
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          )}
+          {hasPermission('evaluation.read', eventId) && (
+            <Link href={base + '/evaluation/observations'}>
+              {copy.observationsLink}
               <ArrowRight size={13} aria-hidden="true" />
             </Link>
           )}
@@ -612,6 +658,45 @@ function DashboardPage({ eventId }: { eventId: string }) {
               </article>
             </section>
 
+            {snapshot.operations && (
+              <section className={styles.opsStrip} aria-label={copy.opsStripLabel}>
+                <Link href={base + '/tasks'} className={styles.opsCell}>
+                  <span className={styles.opsCellLabel}>{copy.opsOpenTasks}</span>
+                  <span className={styles.opsCellValue}>
+                    {snapshot.operations.tasks.open + snapshot.operations.tasks.inProgress}
+                  </span>
+                  <span className={styles.opsCellMeta}>
+                    {copy.opsOverdueTasks}: {snapshot.operations.tasks.overdue} · {copy.opsUnassignedTasks}: {snapshot.operations.tasks.unassigned}
+                  </span>
+                </Link>
+                <Link href={base + '/incidents'} className={styles.opsCell}>
+                  <span className={styles.opsCellLabel}>{copy.opsCriticalIncidents}</span>
+                  <span className={styles.opsCellValue}>{snapshot.operations.incidents.critical} / {snapshot.operations.incidents.open}</span>
+                  <span className={styles.opsCellMeta}>
+                    {copy.opsOpenCases}: {snapshot.operations.cases.open}
+                  </span>
+                </Link>
+                <Link href={base + '/lab'} className={styles.opsCell}>
+                  <span className={styles.opsCellLabel}>{copy.opsSpecialistQueues}</span>
+                  <span className={styles.opsCellValue}>
+                    {snapshot.operations.specialistQueues.labPending + snapshot.operations.specialistQueues.labAwaitingApproval + snapshot.operations.specialistQueues.forensicsPending + snapshot.operations.specialistQueues.forensicsAwaitingApproval}
+                  </span>
+                  <span className={styles.opsCellMeta}>
+                    {copy.opsMedicalCourt}: {snapshot.operations.specialistQueues.medicalActive} / {snapshot.operations.specialistQueues.courtOpen}
+                  </span>
+                </Link>
+                <Link href={base + (hasPermission('evaluation.read', eventId) ? '/evaluation/observations' : '/tasks')} className={styles.opsCell}>
+                  <span className={styles.opsCellLabel}>{copy.opsEvaluationLabel}</span>
+                  <span className={styles.opsCellValue}>
+                    {snapshot.operations.evaluation.objectives} / {snapshot.operations.evaluation.observations}
+                  </span>
+                  <span className={styles.opsCellMeta}>
+                    {copy.opsObservationsWord} · {snapshot.operations.evaluation.aarStatus}
+                  </span>
+                </Link>
+              </section>
+            )}
+
             <div className={styles.overviewGrid}>
               <div className={styles.column}>
                 <section className={styles.panel} aria-label={copy.tabFeedLabel}>
@@ -667,6 +752,23 @@ function DashboardPage({ eventId }: { eventId: string }) {
                       <span>{copy.tabRecentBroadcasts}</span>
                       <span className={styles.tabCount}>{snapshot.recentBroadcasts.length}</span>
                     </button>
+                    <button
+                      ref={(el) => {
+                        tabRefs.current.activity = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      id="excon-tab-activity"
+                      aria-selected={activeTab === 'activity'}
+                      aria-controls="excon-panel-activity"
+                      tabIndex={activeTab === 'activity' ? 0 : -1}
+                      className={styles.tabBtn}
+                      onClick={() => setActiveTab('activity')}
+                      onKeyDown={(e) => handleTabKeyDown(e, 'activity')}
+                    >
+                      <span>{copy.tabLiveActivity}</span>
+                      <span className={styles.tabCount}>{snapshot.recentActivity?.length ?? 0}</span>
+                    </button>
                   </div>
 
                   {activeTab === 'injects' && (
@@ -677,39 +779,76 @@ function DashboardPage({ eventId }: { eventId: string }) {
                       className={styles.feedList}
                     >
                       <p className={styles.tabNote}>{copy.injectScheduleNote}</p>
+                      {injectError && (
+                        <p role="alert" className={styles.alertBanner}>{injectError}</p>
+                      )}
                       {snapshot.upcomingInjects.length > 0 ? (
                         snapshot.upcomingInjects.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={base + '/scenario/control#scenario-inject-' + encodeURIComponent(item.id)}
-                            className={styles.feedRow}
-                          >
-                            <div className={styles.feedMain}>
-                              <div className={styles.feedMeta}>
-                                <span className={styles.feedCode}>{item.number}</span>
-                                <span
-                                  className={styles.priorityBadge}
-                                  data-priority={item.priority.toUpperCase()}
-                                >
-                                  {formatPriority(item.priority, locale)}
-                                </span>
+                          <div key={item.id} className={styles.injectRowWrap}>
+                            <Link
+                              href={base + '/scenario/control#scenario-inject-' + encodeURIComponent(item.id)}
+                              className={styles.feedRow}
+                            >
+                              <div className={styles.feedMain}>
+                                <div className={styles.feedMeta}>
+                                  <span className={styles.feedCode}>{item.number}</span>
+                                  <span
+                                    className={styles.priorityBadge}
+                                    data-priority={item.priority.toUpperCase()}
+                                  >
+                                    {formatPriority(item.priority, locale)}
+                                  </span>
+                                </div>
+                                <p className={styles.feedTitle}>{item.title}</p>
                               </div>
-                              <p className={styles.feedTitle}>{item.title}</p>
-                            </div>
-                            <div className={styles.feedRight}>
-                              <span
-                                className={styles.statusPill}
-                                data-status={item.status.toUpperCase()}
-                              >
-                                {formatInjectStatus(item.status, locale)}
-                              </span>
-                              {item.scheduledAt && (
-                                <span className={styles.time}>
-                                  {formatScenarioClock(item.scheduledAt, snapshot.event.timezone)}
+                              <div className={styles.feedRight}>
+                                <span
+                                  className={styles.statusPill}
+                                  data-status={item.status.toUpperCase()}
+                                >
+                                  {formatInjectStatus(item.status, locale)}
                                 </span>
-                              )}
-                            </div>
-                          </Link>
+                                {item.scheduledAt && (
+                                  <span className={styles.time}>
+                                    {formatScenarioClock(item.scheduledAt, snapshot.event.timezone)}
+                                  </span>
+                                )}
+                              </div>
+                            </Link>
+                            {canReleaseInject && item.status === 'READY' && !['CLOSED', 'ARCHIVED'].includes(snapshot.event.status) && (
+                              <div className={styles.injectQuickActions}>
+                                {confirmInjectId === item.id ? (
+                                  <>
+                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{copy.releaseConfirmTitle}</span>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary"
+                                      disabled={releasingInjectId === item.id}
+                                      onClick={() => void handleQuickRelease(item.id)}
+                                    >
+                                      {copy.releaseNow}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary"
+                                      disabled={releasingInjectId === item.id}
+                                      onClick={() => setConfirmInjectId(null)}
+                                    >
+                                      {locale === 'cs' ? 'Zrušit' : locale === 'de' ? 'Abbrechen' : locale === 'pl' ? 'Anuluj' : 'Cancel'}
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => setConfirmInjectId(item.id)}
+                                  >
+                                    {copy.releaseNow}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         ))
                       ) : (
                         <p className={styles.emptyText}>{copy.noPendingInjects}</p>
@@ -784,6 +923,79 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         <p className={styles.emptyText}>{copy.noRecentBroadcasts}</p>
                       )}
                     </div>
+                  )}
+
+                  {activeTab === 'activity' && (
+                    <div
+                      id="excon-panel-activity"
+                      role="tabpanel"
+                      aria-labelledby="excon-tab-activity"
+                      className={styles.feedList}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <p className={styles.tabNote}>{copy.activityNote}</p>
+                        <Link className={styles.sectionLink} href={base + '/timeline'}>
+                          {copy.openTimeline}
+                        </Link>
+                      </div>
+                      {(snapshot.recentActivity?.length ?? 0) > 0 ? (
+                        snapshot.recentActivity!.map((act) => (
+                          <Link key={act.id} href={base + '/timeline'} className={styles.feedRow}>
+                            <div className={styles.feedMain}>
+                              <div className={styles.feedMeta}>
+                                <span className={styles.feedCode}>{act.activityType}</span>
+                                {act.actorName && <span>· {act.actorName}</span>}
+                              </div>
+                              <p className={styles.feedTitle}>{act.title}</p>
+                            </div>
+                            <div className={styles.feedRight}>
+                              <span className={styles.time}>{format(act.occurredAt)}</span>
+                            </div>
+                          </Link>
+                        ))
+                      ) : (
+                        <p className={styles.emptyText}>{copy.noRecentActivity}</p>
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                <section className={styles.panel}>
+                  <div className={styles.sectionHeading}>
+                    <h2>{copy.teamProgressHeading}</h2>
+                    <Link className={styles.sectionLink} href={base + '/tasks'}>
+                      {t('nav.tasks')}
+                    </Link>
+                  </div>
+                  {(snapshot.teamProgress?.length ?? 0) > 0 ? (
+                    <div className={styles.teamTableWrap}>
+                      <table className={styles.teamTable}>
+                        <thead>
+                          <tr>
+                            <th>{copy.teamColumn}</th>
+                            <th>{copy.membersColumn}</th>
+                            <th>{copy.tasksColumn}</th>
+                            <th>{copy.blockedOverdueColumn}</th>
+                            <th>{copy.holdsColumn}</th>
+                            <th>{copy.briefingAckColumn}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {snapshot.teamProgress!.map((team) => (
+                            <tr key={team.unitId}>
+                              <td><strong>{team.name}</strong></td>
+                              <td>{team.memberCount}</td>
+                              <td>{team.openTasks}</td>
+                              <td>{team.blockedTasks} / {team.overdueTasks}</td>
+                              <td>{team.activeHolds}</td>
+                              <td>{team.briefingsAcknowledged} / {team.briefingsTotal}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className={styles.emptyText}>{copy.noTeamsYet}</p>
                   )}
                 </section>
 

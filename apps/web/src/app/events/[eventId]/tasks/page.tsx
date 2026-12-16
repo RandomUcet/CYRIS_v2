@@ -42,6 +42,10 @@ const TASK_COPY: Record<
     showingRange: (start: number, end: number, total: number) => string;
     previous: string;
     next: string;
+    reassign: string;
+    saveAssignment: string;
+    unassignedOption: string;
+    assignFailed: string;
   }
 > = {
   cs: {
@@ -62,6 +66,10 @@ const TASK_COPY: Record<
     showingRange: (s, e, total) => `Zobrazeno ${s}–${e} z ${total}`,
     previous: 'Předchozí',
     next: 'Další',
+    reassign: 'Přiřadit',
+    saveAssignment: 'Uložit',
+    unassignedOption: '— nepřiřazeno —',
+    assignFailed: 'Změna přiřazení se nezdařila.',
   },
   en: {
     titleRequired: 'Task title is required.',
@@ -81,6 +89,10 @@ const TASK_COPY: Record<
     showingRange: (s, e, total) => `Showing ${s}–${e} of ${total}`,
     previous: 'Previous',
     next: 'Next',
+    reassign: 'Assign',
+    saveAssignment: 'Save',
+    unassignedOption: '— Unassigned —',
+    assignFailed: 'Failed to update assignment.',
   },
   de: {
     titleRequired: 'Aufgabentitel ist erforderlich.',
@@ -100,6 +112,10 @@ const TASK_COPY: Record<
     showingRange: (s, e, total) => `${s}–${e} von ${total} angezeigt`,
     previous: 'Zurück',
     next: 'Weiter',
+    reassign: 'Zuweisen',
+    saveAssignment: 'Speichern',
+    unassignedOption: '— Nicht zugewiesen —',
+    assignFailed: 'Zuweisung fehlgeschlagen.',
   },
   pl: {
     titleRequired: 'Tytuł zadania jest wymagany.',
@@ -119,6 +135,10 @@ const TASK_COPY: Record<
     showingRange: (s, e, total) => `Wyświetlono ${s}–${e} z ${total}`,
     previous: 'Poprzednia',
     next: 'Następna',
+    reassign: 'Przypisz',
+    saveAssignment: 'Zapisz',
+    unassignedOption: '— Nieprzypisane —',
+    assignFailed: 'Nie udało się zmienić przypisania.',
   },
 };
 
@@ -222,6 +242,53 @@ export default function TasksPage() {
   });
 
   const canCreate = !readOnly && !viewAs && hasPermission('task.create', eventId);
+  const canAssign = !readOnly && !viewAs && hasPermission('task.assign', eventId);
+  const [reassignTaskId, setReassignTaskId] = useState<string | null>(null);
+  const [reassignUnitId, setReassignUnitId] = useState('');
+  const [reassignUserId, setReassignUserId] = useState('');
+  const [reassignOptions, setReassignOptions] = useState<{
+    units: Array<{ id: string; name: string }>;
+    assignees: Array<{ id: string; displayName: string; unitIds: string[] }>;
+    canAssignWithoutUnit: boolean;
+  } | null>(null);
+  const [reassignBusy, setReassignBusy] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
+
+  const openInlineReassign = async (item: OperationalTaskItem) => {
+    setReassignError(null);
+    setReassignTaskId(item.id);
+    setReassignUnitId(item.assignedUnitId ?? '');
+    setReassignUserId(item.assignedUserId ?? '');
+    setReassignOptions({
+      units: units.map((u) => ({ id: u.id, name: u.name })),
+      assignees: memberships.map((m) => ({ id: m.userId, displayName: m.user?.displayName ?? m.userId, unitIds: [] })),
+      canAssignWithoutUnit: true,
+    });
+    const opts = await apiClient.getTaskAssignmentOptions(eventId, item.id);
+    if (opts.ok && opts.data) {
+      setReassignOptions({
+        units: opts.data.units.map((u) => ({ id: u.id, name: u.name })),
+        assignees: opts.data.assignees.map((a) => ({ id: a.id, displayName: a.displayName, unitIds: a.unitIds })),
+        canAssignWithoutUnit: opts.data.canAssignWithoutUnit,
+      });
+    }
+  };
+
+  const submitInlineReassign = async (taskId: string) => {
+    setReassignBusy(true);
+    setReassignError(null);
+    const res = await apiClient.assignTask(eventId, taskId, {
+      assignedUnitId: reassignUnitId || null,
+      assignedUserId: reassignUserId || null,
+    });
+    setReassignBusy(false);
+    if (!res.ok) {
+      setReassignError(res.error || tc.assignFailed);
+      return;
+    }
+    setReassignTaskId(null);
+    void fetchTasks();
+  };
 
   const fetchTasks = async () => {
     setLoading(true);
@@ -514,16 +581,18 @@ export default function TasksPage() {
                     <th style={{ width: '140px' }}>{tr('Assigned User')}</th>
                     <th style={{ width: '140px' }}>{tr('Owning Unit')}</th>
                     <th style={{ width: '120px' }}>{tr('Due')}</th>
+                    {canAssign && <th style={{ width: '190px' }}>{tc.reassign}</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {visibleTasks.map((item) => {
                     const href = taskLink(item.id);
                     const isBlocked = item.status === 'BLOCKED';
+                    const isReassigning = reassignTaskId === item.id;
                     return (
                       <tr
                         key={item.id}
-                        onClick={() => router.push(href)}
+                        onClick={() => { if (!isReassigning) router.push(href); }}
                         className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
                       >
                         <td>
@@ -557,6 +626,61 @@ export default function TasksPage() {
                           {item.owningUnitName || <span className={styles.muted}>—</span>}
                         </td>
                         <td className={styles.monoMeta}>{deadlineLabel(item)}</td>
+                        {canAssign && (
+                          <td onClick={(e) => e.stopPropagation()}>
+                            {isReassigning ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                <select
+                                  aria-label={tr('Assigned Unit')}
+                                  value={reassignUnitId}
+                                  onChange={(e) => {
+                                    const nextUnit = e.target.value;
+                                    setReassignUnitId(nextUnit);
+                                    const stillEligible = (reassignOptions?.assignees ?? []).some(
+                                      (a) => a.id === reassignUserId && (!nextUnit || a.unitIds.includes(nextUnit)),
+                                    );
+                                    if (!stillEligible) setReassignUserId('');
+                                  }}
+                                  disabled={reassignBusy}
+                                >
+                                  {(reassignOptions?.canAssignWithoutUnit ?? true) && (
+                                    <option value="">{tc.unassignedOption}</option>
+                                  )}
+                                  {(reassignOptions?.units ?? []).map((u) => (
+                                    <option key={u.id} value={u.id}>{u.name}</option>
+                                  ))}
+                                </select>
+                                <select
+                                  aria-label={tr('Assigned User')}
+                                  value={reassignUserId}
+                                  onChange={(e) => setReassignUserId(e.target.value)}
+                                  disabled={reassignBusy}
+                                >
+                                  <option value="">{tc.unassignedOption}</option>
+                                  {(reassignOptions?.assignees ?? [])
+                                    .filter((a) => !reassignUnitId || a.unitIds.length === 0 || a.unitIds.includes(reassignUnitId))
+                                    .map((a) => (
+                                      <option key={a.id} value={a.id}>{a.displayName}</option>
+                                    ))}
+                                </select>
+                                {reassignError && <span role="alert" style={{ color: 'var(--status-danger)', fontSize: 11 }}>{reassignError}</span>}
+                                <div style={{ display: 'flex', gap: 4 }}>
+                                  <button type="button" className="btn btn-primary" disabled={reassignBusy} onClick={() => void submitInlineReassign(item.id)}>{tc.saveAssignment}</button>
+                                  <button type="button" className="btn btn-secondary" disabled={reassignBusy} onClick={() => setReassignTaskId(null)}>{tc.close}</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={['COMPLETED', 'CANCELLED'].includes(item.status)}
+                                onClick={() => void openInlineReassign(item)}
+                              >
+                                {tc.reassign}
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
