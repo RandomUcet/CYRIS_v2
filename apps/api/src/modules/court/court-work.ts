@@ -1,4 +1,4 @@
-import { and, eq, ne, inArray, isNull } from 'drizzle-orm';
+import { and, eq, ne, inArray, isNull, or } from 'drizzle-orm';
 import {
   courtRequests,
   courtCases,
@@ -27,7 +27,7 @@ export async function listCourtWork(
   user: AuthenticatedUser,
   view: MyWorkView
 ): Promise<MyWorkItem[]> {
-  if (view !== 'personal' && view !== 'requested') return [];
+  if (view !== 'personal' && view !== 'requested' && view !== 'completed') return [];
   if (!(await auth.authorize({ user, permission: Permissions.COURT_REQUEST_READ, context: { eventId } }))) {
     return [];
   }
@@ -57,6 +57,11 @@ export async function listCourtWork(
     targetFilter = and(
       inArray(courtRequests.requestedFromUnitId,eligible),
       inArray(courtRequests.status, ['OPEN', 'IN_PROGRESS'])
+    );
+  } else if (view === 'completed') {
+    targetFilter = and(
+      or(eq(courtRequests.requestedByUserId, user.id), eq(courtRequests.respondedByUserId, user.id)),
+      inArray(courtRequests.status, ['FULFILLED', 'DECLINED']),
     );
   } else {
     targetFilter = eq(courtRequests.requestedByUserId, user.id);
@@ -101,14 +106,16 @@ export async function listCourtWork(
   const result: MyWorkItem[] = [];
   for (const { row, number } of rows) {
     const canOpenCase=accessibleCaseIds.has(row.courtCaseId);
-    if(view==='requested'&&!canOpenCase)continue;
+    if((view==='requested'||view==='completed')&&!canOpenCase)continue;
     result.push({
       id: row.id,
       eventId,
       kind: 'COURT_REQUEST',
+      reportAvailable: row.status === 'FULFILLED',
       identifier: canOpenCase?number:'—',
       title: row.subject,
       status: row.status,
+      dueAt: row.dueAt ? row.dueAt.toISOString() : undefined,
       assignedToUserId: null,
       assignedUnitId: row.requestedFromUnitId,
       updatedAt: row.updatedAt.toISOString(),

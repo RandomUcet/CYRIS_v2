@@ -427,41 +427,10 @@ function DashboardPage({ eventId }: { eventId: string }) {
           </p>
         )}
 
-        {snapshot && (attention.length > 0 || snapshot.holds.active + (snapshot.holds.unitHolds ?? 0) + (snapshot.holds.userHolds ?? 0) > 0) && (
-          <section
-            className={styles.attentionBar}
-            aria-label={copy.needsAttention}
-          >
-            {attention.length > 0 && (
-              <div className={styles.attentionTop}>
-                <h2 className={styles.attentionTitle}>
-                  <AlertTriangle size={14} aria-hidden="true" />
-                  {copy.needsAttention}
-                </h2>
-                <div className={styles.attentionChips}>
-                  {attention.map((item) => {
-                    const inner = (
-                      <>
-                        <span className={styles.attentionCount}>{item.count}</span>
-                        <span>{item.label}</span>
-                        {item.href && <ArrowRight size={12} aria-hidden="true" />}
-                      </>
-                    );
-                    return item.href ? (
-                      <Link key={item.key} href={item.href} className={styles.attentionChip}>
-                        {inner}
-                      </Link>
-                    ) : (
-                      <span key={item.key} className={styles.attentionChip}>
-                        {inner}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {(snapshot.holds.active + (snapshot.holds.unitHolds ?? 0) + (snapshot.holds.userHolds ?? 0)) > 0 && (
+        {(() => {
+          const totalScopedHolds = (snapshot?.holds.unitHolds ?? 0) + (snapshot?.holds.userHolds ?? 0);
+          const renderHoldsStrip = () =>
+            snapshot && (snapshot.holds.active + totalScopedHolds) > 0 ? (
               <div role="status" className={styles.holdsStrip}>
                 <div className={styles.holdsText}>
                   <ShieldAlert size={14} aria-hidden="true" />
@@ -476,7 +445,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                         .join(', ')}
                     </span>
                   )}
-                  {((snapshot.holds.unitHolds ?? 0) > 0 || (snapshot.holds.userHolds ?? 0) > 0) && (
+                  {totalScopedHolds > 0 && (
                     <span>· {copy.unitHoldsNote(snapshot.holds.unitHolds ?? 0, snapshot.holds.userHolds ?? 0)}</span>
                   )}
                   <span>· {copy.holdsDeliveryNote}</span>
@@ -488,9 +457,54 @@ function DashboardPage({ eventId }: { eventId: string }) {
                   </Link>
                 )}
               </div>
-            )}
-          </section>
-        )}
+            ) : null;
+
+          return (
+            <>
+              {snapshot && (attention.length > 0 || snapshot.holds.active > 0) && (
+                <section
+                  className={styles.attentionBar}
+                  aria-label={copy.needsAttention}
+                >
+                  {attention.length > 0 && (
+                    <div className={styles.attentionTop}>
+                      <h2 className={styles.attentionTitle}>
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        {copy.needsAttention}
+                      </h2>
+                      <div className={styles.attentionChips}>
+                        {attention.map((item) => {
+                          const inner = (
+                            <>
+                              <span className={styles.attentionCount}>{item.count}</span>
+                              <span>{item.label}</span>
+                              {item.href && <ArrowRight size={12} aria-hidden="true" />}
+                            </>
+                          );
+                          return item.href ? (
+                            <Link key={item.key} href={item.href} className={styles.attentionChip}>
+                              {inner}
+                            </Link>
+                          ) : (
+                            <span key={item.key} className={styles.attentionChip}>
+                              {inner}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {renderHoldsStrip()}
+                </section>
+              )}
+              {snapshot && attention.length === 0 && snapshot.holds.active === 0 && totalScopedHolds > 0 && (
+                <section className={styles.attentionBar} aria-label={copy.holdsActive}>
+                  {renderHoldsStrip()}
+                </section>
+              )}
+            </>
+          );
+        })()}
 
         <div className={styles.contextLinks}>
           {allowed && snapshot?.scenarioClock && (
@@ -822,7 +836,7 @@ function DashboardPage({ eventId }: { eventId: string }) {
                                     <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{copy.releaseConfirmTitle}</span>
                                     <button
                                       type="button"
-                                      className="btn btn-primary"
+                                      className={styles.injectReleaseBtn}
                                       disabled={releasingInjectId === item.id}
                                       onClick={() => void handleQuickRelease(item.id)}
                                     >

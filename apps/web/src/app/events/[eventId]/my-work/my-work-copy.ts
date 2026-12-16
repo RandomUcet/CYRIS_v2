@@ -43,6 +43,17 @@ export interface MyWorkCopy {
   needHelp: string;
   teamGuidesSummary: string;
   teamGuidesNote: string;
+  searchPlaceholder: string;
+  sortAria: string;
+  sortUrgency: string;
+  sortUpdated: string;
+  urgentFilterBtn: string;
+  overdueBadge: string;
+  briefingsPendingBtn: string;
+  unreadMessagesBtn: string;
+  resultsReadyBtn: string;
+  messagesLink: string;
+  serviceNormalCompact: string;
   kindLabels: Record<MyWorkKind, string>;
   kindItemLabels: Record<MyWorkKind, string>;
 }
@@ -84,6 +95,17 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     needHelp: 'Potřebujete pomoc? Obraťte se na podporu.',
     teamGuidesSummary: 'Metodiky a checklisty týmu',
     teamGuidesNote: 'Orientační metodiky a kontrolní body pro tým. Nenahrazují schválené odborné postupy ani oficiální záznam splnění.',
+    searchPlaceholder: 'Hledat úkol, žádanku, ID nebo tým…',
+    sortAria: 'Řazení práce',
+    sortUrgency: 'Podle naléhavosti',
+    sortUpdated: 'Nejnovější',
+    urgentFilterBtn: 'Po termínu',
+    overdueBadge: 'Po termínu',
+    briefingsPendingBtn: 'Briefingy k potvrzení',
+    unreadMessagesBtn: 'Nepřečtené zprávy',
+    resultsReadyBtn: 'Schválené výsledky',
+    messagesLink: 'Zprávy',
+    serviceNormalCompact: 'Služby v provozu',
     kindLabels: {
       TASK: 'Úkoly',
       LAB_ANALYSIS: 'Laboratoř',
@@ -135,6 +157,17 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     needHelp: 'Need help? Contact support.',
     teamGuidesSummary: 'Team guides and checklists',
     teamGuidesNote: 'Reference checklists for your unit. They do not replace approved operational procedures or formal completion records.',
+    searchPlaceholder: 'Search task, request, ID, or unit…',
+    sortAria: 'Sort work',
+    sortUrgency: 'By urgency',
+    sortUpdated: 'Most recent',
+    urgentFilterBtn: 'Overdue only',
+    overdueBadge: 'Overdue',
+    briefingsPendingBtn: 'Briefings to ack',
+    unreadMessagesBtn: 'Unread messages',
+    resultsReadyBtn: 'Results ready',
+    messagesLink: 'Messages',
+    serviceNormalCompact: 'Services operational',
     kindLabels: {
       TASK: 'Tasks',
       LAB_ANALYSIS: 'Laboratory',
@@ -186,6 +219,17 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     needHelp: 'Brauchen Sie Hilfe? Kontaktieren Sie den Support.',
     teamGuidesSummary: 'Team-Leitfäden und Checklisten',
     teamGuidesNote: 'Orientierungshilfen und Checklisten für Ihre Einheit. Sie ersetzen keine freigegebenen Fachverfahren oder Nachweise.',
+    searchPlaceholder: 'Aufgabe, Anfrage, ID oder Team suchen…',
+    sortAria: 'Sortierung',
+    sortUrgency: 'Nach Dringlichkeit',
+    sortUpdated: 'Zuletzt aktualisiert',
+    urgentFilterBtn: 'Nur überfällige',
+    overdueBadge: 'Überfällig',
+    briefingsPendingBtn: 'Offene Briefings',
+    unreadMessagesBtn: 'Ungelesene Nachrichten',
+    resultsReadyBtn: 'Ergebnisse bereit',
+    messagesLink: 'Nachrichten',
+    serviceNormalCompact: 'Dienste betriebsbereit',
     kindLabels: {
       TASK: 'Aufgaben',
       LAB_ANALYSIS: 'Labor',
@@ -237,6 +281,17 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     needHelp: 'Potrzebujesz pomocy? Skontaktuj się ze wsparciem.',
     teamGuidesSummary: 'Wytyczne i listy kontrolne zespołu',
     teamGuidesNote: 'Materiały pomocnicze i listy kontrolne dla zespołu. Nie zastępują zatwierdzonych procedur ani oficjalnego potwierdzenia wykonania.',
+    searchPlaceholder: 'Szukaj zadania, zlecenia, ID lub zespołu…',
+    sortAria: 'Sortowanie',
+    sortUrgency: 'Według pilności',
+    sortUpdated: 'Najnowsze',
+    urgentFilterBtn: 'Tylko po terminie',
+    overdueBadge: 'Po terminie',
+    briefingsPendingBtn: 'Odprawy do potw.',
+    unreadMessagesBtn: 'Nieprzeczytane wiadomości',
+    resultsReadyBtn: 'Gotowe wyniki',
+    messagesLink: 'Wiadomości',
+    serviceNormalCompact: 'Usługi sprawne',
     kindLabels: {
       TASK: 'Zadania',
       LAB_ANALYSIS: 'Laboratorium',

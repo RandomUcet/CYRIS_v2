@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, inArray, notInArray, sql, isNull, isNotNull, or } from 'drizzle-orm';
+import { eq, and, desc, count, inArray, notInArray, sql, isNull, isNotNull, or } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -26,7 +26,7 @@ import {
   MembershipStatus,
   UserStatus,
 } from '@cyris/db';
-import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
+import { generateId, normalizeSearchText, Permissions, type PermissionKey } from '@cyris/shared';
 import type {
   OperationalTaskItem,
   OperationalTaskDetail,
@@ -48,7 +48,7 @@ import type {
 } from '@cyris/contracts';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
-import { isActionableMyWorkItem, isMyWorkViewAllowed, sortAndPaginateMyWork } from './my-work.js';
+import { isActionableMyWorkItem, isMyWorkItemOverdue, isMyWorkViewAllowed, sortAndPaginateMyWork } from './my-work.js';
 import { DisruptionsService } from '../disruptions/disruptions.service.js';
 import { listCourtWork } from '../court/court-work.js';
 
@@ -804,7 +804,7 @@ export class TasksService {
         .from(organizationalUnits)
         .where(and(eq(organizationalUnits.eventId, eventId), isNull(organizationalUnits.archivedAt))),
       this.disruptionsService.getModuleImpacts(eventId, user),
-      !canViewEvent || query.view === 'personal'
+      !canViewEvent || query.view === 'personal' || query.view === 'completed'
         ? this.authorizationService.getActiveEventUnitIds(user, eventId)
         : Promise.resolve<ReadonlySet<string>>(new Set()),
       canReadCourtRequests && query.view === 'personal'
@@ -859,15 +859,15 @@ export class TasksService {
           ? d.eventWide
           : query.view === 'unit'
             ? d.unitWide
-            : query.view === 'requested'
+            : query.view === 'requested' || query.view === 'completed'
               ? d.readable || d.requestable
               : d.readable);
 
     const legalVisible =
       canReadCourtRequests &&
       impacts.get('court') !== 'UNAVAILABLE' &&
-      (query.view === 'requested' || (query.view === 'personal' && canRespondCourtRequests));
-    const medicalVisible = show(access[3]!) && ['personal', 'unit', 'event'].includes(query.view);
+      (query.view === 'requested' || query.view === 'completed' || (query.view === 'personal' && canRespondCourtRequests));
+    const medicalVisible = show(access[3]!) && ['personal', 'unit', 'event', 'completed'].includes(query.view);
     const availableKinds: MyWorkItem['kind'][] = [];
     if (show(access[0]!)) availableKinds.push('TASK');
     if (show(access[1]!)) availableKinds.push('LAB_ANALYSIS');
@@ -878,9 +878,9 @@ export class TasksService {
     const includesKind = (kind: MyWorkItem['kind']) =>
       availableKinds.includes(kind) && (!query.kind || query.kind === kind);
 
-    const ownUnits = query.view === 'personal' ? Array.from(activeMemberUnits) : [];
+    const ownUnits = (query.view === 'personal' || query.view === 'completed') ? Array.from(activeMemberUnits) : [];
     const medicalTarget =
-      query.view === 'personal'
+      (query.view === 'personal' || query.view === 'completed')
         ? or(
             eq(medicalEncounters.assignedUserId, user.id),
             ownUnits.length
@@ -891,7 +891,7 @@ export class TasksService {
           ? eq(medicalEncounters.assignedUnitId, query.unitId!)
           : undefined;
 
-    const [taskRows, labRows, forensicRows, medicalRows, legalItems] = await Promise.all([
+    const [taskRows, labRows, forensicRows, medicalRows, legalItems, globalSummaryRows] = await Promise.all([
       includesKind('TASK') && query.view !== 'approval'
         ? this.db
             .select({
@@ -912,11 +912,15 @@ export class TasksService {
                 eq(operationalTasks.eventId, eventId),
                 eq(resources.eventId, eventId),
                 eq(resources.resourceType, 'operational_task'),
-                query.view !== 'requested'
-                  ? notInArray(operationalTasks.status, ['COMPLETED', 'CANCELLED'])
-                  : undefined,
+                query.view === 'completed'
+                  ? inArray(operationalTasks.status, ['COMPLETED', 'CANCELLED'])
+                  : query.view !== 'requested'
+                    ? notInArray(operationalTasks.status, ['COMPLETED', 'CANCELLED'])
+                    : undefined,
                 query.view === 'personal'
                   ? eq(operationalTasks.assignedUserId, user.id)
+                  : query.view === 'completed'
+                    ? or(eq(operationalTasks.assignedUserId, user.id), eq(operationalTasks.createdByUserId, user.id))
                   : query.view === 'requested'
                     ? eq(operationalTasks.createdByUserId, user.id)
                     : query.view === 'unit'
@@ -945,11 +949,15 @@ export class TasksService {
                 eq(resources.resourceType, 'lab_analysis'),
                 query.view === 'approval'
                   ? eq(labAnalyses.status, 'COMPLETED')
+                  : query.view === 'completed'
+                    ? inArray(labAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
                   : query.view !== 'requested'
                     ? notInArray(labAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
                     : undefined,
                 query.view === 'personal'
                   ? eq(labAnalyses.assignedToUserId, user.id)
+                  : query.view === 'completed'
+                    ? or(eq(labAnalyses.assignedToUserId, user.id), eq(labAnalyses.requestedByUserId, user.id))
                   : query.view === 'requested'
                     ? eq(labAnalyses.requestedByUserId, user.id)
                     : query.view === 'unit'
@@ -979,11 +987,15 @@ export class TasksService {
                 eq(resources.resourceType, 'forensic_analysis'),
                 query.view === 'approval'
                   ? eq(forensicAnalyses.status, 'COMPLETED')
+                  : query.view === 'completed'
+                    ? inArray(forensicAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
                   : query.view !== 'requested'
                     ? notInArray(forensicAnalyses.status, ['APPROVED', 'REJECTED', 'CANCELLED'])
                     : undefined,
                 query.view === 'personal'
                   ? eq(forensicAnalyses.assignedToUserId, user.id)
+                  : query.view === 'completed'
+                    ? or(eq(forensicAnalyses.assignedToUserId, user.id), eq(forensicAnalyses.requestedByUserId, user.id))
                   : query.view === 'requested'
                     ? eq(forensicAnalyses.requestedByUserId, user.id)
                     : query.view === 'unit'
@@ -1010,13 +1022,24 @@ export class TasksService {
                 eq(medicalEncounters.eventId, eventId),
                 eq(resources.eventId, eventId),
                 eq(resources.resourceType, 'medical_encounter'),
-                inArray(medicalEncounters.status, ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED', 'TRANSFERRED']),
+                query.view === 'completed'
+                  ? inArray(medicalEncounters.status, ['CLOSED', 'DECEASED'])
+                  : inArray(medicalEncounters.status, ['RECEIVED', 'TRIAGED', 'UNDER_CARE', 'STABILIZED', 'TRANSFERRED']),
                 medicalTarget
               )
             )
         : Promise.resolve([]),
       includesKind('COURT_REQUEST')
         ? listCourtWork(this.db, this.authorizationService, this.resourceAccessService, eventId, user, query.view)
+        : Promise.resolve([]),
+      !query.kind
+        ? this.db
+            .select({
+              pendingBriefings: sql<number>`(SELECT count(*)::int FROM scenario_briefing_receipts sbr INNER JOIN scenario_inject_releases sir ON sir.id = sbr.release_id WHERE sir.event_id = ${eventId} AND sbr.user_id = ${user.id} AND sbr.acknowledged_at IS NULL)`,
+              unreadMessages: sql<number>`(SELECT count(*)::int FROM internal_message_user_deliveries imd WHERE imd.event_id = ${eventId} AND imd.user_id = ${user.id} AND imd.folder = 'INBOX' AND imd.read_at IS NULL)`,
+              resultsReady: sql<number>`((SELECT count(*)::int FROM lab_analyses la INNER JOIN resources r ON r.id = la.id WHERE r.event_id = ${eventId} AND la.requested_by_user_id = ${user.id} AND la.status = 'APPROVED') + (SELECT count(*)::int FROM forensic_analyses fa WHERE fa.event_id = ${eventId} AND fa.requested_by_user_id = ${user.id} AND fa.status = 'APPROVED') + (SELECT count(*)::int FROM court_requests cr WHERE cr.event_id = ${eventId} AND cr.requested_by_user_id = ${user.id} AND cr.status = 'FULFILLED'))`,
+            })
+            .from(sql`(SELECT 1) AS _`)
         : Promise.resolve([]),
     ]);
 
@@ -1038,7 +1061,7 @@ export class TasksService {
           href: `/events/${eventId}/tasks/${r.id}`,
         })
       )
-      .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
+      .filter((item) => query.view === 'requested' || query.view === 'completed' || isActionableMyWorkItem(item));
 
     const labCandidates = labRows
       .map(
@@ -1056,7 +1079,7 @@ export class TasksService {
           href: `/events/${eventId}/lab/${r.id}`,
         })
       )
-      .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
+      .filter((item) => query.view === 'requested' || query.view === 'completed' || isActionableMyWorkItem(item));
 
     const forensicCandidates = forensicRows
       .map(
@@ -1074,7 +1097,7 @@ export class TasksService {
           href: `/events/${eventId}/forensics/${r.id}`,
         })
       )
-      .filter((item) => query.view === 'requested' || isActionableMyWorkItem(item));
+      .filter((item) => query.view === 'requested' || query.view === 'completed' || isActionableMyWorkItem(item));
 
     const [
       readableTaskIds,
@@ -1175,7 +1198,17 @@ export class TasksService {
       );
     }
 
-    const paged = sortAndPaginateMyWork(items, query.page, query.limit);
+    const nowMs = Date.now();
+    const overdueCount = items.filter((item) => isMyWorkItemOverdue(item, nowMs)).length;
+    const urgentCount = items.filter((item) => item.status === 'BLOCKED' || item.priority === 'URGENT' || isMyWorkItemOverdue(item, nowMs)).length;
+    const needle = query.q ? normalizeSearchText(query.q.trim()) : '';
+    const filteredItems = items.filter((item) => {
+      if (query.overdueOnly && !isMyWorkItemOverdue(item, nowMs)) return false;
+      if (!needle) return true;
+      return normalizeSearchText(`${item.identifier} ${item.title} ${item.assignedUnitName ?? ''} ${item.kind}`).includes(needle);
+    });
+
+    const paged = sortAndPaginateMyWork(filteredItems, query.page, query.limit, query.sort ?? 'updated', nowMs);
     return {
       items: paged.items,
       total: paged.total,
@@ -1189,8 +1222,16 @@ export class TasksService {
         ...(canViewEvent ? ['event' as const] : []),
         'requested',
         ...(canApprove ? ['approval' as const] : []),
+        'completed',
       ],
       availableUnits,
+      summary: {
+        urgentCount,
+        overdueCount,
+        pendingBriefingsCount: Number(globalSummaryRows[0]?.pendingBriefings ?? 0),
+        unreadMessagesCount: Number(globalSummaryRows[0]?.unreadMessages ?? 0),
+        resultsReadyCount: Number(globalSummaryRows[0]?.resultsReady ?? 0),
+      },
     };
   }
 

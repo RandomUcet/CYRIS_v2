@@ -34,7 +34,7 @@ export function taskFromMyWorkHref(eventId: string, taskId: string, location: My
 
 export function detailFromMyWorkHref(
   eventId: string,
-  section: 'tasks' | 'lab' | 'forensics',
+  section: 'tasks' | 'lab' | 'forensics' | 'medical',
   id: string,
   location: MyWorkLocation,
 ): string {

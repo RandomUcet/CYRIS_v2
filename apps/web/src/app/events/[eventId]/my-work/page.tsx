@@ -15,7 +15,7 @@ import { workspaceItemLabel } from '@/lib/workspace-navigation';
 import { workViewCopy } from '@/lib/work-view-copy';
 import { detailFromMyWorkHref, myWorkHref, readMyWorkLocation, type MyWorkLocation } from '@/lib/my-work-location';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { serviceModuleLabels, type MyWorkResponse, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
+import { serviceModuleLabels, type MyWorkResponse, type MyWorkSort, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
 import { getMyWorkCopy, resolveParticipantLocale } from './my-work-copy';
 
 export default function MyWorkPage() {
@@ -67,6 +67,9 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const search = useSearchParams();
   const location = readMyWorkLocation(search);
   const { view, unitId, page, kind } = location;
+  const [sortMode, setSortMode] = useState<MyWorkSort>('urgency');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const replaceLocation = useCallback((next: MyWorkLocation) => {
     window.history.replaceState(null, '', myWorkHref(eventId, next));
   }, [eventId]);
@@ -74,7 +77,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const [fetching, setFetching] = useState(true);
   const [resultKey, setResultKey] = useState('');
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const queryKey = JSON.stringify([eventId, view, view === 'unit' ? unitId : '', page, kind]);
+  const queryKey = JSON.stringify([eventId, view, view === 'unit' ? unitId : '', page, kind, sortMode, searchQuery.trim(), overdueOnly]);
   const needsUnitSelection = view === 'unit' && !unitId;
   const displayResult = !needsUnitSelection && resultKey === queryKey ? result : null;
   const loading = fetching && !displayResult && (!needsUnitSelection || !result);
@@ -84,11 +87,13 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const requestSequence = useRef(0);
-  const availableViews = result?.availableViews ?? ['personal', 'requested'];
+  const availableViews = result?.availableViews ?? ['personal', 'requested', 'completed'];
   const units = result?.availableUnits ?? [];
   const availableKinds = result?.availableKinds ?? [];
   const viewCopy = workViewCopy(view, loc);
   const canReadBriefings = hasPermission('briefing.read', eventId);
+  const summary = result?.summary;
+  const hasServiceRestriction = Boolean(serviceStatusError || (serviceStatus?.current.activeCount ?? 0) > 0);
 
   useEffect(() => {
     const refresh = () => {
@@ -117,6 +122,9 @@ function WorkQueue({ eventId }: { eventId: string }) {
         page: needsUnitSelection ? 1 : page,
         limit: 50,
         kind: needsUnitSelection ? undefined : kind || undefined,
+        sort: sortMode,
+        q: searchQuery.trim() || undefined,
+        overdueOnly: overdueOnly || undefined,
       })
       .then((response) => {
         if (sequence !== requestSequence.current) return;
@@ -151,12 +159,12 @@ function WorkQueue({ eventId }: { eventId: string }) {
       requestSequence.current++;
       inFlight.current = false;
     };
-  }, [eventId, page, refreshNonce, unitId, view, kind, queryKey, needsUnitSelection, replaceLocation]);
+  }, [eventId, page, refreshNonce, unitId, view, kind, sortMode, searchQuery, overdueOnly, queryKey, needsUnitSelection, replaceLocation]);
 
   const selectView = (next: MyWorkView) => {
     replaceLocation({
       view: next,
-      unitId: next === 'unit' ? unitId || (units.length === 1 ? units[0]!.id : '') : '',
+      unitId: next === 'unit' ? unitId || (units.length > 0 ? units[0]!.id : '') : '',
       kind: '',
       page: 1,
     });
@@ -173,63 +181,84 @@ function WorkQueue({ eventId }: { eventId: string }) {
           <p className="my-work-subtitle">{t('myWork.subtitle')}</p>
         </header>
 
-        {((team && team.unitNames.length > 0) || canReadBriefings) && (
-          <nav className="work-shortcuts" aria-label={copy.teamWorkspacesAria}>
-            {team && team.unitNames.length > 0 && (
-              <Link
-                target={viewAs ? undefined : '_blank'}
-                rel="noopener"
-                href={`/events/${eventId}/boards${team.unitIds.length === 1 ? '/' + team.unitIds[0] : ''}`}
-              >
-                {copy.openTeamDisplay} ↗
-              </Link>
-            )}
-            {canReadBriefings && (
-              <Link href={`/events/${eventId}/briefings`}>
-                {copy.briefingsLink} <span aria-hidden="true">→</span>
-              </Link>
-            )}
-            {shortcuts.map((item) => (
-              <Link key={item.href} href={item.href}>
-                {workspaceItemLabel(locale, item)} <span aria-hidden="true">→</span>
-              </Link>
-            ))}
-          </nav>
-        )}
+        <div className={styles.compactMetaRow}>
+          {team && team.unitNames.length > 0 && (
+            <Link
+              className={styles.compactStatusLink}
+              target={viewAs ? undefined : '_blank'}
+              rel="noopener"
+              href={`/events/${eventId}/boards${team.unitIds.length === 1 ? '/' + team.unitIds[0] : ''}`}
+            >
+              {copy.openTeamDisplay} ↗
+            </Link>
+          )}
+          <Link className={styles.compactStatusLink} href={`/events/${eventId}/communications`}>
+            {copy.messagesLink}
+          </Link>
+          {!hasServiceRestriction && (
+            <Link className={styles.compactStatusLink} href={`/events/${eventId}/service-status`}>
+              {copy.serviceNormalCompact}
+            </Link>
+          )}
+        </div>
 
-        <Link className="service-mini" href={`/events/${eventId}/service-status`}>
-          <span>
-            <strong>{t('serviceStatus.title')}</strong>
-            <small>
-              {serviceStatusError
-                ? copy.statusUnavailable
-                : serviceStatus
-                  ? serviceStatus.items.length
+        {hasServiceRestriction && (
+          <Link className="service-mini" href={`/events/${eventId}/service-status`}>
+            <span>
+              <strong>{t('serviceStatus.title')}</strong>
+              <small>
+                {serviceStatusError
+                  ? copy.statusUnavailable
+                  : serviceStatus?.items.length
                     ? serviceStatus.items
                         .map((item) => serviceModuleLabels[item.service][cs ? 'cs' : 'en'])
                         .join(' · ')
-                    : copy.allServicesAvailable
-                  : t('serviceStatus.loading')}
-            </small>
-          </span>
-          <span
-            className={
-              'service-pill ' +
-              (serviceStatusError
-                ? 'unknown'
-                : serviceStatus?.current.activeCount
-                  ? 'restricted'
-                  : serviceStatus
-                    ? 'normal'
-                    : 'unknown')
-            }
-          >
-            {serviceStatus && !serviceStatusError
-              ? t('serviceStatus.impact.' + serviceStatus.current.impact.toLowerCase())
-              : '—'}
-          </span>
-          <span aria-hidden="true">›</span>
-        </Link>
+                    : copy.allServicesAvailable}
+              </small>
+            </span>
+            <span className={'service-pill ' + (serviceStatusError ? 'unknown' : 'restricted')}>
+              {serviceStatus && !serviceStatusError
+                ? t('serviceStatus.impact.' + serviceStatus.current.impact.toLowerCase())
+                : '—'}
+            </span>
+            <span aria-hidden="true">›</span>
+          </Link>
+        )}
+
+        {summary && (
+          <div className={styles.triageStrip} role="region" aria-label={copy.nextActionsAria}>
+            {canReadBriefings && (
+              <Link href={`/events/${eventId}/briefings`} className={styles.triagePill}>
+                <span>{copy.briefingsPendingBtn}</span>
+                <span className={styles.triageCount}>{summary.pendingBriefingsCount}</span>
+              </Link>
+            )}
+            <Link href={`/events/${eventId}/communications`} className={styles.triagePill}>
+              <span>{copy.unreadMessagesBtn}</span>
+              <span className={styles.triageCount}>{summary.unreadMessagesCount}</span>
+            </Link>
+            <button
+              type="button"
+              className={styles.triagePill}
+              onClick={() => selectView('requested')}
+            >
+              <span>{copy.resultsReadyBtn}</span>
+              <span className={styles.triageCount}>{summary.resultsReadyCount}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={overdueOnly}
+              className={styles.triagePill}
+              onClick={() => {
+                setOverdueOnly((v) => !v);
+                replaceLocation({ ...location, page: 1 });
+              }}
+            >
+              <span>{copy.urgentFilterBtn}</span>
+              <span className={styles.triageCount}>{summary.overdueCount}</span>
+            </button>
+          </div>
+        )}
 
         <div className={`my-work-toolbar ${styles.views}`} role="group" aria-label={copy.workViewAria}>
           {(availableViews as MyWorkView[]).map((option) => (
@@ -271,6 +300,26 @@ function WorkQueue({ eventId }: { eventId: string }) {
               ))}
             </select>
           )}
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (page !== 1) replaceLocation({ ...location, page: 1 });
+            }}
+            placeholder={copy.searchPlaceholder}
+            aria-label={copy.searchPlaceholder}
+            className={styles.searchInput}
+            maxLength={120}
+          />
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as MyWorkSort)}
+            aria-label={copy.sortAria}
+          >
+            <option value="urgency">{copy.sortUrgency}</option>
+            <option value="updated">{copy.sortUpdated}</option>
+          </select>
           <button
             type="button"
             disabled={fetching || needsUnitSelection}
@@ -317,18 +366,14 @@ function WorkQueue({ eventId }: { eventId: string }) {
                     : undefined
                 }
               />
-              {!kind && (canReadBriefings || shortcuts.length > 0) && (
+              {!kind && canReadBriefings && (
                 <nav className={styles.emptyActions} aria-label={copy.nextActionsAria}>
-                  {canReadBriefings && (
-                    <Link className="btn btn-secondary" href={`/events/${eventId}/briefings`}>
-                      {copy.briefingsLink}
-                    </Link>
-                  )}
-                  {shortcuts.map((item) => (
-                    <Link className="btn btn-secondary" key={item.href} href={item.href}>
-                      {workspaceItemLabel(locale, item)}
-                    </Link>
-                  ))}
+                  <Link className="btn btn-secondary" href={`/events/${eventId}/briefings`}>
+                    {copy.briefingsLink}
+                  </Link>
+                  <Link className="btn btn-secondary" href={`/events/${eventId}/communications`}>
+                    {copy.messagesLink}
+                  </Link>
                 </nav>
               )}
             </div>
@@ -336,12 +381,19 @@ function WorkQueue({ eventId }: { eventId: string }) {
           {!loading && !error && !needsUnitSelection && displayResult && displayResult.items.length > 0 && (
             <>
               <div className={`my-work-list ${styles.list}`}>
-                {displayResult.items.map((item) => (
+                {displayResult.items.map((item) => {
+                  const isOverdue = Boolean(
+                    item.dueAt &&
+                    Date.parse(item.dueAt) < Date.now() &&
+                    !['COMPLETED', 'CANCELLED', 'APPROVED', 'REJECTED', 'FULFILLED', 'DECLINED', 'CLOSED', 'DECEASED'].includes(item.status)
+                  );
+                  return (
                   <Link
                     key={`${item.kind}-${item.id}`}
                     href={item.kind === 'TASK' ? detailFromMyWorkHref(eventId, 'tasks', item.id, location)
                       : item.kind === 'LAB_ANALYSIS' ? detailFromMyWorkHref(eventId, 'lab', item.id, location)
                       : item.kind === 'FORENSIC_ANALYSIS' ? detailFromMyWorkHref(eventId, 'forensics', item.id, location)
+                      : item.kind === 'MEDICAL_ENCOUNTER' ? detailFromMyWorkHref(eventId, 'medical', item.id, location)
                       : item.href}
                     className="my-work-item"
                   >
@@ -363,9 +415,10 @@ function WorkQueue({ eventId }: { eventId: string }) {
                     <span className="work-record-status">
                       <StatusBadge status={item.status} />
                       {item.kind === 'TASK' && item.priority && <PriorityBadge priority={item.priority} />}
+                      {isOverdue && <span className={styles.overdueTag}>{copy.overdueBadge}</span>}
                     </span>
                     <span className="work-record-time">
-                      {item.kind === 'TASK' && item.dueAt ? (
+                      {item.dueAt ? (
                         <time dateTime={item.dueAt}>
                           {copy.due} {formatTime(item.dueAt)}
                         </time>
@@ -374,7 +427,8 @@ function WorkQueue({ eventId }: { eventId: string }) {
                       )}
                     </span>
                   </Link>
-                ))}
+                  );
+                })}
               </div>
               <nav className="my-work-pagination" aria-label={copy.paginationAria}>
                 <button

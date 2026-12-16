@@ -113,6 +113,28 @@ const copy: Record<MyWorkView, Record<WorkLocale, [string, string, string]>> = {
       'Brak protokołów do zatwierdzenia.',
     ],
   },
+  completed: {
+    cs: [
+      'Dokončeno',
+      'Vaše dokončené úkoly, schválené nebo odmítnuté výsledky a uzavřené případy.',
+      'Zatím nemáte žádné dokončené záznamy.',
+    ],
+    en: [
+      'Completed',
+      'Your completed tasks, approved or rejected results, and finalized records.',
+      'No completed records yet.',
+    ],
+    de: [
+      'Abgeschlossen',
+      'Ihre abgeschlossenen Aufgaben, freigegebenen Ergebnisse und geschlossenen Fälle.',
+      'Noch keine abgeschlossenen Datensätze.',
+    ],
+    pl: [
+      'Zakończone',
+      'Twoje ukończone zadania, zatwierdzone wyniki i zamknięte sprawy.',
+      'Brak ukończonych zapisów.',
+    ],
+  },
 };
 
 function resolveWorkLocale(csOrLocale: boolean | string): WorkLocale {

@@ -3,7 +3,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useMedicalRunSheetView } from '../medical-run-sheet-view';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { AppShell } from '@/components/layout/AppShell';
 import styles from './MedicalDetail.module.css';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
@@ -150,15 +152,19 @@ export default function MedicalDetailPage() {
 
 function MedicalDetail() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const eventId = params.eventId as string;
   const encounterId = params.encounterId as string;
   const { origin } = useMedicalRunSheetView();
   const returnView = origin?.encounterId === encounterId ? origin.view : 'active';
-  const returnHref = `/events/${eventId}/medical${returnView === 'active' ? '' : `?view=${returnView}`}`;
+  const medicalReturnHref = `/events/${eventId}/medical${returnView === 'active' ? '' : `?view=${returnView}`}`;
+  const workReturnHref = myWorkDetailReturnHref(eventId, searchParams);
+  const returnHref = workReturnHref ?? medicalReturnHref;
 
   const { user, hasPermission, viewAs } = useAuth();
   const {formatTime, locale, t} = usePreferences();
+  const loc = resolveParticipantLocale(locale);
   const trDialog = (value: string): string => locale === 'cs' ? medicalDialogTranslations[value] ?? value
     : locale === 'de' || locale === 'pl' ? medicalDialogAdditionalTranslations[value]?.[locale] ?? value : value;
   const tr = (csText: string, enText: string, deText: string, plText: string): string =>
@@ -512,7 +518,7 @@ function MedicalDetail() {
       actions={
         <div className={styles.actionsBar}>
           <Link href={returnHref} className="btn btn-ghost">
-            {tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
+            {workReturnHref ? myWorkReturnLabel[loc] : tr('Zpět na přehled', 'Back to Medical', 'Zurück zur Übersicht', 'Powrót do listy')}
           </Link>
           {detailReady && <a href={'/events/' + eventId + '/medical/' + encounterId + '/print'}
             target="_blank" rel="noopener noreferrer" className="btn btn-secondary">

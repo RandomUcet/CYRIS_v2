@@ -82,7 +82,7 @@ import type {
   OperationalTaskItem,
   OperationalTaskDetail,
   TaskAssignmentOptions,
-  MyWorkResponse, MyWorkKind,
+  MyWorkResponse, MyWorkKind, MyWorkView,
   CreateOperationalTaskRequest,
   UpdateOperationalTaskRequest,
   AssignOperationalTaskRequest,
@@ -1411,12 +1411,24 @@ export class CyrisApiClient {
 
   async listMyWork(
     eventId: string,
-    query?: { view?: 'personal' | 'unit' | 'event' | 'requested' | 'approval'; unitId?: string; kind?:MyWorkKind; page?: number; limit?: number }
+    query?: {
+      view?: MyWorkView;
+      unitId?: string;
+      kind?: MyWorkKind;
+      sort?: 'updated' | 'urgency';
+      q?: string;
+      overdueOnly?: boolean;
+      page?: number;
+      limit?: number;
+    }
   ): Promise<{ ok: boolean; data?: MyWorkResponse; error?: string }> {
     const params = new URLSearchParams();
     if (query?.view) params.set('view', query.view);
-    if (query?.kind) params.set('kind',query.kind);
+    if (query?.kind) params.set('kind', query.kind);
     if (query?.unitId) params.set('unitId', query.unitId);
+    if (query?.sort) params.set('sort', query.sort);
+    if (query?.q) params.set('q', query.q);
+    if (query?.overdueOnly) params.set('overdueOnly', 'true');
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
