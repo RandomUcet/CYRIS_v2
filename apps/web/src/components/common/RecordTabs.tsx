@@ -18,6 +18,8 @@ export interface RecordTabsProps {
   ariaLabel?: string;
 }
 
+const SECTION_LABELS = { cs: 'Části záznamu', en: 'Record sections', de: 'Datensatzabschnitte', pl: 'Sekcje rekordu' } as const;
+
 export function RecordTabs({ tabs, activeTab, onChange, rightSlot, ariaLabel }: RecordTabsProps) {
   const {locale}=usePreferences();
   return (
@@ -28,10 +30,10 @@ export function RecordTabs({ tabs, activeTab, onChange, rightSlot, ariaLabel }: 
         alignItems: 'center',
         background: 'var(--color-bg-panel)',
         borderBottom: '1px solid var(--color-border-subtle)',
-        padding: '0 16px',
+        padding: '0 12px',
       }}
     >
-      <div className="record-tabs" role="group" aria-label={ariaLabel ?? (locale==='cs'?'Části záznamu':'Record sections')} style={{ padding: 0, borderBottom: 'none' }}>
+      <div className="record-tabs" role="group" aria-label={ariaLabel ?? SECTION_LABELS[locale] ?? SECTION_LABELS.en} style={{ padding: 0, borderBottom: 'none' }}>
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -50,7 +52,7 @@ export function RecordTabs({ tabs, activeTab, onChange, rightSlot, ariaLabel }: 
                   padding: '1px 5px',
                   borderRadius: '10px',
                   fontSize: '10px',
-                  background: activeTab === tab.id ? 'rgba(2, 132, 199, 0.2)' : 'var(--color-bg-surface)',
+                  background: activeTab === tab.id ? 'var(--accent-subtle)' : 'var(--color-bg-surface)',
                   color: activeTab === tab.id ? 'var(--color-accent-ops)' : 'var(--color-text-dim)',
                 }}
               >
@@ -61,7 +63,7 @@ export function RecordTabs({ tabs, activeTab, onChange, rightSlot, ariaLabel }: 
         ))}
       </div>
 
-      {rightSlot && <div>{rightSlot}</div>}
+      {rightSlot && <div style={{ minWidth: 0, maxWidth: '100%', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>{rightSlot}</div>}
     </div>
   );
 }
