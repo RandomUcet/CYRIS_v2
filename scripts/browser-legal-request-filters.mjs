@@ -1,3 +1,4 @@
+import {join} from 'node:path';
 import assert from 'node:assert/strict';
 
 export async function checkLegalRequestFilters(browser, base, width = 320) {
@@ -10,7 +11,14 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     history: [], canOpenCase: false, canRespond: false,
   });
   const overdue = makeRequest('overdue', 'OPEN', 'Neuzavřená žádost', '2020-01-01T00:00:00.000Z');
-  const completed = makeRequest('complete', 'FULFILLED', 'Vyřízený posudek', null, 'EXPERT_OPINION');
+  const completed = {
+    ...makeRequest('complete', 'FULFILLED', 'Vyřízený posudek', null, 'LAB_REPORT'),
+    response: 'Závěr laboratoře', linkedResource: { id:'lab-14', type:'lab_analysis', identifier:'LAB-014', title:'Rozbor' },
+    history: [
+      {id:'item-1',status:'IN_PROGRESS',createdAt:now,response:'Příloha',linkedResource:{id:'for-1',type:'forensic_analysis',identifier:'FOR-001',title:'Nález'}},
+      {id:'item-2',status:'IN_PROGRESS',createdAt:now,response:'Bez přístupu',linkedResourceId:'private-id'},
+    ],
+  };
   const pending = { ...makeRequest('pending', 'IN_PROGRESS', 'Rozpracovaná žádost', null), canRespond: true };
   const foreign = makeRequest('foreign', 'OPEN', 'Jiná operace', overdue.dueAt, 'DOCUMENT', user);
   const long = makeRequest('long', 'OPEN', 'Nezalomený'.repeat(20), null);
@@ -90,13 +98,47 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     const create = main.getByRole('button', { name: 'Nová žádost', exact: true });
     await create.waitFor();
     const activeRow = main.getByRole('article').filter({ hasText: pending.subject });
+    const detail = main.locator('#legal-request-detail');
     await search.fill('Rozpracovaná');
     await activeRow.waitFor();
-    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
-    const draft = activeRow.getByLabel('Odpověď / závěr', { exact: true });
-    const send = activeRow.getByRole('button', { name: 'Odeslat odpověď', exact: true });
+    await detail.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
+    const draft = detail.getByRole('textbox', { name: 'Odpověď / závěr', exact: true });
+    const send = detail.getByRole('button', { name: 'Odeslat odpověď', exact: true });
     await draft.fill('Rozepsaná syntetická odpověď');
     assert(await send.isEnabled());
+    await search.fill('žádná shoda');
+    assert(await detail.isHidden());
+    await search.fill('');
+    const activeButton = activeRow.getByRole('button');
+    await activeButton.click();
+    assert(await detail.evaluate(el => el === document.activeElement));
+    await detail.press('Escape');
+    assert(await activeButton.evaluate(el => el === document.activeElement));
+    await activeButton.press('End');
+    const doneButton = doneRow.getByRole('button');
+    assert(await doneButton.evaluate(el => el === document.activeElement));
+    assert.equal(await doneButton.getAttribute('aria-current'),'true');
+    assert(await draft.isHidden());
+    assert.equal(await detail.getByRole('link').count(),1);
+    const result = detail.getByRole('link',{name:/LAB-014/});
+    assert.equal(await result.getAttribute('href'),'/events/'+event+'/lab/lab-14');
+    assert.equal(await result.getAttribute('target'),'_blank');
+    await detail.locator('summary').click();
+    assert.equal(await detail.getByRole('link',{name:/FOR-001/}).getAttribute('href'),'/events/'+event+'/forensics/for-1');
+    assert.equal(await detail.getByRole('link').count(),2);
+    for(const size of [width,1440]){
+      await page.setViewportSize({width:size,height:900});
+      assert(await main.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      if(process.env.CYRIS_BROWSER_ARTIFACTS) await page.screenshot({path:join(process.env.CYRIS_BROWSER_ARTIFACTS,'legal-queue-'+size+'.png'),fullPage:true});
+    }
+    await page.setViewportSize({width,height:844});
+    await activeButton.click();
+    await detail.getByRole('button',{name:'Zpět na seznam'}).click();
+    assert(await activeButton.evaluate(el => el === document.activeElement));
+    assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
+    assert.deepEqual(replies, []);
+    assert.equal(listReads,settledReads);
+    await search.fill('Rozpracovaná');
     mode = 'held-outage';
     const requestHeld = new Promise(resolve => { noticeRead = resolve; });
     await refresh.click();
@@ -128,20 +170,20 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     assert.equal(await main.getByRole('article').count(), 1);
     pendingRevision = 2;
     await refresh.click();
-    await activeRow.getByRole('alert').filter({hasText:'Žádost se mezitím změnila'}).waitFor();
+    await detail.getByRole('alert').filter({hasText:'Žádost se mezitím změnila'}).waitFor();
     assert.equal(await draft.inputValue(), 'Rozepsaná syntetická odpověď');
     assert(await send.isDisabled());
     assert.deepEqual(replies, []);
-    const review = activeRow.getByRole('button', { name: 'Pokračovat s aktuální verzí', exact: true });
+    const review = detail.getByRole('button', { name: 'Pokračovat s aktuální verzí', exact: true });
     await review.press('Enter');
     assert(await draft.evaluate(el => el === document.activeElement));
     assert(await send.isEnabled());
     assert.deepEqual(replies, []);
     await send.click();
-    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).waitFor();
+    await detail.getByRole('button', { name: 'Vyřídit žádost', exact: true }).waitFor();
     assert.deepEqual(replies, [{ expectedRevision: 2, status: 'FULFILLED', response: 'Rozepsaná syntetická odpověď' }]);
     // Start another draft to keep the separate revoked-access check meaningful.
-    await activeRow.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
+    await detail.getByRole('button', { name: 'Vyřídit žádost', exact: true }).click();
     await draft.fill('Jiná rozepsaná odpověď');
     mode = 'denied';
     await refresh.click();
@@ -194,14 +236,18 @@ async function checkLegalRequestLocales(browser, base) {
    const main=page.locator('.legal-inbox-workspace'), row=main.getByRole('article').filter({hasText:request.subject});
    await row.waitFor({timeout:30000});
    await main.getByRole('status').filter({hasText:'1 / 1 '+copy[0]}).waitFor();
-   for(const label of copy.slice(1,5))await row.getByText(label,{exact:false}).first().waitFor();
-   await row.getByRole('link',{name:copy[5],exact:true}).waitFor();
-   await row.getByRole('button',{name:copy[6],exact:true}).click();
-   await row.locator('label').filter({hasText:copy[7]}).locator('select').waitFor();
-   await row.getByRole('textbox',{name:copy[8],exact:true}).fill('Syntetická odpověď.');
-   await row.getByText(copy[9],{exact:true}).first().waitFor();
-   assert(await row.getByRole('button',{name:copy[10],exact:true}).isEnabled());
-   await row.getByRole('button',{name:copy[11],exact:true}).click();
+   const detail = main.locator('#legal-request-detail');
+   for(const label of copy.slice(1,5))await detail.getByText(label,{exact:false}).first().waitFor();
+   const caseLink=detail.getByRole('link',{name:copy[5],exact:true});
+   await caseLink.waitFor();
+   assert.equal(await caseLink.getAttribute('href'),'/events/'+event+'/court/c-test?tab=requests&request=pending');
+   assert.equal(await caseLink.getAttribute('target'),'_blank');
+   await detail.getByRole('button',{name:copy[6],exact:true}).click();
+   await detail.locator('label').filter({hasText:copy[7]}).locator('select').waitFor();
+   await detail.getByRole('textbox',{name:copy[8],exact:true}).fill('Syntetická odpověď.');
+   await detail.getByText(copy[9],{exact:true}).first().waitFor();
+   assert(await detail.getByRole('button',{name:copy[10],exact:true}).isEnabled());
+   await detail.getByRole('button',{name:copy[11],exact:true}).click();
    assert.deepEqual(writes,[]);
    console.log(locale,width,'Populated queue and reply controls localized; no writes');
    } finally {
