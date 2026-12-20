@@ -779,6 +779,13 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     'notification.courtRequestResponded': 'Response received to your legal request',
 
     // Authentication & Administration
+    'entry.session': 'Checking session…',
+    'entry.opening': 'Opening workspace…',
+    'entry.choose': 'Choose an operation',
+    'entry.unavailable': 'Could not load operations.',
+    'entry.unassigned': 'No operations assigned',
+    'entry.assignmentHint': 'Ask an administrator for access, then refresh the list.',
+    'entry.retry': 'Try again',
     'auth.title': 'Sign in',
     'auth.method': 'Sign-in method',
     'auth.local': 'Local CYRIS account',
@@ -1576,6 +1583,13 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     'notification.courtRequestResponded': 'Přišla odpověď na vaši právní žádost',
 
     // Authentication & Administration
+    'entry.session': 'Ověřuji přihlášení…',
+    'entry.opening': 'Otevírám pracovní prostor…',
+    'entry.choose': 'Vyberte operaci',
+    'entry.unavailable': 'Operace se nepodařilo načíst.',
+    'entry.unassigned': 'Nemáte přiřazenou operaci',
+    'entry.assignmentHint': 'Požádejte správce o přístup a potom obnovte seznam.',
+    'entry.retry': 'Zkusit znovu',
     'auth.title': 'Přihlášení',
     'auth.method': 'Způsob přihlášení',
     'auth.local': 'Místní účet CYRIS',
@@ -2374,6 +2388,13 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     'notification.courtRequestResponded': 'Antwort auf Ihre rechtliche Anfrage eingegangen',
 
     // Authentication & Administration
+    'entry.session': 'Sitzung wird geprüft…',
+    'entry.opening': 'Arbeitsbereich wird geöffnet…',
+    'entry.choose': 'Einsatz auswählen',
+    'entry.unavailable': 'Einsätze konnten nicht geladen werden.',
+    'entry.unassigned': 'Kein Einsatz zugewiesen',
+    'entry.assignmentHint': 'Bitten Sie die Administration um Zugriff und aktualisieren Sie dann die Liste.',
+    'entry.retry': 'Erneut versuchen',
     'auth.title': 'Anmeldung',
     'auth.method': 'Anmeldemethode',
     'auth.local': 'Lokales CYRIS-Konto',
@@ -3172,6 +3193,13 @@ export const translations: Record<SupportedLocale, Record<string, string>> = {
     'notification.courtRequestResponded': 'Otrzymano odpowiedź na Twój wniosek prawny',
 
     // Authentication & Administration
+    'entry.session': 'Sprawdzanie sesji…',
+    'entry.opening': 'Otwieranie przestrzeni roboczej…',
+    'entry.choose': 'Wybierz operację',
+    'entry.unavailable': 'Nie udało się wczytać operacji.',
+    'entry.unassigned': 'Brak przypisanych operacji',
+    'entry.assignmentHint': 'Poproś administratora o dostęp, a następnie odśwież listę.',
+    'entry.retry': 'Spróbuj ponownie',
     'auth.title': 'Logowanie',
     'auth.method': 'Metoda logowania',
     'auth.local': 'Lokalne konto CYRIS',

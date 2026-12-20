@@ -1117,6 +1117,39 @@ try{
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
+  // The participant above took the real single-operation route. Mock only the list
+  // in a second tab to exercise entry states without granting a second membership.
+  const entryTab=await participant.newPage();
+  try {
+    let list=null;
+    await entryTab.route('**/api/events',route=>list===null
+      ? route.fulfill({status:503,json:{}})
+      : route.fulfill({json:list}));
+    await entryTab.goto(base);
+    await entryTab.getByRole('alert').filter({hasText:'Could not load operations'}).waitFor();
+    list=[];
+    await entryTab.getByRole('button',{name:'Try again'}).click();
+    await entryTab.getByRole('heading',{name:'No operations assigned'}).waitFor();
+    list=[
+      {id:fixture.archived,name:'Archiv',slug:'archive',status:'ARCHIVED'},
+      {id:fixture.event,name:'Řízení provozu',slug:'ops-01',status:'ACTIVE'}
+    ];
+    await entryTab.getByRole('button',{name:'Refresh',exact:true}).click();
+    const search=entryTab.getByRole('searchbox');
+    await search.waitFor();
+    assert.equal(await entryTab.locator('.entry-list a').count(),2);
+    await entryTab.screenshot({path:join(output,'operation-selection.png'),fullPage:true});
+    await entryTab.setViewportSize({width:390,height:844});
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    assert.ok(await entryTab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await entryTab.screenshot({path:join(output,'operation-selection-mobile.png'),fullPage:true});
+    await search.fill('rizeni');
+    const result=entryTab.locator('.entry-list a');
+    assert.equal(await result.count(),1);
+    assert.equal(await result.getAttribute('href'),'/events/'+fixture.event+'/my-work');
+    await result.press('Enter');
+    await entryTab.waitForURL(base+'/events/'+fixture.event+'/my-work');
+  } finally { await entryTab.close(); }
   await work.goto(base+'/events/'+fixture.event+'/my-work');
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);
