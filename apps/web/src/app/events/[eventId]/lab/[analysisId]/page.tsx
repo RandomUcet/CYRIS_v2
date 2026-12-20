@@ -210,12 +210,12 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     apiClient.getLabWorkers(eventId, selectedUnitId).then((res) => {
       if (!active) return;
       if (res.ok && res.data) setEligibleWorkers(res.data);
-      else setWorkersError(cs?'Pracovníky se nepodařilo načíst.':'Could not load eligible workers.');
+      else setWorkersError(copy.actionsUi.workersError);
     }).catch(()=>{
-      if(active)setWorkersError(cs?'Pracovníky se nepodařilo načíst.':'Could not load eligible workers.');
+      if(active)setWorkersError(copy.actionsUi.workersError);
     }).finally(()=>{if(active)setWorkersLoading(false);});
     return ()=>{active=false;};
-  }, [eventId, selectedUnitId, workersRetry, cs]);
+  }, [eventId, selectedUnitId, workersRetry, copy.actionsUi.workersError]);
 
   useEffect(() => {
     if (!eventId || !analysisData?.id) return;
@@ -264,7 +264,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         fail(res.error || copy.transitionError);
       }
     } catch (err: any) {
-      fail(err.message||(cs?'Chyba připojení.':'Connection error.'));
+      fail(err.message||copy.actionsUi.connectionError);
     } finally {
       setUpdating(false);
     }
@@ -304,7 +304,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         fail(res.error || copy.report.saveError);
       }
     } catch (err: any) {
-      fail(err.message||(cs?'Chyba připojení.':'Connection error.'));
+      fail(err.message||copy.actionsUi.connectionError);
     } finally {
       setUpdating(false);
     }
@@ -320,7 +320,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     if(updating||!canCorrect||!showCorrection)return;
     const reason=correctionReason.trim();
     if(reason.length<3){
-      setCorrectionError(cs?'Uveďte důvod alespoň o třech znacích.':'Enter a reason of at least three characters.');
+      setCorrectionError(copy.actionsUi.reopenReasonMin);
       correctionField.current?.focus();
       return;
     }
@@ -328,14 +328,14 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     try {
       const res = await apiClient.correctLabAnalysis(eventId, analysisId, { status:'REQUESTED', reason });
       if (!res.ok) {
-        setCorrectionError(res.error || (cs?'Oprava se nezdařila.':'Correction failed.'));
+        setCorrectionError(res.error || copy.actionsUi.reopenError);
         return;
       }
       setShowCorrection(false);setCorrectionReason('');
-      success(cs?'Žádanka byla znovu otevřena.':'Request reopened.');
+      success(copy.actionsUi.reopenSuccess);
       await fetchAnalysisDetails();
     } catch(err) {
-      setCorrectionError(err instanceof Error?err.message:(cs?'Chyba připojení.':'Connection error.'));
+      setCorrectionError(err instanceof Error?err.message:copy.actionsUi.connectionError);
     } finally {
       setUpdating(false);
     }
@@ -354,8 +354,8 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         setReassignReason('');
         await fetchAnalysisDetails(true);
       }
-      else fail(res.error || (cs?'Přidělení se nezdařilo.':'Distribution failed.'));
-    } catch { fail(cs?'Připojení selhalo. Zkuste to znovu.':'Connection failed. Try again.'); } finally {
+      else fail(res.error || copy.actionsUi.distributeError);
+    } catch { fail(copy.actionsUi.connectionError); } finally {
       setUpdating(false);
     }
   };
@@ -372,8 +372,8 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
       if (res.ok) {
         setReassignReason('');
         await fetchAnalysisDetails(true);
-      } else fail(res.error || (cs?'Přeřazení se nezdařilo.':'Reassignment failed.'));
-    } catch { fail(cs?'Připojení selhalo. Zkuste to znovu.':'Connection failed. Try again.'); } finally {
+      } else fail(res.error || copy.actionsUi.reassignError);
+    } catch { fail(copy.actionsUi.connectionError); } finally {
       setUpdating(false);
     }
   };
@@ -382,13 +382,13 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/lab` },
-          { label: 'Laboratory', href: `/events/${eventId}/lab` },
-          { label: 'Loading...' },
+          { label: t('nav.operations'), href: `/events/${eventId}` },
+          { label: t('nav.laboratory'), href: `/events/${eventId}/lab` },
+          { label: copy.loading.breadcrumb },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <LoadingState message="Accessing laboratory protocol..." />
+          <LoadingState message={copy.loading.pageMessage} />
         </div>
       </AppShell>
     );
@@ -398,13 +398,13 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
     return (
       <AppShell
         breadcrumbs={[
-          { label: 'Operations Support', href: `/events/${eventId}/lab` },
-          { label: 'Laboratory', href: `/events/${eventId}/lab` },
-          { label: 'Error' },
+          { label: t('nav.operations'), href: `/events/${eventId}` },
+          { label: t('nav.laboratory'), href: `/events/${eventId}/lab` },
+          { label: copy.loading.errorBreadcrumb },
         ]}
       >
         <div style={{ padding: '40px' }}>
-          <ErrorState message={error || 'Analysis record not found'} onRetry={fetchAnalysisDetails} />
+          <ErrorState message={error || copy.loading.notFound} onRetry={fetchAnalysisDetails} />
         </div>
       </AppShell>
     );
@@ -455,7 +455,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
 
               {canCorrect && (
                 <button ref={correctionTrigger} type="button" aria-expanded={showCorrection} aria-controls={showCorrection?'lab-correction-form':undefined} onClick={()=>{setShowCorrection(true);correctionField.current?.focus();}} disabled={updating} className="btn btn-secondary">
-                  {cs?'Znovu otevřít / opravit':'Reopen / correct'}
+                  {copy.actionsUi.reopen}
                 </button>
               )}
             </div>
@@ -463,14 +463,14 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         />
 
         {canCorrect&&showCorrection&&<form id="lab-correction-form" aria-labelledby="lab-correction-title" aria-busy={updating} onSubmit={event=>{event.preventDefault();void handleCorrection();}} style={{padding:16,display:'grid',gap:8,borderBottom:'1px solid var(--color-border-subtle)'}}>
-          <h2 id="lab-correction-title" style={{fontSize:14,margin:0}}>{cs?'Znovu otevřít žádanku':'Reopen request'}</h2>
-          <p id="lab-correction-help" style={{margin:0,fontSize:13}}>{cs?'Stav se změní na Požadováno. Důvod opravy bude zaznamenán. Před potvrzením uložte případné rozepsané změny protokolu.':'The status will change to Requested. The correction reason will be recorded. Save any unsaved protocol edits before confirming.'}</p>
-          <label htmlFor="lab-correction-reason">{cs?'Důvod opravy (povinný)':'Correction reason (required)'}</label>
+          <h2 id="lab-correction-title" style={{fontSize:14,margin:0}}>{copy.actionsUi.reopenTitle}</h2>
+          <p id="lab-correction-help" style={{margin:0,fontSize:13}}>{copy.actionsUi.reopenHelp}</p>
+          <label htmlFor="lab-correction-reason">{copy.actionsUi.reopenReason}</label>
           <textarea ref={correctionField} id="lab-correction-reason" className="input-field" rows={3} required minLength={3} disabled={updating} aria-invalid={!!correctionError} aria-describedby={'lab-correction-help'+(correctionError?' lab-correction-error':'')} value={correctionReason} onChange={event=>{setCorrectionReason(event.target.value);setCorrectionError('');}}/>
           {correctionError&&<p id="lab-correction-error" role="alert" style={{margin:0,overflowWrap:'anywhere'}}>{correctionError}</p>}
           <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
-            <button type="button" className="btn btn-secondary" disabled={updating} onClick={closeCorrection}>{cs?'Zrušit':'Cancel'}</button>
-            <button type="submit" className="btn btn-primary" disabled={updating}>{updating?(cs?'Ukládám…':'Saving…'):(cs?'Potvrdit znovuotevření':'Confirm reopening')}</button>
+            <button type="button" className="btn btn-secondary" disabled={updating} onClick={closeCorrection}>{copy.actionsUi.cancel}</button>
+            <button type="submit" className="btn btn-primary" disabled={updating}>{updating?copy.actionsUi.saving:copy.actionsUi.reopenConfirm}</button>
           </div>
         </form>}
         {currentStageIndex >= 0 && (
@@ -508,7 +508,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     <Award size={13} aria-hidden="true" /> {copy.approve}
                   </button>
                   <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => handleStatusTransition('IN_PROGRESS')}>
-                    {locale === 'cs' ? 'Vrátit k přepracování' : locale === 'de' ? 'Zur Überarbeitung' : locale === 'pl' ? 'Zwróć do poprawy' : 'Return for revision'}
+                    {copy.report.returnForRevision}
                   </button>
                 </>
               )}
@@ -516,15 +516,15 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                 confirmCancel ? (
                   <>
                     <button type="button" className="btn btn-danger" disabled={updating} onClick={() => handleStatusTransition('CANCELLED')}>
-                      {locale === 'cs' ? 'Potvrdit zrušení' : locale === 'de' ? 'Abbruch bestätigen' : locale === 'pl' ? 'Potwierdź anulowanie' : 'Confirm cancellation'}
+                      {copy.report.confirmCancel}
                     </button>
                     <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => setConfirmCancel(false)}>
-                      {locale === 'cs' ? 'Ponechat' : locale === 'de' ? 'Behalten' : locale === 'pl' ? 'Zachowaj' : 'Keep'}
+                      {copy.report.keepRequest}
                     </button>
                   </>
                 ) : (
                   <button type="button" className="btn btn-secondary" disabled={updating} onClick={() => setConfirmCancel(true)}>
-                    {locale === 'cs' ? 'Zrušit žádanku' : locale === 'de' ? 'Anfrage abbrechen' : locale === 'pl' ? 'Anuluj zlecenie' : 'Cancel request'}
+                    {copy.report.cancelRequest}
                   </button>
                 )
               )}
@@ -532,41 +532,41 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
           </section>
         )}
         {showReject&&analysisData.status==='REQUESTED'&&!viewAs&&actions?.accept&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)',display:'grid',gap:8}}>
-          <label htmlFor="lab-rejection-reason">{cs?'Důvod odmítnutí vzorku (viditelný žadateli)':'Sample rejection reason (visible to requester)'}</label>
+          <label htmlFor="lab-rejection-reason">{copy.actionsUi.rejectReason}</label>
           <textarea id="lab-rejection-reason" className="input-field" rows={3} maxLength={2000} value={rejectionReason} onChange={event=>setRejectionReason(event.target.value)} />
-          <div style={{display:'flex',gap:8}}><button type="button" className="btn btn-secondary" disabled={updating} onClick={()=>setShowReject(false)}>{cs?'Zrušit':'Cancel'}</button><button type="button" className="btn btn-primary" disabled={updating||!rejectionReason.trim()} onClick={()=>void handleStatusTransition('REJECTED')}>{cs?'Potvrdit odmítnutí':'Confirm rejection'}</button></div>
+          <div style={{display:'flex',gap:8}}><button type="button" className="btn btn-secondary" disabled={updating} onClick={()=>setShowReject(false)}>{copy.actionsUi.cancel}</button><button type="button" className="btn btn-primary" disabled={updating||!rejectionReason.trim()} onClick={()=>void handleStatusTransition('REJECTED')}>{copy.actionsUi.rejectConfirm}</button></div>
         </section>}
         {analysisData.status==='REJECTED'&&<section style={{padding:16,borderBottom:'1px solid var(--border-default)'}}>
-          <strong>{cs?'Důvod odmítnutí vzorku':'Sample rejection reason'}</strong>
-          <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{analysisData.rejectionReason||(cs?'Důvod u historického záznamu není dostupný.':'No reason available for this historical record.')}</p>
+          <strong>{copy.actionsUi.rejectReason}</strong>
+          <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{analysisData.rejectionReason||copy.actionsUi.rejectHistoryEmpty}</p>
         </section>}
 
         <ActionFeedback message={actionMessage} busy={updating} onDismiss={()=>setActionMessage(null)}/>
 
         {canReassign && (
           <form aria-labelledby="lab-assignment-title" aria-busy={updating} onSubmit={e=>{e.preventDefault();void (selectedWorkerId?handleReassign():handleDistribute());}} style={{padding:16,display:'grid',gap:10,borderBottom:'1px solid var(--color-border-subtle)'}}>
-            <h2 id="lab-assignment-title" style={{fontSize:14,margin:0}}>{cs?'Přidělení žádanky':'Request assignment'}</h2>
-            <p style={{margin:0,fontSize:13}}>{cs?'Vyberte laboratoř a konkrétního pracovníka, nebo ponechte žádanku ve frontě laboratoře.':'Choose a laboratory and a specific worker, or leave the request in the laboratory queue.'}</p>
+            <h2 id="lab-assignment-title" style={{fontSize:14,margin:0}}>{copy.actionsUi.assignTitle}</h2>
+            <p style={{margin:0,fontSize:13}}>{copy.actionsUi.assignHelp}</p>
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))',gap:10}}>
-              <label style={{display:'grid',gap:4}}><span id="lab-assignment-unit-label">{cs?'Cílová laboratoř':'Destination laboratory'}</span>
+              <label style={{display:'grid',gap:4}}><span id="lab-assignment-unit-label">{copy.actionsUi.destLab}</span>
                 <select aria-labelledby="lab-assignment-unit-label" className="input-field" required disabled={updating} value={selectedUnitId} onChange={e=>{setSelectedWorkerId('');setEligibleWorkers([]);setWorkersLoading(!!e.target.value);setSelectedUnitId(e.target.value);}}>
-                  <option value="">{cs?'Vyberte laboratoř':'Select laboratory'}</option>
+                  <option value="">{copy.actionsUi.selectLab}</option>
                   {labUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}
                 </select>
               </label>
-              <label style={{display:'grid',gap:4}}><span id="lab-assignment-worker-label">{cs?'Pracovník':'Worker'}</span>
+              <label style={{display:'grid',gap:4}}><span id="lab-assignment-worker-label">{copy.actionsUi.worker}</span>
                 <select aria-labelledby="lab-assignment-worker-label" className="input-field" value={selectedWorkerId} onChange={e=>setSelectedWorkerId(e.target.value)} disabled={updating||!selectedUnitId||workersLoading||!!workersError}>
-                  <option value="">{cs?'Fronta bez pracovníka':'Unassigned queue'}</option>
+                  <option value="">{copy.actionsUi.unassignedQueue}</option>
                   {eligibleWorkers.map(worker=><option key={worker.id} value={worker.id}>{worker.displayName}</option>)}
                 </select>
               </label>
-              <label style={{display:'grid',gap:4}}><span id="lab-assignment-reason-label">{cs?'Důvod (povinný)':'Reason (required)'}</span>
+              <label style={{display:'grid',gap:4}}><span id="lab-assignment-reason-label">{copy.actionsUi.reasonRequired}</span>
                 <input aria-labelledby="lab-assignment-reason-label" className="input-field" required minLength={3} disabled={updating} value={reassignReason} onChange={e=>setReassignReason(e.target.value)}/>
               </label>
             </div>
-            {workersLoading&&<p role="status">{cs?'Načítám pracovníky…':'Loading eligible workers…'}</p>}
-            {workersError&&<div><p role="alert">{workersError}</p><button type="button" className="btn btn-secondary" onClick={()=>setWorkersRetry(n=>n+1)}>{cs?'Zkusit znovu':'Retry'}</button></div>}
-            <div><button type="submit" disabled={updating||workersLoading||!!workersError||!selectedUnitId||reassignReason.trim().length<3} className="btn btn-secondary">{updating?(cs?'Ukládám…':'Saving…'):selectedWorkerId?(cs?'Přidělit pracovníkovi':'Assign worker'):(cs?'Zařadit do fronty':'Place in queue')}</button></div>
+            {workersLoading&&<p role="status">{copy.actionsUi.workersLoading}</p>}
+            {workersError&&<div><p role="alert">{workersError}</p><button type="button" className="btn btn-secondary" onClick={()=>setWorkersRetry(n=>n+1)}>{copy.actionsUi.retry}</button></div>}
+            <div><button type="submit" disabled={updating||workersLoading||!!workersError||!selectedUnitId||reassignReason.trim().length<3} className="btn btn-secondary">{updating?copy.actionsUi.saving:selectedWorkerId?copy.actionsUi.assignWorker:copy.actionsUi.placeInQueue}</button></div>
           </form>
         )}
 
@@ -613,7 +613,28 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                   </div>
                 </div>
 
-                {/* Method & Findings Editor */}
+                {analysisData.reportAvailable && (
+                  <div className={styles.approvedBanner} role="status">
+                    <div className={styles.approvedBannerMeta}>
+                      <strong>{copy.report.approvedTitle}</strong>
+                      <span>
+                        {analysisData.approvedAt ? `${copy.report.approvedAt}: ${formatTime(analysisData.approvedAt)}` : ''}
+                        {analysisData.analystName ? ` · ${analysisData.analystName}` : ''}
+                        {analysisData.unitName ? ` · ${analysisData.unitName}` : ''}
+                      </span>
+                    </div>
+                    <Link
+                      className="btn btn-secondary btn-sm"
+                      href={'/events/' + eventId + '/lab/' + analysisId + '/print'}
+                      target={viewAs ? undefined : '_blank'}
+                      rel={viewAs ? undefined : 'noopener noreferrer'}
+                    >
+                      {copy.print}
+                    </Link>
+                  </div>
+                )}
+
+                {/* Method & Findings Editor / Read-only Approved Report */}
                 <div
                   style={{
                     background: 'var(--color-bg-surface)',
@@ -645,50 +666,58 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                     )}
                   </div>
 
-                  <div style={{ marginBottom: '16px' }}>
-                    <label htmlFor="lab-method" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {copy.report.method}
-                    </label>
-                    <textarea id="lab-method"
-                      rows={3}
-                      placeholder={copy.report.methodHint}
-                      value={method}
-                      onChange={(e) => setMethod(e.target.value)}
-                      readOnly={!canEdit}
-                      className="input-field"
-                      style={{ width: '100%', resize: 'vertical' }}
-                    />
-                  </div>
+                  {!canEdit && !analysisData.reportAvailable && !actions?.complete && !actions?.approve ? (
+                    <div className={styles.pendingNotice} role="status">
+                      {copy.report.awaitingApprovalNotice}
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ marginBottom: '16px' }}>
+                        <label htmlFor="lab-method" className={!canEdit ? styles.reportReadLabel : undefined} style={canEdit ? { display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' } : { display: 'block', marginBottom: '4px' }}>
+                          {copy.report.method}
+                        </label>
+                        <textarea id="lab-method"
+                          rows={canEdit ? 3 : Math.max(1, (analysisData.method || '').split('\n').length)}
+                          placeholder={canEdit ? copy.report.methodHint : copy.report.noContentRecorded}
+                          value={canEdit ? method : (analysisData.method ?? '')}
+                          onChange={(e) => setMethod(e.target.value)}
+                          readOnly={!canEdit}
+                          className={canEdit ? 'input-field' : styles.reportReadonlyField}
+                          style={canEdit ? { width: '100%', resize: 'vertical' } : undefined}
+                        />
+                      </div>
 
-                  <div style={{ marginBottom: '16px' }}>
-                    <label htmlFor="lab-findings" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {copy.report.findings}
-                    </label>
-                    <textarea id="lab-findings"
-                      rows={5}
-                      placeholder={copy.report.findingsHint}
-                      value={findings}
-                      onChange={(e) => setFindings(e.target.value)}
-                      readOnly={!canEdit}
-                      className="input-field"
-                      style={{ width: '100%', resize: 'vertical' }}
-                    />
-                  </div>
+                      <div style={{ marginBottom: '16px' }}>
+                        <label htmlFor="lab-findings" className={!canEdit ? styles.reportReadLabel : undefined} style={canEdit ? { display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' } : { display: 'block', marginBottom: '4px' }}>
+                          {copy.report.findings}
+                        </label>
+                        <textarea id="lab-findings"
+                          rows={canEdit ? 5 : Math.max(1, (analysisData.findings || '').split('\n').length)}
+                          placeholder={canEdit ? copy.report.findingsHint : copy.report.noContentRecorded}
+                          value={canEdit ? findings : (analysisData.findings ?? '')}
+                          onChange={(e) => setFindings(e.target.value)}
+                          readOnly={!canEdit}
+                          className={canEdit ? 'input-field' : styles.reportReadonlyField}
+                          style={canEdit ? { width: '100%', resize: 'vertical' } : undefined}
+                        />
+                      </div>
 
-                  <div>
-                    <label htmlFor="lab-conclusion" style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' }}>
-                      {copy.report.conclusion}
-                    </label>
-                    <textarea id="lab-conclusion"
-                      rows={3}
-                      placeholder={copy.report.conclusionHint}
-                      value={conclusion}
-                      onChange={(e) => setConclusion(e.target.value)}
-                      readOnly={!canEdit}
-                      className="input-field"
-                      style={{ width: '100%', resize: 'vertical' }}
-                    />
-                  </div>
+                      <div>
+                        <label htmlFor="lab-conclusion" className={!canEdit ? styles.reportReadLabel : undefined} style={canEdit ? { display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--color-text-dim)', marginBottom: '6px' } : { display: 'block', marginBottom: '4px' }}>
+                          {copy.report.conclusion}
+                        </label>
+                        <textarea id="lab-conclusion"
+                          rows={canEdit ? 3 : Math.max(1, (analysisData.conclusion || '').split('\n').length)}
+                          placeholder={canEdit ? copy.report.conclusionHint : copy.report.noContentRecorded}
+                          value={canEdit ? conclusion : (analysisData.conclusion ?? '')}
+                          onChange={(e) => setConclusion(e.target.value)}
+                          readOnly={!canEdit}
+                          className={canEdit ? 'input-field' : styles.reportReadonlyField}
+                          style={canEdit ? { width: '100%', resize: 'vertical' } : undefined}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -708,7 +737,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                   </div>:
                     item.status==='IN_TRANSIT'&&<p>{copy.sample.pending}</p>}
                   {!viewAs&&!previewInvalid&&item.pendingReceiptTransferId&&<div style={{display:'grid',gap:6}}>
-                    {intakeRestored && (receiptNotes[item.pendingReceiptTransferId] || receiptChecks[item.pendingReceiptTransferId]) && <p role="status" style={{fontSize:12,margin:0}}>{locale==='cs'?'Rozepsané převzetí bylo obnoveno.':locale==='de'?'Der Annahmeentwurf wurde wiederhergestellt.':locale==='pl'?'Przywrócono szkic odbioru.':'Your intake draft was restored.'}</p>}
+                    {intakeRestored && (receiptNotes[item.pendingReceiptTransferId] || receiptChecks[item.pendingReceiptTransferId]) && <p role="status" style={{fontSize:12,margin:0}}>{copy.actionsUi.draftRestored}</p>}
                     <label htmlFor={'sample-condition-'+item.id}>{copy.sample.condition}</label>
                     <textarea id={'sample-condition-'+item.id} className="input-field" rows={2} maxLength={2000} disabled={updating} value={receiptNotes[item.pendingReceiptTransferId]??''} onChange={event=>{const dispatchId=item.pendingReceiptTransferId;if(dispatchId)setReceiptNotes(old=>({...old,[dispatchId]:event.target.value}));}}/>
                     <fieldset disabled={updating} style={{display:'grid',gap:12,minWidth:0,padding:12,border:'1px solid var(--border-default)'}}>
@@ -746,11 +775,11 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
             {activeTab === 'timeline' && (
               <div>
                 <div style={{ marginBottom: '14px', fontSize: '13px', color: 'var(--color-text-dim)' }}>
-                  Activity history and state transitions for analysis{' '}
+                  {copy.loading.timelineIntro}{' '}
                   <strong style={{ color: 'var(--color-text-main)' }}>{analysisData.analysisNumber}</strong>.
                 </div>
                 {timelineLoading ? (
-                  <LoadingState message="Reconstructing laboratory timeline..." />
+                  <LoadingState message={copy.loading.timelineLoading} />
                 ) : (
                   <TimelineView items={timelineItems} />
                 )}

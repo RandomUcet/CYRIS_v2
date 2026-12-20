@@ -133,6 +133,8 @@ describe('court-workspace-model role separation & UI boundaries', () => {
     assert.equal(buildCourtResourceHref(evId, 'forensic_analysis', resId), `/events/${evId}/forensics/${resId}`);
     assert.equal(buildCourtResourceHref(evId, 'medical_encounter', resId), `/events/${evId}/medical/${resId}`);
     assert.equal(buildCourtResourceHref(evId, 'document', resId), `/events/${evId}/documents?document=${resId}`);
+    assert.equal(buildCourtResourceHref(evId, 'person', resId), `/events/${evId}/registry/persons/${resId}`);
+    assert.equal(buildCourtResourceHref(evId, 'organisation', resId), `/events/${evId}/registry/organisations/${resId}`);
   });
 
   it('strips raw UUIDs from human display labels', () => {

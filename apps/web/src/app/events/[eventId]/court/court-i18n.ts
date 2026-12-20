@@ -301,6 +301,25 @@ export const COURT_MESSAGES = {
   'requests.overdue': { cs: 'Po termínu', en: 'Overdue', de: 'Überfällig', pl: 'Po terminie' },
   'requests.filed': { cs: 'Žádost byla odeslána.', en: 'Request filed.', de: 'Anfrage eingereicht.', pl: 'Wniosek został złożony.' },
   'requests.recorded': { cs: 'Odpověď byla doručena do spisu a žadateli.', en: 'Response recorded and delivered to requester.', de: 'Antwort erfasst und an Antragsteller übermittelt.', pl: 'Odpowiedź zapisana i przekazana wnioskodawcy.' },
+  'requests.printReport': { cs: 'Vytisknout zprávu', en: 'Print report', de: 'Bericht drucken', pl: 'Drukuj raport' },
+  'requests.approvedReportHint': {
+    cs: 'Přiložit lze pouze schválenou odbornou zprávu, ke které má žadatel oprávnění.',
+    en: 'Only an approved specialist report accessible to the requester can be attached.',
+    de: 'Es kann nur ein freigegebener Fachbericht angehängt werden, auf den der Antragsteller Zugriff hat.',
+    pl: 'Można załączyć wyłącznie zatwierdzony raport ekspercki dostępny dla wnioskodawcy.',
+  },
+  'requests.revisionChanged': {
+    cs: 'Žádost se změnila. Obnovte přehled a zkontrolujte poslední revizi před odesláním odpovědi.',
+    en: 'Request changed. Refresh and review the latest revision before responding.',
+    de: 'Anfrage wurde geändert. Bitte aktualisieren und die neueste Version prüfen.',
+    pl: 'Wniosek uległ zmianie. Odśwież i sprawdź najnowszą wersję przed udzieleniem odpowiedzi.',
+  },
+  'requests.revisionConflictInline': {
+    cs: 'Revize žádosti se změnila — zrušte odpověď a otevřete ji znovu pro kontrolu aktuální verze.',
+    en: 'Request revision changed — cancel and reopen to review the latest version.',
+    de: 'Die Version der Anfrage hat sich geändert — abbrechen und erneut öffnen.',
+    pl: 'Wersja wniosku zmieniła się — anuluj i otwórz ponownie, aby sprawdzić najnowszą wersję.',
+  },
 
   // Audit & Timeline
   'audit.title': { cs: 'Neměnná auditní historie spisu', en: 'Immutable case audit history', de: 'Unveränderlicher Akten-Auditverlauf', pl: 'Niezmienna historia audytowa sprawy' },
