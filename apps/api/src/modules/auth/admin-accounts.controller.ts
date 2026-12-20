@@ -53,6 +53,13 @@ export class AdminAccountsController {
     return this.accounts.list(parsed.data);
   }
 
+  @Get(':userId')
+  @RequirePermission(Permissions.PLATFORM_MANAGE, PermissionScopes.PLATFORM)
+  async detail(@Param('userId', ParseUUIDPipe) userId: string, @CurrentUser() actor: AuthenticatedUser) {
+    await this.assertPlatformManage(actor);
+    return this.accounts.getDetail(userId);
+  }
+
   @Post()
   @RequirePermission(Permissions.PLATFORM_MANAGE, PermissionScopes.PLATFORM)
   @Header('Cache-Control', 'no-store')

@@ -99,3 +99,42 @@ test('AdminAccountsManager COPY covers cs, en, de, pl with full key parity', () 
     assert.deepEqual(keysByLocale.get(locale), enKeys, `Key mismatch in locale ${locale}`);
   }
 });
+
+test('admin users workspace integrates RecordInspector, mobile cards, clear filters, and 4-locale copy without window.confirm', () => {
+  assert.match(src, /<RecordInspector\b/);
+  assert.match(src, /apiClient\s*\.getAdminAccount\(/);
+  assert.match(src, /compact=\{\{/);
+  assert.match(src, /clearFilters/);
+
+  const files = [
+    ['PlatformAdministrators.tsx', '../components/admin/PlatformAdministrators.tsx'],
+    ['TeamPreviewAccess.tsx', '../components/admin/TeamPreviewAccess.tsx'],
+    ['LdapTeamAssignments.tsx', '../components/admin/LdapTeamAssignments.tsx'],
+    ['admin/users/page.tsx', '../app/admin/users/page.tsx'],
+  ];
+  for (const [name, rel] of files) {
+    const code = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const result = ts.transpileModule(code, {
+      fileName: name,
+      compilerOptions: {
+        jsx: ts.JsxEmit.Preserve,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+      reportDiagnostics: true,
+    });
+    const errors = (result.diagnostics ?? []).filter(
+      (d) => d.category === ts.DiagnosticCategory.Error
+    );
+    assert.equal(errors.length, 0, `${name}: ${errors.map((e) => e.messageText).join('\n')}`);
+    assert.doesNotMatch(code, /window\.confirm\(/, `${name} must not use window.confirm`);
+    if (name !== 'admin/users/page.tsx') {
+      for (const locale of ['cs', 'en', 'de', 'pl']) {
+        assert.match(code, new RegExp(`\\b${locale}:\\s*\\{`), `${name} missing locale ${locale}`);
+      }
+    } else {
+      assert.doesNotMatch(code, /<LocalTestAccounts\b/, 'admin/users/page.tsx must not duplicate LocalTestAccounts');
+      assert.match(code, /compact=\{\{/);
+    }
+  }
+});

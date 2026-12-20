@@ -188,6 +188,34 @@ export interface AdminAccountSummary {
   createdAt: string;
 }
 
+export interface AdminAccountMembershipUnit {
+  id: string;
+  name: string;
+}
+
+export interface AdminAccountMembershipRole {
+  id: string;
+  name: string;
+  slug: string;
+  unitId: string | null;
+  unitName: string | null;
+}
+
+export interface AdminAccountMembershipDetail {
+  membershipId: string;
+  eventId: string;
+  eventName: string;
+  eventStatus: string;
+  status: string;
+  joinedAt: string;
+  units: AdminAccountMembershipUnit[];
+  roles: AdminAccountMembershipRole[];
+}
+
+export interface AdminAccountDetail extends AdminAccountSummary {
+  memberships: AdminAccountMembershipDetail[];
+}
+
 export interface AdminAccountListResponse {
   items: AdminAccountSummary[];
   total: number;

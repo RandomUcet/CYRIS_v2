@@ -89,6 +89,9 @@ export interface AdminUsersCopy {
   cancel: string;
   startPreview: string;
   accountsTab: string;
+  confirmActionTitle: string;
+  confirmAction: string;
+  compactListLabel: string;
 }
 
 const COPY: Record<AdminLocale, AdminUsersCopy> = {
@@ -181,6 +184,9 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     cancel: 'Zrušit',
     startPreview: 'Spustit náhled',
     accountsTab: 'Lokální a platformní účty',
+    confirmActionTitle: 'Potvrdit akci',
+    confirmAction: 'Potvrdit',
+    compactListLabel: 'Seznam účastníků',
   },
   en: {
     pageTitle: 'Users & access',
@@ -271,6 +277,9 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     cancel: 'Cancel',
     startPreview: 'Start preview',
     accountsTab: 'Local & platform accounts',
+    confirmActionTitle: 'Confirm action',
+    confirmAction: 'Confirm',
+    compactListLabel: 'Participant list',
   },
   de: {
     pageTitle: 'Benutzer & Zugriffe',
@@ -361,6 +370,9 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     cancel: 'Abbrechen',
     startPreview: 'Vorschau starten',
     accountsTab: 'Lokale & Plattformkonten',
+    confirmActionTitle: 'Aktion bestätigen',
+    confirmAction: 'Bestätigen',
+    compactListLabel: 'Teilnehmerliste',
   },
   pl: {
     pageTitle: 'Użytkownicy i dostępy',
@@ -451,6 +463,9 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     cancel: 'Anuluj',
     startPreview: 'Uruchom podgląd',
     accountsTab: 'Konta lokalne i platformowe',
+    confirmActionTitle: 'Potwierdź akcję',
+    confirmAction: 'Potwierdź',
+    compactListLabel: 'Lista uczestników',
   },
 };
 

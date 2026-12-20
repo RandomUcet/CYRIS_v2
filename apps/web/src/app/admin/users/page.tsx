@@ -6,7 +6,6 @@ import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import type { MembershipResponse, RoleResponse } from '@cyris/contracts';
 import { LdapTeamAssignments } from '@/components/admin/LdapTeamAssignments';
 import { PlatformAdministrators } from '@/components/admin/PlatformAdministrators';
-import { LocalTestAccounts } from '@/components/admin/LocalTestAccounts';
 import { AdminAccountsManager } from '@/components/admin/AdminAccountsManager';
 import { TeamPreviewAccess } from '@/components/admin/TeamPreviewAccess';
 import { AppShell } from '@/components/layout/AppShell';
@@ -27,8 +26,6 @@ export default function AdminUsersPage() {
   const { currentEvent, events, selectEvent, loadingEvents } = useEvent();
   const { formatDate, formatTime, locale, t } = usePreferences();
   const copy = getAdminUsersCopy(locale);
-  const cs = locale === 'cs';
-  const tr = (cz: string, en: string) => (cs ? cz : en);
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
@@ -56,6 +53,10 @@ export default function AdminUsersPage() {
   const [roleCatalogLoading, setRoleCatalogLoading] = useState(false);
   const [reason, setReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [roleFilter, setRoleFilter] = useState('');
@@ -155,6 +156,9 @@ export default function AdminUsersPage() {
   useDialogAccessibility(Boolean(roleTarget && rosterReady && canManageRoles), () => {
     if (!changingRole) setRoleTarget(null);
   });
+  useDialogAccessibility(Boolean(confirmDialog), () => {
+    if (!changingRole && !activating) setConfirmDialog(null);
+  });
   useEffect(() => {
     let active = true;
     setCommandRole(null);
@@ -211,10 +215,9 @@ export default function AdminUsersPage() {
       !duplicateGrant &&
       (!roleUnit || roleTarget.units.some((unit) => unit.id === roleUnit))
   );
-  async function changeMemberRole(assignmentId?: string) {
+  async function executeMemberRoleChange(assignmentId?: string) {
     if (!roleTarget || !canManageRoles || !rosterReady || mutationBusy || roleTarget.eventId !== eventId || scopeRef.current !== scope) return;
     if (assignmentId ? !roleTarget.roles.some(role=>role.assignmentId===assignmentId) : !canAssignRole) return;
-    if (assignmentId && !window.confirm(copy.confirmRevokeRole)) return;
     const token = beginOperation();
     if (!token) return;
     setChangingRole(true);
@@ -236,40 +239,57 @@ export default function AdminUsersPage() {
     }
   }
 
+  function changeMemberRole(assignmentId?: string) {
+    if (!roleTarget || !canManageRoles || !rosterReady || mutationBusy || roleTarget.eventId !== eventId || scopeRef.current !== scope) return;
+    if (assignmentId ? !roleTarget.roles.some(role=>role.assignmentId===assignmentId) : !canAssignRole) return;
+    if (assignmentId) {
+      setConfirmDialog({
+        message: copy.confirmRevokeRole,
+        onConfirm: () => executeMemberRoleChange(assignmentId),
+      });
+      return;
+    }
+    void executeMemberRoleChange();
+  }
+
   function commandControl(member: MembershipResponse) {
     if (!rosterReady || !canManageCommand || !commandRole || commandRole.eventId !== member.eventId || ['CLOSED', 'ARCHIVED'].includes(currentEvent?.status ?? '')) return null;
     const grant = member.roles.find((role) => role.id === commandRole.id && !role.unitId);
     if (!grant && (!member.units.some((unit) => unit.slug === 'juniorsky-krizovy-stab') || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE')) return null;
     const label = grant ? copy.removeCommandRole : copy.grantCommandRole;
-    async function changeRole() {
+    function requestRoleChange() {
       if (mutationBusy || !commandRole || member.eventId !== eventId || scopeRef.current !== scope) return;
-      const target = rosterIdentityLabel(member.user, copy.unnamedAccount);
+      const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
       const operation = grant ? copy.confirmRevokeCommand : copy.confirmGrantCommand;
-      if (!window.confirm(operation + target + ' · ' + (currentEvent?.name ?? member.eventId) + '?')) return;
-      const token = beginOperation();
-      if (!token) return;
-      setChangingRole(true);
-      setActionError(null);
-      try {
-        const result = grant?.assignmentId
-          ? await apiClient.revokeRole(member.eventId, grant.assignmentId)
-          : await apiClient.assignRole(member.eventId, { roleId: commandRole.id, membershipId: member.id });
-        if (scopeRef.current !== scope) return;
-        if (result.ok) {
-          setRevision((value) => value + 1);
-          if (member.userId === currentUser?.user.id) void refreshSession();
-        } else {
-          setActionError(result.error || copy.roleUpdateFailed);
-        }
-      } catch (err) {
-        if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.roleUpdateFailed);
-      } finally {
-        finishOperation(token);
-        setChangingRole(false);
-      }
+      setConfirmDialog({
+        message: operation + targetName + ' · ' + (currentEvent?.name ?? member.eventId) + '?',
+        onConfirm: async () => {
+          const token = beginOperation();
+          if (!token) return;
+          setChangingRole(true);
+          setActionError(null);
+          try {
+            const result = grant?.assignmentId
+              ? await apiClient.revokeRole(member.eventId, grant.assignmentId)
+              : await apiClient.assignRole(member.eventId, { roleId: commandRole.id, membershipId: member.id });
+            if (scopeRef.current !== scope) return;
+            if (result.ok) {
+              setRevision((value) => value + 1);
+              if (member.userId === currentUser?.user.id) void refreshSession();
+            } else {
+              setActionError(result.error || copy.roleUpdateFailed);
+            }
+          } catch (err) {
+            if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.roleUpdateFailed);
+          } finally {
+            finishOperation(token);
+            setChangingRole(false);
+          }
+        },
+      });
     }
     return (
-      <button className="btn btn-secondary" disabled={mutationBusy || Boolean(grant && !grant.assignmentId)} onClick={changeRole}>
+      <button className="btn btn-secondary" disabled={mutationBusy || Boolean(grant && !grant.assignmentId)} onClick={requestRoleChange}>
         {label}
       </button>
     );
@@ -329,50 +349,54 @@ export default function AdminUsersPage() {
     }
   };
 
-  async function activate(member: MembershipResponse) {
+  function activate(member: MembershipResponse) {
     if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
     const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
-    const msg = copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId);
-    if (!window.confirm(tr(msg, msg))) return;
-    const token = beginOperation();
-    if (!token) return;
-    setActivating(member.id);
-    setActionError(null);
-    try {
-      const result = await apiClient.activateMembership(member.eventId, member.id);
-      if (scopeRef.current !== scope) return;
-      if (result.ok) setRevision((value) => value + 1);
-      else setActionError(result.error || copy.activateError);
-    } catch (err) {
-      if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.activateError);
-    } finally {
-      finishOperation(token);
-      setActivating(null);
-    }
+    setConfirmDialog({
+      message: copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId),
+      onConfirm: async () => {
+        const token = beginOperation();
+        if (!token) return;
+        setActivating(member.id);
+        setActionError(null);
+        try {
+          const result = await apiClient.activateMembership(member.eventId, member.id);
+          if (scopeRef.current !== scope) return;
+          if (result.ok) setRevision((value) => value + 1);
+          else setActionError(result.error || copy.activateError);
+        } catch (err) {
+          if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.activateError);
+        } finally {
+          finishOperation(token);
+          setActivating(null);
+        }
+      },
+    });
   }
 
-  async function pauseMembership(member: MembershipResponse) {
+  function pauseMembership(member: MembershipResponse) {
     if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
     const name = rosterIdentityLabel(member.user, copy.unnamedAccount);
-    const pauseConfirm = cs
-      ? `Pozastavit členství uživatele ${name} v operaci ${currentEvent?.name ?? ''}? Účet CYRIS zůstane aktivní.`
-      : copy.confirmPause(name, currentEvent?.name ?? '');
-    if (!window.confirm(pauseConfirm)) return;
-    const token = beginOperation();
-    if (!token) return;
-    setActivating(member.id);
-    setActionError(null);
-    try {
-      const result = await apiClient.deactivateMembership(member.eventId,member.id);
-      if (scopeRef.current !== scope) return;
-      if (!result.ok) throw new Error(result.error || copy.pauseError);
-      setRevision((value) => value + 1);
-    } catch (err) {
-      if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.pauseError);
-    } finally {
-      finishOperation(token);
-      setActivating(null);
-    }
+    setConfirmDialog({
+      message: copy.confirmPause(name, currentEvent?.name ?? ''),
+      onConfirm: async () => {
+        const token = beginOperation();
+        if (!token) return;
+        setActivating(member.id);
+        setActionError(null);
+        try {
+          const result = await apiClient.deactivateMembership(member.eventId,member.id);
+          if (scopeRef.current !== scope) return;
+          if (!result.ok) throw new Error(result.error || copy.pauseError);
+          setRevision((value) => value + 1);
+        } catch (err) {
+          if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.pauseError);
+        } finally {
+          finishOperation(token);
+          setActivating(null);
+        }
+      },
+    });
   }
 
   function renderRosterActions(member: MembershipResponse) {
@@ -530,7 +554,7 @@ export default function AdminUsersPage() {
             </button>
           )}
         </div>
-        {tab !== 'accounts' && (
+        {(tab === 'participants' || tab === 'ldap') && (
         <div className="roster-toolbar">
           <label className="roster-event-label">
             {copy.operationLabel}
@@ -627,9 +651,6 @@ export default function AdminUsersPage() {
         {isPlatformAdmin && tab==='admins' && currentUser && (
           <>
             <PlatformAdministrators actorId={currentUser.user.id} onChanged={() => setRevision((value) => value + 1)} />
-            {!viewAs && eventId && (
-              <LocalTestAccounts key={scopeKey} eventId={eventId} eventName={currentEvent?.name ?? eventId} onChanged={() => setRevision((v) => v + 1)} />
-            )}
             <TeamPreviewAccess />
           </>
         )}
@@ -683,6 +704,51 @@ export default function AdminUsersPage() {
                   pageResetKey={JSON.stringify([scopeKey, query, status, team, roleFilter, revision])}
                   emptyTitle={copy.noParticipants}
                   emptyDescription={filtersActive ? copy.tryDiffFilter : copy.noParticipantsYet}
+                  compact={{
+                    label: copy.compactListLabel,
+                    renderRow: (member) => (
+                      <div style={{ display: 'grid', gap: 6, padding: 12, border: '1px solid var(--border-subtle)', borderRadius: 4, background: 'var(--bg-surface)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ display: 'block', overflowWrap: 'anywhere' }}>
+                              {member.user?.displayName || member.user?.email || copy.unnamedAccount}
+                            </strong>
+                            <small style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+                              {member.user?.email?.endsWith('@test.cyris.invalid') ? copy.localTempAccount : member.user?.email}
+                            </small>
+                          </div>
+                          <span className={`roster-status ${rosterStatus(member) === 'ACTIVE' ? 'is-active' : ''}`}>
+                            {rosterStatus(member) === 'ACCOUNT_UNAVAILABLE'
+                              ? copy.accountUnavailable
+                              : rosterStatus(member) === 'ACTIVE'
+                                ? copy.active
+                                : copy.inactiveMembership}
+                          </span>
+                        </div>
+                        {member.units.length > 0 && (
+                          <div className={`roster-tags ${styles.tagList}`}>
+                            {member.units.map((unit) => <span key={unit.id}>{unit.name}</span>)}
+                          </div>
+                        )}
+                        {member.roles.length > 0 && (
+                          <div className={`roster-tags ${styles.tagList}`}>
+                            {member.roles.map((role) => (
+                              <span key={`${role.id}:${role.unitId ?? ''}`}>
+                                {labelRole(role)}
+                                {role.unitId ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? copy.inactiveTeam}` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                          <small style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                            {formatDate(member.joinedAt)}
+                          </small>
+                          {renderRosterActions(member)}
+                        </div>
+                      </div>
+                    ),
+                  }}
                 />
               </>
             )}
@@ -842,6 +908,47 @@ export default function AdminUsersPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {confirmDialog && (
+        <div className="modal-backdrop">
+          <div className="modal-dialog" role="alertdialog" aria-modal="true" aria-labelledby="users-confirm-title" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <h2 id="users-confirm-title">{copy.confirmActionTitle}</h2>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={changingRole || Boolean(activating)}
+                onClick={() => setConfirmDialog(null)}
+                aria-label={copy.cancel}
+              >
+                ×
+              </button>
+            </div>
+            <p>{confirmDialog.message}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={changingRole || Boolean(activating)}
+                onClick={() => setConfirmDialog(null)}
+              >
+                {copy.cancel}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={changingRole || Boolean(activating)}
+                onClick={() => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  void action();
+                }}
+              >
+                {copy.confirmAction}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </AppShell>

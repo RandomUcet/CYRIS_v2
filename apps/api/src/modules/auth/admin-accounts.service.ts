@@ -12,6 +12,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNotNull,
   isNull,
   ne,
@@ -34,8 +35,11 @@ import {
 import { Permissions, PermissionScopes, generateId } from '@cyris/shared';
 import type {
   AdminAccountCredentialResponse,
+  AdminAccountDetail,
   AdminAccountListQuery,
   AdminAccountListResponse,
+  AdminAccountMembershipRole,
+  AdminAccountMembershipUnit,
   AdminAccountSummary,
   AssignAdminAccountMembership,
   CreateAdminLocalAccount,
@@ -220,6 +224,93 @@ export class AdminAccountsService {
       total: totalCount,
       page: effectivePage,
       pageSize: query.pageSize,
+    };
+  }
+
+  async getDetail(userId: string): Promise<AdminAccountDetail> {
+    const summary = await this.loadSummary(this.db.client, userId);
+    if (!summary) {
+      throw new NotFoundException('Account not found');
+    }
+
+    const membershipRows = await this.db.client
+      .select({
+        membershipId: eventMemberships.id,
+        eventId: eventMemberships.eventId,
+        eventName: events.name,
+        eventStatus: events.status,
+        status: eventMemberships.status,
+        createdAt: eventMemberships.createdAt,
+      })
+      .from(eventMemberships)
+      .innerJoin(events, eq(eventMemberships.eventId, events.id))
+      .where(eq(eventMemberships.userId, userId))
+      .orderBy(desc(eventMemberships.createdAt), asc(events.name));
+
+    const membershipIds = membershipRows.map((row) => row.membershipId);
+    const unitsByMembership = new Map<string, AdminAccountMembershipUnit[]>();
+    const rolesByMembership = new Map<string, AdminAccountMembershipRole[]>();
+
+    if (membershipIds.length > 0) {
+      const [unitRows, roleRows] = await Promise.all([
+        this.db.client
+          .select({
+            membershipId: membershipUnitAssignments.membershipId,
+            id: organizationalUnits.id,
+            name: organizationalUnits.name,
+          })
+          .from(membershipUnitAssignments)
+          .innerJoin(organizationalUnits, eq(membershipUnitAssignments.unitId, organizationalUnits.id))
+          .where(inArray(membershipUnitAssignments.membershipId, membershipIds))
+          .orderBy(asc(organizationalUnits.name)),
+        this.db.client
+          .select({
+            membershipId: roleAssignments.membershipId,
+            id: roles.id,
+            name: roles.name,
+            slug: roles.slug,
+            unitId: roleAssignments.unitId,
+            unitName: organizationalUnits.name,
+          })
+          .from(roleAssignments)
+          .innerJoin(roles, eq(roleAssignments.roleId, roles.id))
+          .leftJoin(organizationalUnits, eq(roleAssignments.unitId, organizationalUnits.id))
+          .where(inArray(roleAssignments.membershipId, membershipIds))
+          .orderBy(asc(roles.name)),
+      ]);
+
+      for (const row of unitRows) {
+        const list = unitsByMembership.get(row.membershipId) ?? [];
+        list.push({ id: row.id, name: row.name });
+        unitsByMembership.set(row.membershipId, list);
+      }
+
+      for (const row of roleRows) {
+        if (!row.membershipId) continue;
+        const list = rolesByMembership.get(row.membershipId) ?? [];
+        list.push({
+          id: row.id,
+          name: row.name,
+          slug: row.slug,
+          unitId: row.unitId ?? null,
+          unitName: row.unitName ?? null,
+        });
+        rolesByMembership.set(row.membershipId, list);
+      }
+    }
+
+    return {
+      ...summary,
+      memberships: membershipRows.map((row) => ({
+        membershipId: row.membershipId,
+        eventId: row.eventId,
+        eventName: row.eventName,
+        eventStatus: row.eventStatus,
+        status: row.status,
+        joinedAt: row.createdAt.toISOString(),
+        units: unitsByMembership.get(row.membershipId) ?? [],
+        roles: rolesByMembership.get(row.membershipId) ?? [],
+      })),
     };
   }
 

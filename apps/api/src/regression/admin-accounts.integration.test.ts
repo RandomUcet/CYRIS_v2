@@ -1,12 +1,13 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import {
   auditEvents,
@@ -60,12 +61,15 @@ test(
     const service = new AdminAccountsService(database, audit, localProvider, fakeSessions);
     const controller = new AdminAccountsController(service, auth);
 
-    const suffix = generateId().slice(0, 8);
+    const suffix = randomBytes(6).toString('hex');
     const createdUserIds: string[] = [];
     const eventId = generateId();
     const roleId = generateId();
     const platformRoleId = generateId();
     const unitId = generateId();
+    const event2Id = generateId();
+    const role2Id = generateId();
+    const unit2Id = generateId();
 
     const adminUser: AuthenticatedUser = {
       id: generateId(),
@@ -105,29 +109,60 @@ test(
         providerSubject: `uid=${suffix},dc=cylab,dc=local`,
       });
 
-      await db.insert(events).values({
-        id: eventId,
-        name: `Account Lifecycle Exercise ${suffix}`,
-        slug: `acct-ex-${suffix}`,
-        status: 'ACTIVE',
-      });
-      await db.insert(organizationalUnits).values({
-        id: unitId,
-        eventId,
-        name: 'Team Alpha',
-        slug: `alpha-${suffix}`,
-      });
-      await db.insert(roles).values({
-        id: roleId,
-        eventId,
-        name: 'Operator',
-        slug: `operator-${suffix}`,
-      });
-      await db.insert(rolePermissions).values({
-        roleId,
-        permissionKey: Permissions.EVENT_READ,
-        scope: PermissionScopes.EVENT,
-      });
+      await db.insert(events).values([
+        {
+          id: eventId,
+          name: `Account Lifecycle Exercise ${suffix}`,
+          slug: `acct-ex-${suffix}`,
+          status: 'ACTIVE',
+        },
+        {
+          id: event2Id,
+          name: `Second Exercise ${suffix}`,
+          slug: `acct-ex2-${suffix}`,
+          status: 'ACTIVE',
+        },
+      ]);
+      await db.insert(organizationalUnits).values([
+        {
+          id: unitId,
+          eventId,
+          name: 'Team Alpha',
+          slug: `alpha-${suffix}`,
+        },
+        {
+          id: unit2Id,
+          eventId: event2Id,
+          name: 'Team Bravo',
+          slug: `bravo-${suffix}`,
+        },
+      ]);
+      await db.insert(roles).values([
+        {
+          id: roleId,
+          eventId,
+          name: 'Operator',
+          slug: `operator-${suffix}`,
+        },
+        {
+          id: role2Id,
+          eventId: event2Id,
+          name: 'Analyst',
+          slug: `analyst-${suffix}`,
+        },
+      ]);
+      await db.insert(rolePermissions).values([
+        {
+          roleId,
+          permissionKey: Permissions.EVENT_READ,
+          scope: PermissionScopes.EVENT,
+        },
+        {
+          roleId: role2Id,
+          permissionKey: Permissions.EVENT_READ,
+          scope: PermissionScopes.EVENT,
+        },
+      ]);
 
       await db.insert(roles).values({
         id: platformRoleId,
@@ -349,7 +384,7 @@ test(
         ConflictException
       );
 
-      // 7. Assign existing account to exercise + reject duplicate role+unit grant
+      // 7. Assign existing account to two separate exercises + reject duplicate role+unit grant + verify detail isolation
       const assigned = await controller.assignMembership(
         tempCreated.account.id,
         AssignAdminAccountMembershipSchema.parse({ eventId, roleId, unitId }),
@@ -360,6 +395,32 @@ test(
         () => controller.assignMembership(tempCreated.account.id, { eventId, roleId, unitId }, adminUser),
         ConflictException
       );
+
+      const assignedSecond = await controller.assignMembership(
+        tempCreated.account.id,
+        AssignAdminAccountMembershipSchema.parse({ eventId: event2Id, roleId: role2Id, unitId: unit2Id }),
+        adminUser
+      );
+      assert.equal(assignedSecond.membershipCount, 2);
+
+      const detail = await controller.detail(tempCreated.account.id, adminUser);
+      assert.equal(detail.id, tempCreated.account.id);
+      assert.equal(detail.memberships.length, 2);
+      const m1 = detail.memberships.find((m) => m.eventId === eventId);
+      const m2 = detail.memberships.find((m) => m.eventId === event2Id);
+      assert.ok(m1 && m2);
+      assert.equal(m1.eventName, `Account Lifecycle Exercise ${suffix}`);
+      assert.deepEqual(m1.units.map((u) => u.name), ['Team Alpha']);
+      assert.equal(m1.roles[0]?.name, 'Operator');
+      assert.equal(m1.roles[0]?.unitName, 'Team Alpha');
+      assert.equal(m2.eventName, `Second Exercise ${suffix}`);
+      assert.deepEqual(m2.units.map((u) => u.name), ['Team Bravo']);
+      assert.equal(m2.roles[0]?.name, 'Analyst');
+      assert.equal(m2.roles[0]?.unitName, 'Team Bravo');
+
+      await assert.rejects(() => controller.detail(tempCreated.account.id, regularUser), ForbiddenException);
+      await assert.rejects(() => controller.detail(previewUser.id, adminUser), NotFoundException);
+      await assert.rejects(() => controller.detail(generateId(), adminUser), NotFoundException);
 
       // 8. List filtering & exclusion of preview accounts + no artificial cap
       const filteredLocal = await controller.list(
@@ -473,34 +534,76 @@ test(
         passwordHash: await localProvider.hashPassword(`synthetic-local-guard-${suffix}`),
       });
 
-      // Cannot make sole active permanent platform admin temporary (self or via temp admin)
-      await assert.rejects(
-        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, adminUser),
-        ConflictException
-      );
-      await assert.rejects(
-        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, tempAdminActor),
-        ConflictException
-      );
-      // Cannot disable sole active permanent platform admin even when another temporary admin exists
-      await assert.rejects(
-        () => controller.update(adminUser.id, { status: 'DISABLED' }, tempAdminActor),
-        ConflictException
-      );
-      // Temp admin can still adjust its own temporary lifetime when a permanent admin remains
-      const adjustedTempAdmin = await controller.update(
-        tempAdmin.account.id,
-        { validityMode: 'TEMPORARY', validHours: 12 },
-        tempAdminActor
-      );
-      assert.equal(adjustedTempAdmin.validity, 'TEMPORARY');
-      // Non-admin actor is rejected
-      await assert.rejects(
-        () => controller.update(adminUser.id, { status: 'DISABLED' }, regularUser),
-        ForbiddenException
-      );
+      // In shared CI databases, earlier tests may leave other active permanent platform admins.
+      // Temporarily disable them for the sole-permanent-admin assertions and restore unconditionally.
+      const preExistingAdmins = await db
+        .select({ id: users.id })
+        .from(users)
+        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+        .where(
+          and(
+            ne(users.id, adminUser.id),
+            eq(users.status, 'ACTIVE'),
+            isNull(users.testExpiresAt),
+            isNull(previewTeamAccounts.userId),
+            sql`exists (
+              select 1 from role_assignments a
+              join roles r on r.id = a.role_id
+              join role_permissions p on p.role_id = r.id
+              where a.user_id = users.id
+                and a.membership_id is null
+                and a.unit_id is null
+                and r.event_id is null
+                and p.permission_key = ${Permissions.PLATFORM_MANAGE}
+                and p.scope = ${PermissionScopes.PLATFORM}
+            )`
+          )
+        );
+      const preExistingAdminIds = preExistingAdmins.map((row) => row.id);
+      if (preExistingAdminIds.length > 0) {
+        await db
+          .update(users)
+          .set({ status: 'DISABLED' })
+          .where(inArray(users.id, preExistingAdminIds));
+      }
+
+      try {
+        // Cannot make sole active permanent platform admin temporary (self or via temp admin)
+        await assert.rejects(
+          () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, adminUser),
+          ConflictException
+        );
+        await assert.rejects(
+          () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, tempAdminActor),
+          ConflictException
+        );
+        // Cannot disable sole active permanent platform admin even when another temporary admin exists
+        await assert.rejects(
+          () => controller.update(adminUser.id, { status: 'DISABLED' }, tempAdminActor),
+          ConflictException
+        );
+        // Temp admin can still adjust its own temporary lifetime when a permanent admin remains
+        const adjustedTempAdmin = await controller.update(
+          tempAdmin.account.id,
+          { validityMode: 'TEMPORARY', validHours: 12 },
+          tempAdminActor
+        );
+        assert.equal(adjustedTempAdmin.validity, 'TEMPORARY');
+        // Non-admin actor is rejected
+        await assert.rejects(
+          () => controller.update(adminUser.id, { status: 'DISABLED' }, regularUser),
+          ForbiddenException
+        );
+      } finally {
+        if (preExistingAdminIds.length > 0) {
+          await db
+            .update(users)
+            .set({ status: 'ACTIVE' })
+            .where(inArray(users.id, preExistingAdminIds));
+        }
+      }
     } finally {
-      await db.delete(events).where(eq(events.id, eventId)).catch(() => undefined);
+      await db.delete(events).where(inArray(events.id, [eventId, event2Id])).catch(() => undefined);
       await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
       await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);
       await closeDatabaseConnection();
@@ -528,7 +631,7 @@ test(
     const localProvider = new LocalIdentityProvider(database);
     const service = new AdminAccountsService(database, audit, localProvider, sessions);
 
-    const suffix = generateId().slice(0, 8);
+    const suffix = randomBytes(6).toString('hex');
     const adminId = generateId();
     const platformRoleId = generateId();
     const createdUserIds: string[] = [adminId];
@@ -556,16 +659,53 @@ test(
         userId: adminId,
       });
 
+      const redisEventId = generateId();
+      const redisUnitId = generateId();
+      const redisRoleId = generateId();
+      await db.insert(events).values({
+        id: redisEventId,
+        name: `Redis Lifecycle Exercise ${suffix}`,
+        slug: `redis-ex-${suffix}`,
+        status: 'ACTIVE',
+      });
+      await db.insert(organizationalUnits).values({
+        id: redisUnitId,
+        eventId: redisEventId,
+        name: 'Team Redis',
+        slug: `team-redis-${suffix}`,
+      });
+      await db.insert(roles).values({
+        id: redisRoleId,
+        eventId: redisEventId,
+        name: 'Responder',
+        slug: `responder-${suffix}`,
+      });
+      await db.insert(rolePermissions).values({
+        roleId: redisRoleId,
+        permissionKey: Permissions.EVENT_READ,
+        scope: PermissionScopes.EVENT,
+      });
+
       const created = await service.createLocal(
         CreateAdminLocalAccountSchema.parse({
           email: `redis-user-${suffix}@example.invalid`,
           displayName: `Redis User ${suffix}`,
-          validHours: 24,
+          validHours: 72,
+          eventId: redisEventId,
+          unitId: redisUnitId,
+          roleId: redisRoleId,
         }),
         adminId
       );
       createdUserIds.push(created.account.id);
       assert.equal(created.account.validity, 'TEMPORARY');
+      assert.equal(created.account.membershipCount, 1);
+
+      const initialAuth = await localProvider.authenticate({
+        identifier: created.account.email,
+        secret: created.password,
+      });
+      assert.equal(initialAuth?.userId, created.account.id);
 
       // Explicit revoke-sessions invalidates live Redis session
       const session1 = await sessions.createSession(created.account.id);
@@ -573,18 +713,37 @@ test(
       await service.revokeSessions(created.account.id, adminId);
       assert.equal(await sessions.validateSession(session1), null);
 
-      // Disable invalidates live Redis session
+      // Disable invalidates live Redis session and blocks local authentication
       const session2 = await sessions.createSession(created.account.id);
       assert.ok(await sessions.validateSession(session2));
       await service.updateAccount(created.account.id, { status: 'DISABLED' }, adminId);
       assert.equal(await sessions.validateSession(session2), null);
+      assert.equal(
+        await localProvider.authenticate({
+          identifier: created.account.email,
+          secret: created.password,
+        }),
+        null
+      );
 
-      // Reactivate + reset password invalidates live Redis session
+      // Reactivate restores access; reset password invalidates session, rejects old secret, accepts new secret
       await service.updateAccount(created.account.id, { status: 'ACTIVE' }, adminId);
       const session3 = await sessions.createSession(created.account.id);
       assert.ok(await sessions.validateSession(session3));
-      await service.resetPassword(created.account.id, adminId);
+      const reset = await service.resetPassword(created.account.id, adminId);
       assert.equal(await sessions.validateSession(session3), null);
+      assert.equal(
+        await localProvider.authenticate({
+          identifier: created.account.email,
+          secret: created.password,
+        }),
+        null
+      );
+      const newAuth = await localProvider.authenticate({
+        identifier: created.account.email,
+        secret: reset.password,
+      });
+      assert.equal(newAuth?.userId, created.account.id);
 
       const userAudits = await db
         .select({ action: auditEvents.action })
@@ -596,6 +755,8 @@ test(
       assert.ok(actions.has('auth.account.disabled'));
       assert.ok(actions.has('auth.account.activated'));
       assert.ok(actions.has('auth.local_account.password_reset'));
+
+      await db.delete(events).where(eq(events.id, redisEventId)).catch(() => undefined);
     } finally {
       await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
       await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);

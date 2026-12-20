@@ -1,5 +1,5 @@
 import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult,MaintenanceAction} from '@cyris/contracts';
-import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated,AdminAccountListQuery,AdminAccountListResponse,CreateAdminLocalAccount,AdminAccountCredentialResponse,UpdateAdminAccount,AdminAccountSummary,AssignAdminAccountMembership} from '@cyris/contracts';
+import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated,AdminAccountListQuery,AdminAccountListResponse,CreateAdminLocalAccount,AdminAccountCredentialResponse,UpdateAdminAccount,AdminAccountSummary,AdminAccountDetail,AssignAdminAccountMembership} from '@cyris/contracts';
 import type {ExerciseTeamSetupInput,ExerciseInjectSetupInput} from '@cyris/contracts';
 import type {ExercisePhaseSetupInput} from '@cyris/contracts';
 import type {ExerciseObserverHistory} from '@cyris/contracts';
@@ -223,6 +223,9 @@ export class CyrisApiClient {
     if (query.page) params.set('page', String(query.page));
     if (query.pageSize) params.set('pageSize', String(query.pageSize));
     return this.fetchJson<AdminAccountListResponse>(`/admin/accounts${params.size ? '?' + params : ''}`, signal);
+  }
+  getAdminAccount(userId: string, signal?: AbortSignal) {
+    return this.fetchJson<AdminAccountDetail>(`/admin/accounts/${encodeURIComponent(userId)}`, signal);
   }
   createAdminLocalAccount(input: CreateAdminLocalAccount) {
     return this.postJson<AdminAccountCredentialResponse>('/admin/accounts', input);
