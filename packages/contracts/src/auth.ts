@@ -93,7 +93,7 @@ export const CreateAdminLocalAccountSchema = z
   .object({
     email: z.string().trim().email().max(255),
     displayName: z.string().trim().min(3).max(100),
-    validityMode: AdminAccountValidityModeSchema,
+    validityMode: AdminAccountValidityModeSchema.default('TEMPORARY'),
     validHours: z.number().int().min(1).max(8760).optional(),
     eventId: z.string().uuid().optional(),
     roleId: z.string().uuid().optional(),

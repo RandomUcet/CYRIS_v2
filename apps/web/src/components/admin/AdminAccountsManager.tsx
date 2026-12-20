@@ -388,6 +388,9 @@ const COPY: Record<AdminLocale, AccountsCopy> = {
   },
 };
 
+const DEFAULT_CREATE_MODE: AdminAccountValidityMode = 'TEMPORARY';
+const DEFAULT_CREATE_HOURS = 72;
+
 export function AdminAccountsManager({
   actorId,
   events,
@@ -424,8 +427,8 @@ export function AdminAccountsManager({
   const [createOpen, setCreateOpen] = useState(false);
   const [createEmail, setCreateEmail] = useState('');
   const [createName, setCreateName] = useState('');
-  const [createMode, setCreateMode] = useState<AdminAccountValidityMode>('PERMANENT');
-  const [createHours, setCreateHours] = useState(72);
+  const [createMode, setCreateMode] = useState<AdminAccountValidityMode>(DEFAULT_CREATE_MODE);
+  const [createHours, setCreateHours] = useState(DEFAULT_CREATE_HOURS);
   const [createEventId, setCreateEventId] = useState('');
   const [createUnitId, setCreateUnitId] = useState('');
   const [createRoleId, setCreateRoleId] = useState('');
@@ -440,8 +443,8 @@ export function AdminAccountsManager({
     | null
   >(null);
   const [validityTarget, setValidityTarget] = useState<AdminAccountSummary | null>(null);
-  const [editMode, setEditMode] = useState<AdminAccountValidityMode>('PERMANENT');
-  const [editHours, setEditHours] = useState(72);
+  const [editMode, setEditMode] = useState<AdminAccountValidityMode>(DEFAULT_CREATE_MODE);
+  const [editHours, setEditHours] = useState(DEFAULT_CREATE_HOURS);
 
   const [enrollTarget, setEnrollTarget] = useState<AdminAccountSummary | null>(null);
   const [enrollEventId, setEnrollEventId] = useState('');
@@ -450,17 +453,47 @@ export function AdminAccountsManager({
 
   const lockRef = useRef(false);
 
+  function resetCreateForm() {
+    setCreateEmail('');
+    setCreateName('');
+    setCreateMode(DEFAULT_CREATE_MODE);
+    setCreateHours(DEFAULT_CREATE_HOURS);
+    setCreateEventId('');
+    setCreateUnitId('');
+    setCreateRoleId('');
+    setActionError('');
+  }
+
+  function openCreateModal() {
+    resetCreateForm();
+    setCreateOpen(true);
+  }
+
+  function closeCreateModal() {
+    setCreateOpen(false);
+    resetCreateForm();
+  }
+
   useDialogAccessibility(createOpen, () => {
-    if (!busy) setCreateOpen(false);
+    if (!busy) closeCreateModal();
   });
   useDialogAccessibility(Boolean(confirmState), () => {
-    if (!busy) setConfirmState(null);
+    if (!busy) {
+      setConfirmState(null);
+      setActionError('');
+    }
   });
   useDialogAccessibility(Boolean(validityTarget), () => {
-    if (!busy) setValidityTarget(null);
+    if (!busy) {
+      setValidityTarget(null);
+      setActionError('');
+    }
   });
   useDialogAccessibility(Boolean(enrollTarget), () => {
-    if (!busy) setEnrollTarget(null);
+    if (!busy) {
+      setEnrollTarget(null);
+      setActionError('');
+    }
   });
 
   useEffect(() => {
@@ -490,11 +523,17 @@ export function AdminAccountsManager({
           }
           setItems(res.data.items);
           setTotal(res.data.total);
+          if (res.data.page !== page) {
+            setPage(res.data.page);
+          } else if (res.data.total > 0 && res.data.items.length === 0 && page > 1) {
+            setPage(Math.max(1, Math.ceil(res.data.total / pageSize)));
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
             setLoadError(copy.loadError);
             setItems([]);
+            setTotal(0);
           }
         })
         .finally(() => {
@@ -562,14 +601,12 @@ export function AdminAccountsManager({
       setCredentials(res.data);
       setCopiedPwd(false);
       setCreateOpen(false);
-      setCreateEmail('');
-      setCreateName('');
-      setCreateEventId('');
-      setCreateUnitId('');
-      setCreateRoleId('');
+      resetCreateForm();
       setPage(1);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -591,6 +628,8 @@ export function AdminAccountsManager({
       setBanner(copy.statusUpdated);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -630,6 +669,8 @@ export function AdminAccountsManager({
       setConfirmState(null);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -656,6 +697,8 @@ export function AdminAccountsManager({
       setBanner(copy.statusUpdated);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -686,6 +729,8 @@ export function AdminAccountsManager({
       setBanner(copy.enrolledSuccess);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -769,7 +814,10 @@ export function AdminAccountsManager({
                 type="button"
                 className="btn btn-secondary"
                 disabled={busy || row.id === actorId}
-                onClick={() => setConfirmState({ kind: 'disable', account: row })}
+                onClick={() => {
+                  setActionError('');
+                  setConfirmState({ kind: 'disable', account: row });
+                }}
               >
                 {copy.actionDisable}
               </button>
@@ -790,9 +838,10 @@ export function AdminAccountsManager({
                   className="btn btn-secondary"
                   disabled={busy}
                   onClick={() => {
+                    setActionError('');
                     setValidityTarget(row);
                     setEditMode(row.validity);
-                    setEditHours(72);
+                    setEditHours(DEFAULT_CREATE_HOURS);
                   }}
                 >
                   {copy.actionValidity}
@@ -801,7 +850,10 @@ export function AdminAccountsManager({
                   type="button"
                   className="btn btn-secondary"
                   disabled={busy}
-                  onClick={() => setConfirmState({ kind: 'reset', account: row })}
+                  onClick={() => {
+                    setActionError('');
+                    setConfirmState({ kind: 'reset', account: row });
+                  }}
                 >
                   <KeyRound size={13} />
                   {copy.actionResetPassword}
@@ -812,7 +864,10 @@ export function AdminAccountsManager({
               type="button"
               className="btn btn-ghost"
               disabled={busy}
-              onClick={() => setConfirmState({ kind: 'revoke', account: row })}
+              onClick={() => {
+                setActionError('');
+                setConfirmState({ kind: 'revoke', account: row });
+              }}
             >
               {copy.actionRevokeSessions}
             </button>
@@ -821,6 +876,7 @@ export function AdminAccountsManager({
               className="btn btn-ghost"
               disabled={busy || activeEvents.length === 0}
               onClick={() => {
+                setActionError('');
                 setEnrollTarget(row);
                 setEnrollEventId(activeEvents[0]?.id ?? '');
                 setEnrollUnitId('');
@@ -847,10 +903,7 @@ export function AdminAccountsManager({
           type="button"
           className="btn btn-primary"
           disabled={busy}
-          onClick={() => {
-            setActionError('');
-            setCreateOpen(true);
-          }}
+          onClick={openCreateModal}
         >
           <Plus size={15} />
           {copy.createBtn}
@@ -967,7 +1020,7 @@ export function AdminAccountsManager({
         </button>
       </div>
 
-      <p className="roster-caption">{copy.totalLabel(items.length, total)}</p>
+      {!loadError && <p className="roster-caption">{copy.totalLabel(items.length, total)}</p>}
 
       {loading && items.length === 0 ? (
         <LoadingState />
@@ -986,7 +1039,7 @@ export function AdminAccountsManager({
             emptyDescription={copy.emptyDesc}
           />
           {totalPages > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 12 }}>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -1014,7 +1067,7 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="create-account-title" style={{ maxWidth: 560 }}>
             <div className="modal-header">
               <h2 id="create-account-title">{copy.createTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setCreateOpen(false)} aria-label={copy.cancel}>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={closeCreateModal} aria-label={copy.cancel}>
                 ×
               </button>
             </div>
@@ -1046,18 +1099,8 @@ export function AdminAccountsManager({
                   onChange={(e) => setCreateName(e.target.value)}
                 />
               </label>
-              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 16 }}>
                 <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
-                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
-                    type="radio"
-                    name="create-validity"
-                    checked={createMode === 'PERMANENT'}
-                    disabled={busy}
-                    onChange={() => setCreateMode('PERMANENT')}
-                  />
-                  {copy.permanent}
-                </label>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     type="radio"
@@ -1067,6 +1110,16 @@ export function AdminAccountsManager({
                     onChange={() => setCreateMode('TEMPORARY')}
                   />
                   {copy.temporary}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="create-validity"
+                    checked={createMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setCreateMode('PERMANENT')}
+                  />
+                  {copy.permanent}
                 </label>
               </fieldset>
               {createMode === 'TEMPORARY' && (
@@ -1146,8 +1199,8 @@ export function AdminAccountsManager({
                 </div>
               )}
               {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setCreateOpen(false)}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={closeCreateModal}>
                   {copy.cancel}
                 </button>
                 <button
@@ -1157,6 +1210,8 @@ export function AdminAccountsManager({
                     busy ||
                     !createEmail.trim() ||
                     createName.trim().length < 3 ||
+                    (createMode === 'TEMPORARY' &&
+                      (!Number.isInteger(createHours) || createHours < 1 || createHours > 8760)) ||
                     (Boolean(createEventId) && (!createUnitId || !createRoleId))
                   }
                 >
@@ -1173,24 +1228,23 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-validity-title" style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h2 id="edit-validity-title">{copy.validityModalTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setValidityTarget(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setValidityTarget(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
             <p><strong>{validityTarget.displayName}</strong> · {validityTarget.email}</p>
             <form onSubmit={(e) => void handleSaveValidity(e)} style={{ display: 'grid', gap: 12 }}>
-              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 16 }}>
                 <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
-                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
-                    type="radio"
-                    name="edit-validity"
-                    checked={editMode === 'PERMANENT'}
-                    disabled={busy}
-                    onChange={() => setEditMode('PERMANENT')}
-                  />
-                  {copy.permanent}
-                </label>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     type="radio"
@@ -1200,6 +1254,16 @@ export function AdminAccountsManager({
                     onChange={() => setEditMode('TEMPORARY')}
                   />
                   {copy.temporary}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="edit-validity"
+                    checked={editMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setEditMode('PERMANENT')}
+                  />
+                  {copy.permanent}
                 </label>
               </fieldset>
               {editMode === 'TEMPORARY' && (
@@ -1218,11 +1282,28 @@ export function AdminAccountsManager({
                   />
                 </label>
               )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setValidityTarget(null)}>
+              {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setValidityTarget(null);
+                    setActionError('');
+                  }}
+                >
                   {copy.cancel}
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    busy ||
+                    (editMode === 'TEMPORARY' &&
+                      (!Number.isInteger(editHours) || editHours < 1 || editHours > 8760))
+                  }
+                >
                   {copy.save}
                 </button>
               </div>
@@ -1236,7 +1317,16 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="enroll-account-title" style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <h2 id="enroll-account-title">{copy.enrollTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEnrollTarget(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setEnrollTarget(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
@@ -1293,8 +1383,17 @@ export function AdminAccountsManager({
                   ))}
                 </select>
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setEnrollTarget(null)}>
+              {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setEnrollTarget(null);
+                    setActionError('');
+                  }}
+                >
                   {copy.cancel}
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={busy || !enrollEventId || !enrollUnitId || !enrollRoleId}>
@@ -1317,7 +1416,16 @@ export function AdminAccountsManager({
                     ? copy.confirmResetTitle
                     : copy.confirmRevokeTitle}
               </h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirmState(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmState(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
@@ -1328,8 +1436,17 @@ export function AdminAccountsManager({
                   ? copy.confirmResetDesc(confirmState.account.displayName)
                   : copy.confirmRevokeDesc(confirmState.account.displayName)}
             </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirmState(null)}>
+            {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmState(null);
+                  setActionError('');
+                }}
+              >
                 {copy.cancel}
               </button>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleConfirmedAction()}>

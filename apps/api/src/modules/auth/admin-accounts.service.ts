@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -193,13 +194,17 @@ export class AdminAccountsService {
     }
 
     const whereClause = and(...conditions);
-    const offset = (query.page - 1) * query.pageSize;
 
     const [{ total }] = await this.db.client
       .select({ total: sql<number>`count(*)::int` })
       .from(users)
       .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
       .where(whereClause);
+
+    const totalCount = Number(total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(totalCount / query.pageSize));
+    const effectivePage = Math.min(query.page, totalPages);
+    const offset = (effectivePage - 1) * query.pageSize;
 
     const rows = await this.db.client
       .select(accountSelectFields)
@@ -212,8 +217,8 @@ export class AdminAccountsService {
 
     return {
       items: rows.map((row) => toSummary(row, now.getTime())),
-      total: Number(total ?? 0),
-      page: query.page,
+      total: totalCount,
+      page: effectivePage,
       pageSize: query.pageSize,
     };
   }
@@ -347,31 +352,60 @@ export class AdminAccountsService {
     let shouldRevokeSessions = false;
 
     const updated = await this.db.client.transaction(async (tx) => {
+      const touchesPlatformAdminInvariant =
+        input.status === 'DISABLED' || input.validityMode === 'TEMPORARY';
+      if (touchesPlatformAdminInvariant) {
+        // Match PlatformAdminsService lock order to prevent deadlocks and race conditions.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cyris.platform-admins'))`);
+        const now = new Date();
+        const [actor] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+          .where(
+            and(
+              eq(users.id, actorUserId),
+              eq(users.status, 'ACTIVE'),
+              or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now)),
+              isNull(previewTeamAccounts.userId),
+              isPlatformAdminSql
+            )
+          )
+          .limit(1);
+        if (!actor) {
+          throw new ForbiddenException();
+        }
+      }
+
       const current = await this.lockNonPreviewAccount(tx, userId);
 
-      if (input.status === 'DISABLED') {
-        if (actorUserId === userId) {
-          throw new ConflictException('Cannot disable your own administrator account');
-        }
-        if (current.isPlatformAdmin) {
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cyris.platform-admins'))`);
-          const now = new Date();
-          const otherAdmins = await tx
-            .select({ id: users.id })
-            .from(users)
-            .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
-            .where(
-              and(
-                ne(users.id, userId),
-                eq(users.status, 'ACTIVE'),
-                or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now)),
-                isNull(previewTeamAccounts.userId),
-                isPlatformAdminSql
-              )
+      if (input.status === 'DISABLED' && actorUserId === userId) {
+        throw new ConflictException('Cannot disable your own administrator account');
+      }
+
+      if (touchesPlatformAdminInvariant && current.isPlatformAdmin) {
+        const otherPermanentAdmins = await tx
+          .select({ id: users.id })
+          .from(users)
+          .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+          .where(
+            and(
+              ne(users.id, userId),
+              eq(users.status, 'ACTIVE'),
+              isNull(users.testExpiresAt),
+              isNull(previewTeamAccounts.userId),
+              isPlatformAdminSql
             )
-            .limit(1);
-          if (otherAdmins.length === 0) {
+          )
+          .limit(1);
+        if (otherPermanentAdmins.length === 0) {
+          if (input.status === 'DISABLED') {
             throw new ConflictException('Cannot disable the last active platform administrator');
+          }
+          if (input.validityMode === 'TEMPORARY') {
+            throw new ConflictException(
+              'Cannot make the last active permanent platform administrator temporary'
+            );
           }
         }
       }

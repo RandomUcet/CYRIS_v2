@@ -7,7 +7,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { eq, inArray } from 'drizzle-orm';
+import { Redis } from 'ioredis';
 import {
+  auditEvents,
   closeDatabaseConnection,
   eventMemberships,
   events,
@@ -32,8 +34,9 @@ import { AuthorizationService } from '../modules/authorization/authorization.ser
 import { AdminAccountsController } from '../modules/auth/admin-accounts.controller.js';
 import { AdminAccountsService } from '../modules/auth/admin-accounts.service.js';
 import { LocalIdentityProvider } from '../modules/auth/providers/local-identity.provider.js';
-import type { AuthenticatedUser, SessionService } from '../modules/auth/session.service.js';
+import { SessionService, type AuthenticatedUser } from '../modules/auth/session.service.js';
 import type { DatabaseService } from '../modules/database/database.service.js';
+import type { QueueService } from '../modules/queue/queue.service.js';
 import { requireVerifiedIsolatedDatabase } from './isolated-postgres-harness.js';
 
 const databaseUrl = requireVerifiedIsolatedDatabase();
@@ -161,6 +164,24 @@ test(
       );
 
       // 2. Contract validation rejects invalid permanent/temporary combinations & mass-assignment
+      // Omitting validityMode defaults safely to TEMPORARY (never silently PERMANENT).
+      const defaultedTemp = CreateAdminLocalAccountSchema.safeParse({
+        email: `default-temp-${suffix}@example.invalid`,
+        displayName: 'Default Temp',
+        validHours: 72,
+      });
+      assert.equal(defaultedTemp.success, true);
+      if (defaultedTemp.success) {
+        assert.equal(defaultedTemp.data.validityMode, 'TEMPORARY');
+        assert.equal(defaultedTemp.data.validHours, 72);
+      }
+      assert.equal(
+        CreateAdminLocalAccountSchema.safeParse({
+          email: `default-missing-hours-${suffix}@example.invalid`,
+          displayName: 'Default Missing Hours',
+        }).success,
+        false
+      );
       assert.equal(
         CreateAdminLocalAccountSchema.safeParse({
           email: `bad-${suffix}@example.invalid`,
@@ -369,10 +390,216 @@ test(
       assert.equal(AdminAccountListQuerySchema.safeParse({ page: 0 }).success, false);
       assert.equal(UpdateAdminAccountSchema.safeParse({}).success, false);
       await assert.rejects(() => controller.revokeSessions(previewUser.id, adminUser), NotFoundException);
+
+      // 9. Pagination clamp after disabling the last active account on page 2
+      const extraTemp = await controller.create(
+        {
+          email: `beta-page-${suffix}@example.invalid`,
+          displayName: `Beta Page ${suffix}`,
+          validHours: 24,
+        },
+        adminUser
+      );
+      createdUserIds.push(extraTemp.account.id);
+      assert.equal(extraTemp.account.validity, 'TEMPORARY');
+
+      const pageTwoBefore = await controller.list(
+        AdminAccountListQuerySchema.parse({
+          q: `beta-`,
+          status: 'ACTIVE',
+          page: 2,
+          pageSize: 2,
+        }),
+        adminUser
+      );
+      const scopedActiveBefore = await controller.list(
+        AdminAccountListQuerySchema.parse({
+          q: suffix,
+          status: 'ACTIVE',
+          source: 'LOCAL',
+          page: 2,
+          pageSize: 2,
+        }),
+        adminUser
+      );
+      assert.ok(pageTwoBefore.total >= 3);
+      assert.equal(scopedActiveBefore.page, 2);
+      assert.equal(scopedActiveBefore.total, 3);
+      assert.equal(scopedActiveBefore.items.length, 1);
+
+      await controller.update(scopedActiveBefore.items[0]!.id, { status: 'DISABLED' }, adminUser);
+
+      const clampedAfter = await controller.list(
+        AdminAccountListQuerySchema.parse({
+          q: suffix,
+          status: 'ACTIVE',
+          source: 'LOCAL',
+          page: 2,
+          pageSize: 2,
+        }),
+        adminUser
+      );
+      assert.equal(clampedAfter.total, 2);
+      assert.equal(clampedAfter.page, 1);
+      assert.equal(clampedAfter.items.length, 2);
+
+      // 10. Last active permanent platform admin protection (self & via temporary second admin)
+      const tempAdmin = await controller.create(
+        {
+          email: `temp-admin-${suffix}@example.invalid`,
+          displayName: `Temp Admin ${suffix}`,
+          validityMode: 'TEMPORARY',
+          validHours: 24,
+        },
+        adminUser
+      );
+      createdUserIds.push(tempAdmin.account.id);
+      await db.insert(roleAssignments).values({
+        roleId: platformRoleId,
+        userId: tempAdmin.account.id,
+      });
+      const tempAdminActor: AuthenticatedUser = {
+        id: tempAdmin.account.id,
+        email: tempAdmin.account.email,
+        displayName: tempAdmin.account.displayName,
+        status: 'ACTIVE',
+      };
+
+      // Give adminUser a local identity so validityMode change reaches the last-permanent-admin guard
+      await db.insert(userIdentities).values({
+        userId: adminUser.id,
+        providerType: 'LOCAL',
+        providerSubject: adminUser.email,
+        passwordHash: await localProvider.hashPassword(`synthetic-local-guard-${suffix}`),
+      });
+
+      // Cannot make sole active permanent platform admin temporary (self or via temp admin)
+      await assert.rejects(
+        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, adminUser),
+        ConflictException
+      );
+      await assert.rejects(
+        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, tempAdminActor),
+        ConflictException
+      );
+      // Cannot disable sole active permanent platform admin even when another temporary admin exists
+      await assert.rejects(
+        () => controller.update(adminUser.id, { status: 'DISABLED' }, tempAdminActor),
+        ConflictException
+      );
+      // Temp admin can still adjust its own temporary lifetime when a permanent admin remains
+      const adjustedTempAdmin = await controller.update(
+        tempAdmin.account.id,
+        { validityMode: 'TEMPORARY', validHours: 12 },
+        tempAdminActor
+      );
+      assert.equal(adjustedTempAdmin.validity, 'TEMPORARY');
+      // Non-admin actor is rejected
+      await assert.rejects(
+        () => controller.update(adminUser.id, { status: 'DISABLED' }, regularUser),
+        ForbiddenException
+      );
     } finally {
       await db.delete(events).where(eq(events.id, eventId)).catch(() => undefined);
       await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
       await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);
+      await closeDatabaseConnection();
+    }
+  }
+);
+
+const redisUrl = process.env.CYRIS_TEST_REDIS_URL;
+
+test(
+  'admin accounts session revocation, disable, and password reset invalidate live Redis sessions with audit trail',
+  {
+    skip:
+      databaseUrl && redisUrl
+        ? false
+        : 'Requires isolated local PostgreSQL and CYRIS_TEST_REDIS_URL',
+  },
+  async () => {
+    const db = getDbClient({ url: databaseUrl!, max: 6 });
+    const redis = new Redis(redisUrl!, { maxRetriesPerRequest: 1 });
+    const database = { client: db } as DatabaseService;
+    const queueService = { client: redis, interactiveClient: redis } as unknown as QueueService;
+    const sessions = new SessionService(queueService, database);
+    const audit = new AuditService(database);
+    const localProvider = new LocalIdentityProvider(database);
+    const service = new AdminAccountsService(database, audit, localProvider, sessions);
+
+    const suffix = generateId().slice(0, 8);
+    const adminId = generateId();
+    const platformRoleId = generateId();
+    const createdUserIds: string[] = [adminId];
+
+    try {
+      await db.insert(users).values({
+        id: adminId,
+        email: `redis-admin-${suffix}@example.invalid`,
+        displayName: `Redis Admin ${suffix}`,
+        status: 'ACTIVE',
+      });
+      await db.insert(roles).values({
+        id: platformRoleId,
+        eventId: null,
+        name: `Redis Admin Role ${suffix}`,
+        slug: `redis-admin-${suffix}`,
+      });
+      await db.insert(rolePermissions).values({
+        roleId: platformRoleId,
+        permissionKey: Permissions.PLATFORM_MANAGE,
+        scope: PermissionScopes.PLATFORM,
+      });
+      await db.insert(roleAssignments).values({
+        roleId: platformRoleId,
+        userId: adminId,
+      });
+
+      const created = await service.createLocal(
+        CreateAdminLocalAccountSchema.parse({
+          email: `redis-user-${suffix}@example.invalid`,
+          displayName: `Redis User ${suffix}`,
+          validHours: 24,
+        }),
+        adminId
+      );
+      createdUserIds.push(created.account.id);
+      assert.equal(created.account.validity, 'TEMPORARY');
+
+      // Explicit revoke-sessions invalidates live Redis session
+      const session1 = await sessions.createSession(created.account.id);
+      assert.ok(await sessions.validateSession(session1));
+      await service.revokeSessions(created.account.id, adminId);
+      assert.equal(await sessions.validateSession(session1), null);
+
+      // Disable invalidates live Redis session
+      const session2 = await sessions.createSession(created.account.id);
+      assert.ok(await sessions.validateSession(session2));
+      await service.updateAccount(created.account.id, { status: 'DISABLED' }, adminId);
+      assert.equal(await sessions.validateSession(session2), null);
+
+      // Reactivate + reset password invalidates live Redis session
+      await service.updateAccount(created.account.id, { status: 'ACTIVE' }, adminId);
+      const session3 = await sessions.createSession(created.account.id);
+      assert.ok(await sessions.validateSession(session3));
+      await service.resetPassword(created.account.id, adminId);
+      assert.equal(await sessions.validateSession(session3), null);
+
+      const userAudits = await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(eq(auditEvents.resourceId, created.account.id));
+      const actions = new Set(userAudits.map((row) => row.action));
+      assert.ok(actions.has('auth.local_account.created'));
+      assert.ok(actions.has('auth.account.sessions_revoked'));
+      assert.ok(actions.has('auth.account.disabled'));
+      assert.ok(actions.has('auth.account.activated'));
+      assert.ok(actions.has('auth.local_account.password_reset'));
+    } finally {
+      await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
+      await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);
+      await redis.quit().catch(() => undefined);
       await closeDatabaseConnection();
     }
   }
