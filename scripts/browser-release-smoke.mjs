@@ -1241,6 +1241,35 @@ try{
   await picker.press('Escape');
   await requestForm.waitFor({ state: 'hidden' });
 
+  // Real requester session, with both the notification and printable conclusion scoped to the approved analysis.
+  async function checkDeliveredReport(module,record,expectedConclusion) {
+    const href='/events/'+fixture.event+'/'+module+'/'+record.id;
+    const response=await requester.context.request.get(base+'/api/notifications?eventId='+fixture.event);
+    assert.equal(response.status(),200);
+    const payload=await response.json(), notices=payload.data??payload;
+    const approvals=[...notices.newItems,...notices.earlierItems].filter(item=>
+      item.eventId===fixture.event && item.resourceId===record.id &&
+      item.templateKey===module+'.request.status' && item.templateParams?.status==='APPROVED');
+    assert.equal(approvals.length,1,module+' approval must reach its requester exactly once');
+    assert.equal(approvals[0].actionUrl,href);
+    assert(!JSON.stringify(approvals[0]).includes(expectedConclusion),'notification must not contain findings');
+
+    const print=requester.page.locator('a[href="'+href+'/print"]');
+    await print.waitFor({state:'visible'});
+    assert.equal(await print.getAttribute('target'),'_blank');
+    const [preview]=await Promise.all([requester.context.waitForEvent('page',{timeout:15000}),print.click()]);
+    try {
+      preview.setDefaultTimeout(15000);
+      await preview.waitForURL(base+href+'/print');
+      const sheet=preview.locator('main.cyris-print-root');
+      await sheet.getByText(record.analysisNumber,{exact:true}).first().waitFor();
+      await sheet.getByText(expectedConclusion,{exact:true}).first().waitFor();
+      await preview.emulateMedia({media:'print'});
+      assert(await sheet.isVisible());
+      assert(await sheet.getByText(expectedConclusion,{exact:true}).first().isVisible());
+      console.log(module+' approval delivered once, direct URL and printable conclusion verified');
+    } finally { await preview.close(); }
+  }
   const purpose='Browser USB examination request',conclusion='Browser verified synthetic USB report';
   const submission=await requester.context.request.post(apiRoot+'/forensics',{data:{
     purpose,analysisType:'DISK_IMAGE',priority:'MEDIUM',visibility:'EVENT',
@@ -1254,6 +1283,28 @@ try{
   assert.equal((await read(requester.context)).reportAvailable,false);
   assert.equal((await requester.context.request.patch(endpoint+'/status',{data:{status:'APPROVED'}})).status(),403);
 
+  // Only these error responses are simulated. The subsequent approval and print use the real API.
+  const interruptedPrint=await requester.context.newPage();
+  try {
+    interruptedPrint.setDefaultTimeout(15000);
+    let simulateOutage=true;
+    await interruptedPrint.route(endpoint,route=>{
+      if(simulateOutage){
+        return route.fulfill({status:503,json:{message:'fixture error'}});
+      }
+      return route.fulfill({json:{...analysis,eventId:fixture.foreign,status:'APPROVED',
+        reportAvailable:true,approvedAt:new Date().toISOString(),conclusion:'Wrong event report'}});
+    });
+    await interruptedPrint.goto(detail+'/print',{waitUntil:'domcontentloaded'});
+    const retryReport=interruptedPrint.getByRole('button',{name:'Try again',exact:true});
+    await retryReport.waitFor();
+    simulateOutage=false;
+    await retryReport.click();
+    await interruptedPrint.getByText('The forensic report is unavailable.',{exact:true}).waitFor();
+    assert.equal(await interruptedPrint.locator('main.cyris-print-root').count(),0);
+    assert.equal(await interruptedPrint.getByText('Wrong event report',{exact:true}).count(),0);
+    assert.equal(await interruptedPrint.getByRole('button',{name:'Try again',exact:true}).count(),0);
+  } finally { await interruptedPrint.close(); }
   const examiner=await login(fixture.analystEmail),ex=examiner.page;
   await ex.waitForURL(/\/events\/.+\/my-work/);
   const forensicsUrl=eventRoot+'/forensics';
@@ -1355,6 +1406,7 @@ try{
   await outgoing.getByText('Approved report',{exact:false}).waitFor();
   await outgoing.click();
   await requester.page.waitForURL(new URL(outgoingHref,base).href);
+  await checkDeliveredReport('forensics',analysis,conclusion);
   const returnToRequests=requester.page.getByRole('link',{name:/^(Back to My Work|Zpět do přehledu Moje práce)$/});
   assert.equal(await returnToRequests.getAttribute('href'),'/events/'+fixture.event+'/my-work?view=requested');
   await returnToRequests.click();
@@ -1521,6 +1573,7 @@ try{
   await requester.page.goto(labDetail);
   await requester.page.locator('#lab-conclusion').waitFor();
   await requester.page.waitForFunction(value=>document.querySelector('#lab-conclusion')?.value===value,labConclusion);
+  await checkDeliveredReport('lab',labResult,labConclusion);
   await requester.page.screenshot({path:join(output,'specialist-lab-requester-result.png'),fullPage:true});
   await requester.context.close();
 
