@@ -93,7 +93,7 @@ export const CreateAdminLocalAccountSchema = z
   .object({
     email: z.string().trim().email().max(255),
     displayName: z.string().trim().min(3).max(100),
-    validityMode: AdminAccountValidityModeSchema,
+    validityMode: AdminAccountValidityModeSchema.default('TEMPORARY'),
     validHours: z.number().int().min(1).max(8760).optional(),
     eventId: z.string().uuid().optional(),
     roleId: z.string().uuid().optional(),
@@ -186,6 +186,34 @@ export interface AdminAccountSummary {
   membershipCount: number;
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+export interface AdminAccountMembershipUnit {
+  id: string;
+  name: string;
+}
+
+export interface AdminAccountMembershipRole {
+  id: string;
+  name: string;
+  slug: string;
+  unitId: string | null;
+  unitName: string | null;
+}
+
+export interface AdminAccountMembershipDetail {
+  membershipId: string;
+  eventId: string;
+  eventName: string;
+  eventStatus: string;
+  status: string;
+  joinedAt: string;
+  units: AdminAccountMembershipUnit[];
+  roles: AdminAccountMembershipRole[];
+}
+
+export interface AdminAccountDetail extends AdminAccountSummary {
+  memberships: AdminAccountMembershipDetail[];
 }
 
 export interface AdminAccountListResponse {

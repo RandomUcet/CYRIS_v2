@@ -1570,25 +1570,224 @@ a.my-work-item { color: inherit; text-decoration: none; }
 .workspace-nav-body { min-height: 0; display: flex; flex-direction: column; }
 .workspace-nav-body > :first-child { flex-shrink: 0; }
 .workspace-nav-scroll { padding: 10px 0; overflow-y: auto; }
-.login-page { min-height: 100svh; padding: 24px 16px; display: grid; place-items: center; background: var(--bg-canvas); }
-.login-card { width: min(100%, 420px); overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-panel); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06); }
-.login-brand { display: flex; justify-content: space-between; align-items: center; padding: 20px clamp(20px, 6vw, 28px); background: var(--cylab-graphite); color: #ffffff; --text-primary: #ffffff; border-bottom: 3px solid var(--cylab-orange); }
-.login-brand > span:last-child { font: 11px var(--font-mono); color: var(--text-sidebar-muted); }
-.login-body { padding: 24px clamp(20px, 6vw, 28px) 26px; display: grid; gap: 14px; }
-.login-body h1 { margin: 0; font-size: 20px; line-height: 1.25; letter-spacing: -.015em; color: var(--text-primary); }
-.login-subtitle { margin: -6px 0 2px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
-.login-body form, .login-body label { display: grid; gap: 6px; }
-.login-body form { gap: 14px; }
-.login-body label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
-.login-body input, .login-body select, .login-body button { width: 100%; min-height: 38px; }
-.login-body input, .login-body select { min-width: 0; }
-.login-body .btn-primary { display: flex; justify-content: center; align-items: center; gap: 8px; background: var(--cylab-orange); border-color: var(--cylab-orange); color: #ffffff; font-weight: 600; }
-.login-body .btn-primary:hover:not(:disabled) { background: var(--cylab-orange-hover); border-color: var(--cylab-orange-hover); }
-.login-body .btn-secondary { display: flex; justify-content: center; align-items: center; gap: 8px; text-decoration: none; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-weight: 600; font-size: 13px; }
-.login-body .btn-secondary:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
-.login-hint, .login-error { margin: 0; font-size: 13px; }
-.login-error { color: var(--status-danger); display: flex; align-items: center; gap: 6px; }
-.login-card footer { padding-inline: clamp(20px, 6vw, 28px); }
+
+/* Sign-in */
+.login-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(460px, 1fr);
+  min-height: 100svh;
+  background: var(--bg-panel);
+  font-family: Inter, var(--font-sans);
+}
+.login-brand {
+  --text-primary: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(32px, 4vw, 72px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 42% 34%, #313131, #191a19 85%);
+}
+.login-art {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(55vw, 76svh);
+  height: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Each plate starts near the back and slides along the same 5:2 projection. */
+  .login-art :is(.login-rear, .login-middle, .login-front, .login-face) {
+    animation: cyris-assemble 620ms cubic-bezier(.22, .72, .2, 1) backwards;
+  }
+  .login-art .login-rear { --offset: -40px; animation-delay: 180ms; }
+  .login-art .login-middle { --offset: -72px; animation-delay: 140ms; }
+  .login-art .login-front { --offset: -104px; animation-delay: 100ms; }
+  .login-art .login-face { --offset: -128px; animation-delay: 60ms; }
+  .login-art .login-wires { animation: cyris-ink 280ms ease-out backwards; }
+  .login-art .login-ink { animation: cyris-ink 330ms 185ms ease-out backwards; }
+  .login-art .login-trace { animation: cyris-trace 795ms 60ms ease-in-out backwards; }
+  .login-body .btn-primary svg { transition: transform 160ms ease-out; }
+  .login-body .btn-primary:is(:hover, :focus-visible):not(:disabled) svg { transform: translateX(4px); }
+  @keyframes cyris-assemble {
+    from { transform: translate(var(--offset), calc(var(--offset) * .4)); }
+    to { transform: translate(0, 0); }
+  }
+  @keyframes cyris-ink { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes cyris-trace {
+    from { stroke-dasharray: 0 2300; opacity: 0; }
+    25% { opacity: 1; }
+    75% { opacity: .9; }
+    to { stroke-dasharray: 2300 0; opacity: 0; }
+  }
+}
+.login-brand .cyris-signature { width: 184px; height: auto; }
+.login-caption, .login-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.login-caption { color: #e2e2df; font-size: 14px; font-weight: 500; }
+.login-caption span:last-child { color: #b6b6b1; font: 12px var(--font-mono); }
+.login-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  justify-items: center;
+  gap: 36px;
+  min-width: 0;
+  padding: clamp(24px, 4vw, 62px);
+}
+.entry-tools, .entry-empty {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.entry-tools .login-language { margin-left: auto; }
+.entry-tools button { background: transparent; border-color: transparent; min-height: 44px; color: var(--text-secondary); }
+.login-body h1.entry-progress { font-size: 19px; letter-spacing: -.02em; color: var(--text-secondary); }
+.login-body.operation-entry { width: min(100%, 460px); }
+.operation-entry p, .entry-empty { font-size: 15px; color: var(--text-secondary); }
+.entry-list {
+  list-style: none;
+  max-height: max(210px, 42svh);
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+.entry-list li { border-bottom: 1px solid var(--border-default); }
+.entry-list a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 6px;
+  color: var(--text-primary);
+  font-size: 15px;
+  text-decoration: none;
+}
+.entry-list a:is(:hover, :focus-visible) { background: var(--bg-surface); text-decoration: none; }
+.entry-list small { display: block; margin-top: 3px; font: 12px var(--font-mono); color: var(--text-secondary); }
+.entry-list svg { color: var(--accent-primary); }
+.login-language { position: relative; display: flex; align-items: center; justify-self: end; color: var(--text-secondary); }
+.login-language svg { position: absolute; left: 6px; pointer-events: none; }
+.login-language svg:last-child { left: auto; right: 4px; }
+.login-language select {
+  min-height: 44px;
+  padding: 0 24px 0 30px;
+  appearance: none;
+  background: var(--bg-panel);
+  border: none;
+  font-weight: 500;
+  cursor: pointer;
+}
+.login-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: center;
+  width: min(100%, 384px);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.login-body h1 { margin: 0 0 14px; font-size: 36px; line-height: 1.15; letter-spacing: -.04em; }
+.login-body :is(form, label, .login-password) { display: grid; min-width: 0; gap: 8px; }
+.login-body form { gap: 21px; }
+.login-body label { font-size: 14px; font-weight: 600; }
+.login-body :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  height: 48px;
+  background-color: var(--bg-panel);
+  border-color: color-mix(in srgb, var(--text-primary) 37%, var(--bg-panel));
+  padding: 0 12px;
+  font-size: 16px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.login-page :is(input, select, button, a):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.login-password { position: relative; }
+.login-password input { padding-right: 50px; }
+.login-password button {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.login-body :is(.btn-primary, .btn-secondary) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  min-height: 50px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: normal;
+}
+.login-body button.btn-primary {
+  margin-top: 6px;
+  justify-content: space-between;
+  color: #fff;
+  /* Darker than the mark to keep white text legible. */
+  background: #be450b;
+  border: none;
+}
+.login-body button.btn-primary:hover:not(:disabled) { background: #a93c08; }
+.login-body .btn-secondary {
+  justify-content: center;
+  text-decoration: none;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+.login-body .btn-secondary:hover { background: var(--bg-surface-hover); }
+.login-hint, .login-error { margin: 0; font-size: 14px; }
+.login-error { color: #b02020; display: flex; align-items: center; gap: 8px; }
+.login-error svg { flex: none; }
+.login-footer { width: 100%; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
+.login-footer .cylab-wordmark { height: 38px; }
+:root[data-theme="dark"] .login-error { color: var(--status-danger); }
+:root[data-theme="dark"] .login-footer .cylab-wordmark { background: #fff; border-radius: 2px; }
+
+@media (max-width: 860px) {
+  .login-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .login-brand {
+    padding: 24px;
+    min-height: clamp(112px, 19svh, 180px);
+  }
+  .login-art { left: auto; right: -7vw; width: min(64vw, 360px); transform: translateY(-50%); }
+  .login-brand .cyris-signature { width: min(39vw, 156px); }
+  .login-caption span:first-child { display: none; }
+  .login-panel { gap: 20px; padding: 8px 24px 20px; }
+  .login-body h1 { font-size: 30px; margin-bottom: 4px; }
+  .login-body form { gap: 16px; }
+  .entry-list a { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; justify-items: start; }
+  .entry-list svg { grid-column: 2; grid-row: 1 / 3; }
+}
+@media (max-height: 660px) {
+  .login-brand { min-height: 86px; padding-block: 14px; }
+  .login-panel { padding-block: 6px; gap: 10px; }
+  .login-body, .login-body form { gap: 12px; }
+  .login-body h1 { font-size: 28px; margin: 0; }
+}
+
 .work-team-name { margin: 0 0 4px; color: var(--accent-active); font-size: 13px; font-weight: 650; }
 .work-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .work-shortcuts a { display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--text-primary); background: var(--bg-panel); border: 1px solid var(--border-default); border-radius: var(--radius-sm); text-decoration: none; font-size: 13px; }
@@ -1606,11 +1805,6 @@ a.my-work-item { color: inherit; text-decoration: none; }
 .cyris-signature.compact {
   width: 30px;
   height: 30px;
-}
-
-.login-brand .cyris-signature {
-  width: 152px;
-  height: 40px;
 }
 
 .app-sidebar .cyris-signature {

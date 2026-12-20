@@ -41,7 +41,11 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, selectedEventId, viewAs]);
   const [workspace, setWorkspace] = useState<WorkspaceResolutionResponse | null>(null);
-  const [loadingEvents, setLoadingEvents] = useState(false);
+  // Do not show a previous session's list or an empty state before the first request.
+  const [fetchingEvents, setLoadingEvents] = useState(false);
+  const [resolvedFor, setResolvedFor] = useState<typeof currentUser>(null);
+  const loadingEvents = fetchingEvents || (!!currentUser && resolvedFor !== currentUser);
+  const atEntry = pathname === '/' || pathname === '/login/teams';
   const [eventsLoadError, setEventsLoadError] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const workspaceRequest = useRef(0);
@@ -74,6 +78,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser) {
       setEvents([]);
       setEventsLoadError(false);
+      setResolvedFor(null);
       setLoadingEvents(false);
       setSelectedEventId(null);
       setWorkspace(null);
@@ -87,7 +92,10 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
       if (res.ok && Array.isArray(res.data)) {
         setEventsLoadError(false);
         setEvents(res.data);
-        if (res.data.length > 0) {
+        if (atEntry && !isPlatformAdmin && !viewAs && res.data.length > 1) {
+          // A remembered selection is not a request to enter an operation on a shared device.
+          setSelectedEventId(null);
+        } else if (res.data.length > 0) {
           const saved = viewAs?.eventId ?? (typeof window !== 'undefined' ? localStorage.getItem('cyris_selected_event') : null);
           const match = saved ? res.data.find((e) => e.id === saved) : null;
           const available=res.data;
@@ -104,9 +112,12 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
         setEventsLoadError(true);
       }
     } finally {
-      if(request===eventsRequest.current)setLoadingEvents(false);
+      if (request === eventsRequest.current) {
+        setResolvedFor(currentUser);
+        setLoadingEvents(false);
+      }
     }
-  }, [currentUser, isPlatformAdmin, viewAs]);
+  }, [currentUser, isPlatformAdmin, viewAs, atEntry]);
 
   const refreshWorkspace = useCallback(async () => {
     const request=++workspaceRequest.current;

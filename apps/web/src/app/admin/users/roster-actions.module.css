@@ -50,3 +50,60 @@
   min-width: 0;
   text-overflow: ellipsis;
 }
+
+.compactCard {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
+.compactHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.compactIdentity {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compactTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.compactFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.compactDisclosure {
+  max-width: 100%;
+  width: 100%;
+}
+
+.compactDisclosure > summary {
+  min-height: 36px;
+  align-content: center;
+}
+
+.compactDisclosure .actions > button {
+  max-width: 100%;
+  min-height: 40px;
+  overflow-wrap: anywhere;
+}
