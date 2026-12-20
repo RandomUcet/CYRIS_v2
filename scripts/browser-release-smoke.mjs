@@ -701,7 +701,7 @@ try{
       assert.equal(await search.inputValue(),'');
       rosterResponse=200;
       await refreshRoster.click();
-      await row.waitFor({state:'visible'});
+      await mobileEntry.waitFor({state:'visible'});
       await disclosure.waitFor();
     } finally {
       await page.unroute(rosterUrl,projectStockRole);
