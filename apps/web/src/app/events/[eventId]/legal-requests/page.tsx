@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -113,7 +114,12 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     return () => { active = false; };
   }, [composer, mayCreate, eventId, casePage, caseRetry, caseSearch]);
   const display=(value:string)=>legalRequestLabel(locale,value);
+  const search = useSearchParams();
+  const workReturnHref = myWorkDetailReturnHref(eventId, search);
+  const target = search.get('request')?.toLowerCase() ?? null;
+  const requestId = target && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(target) ? target : undefined;
   const [selectedId, setSelectedId] = useState('');
+  const focusedTarget = useRef<string | null>(null);
   const [draftIds, setDraftIds] = useState<string[]>([]);
   const queue = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLElement>(null);
@@ -123,6 +129,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const [refresh,setRefresh]=useState(0);
   const reload = () => { setLoading(true); setRefresh(value => value + 1); };
   const [kind,setKind]=useState('ALL'),[deadline,setDeadline]=useState('ALL');
+  useEffect(() => {
+    setSelectedId('');
+    setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
+    focusedTarget.current = null;
+  }, [target]);
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return()=>window.clearInterval(timer);},[]);
   useEffect(()=>{
@@ -136,7 +147,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       if (denied) { setDraftIds([]); setSelectedId(''); setRequests([]); setComposer(false); setCaseId(''); setCases(null); }
     };
     setLoading(true);
-    void apiClient.listLegalRequests(eventId,controller.signal).then(res=>{
+    void apiClient.listLegalRequests(eventId, controller.signal, requestId).then(res=>{
       if (!active || controller.signal.aborted) return;
       if (!res.ok || !Array.isArray(res.data)) { fail(res.status); return; }
       const rows = res.data.filter(row => row?.eventId === eventId);
@@ -146,7 +157,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       setNow(Date.now());
     }).catch(() => fail()).finally(()=>{if(active)setLoading(false)});
     return ()=>{active=false;controller.abort();};
-  },[eventId,refresh,authLoading,mayRead]);
+  },[eventId,refresh,authLoading,mayRead,requestId]);
   const visible=useMemo(()=>legalRequestQueue(requests,{status,kind,query,deadline},now) as InboxRequest[],[requests,status,kind,query,deadline,now]);
   const counts=legalRequestCounts(requests,now);
   const copyLocale = legalInboxLocale(locale);
@@ -156,7 +167,18 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const loadCopy = inboxLoadCopy[copyLocale];
   const canEdit = !loading && !error;
   const hasSavedRows = requests.length > 0 && error !== 'denied';
-  const req = visible.find(row => row.id === selectedId) ?? visible[0];
+  const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
+  // A stale or inaccessible link must not open the first unrelated reply form.
+  const followLink = target !== null && !selectedId && !hasFilters;
+  const req = followLink
+    ? visible.find(row => row.id === requestId)
+    : visible.find(row => row.id === selectedId) ?? visible[0];
+  useEffect(() => {
+    if (!followLink || !canEdit || !requestId || req?.id !== requestId || focusedTarget.current === requestId) return;
+    focusedTarget.current = requestId;
+    queue.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    detail.current?.focus();
+  }, [followLink, canEdit, requestId, req?.id]);
   const returnToQueue = () => queue.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus();
   const draftLabel = tr4('Koncept','Draft','Entwurf','Szkic');
   const newTab = tr4('Nová karta','New tab','Neuer Tab','Nowa karta');
@@ -182,7 +204,6 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
     { key: 'OVERDUE', count: counts.overdue, label: overdueLabel },
     { key: 'FULFILLED', count: counts.fulfilled, label: display('FULFILLED') },
   ];
-  const hasFilters = status !== 'ALL' || kind !== 'ALL' || deadline !== 'ALL' || query.length > 0;
   const clearFilters = () => {
     setStatus('ALL'); setKind('ALL'); setDeadline('ALL'); setQuery('');
     searchField.current?.focus();
@@ -201,7 +222,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           'Beweise, Gutachten, Berichte und Dokumente über Gerichtsakten hinweg.',
           'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
-        <div className="legal-inbox-actions">{!viewAs&&mayRead&&error!=='denied'&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
+        <div className="legal-inbox-actions">
+          {workReturnHref && <Link className="btn btn-secondary" href={workReturnHref}>
+            <ArrowLeft size={14} aria-hidden="true"/>{myWorkReturnLabel[copyLocale]}
+          </Link>}
+          {!viewAs&&mayRead&&error!=='denied'&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/legal-library'}>{tr4('Právní rešerše','Legal research','Rechtsrecherche','Kwerenda prawna')}</Link>}
         {mayCreate&&error!=='denied'&&<button ref={composeToggle} type="button" className="btn btn-primary" aria-expanded={composer} aria-controls={composer ? 'legal-request-composer' : undefined} disabled={!composer && !canEdit} onClick={composer ? closeComposer : () => openComposer('header')}><Plus size={15} aria-hidden="true"/>{composer ? copy.close : copy.newRequest}</button>}
         <button type="button" className="btn btn-secondary" disabled={loading}
           onClick={reload}><RefreshCw size={15}/> {tr4('Obnovit','Refresh','Aktualisieren','Odśwież')}</button></div>
@@ -252,7 +277,11 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr4('žádostí','requests','Anfragen','wniosków')}</p>}
       {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<>{hasSavedRows&&<p>{cachedNotice}</p>}<button type="button" className="btn btn-secondary" onClick={reload}>{loadCopy.retry}</button></>}</div>}
       {loading&&<p role="status">{loadCopy.loading}</p>}
-      {canEdit&&visible.length===0
+      {canEdit && followLink && !req && <p role="alert">{tr4(
+        'Odkazovaná žádost není dostupná.', 'The linked request is unavailable.',
+        'Die verlinkte Anfrage ist nicht verfügbar.', 'Wskazany wniosek jest niedostępny.',
+      )}</p>}
+      {canEdit&&visible.length===0&&!followLink
         ?<div className="legal-inbox-empty"><FileText size={28} aria-hidden="true"/>
           <strong>{counts.total > 0 ? copy.filtered : copy.empty}</strong>
           <p>{counts.total > 0 ? copy.adjust : mayCreate ? copy.createHint : copy.readHint}</p>
@@ -260,7 +289,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           {counts.total === 0 && mayCreate && !composer && <button type="button" className="btn btn-primary" ref={emptyComposeToggle} onClick={() => openComposer('empty')}>{copy.newRequest}</button>}
         </div>
         :null}
-      {hasSavedRows && <div className={styles.split} hidden={!req}>
+      {hasSavedRows && <div className={styles.split} hidden={visible.length === 0}>
         <div ref={queue} className={styles.queue} role="group"
           aria-label={tr4('Seznam žádostí','Request list','Anfrageliste','Lista wniosków')}>
           {visible.map((row,index) => <article key={row.id} className="legal-inbox-request">
@@ -296,7 +325,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           </article>)}
         </div>
         <section ref={detail} id="legal-request-detail" className={styles.detail} tabIndex={-1}
-          aria-labelledby="legal-request-title" onKeyDown={e => {
+          aria-labelledby={req ? 'legal-request-title' : undefined} onKeyDown={e => {
             if (e.key === 'Escape' && e.currentTarget === e.target) returnToQueue();
           }}>
           {req && <div className={styles.record} key={req.id}>

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Header, Param,
-  ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+  ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { CreateCourtRequestSchema, ReplyCourtRequestSchema } from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import { AuthGuard } from '../auth/guards/auth.guard.js';
@@ -42,8 +42,9 @@ export class CourtRequestInboxController {
   constructor(private readonly requests: CourtRequestsService) {}
   @Get()
   @Header('Cache-Control','private, no-store')
-  list(@Param('eventId',ParseUUIDPipe) eventId:string,@CurrentUser() user:AuthenticatedUser) {
-    return this.requests.listEvent(eventId,user);
+  list(@Param('eventId', ParseUUIDPipe) eventId: string, @CurrentUser() user: AuthenticatedUser,
+    @Query('request', new ParseUUIDPipe({ optional: true })) requestId?: string) {
+    return this.requests.listEvent(eventId, user, requestId?.toLowerCase());
   }
   @Post(':requestId/reply')
   reply(@Param('eventId',ParseUUIDPipe) eventId:string,@Param('requestId',ParseUUIDPipe) requestId:string,@Body() body:unknown,@CurrentUser() user:AuthenticatedUser){

@@ -487,13 +487,24 @@ export class CourtRequestsService {
     }
     return this.visibleLinks(eventId,user,await this.withHistory(accessible));
   }
-  async listEvent(eventId: string, user: AuthenticatedUser): Promise<EnrichedCourtRequestItem[]> {
-    await this.assertPermission(eventId,user,Permissions.COURT_REQUEST_READ);
-    const rows = await this.db.select({row:courtRequests}).from(courtRequests)
-      .innerJoin(courtCases,eq(courtCases.id,courtRequests.courtCaseId)).innerJoin(resources,eq(resources.id,courtCases.id))
-      .where(and(eq(courtRequests.eventId,eventId),eq(courtCases.eventId,eventId),eq(resources.eventId,eventId),eq(resources.resourceType,'court_case'),ne(resources.visibility,ResourceVisibility.SCENARIO)))
-      .orderBy(desc(courtRequests.createdAt)).limit(300);
-    return this.visibleRequests(eventId,user,rows.map(item=>item.row),true);
+  async listEvent(eventId: string, user: AuthenticatedUser, requestId?: string): Promise<EnrichedCourtRequestItem[]> {
+    await this.assertPermission(eventId, user, Permissions.COURT_REQUEST_READ);
+    const inbox = (id?: string) => this.db.select({ row: courtRequests }).from(courtRequests)
+      .innerJoin(courtCases, eq(courtCases.id, courtRequests.courtCaseId))
+      .innerJoin(resources, eq(resources.id, courtCases.id))
+      .where(and(
+        eq(courtRequests.eventId, eventId), eq(courtCases.eventId, eventId),
+        eq(resources.eventId, eventId), eq(resources.resourceType, 'court_case'),
+        ne(resources.visibility, ResourceVisibility.SCENARIO),
+        id ? eq(courtRequests.id, id) : undefined,
+      )).orderBy(desc(courtRequests.createdAt)).limit(id ? 1 : 300);
+    const rows = await inbox();
+    // An older addressed request can fall outside the recent window. It must
+    // pass the same visibility check and must never displace another row.
+    if (requestId && !rows.some(({ row }) => row.id === requestId)) {
+      rows.push(...await inbox(requestId));
+    }
+    return this.visibleRequests(eventId, user, rows.map(item => item.row), true);
   }
 
   async list(eventId: string, courtCaseId: string, user: AuthenticatedUser): Promise<EnrichedCourtRequestItem[]> {
@@ -575,7 +586,7 @@ export class CourtRequestsService {
               id: generateId(), userId: row.userId, eventId, type: 'COURT_REQUEST_CREATED',
               severity: 'ACTION', templateKey: 'court.request.created',
               templateParams: {}, resourceId: courtCaseId,
-              actionUrl: '/events/' + eventId + '/legal-requests',
+              actionUrl: '/events/' + eventId + '/legal-requests?request=' + created!.id,
               sourceEventId: created!.id,
             }))).onConflictDoNothing();
         }

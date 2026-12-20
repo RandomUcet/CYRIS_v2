@@ -19,8 +19,8 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
       {id:'item-2',status:'IN_PROGRESS',createdAt:now,response:'Bez přístupu',linkedResourceId:'private-id'},
     ],
   };
-  const pending = { ...makeRequest('pending', 'IN_PROGRESS', 'Rozpracovaná žádost', null), canRespond: true };
-  const foreign = makeRequest('foreign', 'OPEN', 'Jiná operace', overdue.dueAt, 'DOCUMENT', user);
+  const pending = { ...makeRequest('ad577a03-3fe0-47ac-9276-3af97f662f13', 'IN_PROGRESS', 'Rozpracovaná žádost', null), canRespond: true };
+  const foreign = makeRequest('ad577a03-3fe0-47ac-9276-3af97f662f14', 'OPEN', 'Jiná operace', overdue.dueAt, 'DOCUMENT', user);
   const long = makeRequest('long', 'OPEN', 'Nezalomený'.repeat(20), null);
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'cs-CZ', viewport: { width, height: 844 } });
   try {
@@ -37,7 +37,7 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     page.on('pageerror', err => errors.push(err.message));
     await page.route(base + '/api/**', async route => {
       const url = new URL(route.request().url());
-      if (route.request().method() === 'POST' && url.pathname === '/api/events/' + event + '/legal-requests/pending/reply') {
+      if (route.request().method() === 'POST' && url.pathname === '/api/events/' + event + '/legal-requests/' + pending.id + '/reply') {
         replies.push(route.request().postDataJSON());
         pendingRevision++;
         return route.fulfill({ status: 201, json: { ...pending, revision: pendingRevision } });
@@ -200,6 +200,23 @@ export async function checkLegalRequestFilters(browser, base, width = 320) {
     await retry.click();
     await main.getByText('Zatím žádné žádosti', { exact: true }).waitFor();
     assert.equal(await search.inputValue(), 'Rozpracovaná');
+
+    // A personal task must select the addressed request, never the first overdue row.
+    mode = 'normal';
+    const inbox = base + '/events/' + event + '/legal-requests';
+    await page.goto(inbox + '?request=' + pending.id + '&from=my-work&kind=COURT_REQUEST&page=2', { waitUntil: 'domcontentloaded' });
+    await detail.getByRole('heading', { name: /Rozpracovaná žádost/ }).waitFor();
+    assert.equal(await activeButton.getAttribute('aria-current'), 'true');
+    assert.equal(await main.getByRole('link', { name: 'Zpět do přehledu Moje práce' }).getAttribute('href'),
+      '/events/' + event + '/my-work?kind=COURT_REQUEST&page=2');
+    assert.equal(await detail.getByRole('link').count(), 0, 'No whole-case grant');
+    await page.goto(inbox + '?request=' + foreign.id, { waitUntil: 'domcontentloaded' });
+    await main.getByText('Odkazovaná žádost není dostupná.', { exact: true }).waitFor();
+    assert.equal(await main.locator('[aria-current="true"]').count(), 0);
+    assert.equal(await detail.locator('#legal-request-title').count(), 0);
+    await activeButton.click();
+    await detail.getByRole('heading', { name: /Rozpracovaná žádost/ }).waitFor();
+    assert.equal(replies.length, 1, 'Following a link never sends a reply');
     assert.deepEqual(errors, []);
     console.log('Legal reply revision: a refresh keeps the draft, blocks the old revision, and only explicit review followed by submit sends the new revision.');
     console.log('Legal inbox browser check passed: status/deadline consistency, mobile, focus, event scope, outage recovery with retained disabled draft, denial, and confirmed empty.');

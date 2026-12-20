@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { getDbClient, closeDatabaseConnection, events, eventMemberships,
   organizationalUnits, membershipUnitAssignments, users, resources, courtCases,
@@ -111,7 +111,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.equal(newAlerts.filter(row=>row.type==='COURT_REQUEST_CREATED').length,1);
     assert.equal(newAlerts[0]?.userId,responderId);
     assert.deepEqual(newAlerts[0]?.templateParams,{});
-    assert.equal(newAlerts[0]?.actionUrl,'/events/'+eventA+'/legal-requests');
+    assert.equal(newAlerts[0]?.actionUrl,'/events/'+eventA+'/legal-requests?request='+created.id);
     // Exercise the production notification ACL, not the mocked court service ACL.
     await db.insert(rolePermissions).values([Permissions.COURT_READ].map(permissionKey=>({id:generateId(),roleId:responderRoleId,permissionKey,scope:PermissionScopes.EVENT})));
     const inbox=new NotificationsService(database,{} as never,{} as never,{} as never,new AuthorizationService(database));
@@ -152,7 +152,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     const assigned=(await service.listEvent(eventA,responder))[0]!;
     assert.equal(assigned.id,created.id);assert.equal(assigned.canOpenCase,false);assert.equal(assigned.canRespond,true);
     assert.equal((await work(responder,'personal'))[0]?.identifier,'—');
-    assert.equal((await work(responder,'personal'))[0]?.href,'/events/'+eventA+'/legal-requests');
+    assert.equal((await work(responder,'personal'))[0]?.href,'/events/'+eventA+'/legal-requests?request='+created.id);
     await assert.rejects(service.replyAssigned(eventA,created.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Unauthorized response'},stranger),ForbiddenException);
     await db.delete(membershipUnitAssignments).where(eq(membershipUnitAssignments.membershipId,memberId));
     try{assert.equal((await service.listEvent(eventA,responder)).length,0);await assert.rejects(service.replyAssigned(eventA,created.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Revoked membership'},responder),NotFoundException);}finally{await db.insert(membershipUnitAssignments).values({id:generateId(),membershipId:memberId,unitId});}
@@ -162,6 +162,20 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.ok(!(await service.listEvent(eventA,responder)).some(x=>x.id===other.id));
     assert.ok(!(await work(responder,'personal')).some(x=>x.id===other.id));
     await assert.rejects(service.replyAssigned(eventA,other.id,{expectedRevision:1,status:'IN_PROGRESS',response:'Wrong unit'},responder),NotFoundException);
+    // Put both older requests beyond the default window without granting case access.
+    const newer = Array.from({ length: 300 }, () => ({
+      ...input, id: generateId(), eventId: eventA, courtCaseId: caseA, requestedByUserId: requesterId,
+      requestedFromUnitId: otherUnit, createdAt: new Date(Date.now() + 60_000),
+    }));
+    await db.insert(courtRequests).values(newer);
+    try {
+      assert.equal((await service.listEvent(eventA, responder)).length, 0);
+      const addressed = await service.listEvent(eventA, responder, created.id);
+      assert.deepEqual(addressed.map(row => [row.id, row.canOpenCase]), [[created.id, false]]);
+      assert.equal((await service.listEvent(eventA, responder, other.id)).length, 0);
+    } finally {
+      await db.delete(courtRequests).where(inArray(courtRequests.id, newer.map(row => row.id)));
+    }
     await db.delete(courtRequests).where(eq(courtRequests.id,other.id));
     await db.delete(membershipUnitAssignments).where(and(eq(membershipUnitAssignments.membershipId,memberId),eq(membershipUnitAssignments.unitId,otherUnit)));
     responderCaseAccess=true;

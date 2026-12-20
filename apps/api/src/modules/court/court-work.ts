@@ -119,7 +119,7 @@ export async function listCourtWork(
       assignedToUserId: null,
       assignedUnitId: row.requestedFromUnitId,
       updatedAt: row.updatedAt.toISOString(),
-      href: view==='personal'?`/events/${eventId}/legal-requests`:`/events/${eventId}/court/${row.courtCaseId}?tab=requests&request=${row.id}`,
+      href: view==='personal'?`/events/${eventId}/legal-requests?request=${row.id}`:`/events/${eventId}/court/${row.courtCaseId}?tab=requests&request=${row.id}`,
     });
   }
   return result;

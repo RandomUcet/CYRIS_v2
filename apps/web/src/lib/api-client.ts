@@ -1273,8 +1273,9 @@ export class CyrisApiClient {
     return this.postJson<CourtDecision>(`/events/${eventId}/court/${courtCaseId}/decisions`, payload);
   }
 
-  listLegalRequests(eventId: string,signal?:AbortSignal) {
-    return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests',signal);
+  listLegalRequests(eventId: string, signal?: AbortSignal, requestId?: string) {
+    const query = requestId ? '?request=' + encodeURIComponent(requestId) : '';
+    return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests' + query, signal);
   }
   replyAssignedLegalRequest(eventId:string,requestId:string,input:ReplyCourtRequest){return this.postJson<CourtRequestItem>('/events/'+encodeURIComponent(eventId)+'/legal-requests/'+encodeURIComponent(requestId)+'/reply',input);}
   listCourtRequests(eventId: string, courtCaseId: string) {
