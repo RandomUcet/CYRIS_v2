@@ -1644,6 +1644,40 @@ a.my-work-item { color: inherit; text-decoration: none; }
   min-width: 0;
   padding: clamp(24px, 4vw, 62px);
 }
+.entry-tools, .entry-empty {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.entry-tools .login-language { margin-left: auto; }
+.entry-tools button { background: transparent; border-color: transparent; min-height: 44px; color: var(--text-secondary); }
+.login-body h1.entry-progress { font-size: 19px; letter-spacing: -.02em; color: var(--text-secondary); }
+.login-body.operation-entry { width: min(100%, 460px); }
+.operation-entry p, .entry-empty { font-size: 15px; color: var(--text-secondary); }
+.entry-list {
+  list-style: none;
+  max-height: max(210px, 42svh);
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+.entry-list li { border-bottom: 1px solid var(--border-default); }
+.entry-list a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 6px;
+  color: var(--text-primary);
+  font-size: 15px;
+  text-decoration: none;
+}
+.entry-list a:is(:hover, :focus-visible) { background: var(--bg-surface); text-decoration: none; }
+.entry-list small { display: block; margin-top: 3px; font: 12px var(--font-mono); color: var(--text-secondary); }
+.entry-list svg { color: var(--accent-primary); }
 .login-language { position: relative; display: flex; align-items: center; justify-self: end; color: var(--text-secondary); }
 .login-language svg { position: absolute; left: 6px; pointer-events: none; }
 .login-language svg:last-child { left: auto; right: 4px; }
@@ -1744,6 +1778,8 @@ a.my-work-item { color: inherit; text-decoration: none; }
   .login-panel { gap: 20px; padding: 8px 24px 20px; }
   .login-body h1 { font-size: 30px; margin-bottom: 4px; }
   .login-body form { gap: 16px; }
+  .entry-list a { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; justify-items: start; }
+  .entry-list svg { grid-column: 2; grid-row: 1 / 3; }
 }
 @media (max-height: 660px) {
   .login-brand { min-height: 86px; padding-block: 14px; }

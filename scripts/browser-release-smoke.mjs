@@ -1117,6 +1117,39 @@ try{
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
+  // The team member assigned above also holds an archived membership.
+  const multi=await login(fixture.pendingEmail);
+  try {
+    const entryTab=multi.page;
+    const search=entryTab.getByRole('searchbox');
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    const results=entryTab.locator('.entry-list a');
+    assert.deepEqual(await results.evaluateAll(links=>links.map(a=>a.getAttribute('href'))),[
+      '/events/'+fixture.event+'/my-work','/events/'+fixture.archived+'/my-work'
+    ],'active first, no unrelated operations');
+    await entryTab.locator('.login-art').evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
+    await entryTab.screenshot({path:join(output,'operation-selection.png'),fullPage:true});
+    await entryTab.setViewportSize({width:390,height:844});
+    assert.ok(await entryTab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await entryTab.screenshot({path:join(output,'operation-selection-mobile.png'),fullPage:true});
+    await search.fill('browser-other');
+    await entryTab.getByRole('button',{name:'Clear filters'}).click();
+    await search.fill('BROWSER-ACTIVE');
+    await results.press('Enter');
+    await entryTab.waitForURL(base+'/events/'+fixture.event+'/my-work');
+
+    // Only the two recovery states use synthetic responses. Refresh returns to the real API.
+    await entryTab.goto('about:blank');
+    await entryTab.route('**/api/events',route=>route.fulfill({status:503,json:{}}),{times:1});
+    await entryTab.goto(base);
+    await entryTab.getByRole('alert').filter({hasText:'Could not load operations'}).waitFor();
+    await entryTab.route('**/api/events',route=>route.fulfill({json:[]}),{times:1});
+    await entryTab.getByRole('button',{name:'Try again'}).click();
+    await entryTab.getByRole('heading',{name:'No operations assigned'}).waitFor();
+    await entryTab.getByRole('button',{name:'Refresh',exact:true}).click();
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    assert.equal(await results.count(),2,'a saved selection must not skip the chooser');
+  } finally { await multi.context.close(); }
   await work.goto(base+'/events/'+fixture.event+'/my-work');
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);

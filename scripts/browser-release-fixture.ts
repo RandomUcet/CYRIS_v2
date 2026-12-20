@@ -52,7 +52,9 @@ async function main(){
       await tx.execute(sql`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${member},${unit})`);
       await tx.execute(sql`INSERT INTO role_assignments(id,role_id,membership_id,unit_id) SELECT gen_random_uuid(),id,${member},${unit} FROM roles WHERE event_id=${event} AND slug=${slug}`);
     }
-    await tx.execute(sql`INSERT INTO event_memberships(id,event_id,user_id) VALUES(${pendingMember},${event},${pendingUser})`);
+    // Give only this synthetic user two choices. The unrelated event stays inaccessible.
+    await tx.execute(sql`INSERT INTO event_memberships(id,event_id,user_id) VALUES
+      (${pendingMember},${event},${pendingUser}), (gen_random_uuid(),${archived},${pendingUser})`);
     await tx.execute(sql`INSERT INTO membership_unit_assignments(id,membership_id,unit_id) VALUES(gen_random_uuid(),${pendingMember},${bpsUnit})`);
     await tx.execute(sql`INSERT INTO resources(id,event_id,resource_type,visibility,owning_unit_id,owner_user_id) VALUES(${usb},${event},'evidence','EVENT',${bpsUnit},${requester})`);
     await tx.execute(sql`INSERT INTO evidence(id,evidence_number,title,description,evidence_type,status,owning_unit_id,current_holder_id) VALUES(${usb},'EV-BROWSER-USB','Browser USB sample','Private source detail for access test','DIGITAL','SECURED',${bpsUnit},${requester})`);
@@ -86,6 +88,6 @@ async function main(){
     await tx.execute(sql`INSERT INTO organizational_units(id,event_id,name,slug) VALUES(gen_random_uuid(),${archived},'Archived team','archived-team')`);
     await tx.execute(sql`INSERT INTO audit_events(id,event_id,actor_type,action,category) VALUES(gen_random_uuid(),${archived},'SYSTEM','browser.fixture','administration')`);
   });
-  await writeFile(output,JSON.stringify({event,archived,foreign,membership,task,adminEmail,participantEmail,requesterEmail,analystEmail,leadEmail,analyst,bpsUnit,cyberUnit,usb,labAnalyst,labLead,labAnalystEmail,labLeadEmail,chemicalUnit,chemicalUnitName,sample,requesterId:requester,medicEmail,medicalUnit,prosecutorEmail,judgeEmail,judge,pendingMember}),{mode:0o600,flag:'wx'});
+  await writeFile(output,JSON.stringify({event,archived,foreign,membership,task,adminEmail,participantEmail,requesterEmail,analystEmail,leadEmail,analyst,bpsUnit,cyberUnit,usb,labAnalyst,labLead,labAnalystEmail,labLeadEmail,chemicalUnit,chemicalUnitName,sample,requesterId:requester,medicEmail,medicalUnit,prosecutorEmail,judgeEmail,judge,pendingMember,pendingEmail}),{mode:0o600,flag:'wx'});
 }
 main().catch(e=>{console.error(e instanceof Error?e.message:'Fixture failed');process.exitCode=1;}).finally(closeDatabaseConnection);
