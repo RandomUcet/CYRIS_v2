@@ -701,7 +701,7 @@ export class CourtRequestsService {
           type: 'COURT_REQUEST_RESPONDED', severity: 'ACTION',
           templateKey: 'court.request.responded', templateParams: {},
           resourceId: courtCaseId,
-          actionUrl: '/events/' + eventId + '/court/' + courtCaseId + '?tab=requests',
+          actionUrl: '/events/' + eventId + '/court/' + courtCaseId + '?tab=requests&request=' + requestId,
           sourceEventId: requestId + ':' + (input.expectedRevision + 1),
         }))).onConflictDoNothing();
       }

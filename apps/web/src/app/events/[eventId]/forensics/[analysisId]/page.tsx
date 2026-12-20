@@ -743,6 +743,66 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                     </div>
                   </div>
 
+                  {analysis.reportAvailable && (
+                    <div
+                      role="status"
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px 16px',
+                        padding: '12px 16px',
+                        marginBottom: '14px',
+                        border: '1px solid var(--status-success, #16a34a)',
+                        borderLeft: '3px solid var(--status-success, #16a34a)',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--color-bg-surface)',
+                      }}
+                    >
+                      <div style={{ display: 'grid', gap: 2, fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                        <strong style={{ fontSize: 13, color: 'var(--color-text-main)' }}>
+                          {tr('Schválená forenzní zpráva', 'Approved forensic report', 'Freigegebener Forensikbericht', 'Zatwierdzony raport kryminalistyczny')}
+                        </strong>
+                        <span>
+                          {analysis.approvedAt ? `${tr('Schváleno', 'Approved', 'Freigegeben', 'Zatwierdzono')}: ${formatTime(analysis.approvedAt)}` : ''}
+                          {analysis.analystName ? ` · ${analysis.analystName}` : ''}
+                          {analysis.unitName ? ` · ${analysis.unitName}` : ''}
+                        </span>
+                      </div>
+                      <Link
+                        className="btn btn-secondary btn-sm"
+                        href={'/events/' + eventId + '/forensics/' + analysisId + '/print'}
+                        target={viewAs ? undefined : '_blank'}
+                        rel={viewAs ? undefined : 'noopener noreferrer'}
+                      >
+                        {tr('Vytisknout forenzní zprávu', 'Print forensic report', 'Forensikbericht drucken', 'Drukuj raport kryminalistyczny')}
+                      </Link>
+                    </div>
+                  )}
+
+                  {!canWork && !analysis.reportAvailable && !canComplete && !canApprove ? (
+                    <div
+                      role="status"
+                      style={{
+                        padding: '14px 16px',
+                        border: '1px solid var(--color-border-subtle)',
+                        borderLeft: '3px solid var(--accent-primary, #E15C19)',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--color-bg-panel)',
+                        fontSize: 13,
+                        color: 'var(--color-text-secondary)',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      {tr(
+                        'Forenzní zpráva se zpracovává nebo čeká na schválení. Po schválení se zde zobrazí výsledný protokol.',
+                        'The forensic report is still being prepared or awaiting approval. Approved findings will appear here once certified.',
+                        'Der Forensikbericht befindet sich noch in Bearbeitung oder wartet auf Freigabe. Nach der Freigabe erscheint das Ergebnis hier.',
+                        'Raport kryminalistyczny jest nadal opracowywany lub czeka na zatwierdzenie. Po zatwierdzeniu wyniki pojawią się tutaj.'
+                      )}
+                    </div>
+                  ) : (
                   <form onSubmit={handleSaveOverview}>
                     {!canWork&&<p role="status" style={{fontSize:13,color:'var(--color-text-dim)',marginBottom:14}}>{analysis.status==='REQUESTED'?tr('Žádanka čeká na převzetí. Odborný report lze upravit až po převzetí a s příslušným oprávněním.','Request awaits acceptance. Report editing requires acceptance and the appropriate permission.','Die Anfrage wartet auf Übernahme. Der Bericht kann erst nach Übernahme mit der nötigen Berechtigung bearbeitet werden.','Zlecenie oczekuje na przyjęcie. Edycja raportu wymaga przyjęcia zlecenia i odpowiednich uprawnień.'):tr('Report je v tomto stavu nebo pro vaši roli pouze ke čtení.','Report is read-only in this state or for your role.','Der Bericht ist in diesem Status oder für Ihre Rolle schreibgeschützt.','W tym stanie lub dla Twojej roli raport jest dostępny tylko do odczytu.')}</p>}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -791,6 +851,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                       )}
                     </div>
                   </form>
+                  )}
                 </div>
 
                 {analysis.intakeChecklistSnapshot ? (

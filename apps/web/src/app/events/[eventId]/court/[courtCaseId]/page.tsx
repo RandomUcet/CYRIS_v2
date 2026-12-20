@@ -15,6 +15,8 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { myWorkDetailReturnHref, myWorkReturnLabel } from '@/lib/my-work-location';
+import { resolveParticipantLocale } from '../../my-work/my-work-copy';
 import { CaseLegalNotes } from '@/components/legal/CaseLegalNotes';
 import {
   Award,
@@ -78,9 +80,11 @@ export default function CourtCaseDetailPage() {
 
 function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCaseId: string }) {
   const searchParams = useSearchParams();
+  const workReturnHref = myWorkDetailReturnHref(eventId, searchParams);
   const requestId = searchParams.get('tab') === 'requests' ? searchParams.get('request') : null;
   const { hasPermission, viewAs } = useAuth();
   const { formatTime, formatDate, locale } = usePreferences();
+  const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const tr = (key: CourtMessageKey) => ct(locale, key);
 
   const [activeTab, setActiveTab] = useState<
@@ -664,6 +668,11 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
           ]}
           actions={
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {workReturnHref && (
+                <Link className="btn btn-secondary" href={workReturnHref}>
+                  <ArrowLeft size={14} aria-hidden="true" /> {workReturnLabel}
+                </Link>
+              )}
               <Link className="btn btn-secondary" href={`/events/${eventId}/court`}>
                 <ArrowLeft size={14} aria-hidden="true" /> {tr('docket.back')}
               </Link>
@@ -888,9 +897,15 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                         <span className="badge badge-neutral" style={{ fontSize: '11px', fontWeight: 600 }}>
                           {p.partyRole}
                         </span>
-                        <Link href={`/events/${eventId}/registry`} className="btn btn-secondary btn-sm">
-                          <ExternalLink size={12} />
-                        </Link>
+                        {p.partyType && p.partyResourceId && (
+                          <Link
+                            href={buildCourtResourceHref(eventId, p.partyType, p.partyResourceId)}
+                            className="btn btn-secondary btn-sm"
+                            aria-label={`${tr('action.openRecord')}: ${formatHumanLabel(null, p.partyName, tr('parties.unnamed'))}`}
+                          >
+                            <ExternalLink size={12} aria-hidden="true" />
+                          </Link>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1016,6 +1031,15 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                             <ExternalLink size={12} style={{ marginRight: '4px' }} />
                             {tr('action.openEvidence')}
                           </Link>
+                          {ex.documentId && (
+                            <Link
+                              href={buildCourtResourceHref(eventId, 'document', ex.documentId)}
+                              className="btn btn-secondary btn-sm"
+                            >
+                              <ExternalLink size={12} style={{ marginRight: '4px' }} />
+                              {tr('action.openDocument')}
+                            </Link>
+                          )}
 
                           {canDecideExhibit && !isClosed && ex.status === 'SUBMITTED' && (
                             <div style={{ display: 'flex', gap: '6px' }}>
@@ -1161,7 +1185,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                             {fil.filingType} · {formatTime(fil.filedAt)}
                           </div>
                         </div>
-                        <Link href={`/events/${eventId}/documents`} className="btn btn-secondary btn-sm">
+                        <Link href={buildCourtResourceHref(eventId, 'document', fil.documentId)} className="btn btn-secondary btn-sm">
                           <ExternalLink size={12} style={{ marginRight: '4px' }} />
                           {tr('action.openDocument')}
                         </Link>
@@ -1216,6 +1240,17 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                         {dec.reasoning && (
                           <div style={{ fontSize: '13px', color: 'var(--color-text-dim)', marginTop: '6px' }}>
                             {dec.reasoning}
+                          </div>
+                        )}
+                        {dec.documentId && (
+                          <div style={{ marginTop: '10px' }}>
+                            <Link
+                              href={buildCourtResourceHref(eventId, 'document', dec.documentId)}
+                              className="btn btn-secondary btn-sm"
+                            >
+                              <ExternalLink size={12} style={{ marginRight: '4px' }} />
+                              {tr('action.openDocument')}
+                            </Link>
                           </div>
                         )}
                       </div>

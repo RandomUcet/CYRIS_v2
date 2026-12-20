@@ -147,7 +147,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
   async function respond(request: EnrichedCourtRequest) {
     if (mutation.current || busy || loading || !mayRespond || request.canRespond===false || replyRevision === null) return;
     if (request.revision !== replyRevision) {
-      setError('Request changed. Refresh and review the latest revision before responding.');
+      setError(tr('requests.revisionChanged'));
       return;
     }
     mutation.current = true;
@@ -181,16 +181,30 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
   ) => {
     if (!linkedResource && !fallbackId) return null;
     if (linkedResource) {
+      const targetHref = linkedResource.href || buildCourtResourceHref(eventId, linkedResource.type, linkedResource.id);
+      const isReport = linkedResource.type === 'lab_analysis' || linkedResource.type === 'forensic_analysis';
       return (
-        <div style={{ marginTop: 6 }}>
+        <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <Link
-            href={linkedResource.href || buildCourtResourceHref(eventId, linkedResource.type, linkedResource.id)}
+            href={targetHref}
             className="btn btn-secondary btn-sm"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <ExternalLink size={12} aria-hidden />
             {tr('requests.linkedRecord')}: {formatHumanLabel(linkedResource.identifier, linkedResource.title, linkedResource.type)}
           </Link>
+          {isReport && (
+            <Link
+              href={`${targetHref}/print`}
+              target={viewAs ? undefined : '_blank'}
+              rel={viewAs ? undefined : 'noopener noreferrer'}
+              className="btn btn-secondary btn-sm"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <ExternalLink size={12} aria-hidden />
+              {tr('requests.printReport')}
+            </Link>
+          )}
         </div>
       );
     }
@@ -389,7 +403,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
                   >
                     {replyRevision !== req.revision && (
                       <p role="alert" className={styles.error}>
-                        Request revision changed — cancel and reopen to review the latest version.
+                        {tr('requests.revisionConflictInline')}
                       </p>
                     )}
                     <label>
@@ -439,6 +453,11 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
                       types={linkedType}
                       disabled={busy||loading}
                     />
+                    {(req.kind === 'LAB_REPORT' || req.kind === 'FORENSIC_REPORT') && (
+                      <p className={styles.sub} style={{ margin: 0 }}>
+                        {tr('requests.approvedReportHint')}
+                      </p>
+                    )}
                     <div className={styles.actions}>
                       <button type="button" className="btn btn-secondary" onClick={() => setActiveReply(null)}>
                         {tr('action.cancel')}

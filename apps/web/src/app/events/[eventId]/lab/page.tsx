@@ -264,9 +264,18 @@ function LabWorkspace({ eventId }: { eventId: string }) {
     },
     {
       header: copy.colStage,
-      accessor: (item) => <StatusBadge status={item.status} />,
+      accessor: (item) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+          <StatusBadge status={item.status} />
+          {item.reportAvailable && (
+            <span style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--status-success, #16a34a)' }}>
+              {locale === 'cs' ? 'Schválená zpráva' : locale === 'de' ? 'Bericht freigegeben' : locale === 'pl' ? 'Raport zatwierdzony' : 'Approved report'}
+            </span>
+          )}
+        </div>
+      ),
       sortKey: 'status',
-      width: '130px',
+      width: '145px',
     },
     {
       header: copy.colAnalyst,
@@ -475,6 +484,8 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                   rows={[
                     { label: qCopy.identifier, value: selectedAnalysis.analysisNumber || '—', copyable: Boolean(selectedAnalysis.analysisNumber) },
                     { label: qCopy.type, value: selectedAnalysis.analysisType },
+                    { label: locale === 'cs' ? 'Žadatel' : locale === 'de' ? 'Auftraggeber' : locale === 'pl' ? 'Zlecający' : 'Requester', value: selectedAnalysis.requesterName || '—' },
+                    { label: locale === 'cs' ? 'Žádající tým' : locale === 'de' ? 'Auftraggebendes Team' : locale === 'pl' ? 'Zespół zlecający' : 'Requesting team', value: selectedAnalysis.requestingUnitName || '—' },
                     { label: qCopy.unit, value: selectedAnalysis.unitName || '—' },
                     { label: qCopy.analyst, value: selectedAnalysis.analystName || (selectedAnalysis.assignedToUserId ? copy.assignedAnalyst : copy.unassignedAnalyst) },
                     { label: qCopy.requestedAt, value: formatDate(selectedAnalysis.createdAt) },
@@ -484,11 +495,26 @@ function LabWorkspace({ eventId }: { eventId: string }) {
                       <Link href={`/events/${eventId}/lab/${selectedAnalysis.id}`} className="btn btn-primary btn-sm">
                         {qCopy.openFullRecord} <ArrowRight size={13} />
                       </Link>
+                      {selectedAnalysis.reportAvailable && (
+                        <Link
+                          href={`/events/${eventId}/lab/${selectedAnalysis.id}/print`}
+                          target={viewAs ? undefined : '_blank'}
+                          rel={viewAs ? undefined : 'noopener noreferrer'}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          {locale === 'cs' ? 'Tisk zprávy' : locale === 'de' ? 'Bericht drucken' : locale === 'pl' ? 'Drukuj raport' : 'Print report'}
+                        </Link>
+                      )}
                     </div>
                   }
                 >
                   <div className={workStyles.inspectorBadges}>
                     <StatusBadge status={selectedAnalysis.status} />
+                    {selectedAnalysis.reportAvailable && (
+                      <span className="badge badge-success">
+                        {locale === 'cs' ? 'Schválená zpráva' : locale === 'de' ? 'Bericht freigegeben' : locale === 'pl' ? 'Raport zatwierdzony' : 'Approved report'}
+                      </span>
+                    )}
                   </div>
                   <div className={workStyles.inspectorSection}>
                     <h4 className={workStyles.inspectorSectionTitle}>{qCopy.purpose}</h4>
