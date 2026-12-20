@@ -225,7 +225,7 @@ const CS: CommunicationsCopy = {
   messagesCount: (n) => `${n} zpr.`,
   threadListAria: 'Seznam vláken',
   detailPaneAria: 'Detail konverzace',
-  noUnreadInPage: 'Na této stránce nejsou žádné nepřečtené zprávy.',
+  noUnreadInPage: 'V doručené poště nejsou žádná nepřečtená vlákna.',
   folderTabsAria: 'Složky komunikace',
   readStatusLabel: 'Přečteno',
 };
@@ -340,7 +340,7 @@ const EN: CommunicationsCopy = {
   messagesCount: (n) => `${n} msg`,
   threadListAria: 'Conversation list',
   detailPaneAria: 'Conversation detail',
-  noUnreadInPage: 'No unread messages on this page.',
+  noUnreadInPage: 'No unread threads in inbox.',
   folderTabsAria: 'Communication folders',
   readStatusLabel: 'Read',
 };
@@ -455,7 +455,7 @@ const DE: CommunicationsCopy = {
   messagesCount: (n) => `${n} Nachr.`,
   threadListAria: 'Konversationsliste',
   detailPaneAria: 'Konversationsdetail',
-  noUnreadInPage: 'Auf dieser Seite gibt es keine ungelesenen Nachrichten.',
+  noUnreadInPage: 'Keine ungelesenen Threads im Posteingang.',
   folderTabsAria: 'Kommunikationsordner',
   readStatusLabel: 'Gelesen',
 };
@@ -570,7 +570,7 @@ const PL: CommunicationsCopy = {
   messagesCount: (n) => `${n} wiad.`,
   threadListAria: 'Lista wątków',
   detailPaneAria: 'Szczegóły rozmowy',
-  noUnreadInPage: 'Na tej stronie nie ma nieprzeczytanych wiadomości.',
+  noUnreadInPage: 'Brak nieprzeczytanych wątków w skrzynce odbiorczej.',
   folderTabsAria: 'Foldery komunikacji',
   readStatusLabel: 'Przeczytane',
 };

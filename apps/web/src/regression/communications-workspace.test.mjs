@@ -61,6 +61,9 @@ test('communications guards late folder switches, isolates drafts, supports mobi
   assert.match(pageSrc, /outboundState === 'failed'/);
   assert.match(pageSrc, /readOnlyPreviewNotice/);
   assert.match(pageSrc, /threadItemUnread/);
+  assert.match(pageSrc, /folderKey = JSON\.stringify\(\[eventId, activeView, searchQuery, page, effectiveUnreadOnly\]\)/);
+  assert.match(pageSrc, /listCommunicationThreads\(eventId, folder, q, targetPage, PAGE_SIZE, effectiveOnlyUnread\)/);
+  assert.doesNotMatch(pageSrc, /threads\.filter\(\(t\) => t\.unread\)/, 'Unread filtering must run server-side across all inbox pages');
   assert.match(cssSrc, /\.splitGridDetailOpen/);
   assert.match(cssSrc, /\.mobileBackBtn/);
   assert.match(cssSrc, /#E15C19/);
