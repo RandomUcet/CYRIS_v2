@@ -55,8 +55,11 @@ export default function AdminUsersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     message: string;
-    onConfirm: () => Promise<void>;
+    onConfirm: () => Promise<boolean>;
   } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
+  const confirmLockRef = useRef(false);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [roleFilter, setRoleFilter] = useState('');
@@ -157,7 +160,10 @@ export default function AdminUsersPage() {
     if (!changingRole) setRoleTarget(null);
   });
   useDialogAccessibility(Boolean(confirmDialog), () => {
-    if (!changingRole && !activating) setConfirmDialog(null);
+    if (!confirmBusy && !changingRole && !activating) {
+      setConfirmDialog(null);
+      setConfirmError('');
+    }
   });
   useEffect(() => {
     let active = true;
@@ -215,24 +221,31 @@ export default function AdminUsersPage() {
       !duplicateGrant &&
       (!roleUnit || roleTarget.units.some((unit) => unit.id === roleUnit))
   );
-  async function executeMemberRoleChange(assignmentId?: string) {
-    if (!roleTarget || !canManageRoles || !rosterReady || mutationBusy || roleTarget.eventId !== eventId || scopeRef.current !== scope) return;
-    if (assignmentId ? !roleTarget.roles.some(role=>role.assignmentId===assignmentId) : !canAssignRole) return;
+  async function executeMemberRoleChange(assignmentId?: string): Promise<boolean> {
+    if (!roleTarget || !canManageRoles || !rosterReady || mutationBusy || roleTarget.eventId !== eventId || scopeRef.current !== scope) return false;
+    if (assignmentId ? !roleTarget.roles.some(role=>role.assignmentId===assignmentId) : !canAssignRole) return false;
     const token = beginOperation();
-    if (!token) return;
+    if (!token) return false;
     setChangingRole(true);
     setActionError(null);
+    setConfirmError('');
     try {
       const result = assignmentId
         ? await apiClient.revokeRole(roleTarget.eventId, assignmentId)
         : await apiClient.assignRole(roleTarget.eventId, { roleId: roleSelection, membershipId:roleTarget.id,unitId:roleUnit||undefined });
-      if (scopeRef.current !== scope) return;
+      if (scopeRef.current !== scope) return false;
       if (!result.ok) throw new Error(result.error || copy.roleUpdateFailed);
       setRoleTarget(null);
       setRevision((value) => value + 1);
       if(roleTarget.userId===currentUser?.user.id)void refreshSession();
+      return true;
     } catch (err) {
-      if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.roleUpdateFailed);
+      const msg = err instanceof Error ? err.message : copy.roleUpdateFailed;
+      if (scopeRef.current === scope) {
+        setActionError(msg);
+        if (assignmentId) setConfirmError(msg);
+      }
+      return false;
     } finally {
       finishOperation(token);
       setChangingRole(false);
@@ -243,6 +256,7 @@ export default function AdminUsersPage() {
     if (!roleTarget || !canManageRoles || !rosterReady || mutationBusy || roleTarget.eventId !== eventId || scopeRef.current !== scope) return;
     if (assignmentId ? !roleTarget.roles.some(role=>role.assignmentId===assignmentId) : !canAssignRole) return;
     if (assignmentId) {
+      setConfirmError('');
       setConfirmDialog({
         message: copy.confirmRevokeRole,
         onConfirm: () => executeMemberRoleChange(assignmentId),
@@ -261,26 +275,36 @@ export default function AdminUsersPage() {
       if (mutationBusy || !commandRole || member.eventId !== eventId || scopeRef.current !== scope) return;
       const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
       const operation = grant ? copy.confirmRevokeCommand : copy.confirmGrantCommand;
+      setConfirmError('');
       setConfirmDialog({
         message: operation + targetName + ' · ' + (currentEvent?.name ?? member.eventId) + '?',
         onConfirm: async () => {
           const token = beginOperation();
-          if (!token) return;
+          if (!token) return false;
           setChangingRole(true);
           setActionError(null);
+          setConfirmError('');
           try {
             const result = grant?.assignmentId
               ? await apiClient.revokeRole(member.eventId, grant.assignmentId)
               : await apiClient.assignRole(member.eventId, { roleId: commandRole.id, membershipId: member.id });
-            if (scopeRef.current !== scope) return;
+            if (scopeRef.current !== scope) return false;
             if (result.ok) {
               setRevision((value) => value + 1);
               if (member.userId === currentUser?.user.id) void refreshSession();
-            } else {
-              setActionError(result.error || copy.roleUpdateFailed);
+              return true;
             }
+            const msg = result.error || copy.roleUpdateFailed;
+            setActionError(msg);
+            setConfirmError(msg);
+            return false;
           } catch (err) {
-            if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.roleUpdateFailed);
+            const msg = err instanceof Error ? err.message : copy.roleUpdateFailed;
+            if (scopeRef.current === scope) {
+              setActionError(msg);
+              setConfirmError(msg);
+            }
+            return false;
           } finally {
             finishOperation(token);
             setChangingRole(false);
@@ -352,20 +376,33 @@ export default function AdminUsersPage() {
   function activate(member: MembershipResponse) {
     if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'INACTIVE' || member.user?.status !== 'ACTIVE') return;
     const targetName = rosterIdentityLabel(member.user, copy.unnamedAccount);
+    setConfirmError('');
     setConfirmDialog({
       message: copy.confirmReactivate(targetName, currentEvent?.name ?? member.eventId),
       onConfirm: async () => {
         const token = beginOperation();
-        if (!token) return;
+        if (!token) return false;
         setActivating(member.id);
         setActionError(null);
+        setConfirmError('');
         try {
           const result = await apiClient.activateMembership(member.eventId, member.id);
-          if (scopeRef.current !== scope) return;
-          if (result.ok) setRevision((value) => value + 1);
-          else setActionError(result.error || copy.activateError);
+          if (scopeRef.current !== scope) return false;
+          if (result.ok) {
+            setRevision((value) => value + 1);
+            return true;
+          }
+          const msg = result.error || copy.activateError;
+          setActionError(msg);
+          setConfirmError(msg);
+          return false;
         } catch (err) {
-          if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.activateError);
+          const msg = err instanceof Error ? err.message : copy.activateError;
+          if (scopeRef.current === scope) {
+            setActionError(msg);
+            setConfirmError(msg);
+          }
+          return false;
         } finally {
           finishOperation(token);
           setActivating(null);
@@ -377,20 +414,28 @@ export default function AdminUsersPage() {
   function pauseMembership(member: MembershipResponse) {
     if (!rosterReady || mutationBusy || member.eventId !== eventId || scopeRef.current !== scope || member.status !== 'ACTIVE' || member.user?.status !== 'ACTIVE') return;
     const name = rosterIdentityLabel(member.user, copy.unnamedAccount);
+    setConfirmError('');
     setConfirmDialog({
       message: copy.confirmPause(name, currentEvent?.name ?? ''),
       onConfirm: async () => {
         const token = beginOperation();
-        if (!token) return;
+        if (!token) return false;
         setActivating(member.id);
         setActionError(null);
+        setConfirmError('');
         try {
           const result = await apiClient.deactivateMembership(member.eventId,member.id);
-          if (scopeRef.current !== scope) return;
+          if (scopeRef.current !== scope) return false;
           if (!result.ok) throw new Error(result.error || copy.pauseError);
           setRevision((value) => value + 1);
+          return true;
         } catch (err) {
-          if (scopeRef.current === scope) setActionError(err instanceof Error ? err.message : copy.pauseError);
+          const msg = err instanceof Error ? err.message : copy.pauseError;
+          if (scopeRef.current === scope) {
+            setActionError(msg);
+            setConfirmError(msg);
+          }
+          return false;
         } finally {
           finishOperation(token);
           setActivating(null);
@@ -399,7 +444,7 @@ export default function AdminUsersPage() {
     });
   }
 
-  function renderRosterActions(member: MembershipResponse) {
+  function renderRosterActions(member: MembershipResponse, inCompactCard = false) {
     if (!rosterReady) return null;
     const commandAction = commandControl(member);
     const canChangeMembership = isPlatformAdmin &&
@@ -409,7 +454,7 @@ export default function AdminUsersPage() {
     if (!canManageRoles && !commandAction && !canChangeMembership && !isPlatformAdmin) return null;
     const targetLabel = rosterIdentityLabel(member.user, copy.unnamedAccount);
     return (
-      <details className={styles.disclosure}>
+      <details className={inCompactCard ? `${styles.disclosure} ${styles.compactDisclosure}` : styles.disclosure}>
         <summary aria-label={`${copy.colActions}: ${targetLabel}`}>{copy.colActions}</summary>
         <div className={styles.actions}>
           {canManageRoles && (
@@ -462,7 +507,7 @@ export default function AdminUsersPage() {
       ),
     },
     ...(isPlatformAdmin || canManageRoles
-      ? [{ header: copy.colActions, accessor: renderRosterActions }]
+      ? [{ header: copy.colActions, accessor: (member: MembershipResponse) => renderRosterActions(member) }]
       : []),
     {
       header: copy.colTeams,
@@ -704,6 +749,63 @@ export default function AdminUsersPage() {
                   pageResetKey={JSON.stringify([scopeKey, query, status, team, roleFilter, revision])}
                   emptyTitle={copy.noParticipants}
                   emptyDescription={filtersActive ? copy.tryDiffFilter : copy.noParticipantsYet}
+                  compact={{
+                    label: copy.compactListLabel,
+                    renderRow: (member) => (
+                      <article className={styles.compactCard}>
+                        <div className={styles.compactHeader}>
+                          <div className={`roster-identity ${styles.compactIdentity}`}>
+                            <strong>{member.user?.displayName || member.user?.email || copy.unnamedAccount}</strong>
+                            {member.user?.email?.endsWith('@test.cyris.invalid') ? (
+                              <details>
+                                <summary>{copy.localTempAccount}</summary>
+                                <code style={{ overflowWrap: 'anywhere' }}>{member.user.email}</code>
+                              </details>
+                            ) : (
+                              <span>{member.user?.email}</span>
+                            )}
+                          </div>
+                          <span className={`roster-status ${rosterStatus(member) === 'ACTIVE' ? 'is-active' : ''}`}>
+                            {rosterStatus(member) === 'ACCOUNT_UNAVAILABLE'
+                              ? copy.accountUnavailable
+                              : rosterStatus(member) === 'ACTIVE'
+                                ? copy.active
+                                : copy.inactiveMembership}
+                          </span>
+                        </div>
+                        {member.units.length > 0 && (
+                          <div className={`roster-tags ${styles.compactTags}`}>
+                            {member.units.map((unit) => (
+                              <span key={unit.id}>{unit.name}</span>
+                            ))}
+                          </div>
+                        )}
+                        {member.roles.length > 0 && (
+                          <div className={`roster-tags ${styles.compactTags}`}>
+                            {member.roles.map((role) => (
+                              <span key={`${role.id}:${role.unitId ?? ''}`}>
+                                {labelRole(role)}
+                                {role.unitId
+                                  ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? copy.inactiveTeam}`
+                                  : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {isPlatformAdmin && member.platformRoles.length > 0 && (
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                            {member.platformRoles.map((role) => role.name).join(', ')}
+                          </div>
+                        )}
+                        <div className={styles.compactFooter}>
+                          <small style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                            {formatDate(member.joinedAt)}
+                          </small>
+                          {renderRosterActions(member, true)}
+                        </div>
+                      </article>
+                    ),
+                  }}
                 />
               </>
             )}
@@ -873,34 +975,55 @@ export default function AdminUsersPage() {
               <button
                 type="button"
                 className="btn btn-ghost"
-                disabled={changingRole || Boolean(activating)}
-                onClick={() => setConfirmDialog(null)}
+                disabled={confirmBusy || changingRole || Boolean(activating)}
+                onClick={() => {
+                  setConfirmDialog(null);
+                  setConfirmError('');
+                }}
                 aria-label={copy.cancel}
               >
                 ×
               </button>
             </div>
             <p>{confirmDialog.message}</p>
+            {confirmError && (
+              <p role="alert" className="roster-action-error">
+                {confirmError}
+              </p>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={changingRole || Boolean(activating)}
-                onClick={() => setConfirmDialog(null)}
+                disabled={confirmBusy || changingRole || Boolean(activating)}
+                onClick={() => {
+                  setConfirmDialog(null);
+                  setConfirmError('');
+                }}
               >
                 {copy.cancel}
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={changingRole || Boolean(activating)}
+                disabled={confirmBusy || changingRole || Boolean(activating)}
                 onClick={() => {
-                  const action = confirmDialog.onConfirm;
-                  setConfirmDialog(null);
-                  void action();
+                  if (confirmLockRef.current) return;
+                  confirmLockRef.current = true;
+                  setConfirmBusy(true);
+                  setConfirmError('');
+                  void confirmDialog.onConfirm().then((ok) => {
+                    if (ok) {
+                      setConfirmDialog(null);
+                      setConfirmError('');
+                    }
+                  }).finally(() => {
+                    confirmLockRef.current = false;
+                    setConfirmBusy(false);
+                  });
                 }}
               >
-                {copy.confirmAction}
+                {confirmBusy ? '…' : copy.confirmAction}
               </button>
             </div>
           </div>

@@ -1,13 +1,16 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { Redis } from 'ioredis';
 import {
   auditEvents,
@@ -505,6 +508,88 @@ test(
       assert.equal(clampedAfter.items.length, 2);
 
       // 10. Last active permanent platform admin protection (self & via temporary second admin)
+      // Note: sole-permanent-admin guard is verified in a dedicated disposable database
+      // test below so shared test database rows are never mutated.
+    } finally {
+      await db.delete(events).where(inArray(events.id, [eventId, event2Id])).catch(() => undefined);
+      await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
+      await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);
+      await closeDatabaseConnection();
+    }
+  }
+);
+
+test(
+  'last permanent platform admin guard enforces sole-admin block and allows transition when a second permanent admin exists',
+  { skip: databaseUrl ? false : 'Requires explicitly isolated local PostgreSQL' },
+  async () => {
+    const suffix = randomBytes(6).toString('hex');
+    const isolatedDbName = `cyris_last_admin_${suffix}`;
+    const isolatedUrlObj = new URL(databaseUrl!);
+    isolatedUrlObj.pathname = `/${isolatedDbName}`;
+    const isolatedUrl = isolatedUrlObj.toString();
+    const migrationsFolder = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../../../../packages/db/migrations'
+    );
+
+    let createdDb = false;
+    try {
+      const adminDb = getDbClient({ url: databaseUrl!, max: 2 });
+      await adminDb.execute(sql.raw(`CREATE DATABASE "${isolatedDbName}"`));
+      createdDb = true;
+      await closeDatabaseConnection();
+
+      const isoDb = getDbClient({ url: isolatedUrl, max: 6 });
+      await migrate(isoDb, { migrationsFolder });
+
+      const database = { client: isoDb } as DatabaseService;
+      const auth = new AuthorizationService(database);
+      const audit = new AuditService(database);
+      const localProvider = new LocalIdentityProvider(database);
+      const fakeSessions = {
+        revokeAllUserSessions: async () => undefined,
+      } as unknown as SessionService;
+      const service = new AdminAccountsService(database, audit, localProvider, fakeSessions);
+      const controller = new AdminAccountsController(service, auth);
+
+      const platformRoleId = generateId();
+      const adminUser: AuthenticatedUser = {
+        id: generateId(),
+        email: `sole-admin-${suffix}@example.invalid`,
+        displayName: `Sole Admin ${suffix}`,
+        status: 'ACTIVE',
+      };
+      const regularUser: AuthenticatedUser = {
+        id: generateId(),
+        email: `regular-${suffix}@example.invalid`,
+        displayName: `Regular User ${suffix}`,
+        status: 'ACTIVE',
+      };
+
+      await isoDb.insert(users).values([adminUser, regularUser]);
+      await isoDb.insert(userIdentities).values({
+        userId: adminUser.id,
+        providerType: 'LOCAL',
+        providerSubject: adminUser.email,
+        passwordHash: await localProvider.hashPassword(`synthetic-local-guard-${suffix}`),
+      });
+      await isoDb.insert(roles).values({
+        id: platformRoleId,
+        eventId: null,
+        name: `Platform Admin Role ${suffix}`,
+        slug: `platform-admin-${suffix}`,
+      });
+      await isoDb.insert(rolePermissions).values({
+        roleId: platformRoleId,
+        permissionKey: Permissions.PLATFORM_MANAGE,
+        scope: PermissionScopes.PLATFORM,
+      });
+      await isoDb.insert(roleAssignments).values({
+        roleId: platformRoleId,
+        userId: adminUser.id,
+      });
+
       const tempAdmin = await controller.create(
         {
           email: `temp-admin-${suffix}@example.invalid`,
@@ -514,8 +599,7 @@ test(
         },
         adminUser
       );
-      createdUserIds.push(tempAdmin.account.id);
-      await db.insert(roleAssignments).values({
+      await isoDb.insert(roleAssignments).values({
         roleId: platformRoleId,
         userId: tempAdmin.account.id,
       });
@@ -526,87 +610,90 @@ test(
         status: 'ACTIVE',
       };
 
-      // Give adminUser a local identity so validityMode change reaches the last-permanent-admin guard
-      await db.insert(userIdentities).values({
-        userId: adminUser.id,
-        providerType: 'LOCAL',
-        providerSubject: adminUser.email,
-        passwordHash: await localProvider.hashPassword(`synthetic-local-guard-${suffix}`),
+      // Sole active permanent platform admin cannot be downgraded or disabled (even with a temporary admin present)
+      await assert.rejects(
+        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, adminUser),
+        ConflictException
+      );
+      await assert.rejects(
+        () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, tempAdminActor),
+        ConflictException
+      );
+      await assert.rejects(
+        () => controller.update(adminUser.id, { status: 'DISABLED' }, tempAdminActor),
+        ConflictException
+      );
+      // Temp admin can adjust its own lifetime while the permanent admin remains active
+      const adjustedTempAdmin = await controller.update(
+        tempAdmin.account.id,
+        { validityMode: 'TEMPORARY', validHours: 12 },
+        tempAdminActor
+      );
+      assert.equal(adjustedTempAdmin.validity, 'TEMPORARY');
+      // Non-admin actor is always rejected
+      await assert.rejects(
+        () => controller.update(adminUser.id, { status: 'DISABLED' }, regularUser),
+        ForbiddenException
+      );
+
+      // Adding a second active permanent platform admin unlocks converting the first admin to TEMPORARY
+      const secondPerm = await controller.create(
+        {
+          email: `perm-admin-2-${suffix}@example.invalid`,
+          displayName: `Second Perm Admin ${suffix}`,
+          validityMode: 'PERMANENT',
+        },
+        adminUser
+      );
+      await isoDb.insert(roleAssignments).values({
+        roleId: platformRoleId,
+        userId: secondPerm.account.id,
       });
+      const secondPermActor: AuthenticatedUser = {
+        id: secondPerm.account.id,
+        email: secondPerm.account.email,
+        displayName: secondPerm.account.displayName,
+        status: 'ACTIVE',
+      };
 
-      // In shared CI databases, earlier tests may leave other active permanent platform admins.
-      // Temporarily disable them for the sole-permanent-admin assertions and restore unconditionally.
-      const preExistingAdmins = await db
-        .select({ id: users.id })
-        .from(users)
-        .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
-        .where(
-          and(
-            ne(users.id, adminUser.id),
-            eq(users.status, 'ACTIVE'),
-            isNull(users.testExpiresAt),
-            isNull(previewTeamAccounts.userId),
-            sql`exists (
-              select 1 from role_assignments a
-              join roles r on r.id = a.role_id
-              join role_permissions p on p.role_id = r.id
-              where a.user_id = users.id
-                and a.membership_id is null
-                and a.unit_id is null
-                and r.event_id is null
-                and p.permission_key = ${Permissions.PLATFORM_MANAGE}
-                and p.scope = ${PermissionScopes.PLATFORM}
-            )`
-          )
-        );
-      const preExistingAdminIds = preExistingAdmins.map((row) => row.id);
-      if (preExistingAdminIds.length > 0) {
-        await db
-          .update(users)
-          .set({ status: 'DISABLED' })
-          .where(inArray(users.id, preExistingAdminIds));
-      }
+      const demotedFirst = await controller.update(
+        adminUser.id,
+        { validityMode: 'TEMPORARY', validHours: 48 },
+        secondPermActor
+      );
+      assert.equal(demotedFirst.validity, 'TEMPORARY');
 
-      try {
-        // Cannot make sole active permanent platform admin temporary (self or via temp admin)
-        await assert.rejects(
-          () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, adminUser),
-          ConflictException
-        );
-        await assert.rejects(
-          () => controller.update(adminUser.id, { validityMode: 'TEMPORARY', validHours: 24 }, tempAdminActor),
-          ConflictException
-        );
-        // Cannot disable sole active permanent platform admin even when another temporary admin exists
-        await assert.rejects(
-          () => controller.update(adminUser.id, { status: 'DISABLED' }, tempAdminActor),
-          ConflictException
-        );
-        // Temp admin can still adjust its own temporary lifetime when a permanent admin remains
-        const adjustedTempAdmin = await controller.update(
-          tempAdmin.account.id,
-          { validityMode: 'TEMPORARY', validHours: 12 },
-          tempAdminActor
-        );
-        assert.equal(adjustedTempAdmin.validity, 'TEMPORARY');
-        // Non-admin actor is rejected
-        await assert.rejects(
-          () => controller.update(adminUser.id, { status: 'DISABLED' }, regularUser),
-          ForbiddenException
-        );
-      } finally {
-        if (preExistingAdminIds.length > 0) {
-          await db
-            .update(users)
-            .set({ status: 'ACTIVE' })
-            .where(inArray(users.id, preExistingAdminIds));
-        }
-      }
+      // Now secondPerm is the sole active permanent admin -> cannot be disabled or made temporary
+      await assert.rejects(
+        () => controller.update(secondPerm.account.id, { status: 'DISABLED' }, adminUser),
+        ConflictException
+      );
+      await assert.rejects(
+        () => controller.update(secondPerm.account.id, { validityMode: 'TEMPORARY', validHours: 24 }, secondPermActor),
+        ConflictException
+      );
+
+      // Restoring adminUser to PERMANENT allows disabling secondPerm
+      const restoredFirst = await controller.update(
+        adminUser.id,
+        { validityMode: 'PERMANENT' },
+        secondPermActor
+      );
+      assert.equal(restoredFirst.validity, 'PERMANENT');
+      const disabledSecond = await controller.update(
+        secondPerm.account.id,
+        { status: 'DISABLED' },
+        adminUser
+      );
+      assert.equal(disabledSecond.status, 'DISABLED');
+      assert.equal(disabledSecond.effectiveStatus, 'DISABLED');
     } finally {
-      await db.delete(events).where(inArray(events.id, [eventId, event2Id])).catch(() => undefined);
-      await db.delete(roles).where(eq(roles.id, platformRoleId)).catch(() => undefined);
-      await db.delete(users).where(inArray(users.id, createdUserIds)).catch(() => undefined);
-      await closeDatabaseConnection();
+      await closeDatabaseConnection().catch(() => undefined);
+      if (createdDb) {
+        const cleanupDb = getDbClient({ url: databaseUrl!, max: 2 });
+        await cleanupDb.execute(sql.raw(`DROP DATABASE IF EXISTS "${isolatedDbName}" WITH (FORCE)`)).catch(() => undefined);
+        await closeDatabaseConnection().catch(() => undefined);
+      }
     }
   }
 );
