@@ -34,6 +34,15 @@ const strings = {
   briefingError: ["Unable to prepare the briefing.", "Brífink se nepodařilo připravit.", "Das Briefing konnte nicht erstellt werden.", "Nie udało się przygotować odprawy."],
   connectionError: ["Connection error.", "Chyba připojení.", "Verbindungsfehler.", "Błąd połączenia."],
   highlights: ["Operational highlights", "Hlavní události", "Wichtige Einsatzereignisse", "Najważniejsze zdarzenia"],
+  myWorkTitle: ["My work & deadlines", "Moje práce a termíny", "Meine Aufgaben & Fristen", "Moja praca i terminy"],
+  openMyWork: ["Open My Work", "Otevřít Moji práci", "Meine Aufgaben öffnen", "Otwórz Moją pracę"],
+  noMyWork: ["No urgent work assigned right now.", "Momentálně nemáte žádnou naléhavou přidělenou práci.", "Derzeit keine dringenden Aufgaben zugewiesen.", "Brak pilnych przypisanych zadań."],
+  overdueLabel: ["Overdue", "Po termínu", "Überfällig", "Po terminie"],
+  resultsReadyLabel: ["Approved results", "Schválené výsledky", "Ergebnisse bereit", "Gotowe wyniki"],
+  unreadMessagesLabel: ["Unread messages", "Nepřečtené zprávy", "Ungelesene Nachrichten", "Nieprzeczytane wiadomości"],
+  pendingBriefingsLabel: ["Briefings to ack", "Briefingy k potvrzení", "Offene Briefings", "Odprawy do potw."],
+  duePrefix: ["Due", "Do", "Frist", "Do"],
+  approvedReport: ["Approved report", "Schválený protokol", "Freigegebener Bericht", "Zatwierdzony protokół"],
 } satisfies Record<string, Labels>;
 
 const activityLabels = {

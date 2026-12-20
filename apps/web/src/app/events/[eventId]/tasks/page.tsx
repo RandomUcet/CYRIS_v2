@@ -46,6 +46,10 @@ const TASK_COPY: Record<
     saveAssignment: string;
     unassignedOption: string;
     assignFailed: string;
+    autoAssignLabel: string;
+    loadingAssignOptions: string;
+    assignOptionsError: string;
+    retry: string;
   }
 > = {
   cs: {
@@ -70,6 +74,10 @@ const TASK_COPY: Record<
     saveAssignment: 'Uložit',
     unassignedOption: '— nepřiřazeno —',
     assignFailed: 'Změna přiřazení se nezdařila.',
+    autoAssignLabel: 'Automaticky přiřadit nejméně vytíženému členovi týmu',
+    loadingAssignOptions: 'Načítám možnosti…',
+    assignOptionsError: 'Možnosti přiřazení se nepodařilo načíst.',
+    retry: 'Zkusit znovu',
   },
   en: {
     titleRequired: 'Task title is required.',
@@ -93,6 +101,10 @@ const TASK_COPY: Record<
     saveAssignment: 'Save',
     unassignedOption: '— Unassigned —',
     assignFailed: 'Failed to update assignment.',
+    autoAssignLabel: 'Auto-assign to least busy team member',
+    loadingAssignOptions: 'Loading options…',
+    assignOptionsError: 'Could not load assignment options.',
+    retry: 'Retry',
   },
   de: {
     titleRequired: 'Aufgabentitel ist erforderlich.',
@@ -116,6 +128,10 @@ const TASK_COPY: Record<
     saveAssignment: 'Speichern',
     unassignedOption: '— Nicht zugewiesen —',
     assignFailed: 'Zuweisung fehlgeschlagen.',
+    autoAssignLabel: 'Automatisch dem am wenigsten ausgelasteten Teammitglied zuweisen',
+    loadingAssignOptions: 'Optionen werden geladen…',
+    assignOptionsError: 'Zuweisungsoptionen konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
   },
   pl: {
     titleRequired: 'Tytuł zadania jest wymagany.',
@@ -139,6 +155,10 @@ const TASK_COPY: Record<
     saveAssignment: 'Zapisz',
     unassignedOption: '— Nieprzypisane —',
     assignFailed: 'Nie udało się zmienić przypisania.',
+    autoAssignLabel: 'Automatycznie przypisz najmniej obciążonemu członkowi zespołu',
+    loadingAssignOptions: 'Ładowanie opcji…',
+    assignOptionsError: 'Nie udało się załadować opcji przypisania.',
+    retry: 'Spróbuj ponownie',
   },
 };
 
@@ -154,7 +174,7 @@ export default function TasksPage() {
 
   const [tasks, setTasks] = useState<OperationalTaskItem[]>([]);
   const [units, setUnits] = useState<Array<{ id: string; name: string; kind?: string; parentUnitId?: string | null }>>([]);
-  const [memberships, setMemberships] = useState<Array<{ userId: string; user?: { displayName: string } }>>([]);
+  const [memberships, setMemberships] = useState<Array<{ userId: string; user?: { displayName: string }; units?: Array<{ id: string; name: string }> }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const readOnly = useServiceReadOnly('tasks');
@@ -232,6 +252,7 @@ export default function TasksPage() {
     owningUnitId?: string;
     assignedUnitId?: string;
     assignedUserId?: string;
+    autoAssign?: boolean;
     sourceType?: 'CASE' | 'INCIDENT' | 'MANUAL' | 'INJECT' | 'COURT_CASE' | 'MEDICAL';
     sourceResourceId?: string;
     dueAt?: string;
@@ -252,25 +273,36 @@ export default function TasksPage() {
     canAssignWithoutUnit: boolean;
   } | null>(null);
   const [reassignBusy, setReassignBusy] = useState(false);
+  const [reassignLoading, setReassignLoading] = useState(false);
+  const [reassignOptionsError, setReassignOptionsError] = useState<string | null>(null);
   const [reassignError, setReassignError] = useState<string | null>(null);
+  const reassignRequestRef = useRef(0);
 
   const openInlineReassign = async (item: OperationalTaskItem) => {
+    const reqId = ++reassignRequestRef.current;
     setReassignError(null);
+    setReassignOptionsError(null);
     setReassignTaskId(item.id);
     setReassignUnitId(item.assignedUnitId ?? '');
     setReassignUserId(item.assignedUserId ?? '');
-    setReassignOptions({
-      units: units.map((u) => ({ id: u.id, name: u.name })),
-      assignees: memberships.map((m) => ({ id: m.userId, displayName: m.user?.displayName ?? m.userId, unitIds: [] })),
-      canAssignWithoutUnit: true,
-    });
-    const opts = await apiClient.getTaskAssignmentOptions(eventId, item.id);
-    if (opts.ok && opts.data) {
-      setReassignOptions({
-        units: opts.data.units.map((u) => ({ id: u.id, name: u.name })),
-        assignees: opts.data.assignees.map((a) => ({ id: a.id, displayName: a.displayName, unitIds: a.unitIds })),
-        canAssignWithoutUnit: opts.data.canAssignWithoutUnit,
-      });
+    setReassignOptions(null);
+    setReassignLoading(true);
+    try {
+      const opts = await apiClient.getTaskAssignmentOptions(eventId, item.id);
+      if (reqId !== reassignRequestRef.current) return;
+      if (opts.ok && opts.data) {
+        setReassignOptions({
+          units: opts.data.units.map((u) => ({ id: u.id, name: u.name })),
+          assignees: opts.data.assignees.map((a) => ({ id: a.id, displayName: a.displayName, unitIds: a.unitIds })),
+          canAssignWithoutUnit: opts.data.canAssignWithoutUnit,
+        });
+      } else {
+        setReassignOptionsError(opts.error || tc.assignOptionsError);
+      }
+    } catch {
+      if (reqId === reassignRequestRef.current) setReassignOptionsError(tc.assignOptionsError);
+    } finally {
+      if (reqId === reassignRequestRef.current) setReassignLoading(false);
     }
   };
 
@@ -402,6 +434,7 @@ export default function TasksPage() {
         owningUnitId: createForm.owningUnitId || undefined,
         assignedUnitId: createForm.assignedUnitId || undefined,
         assignedUserId: createForm.assignedUserId || undefined,
+        autoAssign: Boolean(createForm.autoAssign && createForm.assignedUnitId && !createForm.assignedUserId),
         sourceType: createForm.sourceType || 'MANUAL',
         sourceResourceId: createForm.sourceResourceId || undefined,
         dueAt: createForm.dueAt ? new Date(createForm.dueAt).toISOString() : undefined,
@@ -630,44 +663,69 @@ export default function TasksPage() {
                           <td onClick={(e) => e.stopPropagation()}>
                             {isReassigning ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                <select
-                                  aria-label={tr('Assigned Unit')}
-                                  value={reassignUnitId}
-                                  onChange={(e) => {
-                                    const nextUnit = e.target.value;
-                                    setReassignUnitId(nextUnit);
-                                    const stillEligible = (reassignOptions?.assignees ?? []).some(
-                                      (a) => a.id === reassignUserId && (!nextUnit || a.unitIds.includes(nextUnit)),
-                                    );
-                                    if (!stillEligible) setReassignUserId('');
-                                  }}
-                                  disabled={reassignBusy}
-                                >
-                                  {(reassignOptions?.canAssignWithoutUnit ?? true) && (
-                                    <option value="">{tc.unassignedOption}</option>
-                                  )}
-                                  {(reassignOptions?.units ?? []).map((u) => (
-                                    <option key={u.id} value={u.id}>{u.name}</option>
-                                  ))}
-                                </select>
-                                <select
-                                  aria-label={tr('Assigned User')}
-                                  value={reassignUserId}
-                                  onChange={(e) => setReassignUserId(e.target.value)}
-                                  disabled={reassignBusy}
-                                >
-                                  <option value="">{tc.unassignedOption}</option>
-                                  {(reassignOptions?.assignees ?? [])
-                                    .filter((a) => !reassignUnitId || a.unitIds.length === 0 || a.unitIds.includes(reassignUnitId))
-                                    .map((a) => (
-                                      <option key={a.id} value={a.id}>{a.displayName}</option>
-                                    ))}
-                                </select>
-                                {reassignError && <span role="alert" style={{ color: 'var(--status-danger)', fontSize: 11 }}>{reassignError}</span>}
-                                <div style={{ display: 'flex', gap: 4 }}>
-                                  <button type="button" className="btn btn-primary" disabled={reassignBusy} onClick={() => void submitInlineReassign(item.id)}>{tc.saveAssignment}</button>
-                                  <button type="button" className="btn btn-secondary" disabled={reassignBusy} onClick={() => setReassignTaskId(null)}>{tc.close}</button>
-                                </div>
+                                {reassignLoading ? (
+                                  <span role="status" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{tc.loadingAssignOptions}</span>
+                                ) : reassignOptionsError ? (
+                                  <div role="alert" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                    <span style={{ color: 'var(--status-danger)', fontSize: 11 }}>{reassignOptionsError}</span>
+                                    <div style={{ display: 'flex', gap: 4 }}>
+                                      <button type="button" className="btn btn-secondary" onClick={() => void openInlineReassign(item)}>{tc.retry}</button>
+                                      <button type="button" className="btn btn-secondary" onClick={() => { reassignRequestRef.current++; setReassignTaskId(null); }}>{tc.close}</button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <select
+                                      aria-label={tr('Assigned Unit')}
+                                      value={reassignUnitId}
+                                      onChange={(e) => {
+                                        const nextUnit = e.target.value;
+                                        setReassignUnitId(nextUnit);
+                                        const stillEligible = (reassignOptions?.assignees ?? []).some(
+                                          (a) => a.id === reassignUserId && (nextUnit ? a.unitIds.includes(nextUnit) : Boolean(reassignOptions?.canAssignWithoutUnit)),
+                                        );
+                                        if (!stillEligible) setReassignUserId('');
+                                      }}
+                                      disabled={reassignBusy || !reassignOptions}
+                                    >
+                                      {reassignOptions?.canAssignWithoutUnit && (
+                                        <option value="">{tc.unassignedOption}</option>
+                                      )}
+                                      {(reassignOptions?.units ?? []).map((u) => (
+                                        <option key={u.id} value={u.id}>{u.name}</option>
+                                      ))}
+                                    </select>
+                                    <select
+                                      aria-label={tr('Assigned User')}
+                                      value={reassignUserId}
+                                      onChange={(e) => setReassignUserId(e.target.value)}
+                                      disabled={reassignBusy || !reassignOptions || (!reassignUnitId && !reassignOptions.canAssignWithoutUnit)}
+                                    >
+                                      <option value="">{tc.unassignedOption}</option>
+                                      {(reassignOptions?.assignees ?? [])
+                                        .filter((a) => reassignUnitId ? a.unitIds.includes(reassignUnitId) : Boolean(reassignOptions?.canAssignWithoutUnit))
+                                        .map((a) => (
+                                          <option key={a.id} value={a.id}>{a.displayName}</option>
+                                        ))}
+                                    </select>
+                                    {reassignError && <span role="alert" style={{ color: 'var(--status-danger)', fontSize: 11 }}>{reassignError}</span>}
+                                    <div style={{ display: 'flex', gap: 4 }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary"
+                                        disabled={
+                                          reassignBusy ||
+                                          !reassignOptions ||
+                                          (reassignUnitId === (item.assignedUnitId ?? '') && reassignUserId === (item.assignedUserId ?? ''))
+                                        }
+                                        onClick={() => void submitInlineReassign(item.id)}
+                                      >
+                                        {tc.saveAssignment}
+                                      </button>
+                                      <button type="button" className="btn btn-secondary" disabled={reassignBusy} onClick={() => { reassignRequestRef.current++; setReassignTaskId(null); }}>{tc.close}</button>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             ) : (
                               <button
@@ -811,7 +869,18 @@ export default function TasksPage() {
                   <label className={styles.fieldLabel}>{tr('Assigned to Team / Subteam')}</label>
                   <select
                     value={createForm.assignedUnitId || ''}
-                    onChange={(e) => setCreateForm({ ...createForm, assignedUnitId: e.target.value || undefined })}
+                    onChange={(e) => {
+                      const nextUnit = e.target.value || undefined;
+                      const keepUser = createForm.assignedUserId && memberships.some(
+                        (m) => m.userId === createForm.assignedUserId && (!nextUnit || (m.units ?? []).some((u) => u.id === nextUnit))
+                      );
+                      setCreateForm({
+                        ...createForm,
+                        assignedUnitId: nextUnit,
+                        assignedUserId: keepUser ? createForm.assignedUserId : undefined,
+                        autoAssign: nextUnit ? createForm.autoAssign : false,
+                      });
+                    }}
                     className={styles.fieldControl}
                   >
                     <option value="">{tr('Unassigned')}</option>
@@ -828,12 +897,24 @@ export default function TasksPage() {
                   <label className={styles.fieldLabel}>{tr('Assigned to User')}</label>
                   <select
                     value={createForm.assignedUserId || ''}
-                    onChange={(e) => setCreateForm({ ...createForm, assignedUserId: e.target.value || undefined })}
+                    onChange={(e) => {
+                      const nextUser = e.target.value || undefined;
+                      setCreateForm({
+                        ...createForm,
+                        assignedUserId: nextUser,
+                        autoAssign: nextUser ? false : createForm.autoAssign,
+                      });
+                    }}
                     className={styles.fieldControl}
                   >
                     <option value="">{tr('No individual assignee')}</option>
                     {memberships
-                      .filter((membership) => membership.user)
+                      .filter(
+                        (membership) =>
+                          membership.user &&
+                          (!createForm.assignedUnitId ||
+                            (membership.units ?? []).some((u) => u.id === createForm.assignedUnitId))
+                      )
                       .map((membership) => (
                         <option key={membership.userId} value={membership.userId}>
                           {membership.user?.displayName}
@@ -842,6 +923,16 @@ export default function TasksPage() {
                   </select>
                 </div>
               </div>
+              {createForm.assignedUnitId && !createForm.assignedUserId && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(createForm.autoAssign)}
+                    onChange={(e) => setCreateForm({ ...createForm, autoAssign: e.target.checked })}
+                  />
+                  <span>{tc.autoAssignLabel}</span>
+                </label>
+              )}
 
               <div className={styles.modalGrid}>
                 <div>

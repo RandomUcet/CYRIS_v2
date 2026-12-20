@@ -15,7 +15,7 @@ import { LoadingState } from '@/components/common/StateViews';
 import { CatchMeUpWidget } from '@/components/intelligence/CatchMeUpWidget';
 import { ArrowRight } from 'lucide-react';
 import { overviewActivityLabel, overviewCopy } from '@/lib/overview-copy';
-import { UnitCapabilityKeys, type TimelineResponse } from '@cyris/contracts';
+import { UnitCapabilityKeys, type MyWorkResponse, type TimelineResponse } from '@cyris/contracts';
 
 type TimelineState =
   | { kind: 'loading' | 'unavailable' | 'error' }
@@ -43,6 +43,7 @@ function EventOverview({ eventId }: { eventId: string }) {
   const [cases, setCases] = useState<any[]>([]);
   const [evidence, setEvidence] = useState<any[]>([]);
   const [labAnalyses, setLabAnalyses] = useState<any[]>([]);
+  const [myWork, setMyWork] = useState<MyWorkResponse | null>(null);
   const [timeline, setTimeline] = useState<TimelineState>({ kind: 'loading' });
   const [timelineAttempt, setTimelineAttempt] = useState(0);
 
@@ -53,11 +54,12 @@ function EventOverview({ eventId }: { eventId: string }) {
     const loadOverview = async () => {
       setLoading(true);
       try {
-        const [incRes, caseRes, evRes, labRes] = await Promise.all([
+        const [incRes, caseRes, evRes, labRes, myWorkRes] = await Promise.all([
           apiClient.getIncidents(eventId),
           apiClient.getCases(eventId),
           apiClient.getEvidence(eventId),
           apiClient.getLabAnalyses(eventId),
+          apiClient.listMyWork(eventId, { view: 'personal', sort: 'urgency', limit: 5 }).catch(() => null),
         ]);
 
         if (!active) return;
@@ -65,6 +67,7 @@ function EventOverview({ eventId }: { eventId: string }) {
         if (caseRes.ok && caseRes.data) setCases(caseRes.data);
         if (evRes.ok && evRes.data) setEvidence(evRes.data);
         if (labRes.ok && labRes.data) setLabAnalyses(labRes.data);
+        if (myWorkRes && myWorkRes.ok && myWorkRes.data) setMyWork(myWorkRes.data);
       } catch (err) {
         console.error('Failed to load overview data:', err);
       } finally {
@@ -168,6 +171,81 @@ function EventOverview({ eventId }: { eventId: string }) {
           <LoadingState message={copy('loading')} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+            {/* 0. MY WORK & DEADLINES (Compact operational queue, silent skip when unavailable) */}
+            {myWork && (
+              <div>
+                <div className="cyris-section-header">
+                  <span className="cyris-section-title">
+                    <span className="cyris-signal-marker" />
+                    {copy('myWorkTitle')}
+                  </span>
+                  <Link
+                    href={`/events/${eventId}/my-work`}
+                    style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    {copy('openMyWork')} <ArrowRight size={11} />
+                  </Link>
+                </div>
+                {myWork.summary && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '11.5px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                    <Link href={`/events/${eventId}/my-work?overdue=1`} style={{ color: myWork.summary.overdueCount > 0 ? 'var(--status-danger)' : 'inherit', fontWeight: myWork.summary.overdueCount > 0 ? 600 : 400 }}>
+                      {copy('overdueLabel')}: {myWork.summary.overdueCount}
+                    </Link>
+                    <Link href={`/events/${eventId}/my-work?view=requested`}>
+                      {copy('resultsReadyLabel')}: {myWork.summary.resultsReadyCount}
+                    </Link>
+                    <Link href={`/events/${eventId}/communications`}>
+                      {copy('unreadMessagesLabel')}: {myWork.summary.unreadMessagesCount}
+                    </Link>
+                    <Link href={`/events/${eventId}/briefings`}>
+                      {copy('pendingBriefingsLabel')}: {myWork.summary.pendingBriefingsCount}
+                    </Link>
+                  </div>
+                )}
+                <div className="workspace-sheet">
+                  {myWork.items.length === 0 ? (
+                    <div style={{ padding: '14px 16px', fontSize: '12px', color: 'var(--text-dim)' }}>
+                      {copy('noMyWork')}
+                    </div>
+                  ) : (
+                    myWork.items.map((item) => {
+                      const overdue = Boolean(
+                        item.dueAt &&
+                        Date.parse(item.dueAt) < Date.now() &&
+                        !['COMPLETED', 'CANCELLED', 'APPROVED', 'REJECTED', 'FULFILLED', 'DECLINED', 'CLOSED', 'DECEASED'].includes(item.status)
+                      );
+                      return (
+                        <Link
+                          key={`${item.kind}-${item.id}`}
+                          href={item.href}
+                          className="workspace-row"
+                        >
+                          <div style={{ minWidth: '90px' }}>
+                            <RecordIdentifier value={item.identifier} prefix="" />
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                              {item.title}
+                            </div>
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                              {[item.assignedUnitName, item.assignedToDisplayName, item.reportAvailable ? copy('approvedReport') : ''].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          {item.dueAt && (
+                            <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: overdue ? 'var(--status-danger)' : 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                              {copy('duePrefix')} {formatTime(item.dueAt)}
+                            </span>
+                          )}
+                          {item.priority && <PriorityBadge priority={item.priority} />}
+                          <StatusBadge status={item.status} />
+                        </Link>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* 1. INVESTIGATION SECTION (If user has investigation capability or platform admin) */}
             {hasInvestigation && (
               <div>
@@ -288,7 +366,7 @@ function EventOverview({ eventId }: { eventId: string }) {
                     activeLabRequests.map((lab) => (
                       <Link
                         key={lab.id}
-                        href={`/events/${eventId}/lab`}
+                        href={`/events/${eventId}/lab/${lab.id}`}
                         className="workspace-row"
                       >
                         <div style={{ minWidth: '90px' }}>
@@ -328,7 +406,11 @@ function EventOverview({ eventId }: { eventId: string }) {
                     </div>
                   ) : (
                     completedLabRequests.map((lab) => (
-                      <div key={lab.id} className="workspace-row">
+                      <Link
+                        key={lab.id}
+                        href={`/events/${eventId}/lab/${lab.id}`}
+                        className="workspace-row"
+                      >
                         <div style={{ minWidth: '90px' }}>
                           <RecordIdentifier value={lab.analysisNumber} id={lab.id} prefix="LAB" />
                         </div>
@@ -336,14 +418,14 @@ function EventOverview({ eventId }: { eventId: string }) {
                           <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
                             {lab.title || lab.analysisType}
                           </div>
-                          {lab.determination && (
+                          {lab.reportAvailable && lab.conclusion && (
                             <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                              {lab.determination}
+                              {lab.conclusion}
                             </div>
                           )}
                         </div>
                         <StatusBadge status={lab.status} />
-                      </div>
+                      </Link>
                     ))
                   )}
                 </div>
