@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { Eye, KeyRound, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, UserPlus, X } from 'lucide-react';
 import type {
   AdminAccountCredentialResponse,
+  AdminAccountDetail,
   AdminAccountSourceFilter,
   AdminAccountStatusFilter,
   AdminAccountSummary,
@@ -16,7 +17,9 @@ import { apiClient } from '@/lib/api-client';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { DataTable, type Column } from '@/components/common/DataTable';
+import { RecordInspector } from '@/components/common/RecordInspector';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateViews';
+import wsStyles from '@/components/common/OperationalWorkspace.module.css';
 import { resolveAdminLocale, type AdminLocale } from '@/app/admin/units/admin-units-copy';
 
 interface AccountsCopy {
@@ -91,6 +94,22 @@ interface AccountsCopy {
   statusUpdated: string;
   sessionsRevoked: string;
   enrolledSuccess: string;
+  clearFilters: string;
+  actionInspect: string;
+  actionCloseInspect: string;
+  createdAtLabel: string;
+  membershipsHeading: string;
+  noMemberships: string;
+  loadingDetail: string;
+  detailError: string;
+  retry: string;
+  unitsLabel: string;
+  rolesLabel: string;
+  eventWideRole: string;
+  membershipActive: string;
+  membershipInactive: string;
+  compactListLabel: string;
+  emailField: string;
 }
 
 const COPY: Record<AdminLocale, AccountsCopy> = {
@@ -166,6 +185,22 @@ const COPY: Record<AdminLocale, AccountsCopy> = {
     statusUpdated: 'Účet byl aktualizován.',
     sessionsRevoked: 'Aktivní relace byly ukončeny.',
     enrolledSuccess: 'Účet byl zařazen do cvičení.',
+    clearFilters: 'Vymazat filtry',
+    actionInspect: 'Detail',
+    actionCloseInspect: 'Zavřít detail',
+    createdAtLabel: 'Vytvořen',
+    membershipsHeading: 'Členství a role ve cvičeních',
+    noMemberships: 'Účet zatím není zařazen do žádného cvičení.',
+    loadingDetail: 'Načítám detail účtu…',
+    detailError: 'Detail účtu se nepodařilo načíst.',
+    retry: 'Zkusit znovu',
+    unitsLabel: 'Týmy',
+    rolesLabel: 'Role',
+    eventWideRole: 'celé cvičení',
+    membershipActive: 'Aktivní',
+    membershipInactive: 'Neaktivní',
+    compactListLabel: 'Uživatelské účty platformy',
+    emailField: 'E-mail',
   },
   en: {
     heading: 'Platform user accounts',
@@ -239,6 +274,22 @@ const COPY: Record<AdminLocale, AccountsCopy> = {
     statusUpdated: 'Account updated.',
     sessionsRevoked: 'Active sessions revoked.',
     enrolledSuccess: 'Account assigned to exercise.',
+    clearFilters: 'Clear filters',
+    actionInspect: 'Detail',
+    actionCloseInspect: 'Close detail',
+    createdAtLabel: 'Created',
+    membershipsHeading: 'Exercise memberships & roles',
+    noMemberships: 'This account is not assigned to any exercise yet.',
+    loadingDetail: 'Loading account detail…',
+    detailError: 'Unable to load account detail.',
+    retry: 'Retry',
+    unitsLabel: 'Teams',
+    rolesLabel: 'Roles',
+    eventWideRole: 'entire exercise',
+    membershipActive: 'Active',
+    membershipInactive: 'Inactive',
+    compactListLabel: 'Platform user accounts',
+    emailField: 'Email',
   },
   de: {
     heading: 'Plattform-Benutzerkonten',
@@ -312,6 +363,22 @@ const COPY: Record<AdminLocale, AccountsCopy> = {
     statusUpdated: 'Konto aktualisiert.',
     sessionsRevoked: 'Aktive Sitzungen widerrufen.',
     enrolledSuccess: 'Konto der Übung zugewiesen.',
+    clearFilters: 'Filter zurücksetzen',
+    actionInspect: 'Detail',
+    actionCloseInspect: 'Detail schließen',
+    createdAtLabel: 'Erstellt',
+    membershipsHeading: 'Übungsmitgliedschaften & Rollen',
+    noMemberships: 'Dieses Konto ist noch keiner Übung zugewiesen.',
+    loadingDetail: 'Kontodetails werden geladen…',
+    detailError: 'Kontodetails konnten nicht geladen werden.',
+    retry: 'Erneut versuchen',
+    unitsLabel: 'Teams',
+    rolesLabel: 'Rollen',
+    eventWideRole: 'gesamte Übung',
+    membershipActive: 'Aktiv',
+    membershipInactive: 'Inaktiv',
+    compactListLabel: 'Plattform-Benutzerkonten',
+    emailField: 'E-Mail',
   },
   pl: {
     heading: 'Konta użytkowników platformy',
@@ -385,8 +452,27 @@ const COPY: Record<AdminLocale, AccountsCopy> = {
     statusUpdated: 'Konto zostało zaktualizowane.',
     sessionsRevoked: 'Aktywne sesje zostały unieważnione.',
     enrolledSuccess: 'Konto przypisano do ćwiczenia.',
+    clearFilters: 'Wyczyść filtry',
+    actionInspect: 'Szczegóły',
+    actionCloseInspect: 'Zamknij szczegóły',
+    createdAtLabel: 'Utworzono',
+    membershipsHeading: 'Członkostwa i role w ćwiczeniach',
+    noMemberships: 'To konto nie jest jeszcze przypisane do żadnego ćwiczenia.',
+    loadingDetail: 'Ładowanie szczegółów konta…',
+    detailError: 'Nie udało się pobrać szczegółów konta.',
+    retry: 'Spróbuj ponownie',
+    unitsLabel: 'Zespoły',
+    rolesLabel: 'Role',
+    eventWideRole: 'całe ćwiczenie',
+    membershipActive: 'Aktywne',
+    membershipInactive: 'Nieaktywne',
+    compactListLabel: 'Konta użytkowników platformy',
+    emailField: 'E-mail',
   },
 };
+
+const DEFAULT_CREATE_MODE: AdminAccountValidityMode = 'TEMPORARY';
+const DEFAULT_CREATE_HOURS = 72;
 
 export function AdminAccountsManager({
   actorId,
@@ -424,8 +510,8 @@ export function AdminAccountsManager({
   const [createOpen, setCreateOpen] = useState(false);
   const [createEmail, setCreateEmail] = useState('');
   const [createName, setCreateName] = useState('');
-  const [createMode, setCreateMode] = useState<AdminAccountValidityMode>('PERMANENT');
-  const [createHours, setCreateHours] = useState(72);
+  const [createMode, setCreateMode] = useState<AdminAccountValidityMode>(DEFAULT_CREATE_MODE);
+  const [createHours, setCreateHours] = useState(DEFAULT_CREATE_HOURS);
   const [createEventId, setCreateEventId] = useState('');
   const [createUnitId, setCreateUnitId] = useState('');
   const [createRoleId, setCreateRoleId] = useState('');
@@ -440,27 +526,64 @@ export function AdminAccountsManager({
     | null
   >(null);
   const [validityTarget, setValidityTarget] = useState<AdminAccountSummary | null>(null);
-  const [editMode, setEditMode] = useState<AdminAccountValidityMode>('PERMANENT');
-  const [editHours, setEditHours] = useState(72);
+  const [editMode, setEditMode] = useState<AdminAccountValidityMode>(DEFAULT_CREATE_MODE);
+  const [editHours, setEditHours] = useState(DEFAULT_CREATE_HOURS);
 
   const [enrollTarget, setEnrollTarget] = useState<AdminAccountSummary | null>(null);
   const [enrollEventId, setEnrollEventId] = useState('');
   const [enrollUnitId, setEnrollUnitId] = useState('');
   const [enrollRoleId, setEnrollRoleId] = useState('');
 
+  // Inspector detail state
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<AdminAccountDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [detailRevision, setDetailRevision] = useState(0);
+
   const lockRef = useRef(false);
 
+  function resetCreateForm() {
+    setCreateEmail('');
+    setCreateName('');
+    setCreateMode(DEFAULT_CREATE_MODE);
+    setCreateHours(DEFAULT_CREATE_HOURS);
+    setCreateEventId('');
+    setCreateUnitId('');
+    setCreateRoleId('');
+    setActionError('');
+  }
+
+  function openCreateModal() {
+    resetCreateForm();
+    setCreateOpen(true);
+  }
+
+  function closeCreateModal() {
+    setCreateOpen(false);
+    resetCreateForm();
+  }
+
   useDialogAccessibility(createOpen, () => {
-    if (!busy) setCreateOpen(false);
+    if (!busy) closeCreateModal();
   });
   useDialogAccessibility(Boolean(confirmState), () => {
-    if (!busy) setConfirmState(null);
+    if (!busy) {
+      setConfirmState(null);
+      setActionError('');
+    }
   });
   useDialogAccessibility(Boolean(validityTarget), () => {
-    if (!busy) setValidityTarget(null);
+    if (!busy) {
+      setValidityTarget(null);
+      setActionError('');
+    }
   });
   useDialogAccessibility(Boolean(enrollTarget), () => {
-    if (!busy) setEnrollTarget(null);
+    if (!busy) {
+      setEnrollTarget(null);
+      setActionError('');
+    }
   });
 
   useEffect(() => {
@@ -490,11 +613,17 @@ export function AdminAccountsManager({
           }
           setItems(res.data.items);
           setTotal(res.data.total);
+          if (res.data.page !== page) {
+            setPage(res.data.page);
+          } else if (res.data.total > 0 && res.data.items.length === 0 && page > 1) {
+            setPage(Math.max(1, Math.ceil(res.data.total / pageSize)));
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
             setLoadError(copy.loadError);
             setItems([]);
+            setTotal(0);
           }
         })
         .finally(() => {
@@ -510,6 +639,58 @@ export function AdminAccountsManager({
 
   const activeEvents = events.filter((ev) => !['CLOSED', 'ARCHIVED'].includes(ev.status));
   const selectedExerciseId = createOpen ? createEventId : enrollTarget ? enrollEventId : '';
+  const filtersActive = Boolean(
+    query.trim() || statusFilter !== 'ALL' || sourceFilter !== 'ALL' || validityFilter !== 'ALL'
+  );
+  const selectedSummary = selectedId
+    ? items.find((row) => row.id === selectedId) ?? (detail?.id === selectedId ? detail : null)
+    : null;
+
+  useEffect(() => {
+    if (!selectedId) {
+      setDetail(null);
+      setDetailError('');
+      setDetailLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setDetailLoading(true);
+    setDetailError('');
+    void apiClient
+      .getAdminAccount(selectedId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (!res.ok || !res.data) {
+          if (res.status === 404) {
+            setSelectedId(null);
+            setDetail(null);
+            return;
+          }
+          setDetailError(res.error || copy.detailError);
+          setDetail(null);
+          return;
+        }
+        setDetail(res.data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setDetailError(copy.detailError);
+          setDetail(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDetailLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedId, revision, detailRevision, copy.detailError]);
+
+  function clearFilters() {
+    setQuery('');
+    setStatusFilter('ALL');
+    setSourceFilter('ALL');
+    setValidityFilter('ALL');
+    setPage(1);
+  }
 
   useEffect(() => {
     setEventUnits([]);
@@ -562,14 +743,12 @@ export function AdminAccountsManager({
       setCredentials(res.data);
       setCopiedPwd(false);
       setCreateOpen(false);
-      setCreateEmail('');
-      setCreateName('');
-      setCreateEventId('');
-      setCreateUnitId('');
-      setCreateRoleId('');
+      resetCreateForm();
       setPage(1);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -591,6 +770,8 @@ export function AdminAccountsManager({
       setBanner(copy.statusUpdated);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -630,6 +811,8 @@ export function AdminAccountsManager({
       setConfirmState(null);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -656,6 +839,8 @@ export function AdminAccountsManager({
       setBanner(copy.statusUpdated);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
@@ -686,10 +871,129 @@ export function AdminAccountsManager({
       setBanner(copy.enrolledSuccess);
       setRevision((v) => v + 1);
       onChanged();
+    } catch {
+      setActionError(copy.loadError);
     } finally {
       lockRef.current = false;
       setBusy(false);
     }
+  }
+
+  function renderStatusBadge(row: AdminAccountSummary) {
+    return (
+      <span
+        className={`badge ${
+          row.effectiveStatus === 'ACTIVE'
+            ? 'badge-success'
+            : row.effectiveStatus === 'EXPIRED'
+              ? 'badge-warning'
+              : 'badge-danger'
+        }`}
+      >
+        {row.effectiveStatus === 'ACTIVE'
+          ? copy.active
+          : row.effectiveStatus === 'EXPIRED'
+            ? copy.expired
+            : copy.disabled}
+      </span>
+    );
+  }
+
+  function renderActionButtons(row: AdminAccountSummary, compactMode = false) {
+    const isLocal = row.sources.includes('LOCAL');
+    const isSelected = selectedId === row.id;
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        {!compactMode && (
+          <button
+            type="button"
+            className={`${wsStyles.rowInspectBtn} ${isSelected ? wsStyles.rowInspectBtnActive : ''}`}
+            aria-pressed={isSelected}
+            onClick={() => setSelectedId((prev) => (prev === row.id ? null : row.id))}
+          >
+            <Eye size={12} aria-hidden="true" />
+            {isSelected ? copy.actionCloseInspect : copy.actionInspect}
+          </button>
+        )}
+        {row.status === 'ACTIVE' ? (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy || row.id === actorId}
+            onClick={() => {
+              setActionError('');
+              setConfirmState({ kind: 'disable', account: row });
+            }}
+          >
+            {copy.actionDisable}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={() => void handleToggleActivate(row)}
+          >
+            {copy.actionActivate}
+          </button>
+        )}
+        {isLocal && (
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                setActionError('');
+                setValidityTarget(row);
+                setEditMode(row.validity);
+                setEditHours(DEFAULT_CREATE_HOURS);
+              }}
+            >
+              {copy.actionValidity}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                setActionError('');
+                setConfirmState({ kind: 'reset', account: row });
+              }}
+            >
+              <KeyRound size={13} aria-hidden="true" />
+              {copy.actionResetPassword}
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          onClick={() => {
+            setActionError('');
+            setConfirmState({ kind: 'revoke', account: row });
+          }}
+        >
+          {copy.actionRevokeSessions}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy || activeEvents.length === 0}
+          onClick={() => {
+            setActionError('');
+            setEnrollTarget(row);
+            setEnrollEventId(activeEvents[0]?.id ?? '');
+            setEnrollUnitId('');
+            setEnrollRoleId('');
+          }}
+        >
+          <UserPlus size={13} aria-hidden="true" />
+          {copy.actionEnroll}
+        </button>
+      </div>
+    );
   }
 
   const columns: Column<AdminAccountSummary>[] = [
@@ -732,23 +1036,7 @@ export function AdminAccountsManager({
     },
     {
       header: copy.colStatus,
-      accessor: (row) => (
-        <span
-          className={`badge ${
-            row.effectiveStatus === 'ACTIVE'
-              ? 'badge-success'
-              : row.effectiveStatus === 'EXPIRED'
-                ? 'badge-warning'
-                : 'badge-danger'
-          }`}
-        >
-          {row.effectiveStatus === 'ACTIVE'
-            ? copy.active
-            : row.effectiveStatus === 'EXPIRED'
-              ? copy.expired
-              : copy.disabled}
-        </span>
-      ),
+      accessor: (row) => renderStatusBadge(row),
     },
     {
       header: copy.colLastLogin,
@@ -761,15 +1049,27 @@ export function AdminAccountsManager({
     {
       header: copy.colActions,
       accessor: (row) => {
-        const isLocal = row.sources.includes('LOCAL');
+        const isSelected = selectedId === row.id;
         return (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`${wsStyles.rowInspectBtn} ${isSelected ? wsStyles.rowInspectBtnActive : ''}`}
+              aria-pressed={isSelected}
+              onClick={() => setSelectedId((prev) => (prev === row.id ? null : row.id))}
+            >
+              {isSelected ? <X size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+              {isSelected ? copy.actionCloseInspect : copy.actionInspect}
+            </button>
             {row.status === 'ACTIVE' ? (
               <button
                 type="button"
                 className="btn btn-secondary"
                 disabled={busy || row.id === actorId}
-                onClick={() => setConfirmState({ kind: 'disable', account: row })}
+                onClick={() => {
+                  setActionError('');
+                  setConfirmState({ kind: 'disable', account: row });
+                }}
               >
                 {copy.actionDisable}
               </button>
@@ -783,53 +1083,6 @@ export function AdminAccountsManager({
                 {copy.actionActivate}
               </button>
             )}
-            {isLocal && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    setValidityTarget(row);
-                    setEditMode(row.validity);
-                    setEditHours(72);
-                  }}
-                >
-                  {copy.actionValidity}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={busy}
-                  onClick={() => setConfirmState({ kind: 'reset', account: row })}
-                >
-                  <KeyRound size={13} />
-                  {copy.actionResetPassword}
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy}
-              onClick={() => setConfirmState({ kind: 'revoke', account: row })}
-            >
-              {copy.actionRevokeSessions}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy || activeEvents.length === 0}
-              onClick={() => {
-                setEnrollTarget(row);
-                setEnrollEventId(activeEvents[0]?.id ?? '');
-                setEnrollUnitId('');
-                setEnrollRoleId('');
-              }}
-            >
-              <UserPlus size={13} />
-              {copy.actionEnroll}
-            </button>
           </div>
         );
       },
@@ -838,19 +1091,16 @@ export function AdminAccountsManager({
 
   return (
     <section className="preview-access" aria-label={copy.heading}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, alignItems: 'center', marginBottom: 10 }}>
         <div>
-          <h2 style={{ margin: 0 }}>{copy.heading}</h2>
-          <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: 13 }}>{copy.subtitle}</p>
+          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 650 }}>{copy.heading}</h2>
+          <p style={{ margin: '2px 0 0', color: 'var(--text-secondary)', fontSize: 12.5 }}>{copy.subtitle}</p>
         </div>
         <button
           type="button"
           className="btn btn-primary"
           disabled={busy}
-          onClick={() => {
-            setActionError('');
-            setCreateOpen(true);
-          }}
+          onClick={openCreateModal}
         >
           <Plus size={15} />
           {copy.createBtn}
@@ -956,6 +1206,11 @@ export function AdminAccountsManager({
           <option value="DISABLED">{copy.disabled}</option>
           <option value="EXPIRED">{copy.expired}</option>
         </select>
+        {filtersActive && (
+          <button type="button" className="btn btn-ghost" onClick={clearFilters}>
+            {copy.clearFilters}
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary"
@@ -967,7 +1222,7 @@ export function AdminAccountsManager({
         </button>
       </div>
 
-      <p className="roster-caption">{copy.totalLabel(items.length, total)}</p>
+      {!loadError && <p className="roster-caption">{copy.totalLabel(items.length, total)}</p>}
 
       {loading && items.length === 0 ? (
         <LoadingState />
@@ -976,37 +1231,226 @@ export function AdminAccountsManager({
       ) : items.length === 0 ? (
         <EmptyState icon={<ShieldAlert size={28} />} title={copy.emptyTitle} description={copy.emptyDesc} />
       ) : (
-        <>
-          <DataTable
-            columns={columns}
-            data={items}
-            keyField="id"
-            pageSize={pageSize}
-            emptyTitle={copy.emptyTitle}
-            emptyDescription={copy.emptyDesc}
-          />
-          {totalPages > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+        <div className={selectedSummary ? wsStyles.splitWorkspace : undefined}>
+          <div className={wsStyles.splitMain}>
+            <DataTable
+              columns={columns}
+              data={items}
+              keyField="id"
+              pageSize={pageSize}
+              selectedRowId={selectedId}
+              onRowSelect={(row) => setSelectedId((prev) => (prev === row.id ? null : row.id))}
+              emptyTitle={copy.emptyTitle}
+              emptyDescription={copy.emptyDesc}
+              compact={{
+                label: copy.compactListLabel,
+                renderRow: (row) => {
+                  const isSelected = selectedId === row.id;
+                  return (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gap: 8,
+                        padding: 12,
+                        border: `1px solid ${isSelected ? 'var(--accent-primary, #E15C19)' : 'var(--border-subtle)'}`,
+                        borderRadius: 4,
+                        background: 'var(--bg-surface)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <strong style={{ display: 'block', overflowWrap: 'anywhere' }}>{row.displayName}</strong>
+                          <small style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{row.email}</small>
+                        </div>
+                        {renderStatusBadge(row)}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                        {row.sources.map((src) => (
+                          <span key={src} className="badge badge-neutral">{src}</span>
+                        ))}
+                        <span className={`badge ${row.validity === 'PERMANENT' ? 'badge-success' : 'badge-neutral'}`}>
+                          {row.validity === 'PERMANENT' ? copy.permanent : copy.temporary}
+                        </span>
+                        {row.isPlatformAdmin && <span className="badge badge-warning">{copy.platformAdminTag}</span>}
+                        {row.id === actorId && <span className="badge badge-neutral">{copy.yourAccount}</span>}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                        <span>{copy.exercisesCount(row.membershipCount)}</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {row.lastLoginAt ? formatStamp(row.lastLoginAt) : copy.noLoginYet}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`${wsStyles.rowInspectBtn} ${isSelected ? wsStyles.rowInspectBtnActive : ''}`}
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedId((prev) => (prev === row.id ? null : row.id))}
+                        >
+                          {isSelected ? <X size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+                          {isSelected ? copy.actionCloseInspect : copy.actionInspect}
+                        </button>
+                        {row.status === 'ACTIVE' ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={busy || row.id === actorId}
+                            onClick={() => {
+                              setActionError('');
+                              setConfirmState({ kind: 'disable', account: row });
+                            }}
+                          >
+                            {copy.actionDisable}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={busy}
+                            onClick={() => void handleToggleActivate(row)}
+                          >
+                            {copy.actionActivate}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                },
+              }}
+            />
+            {totalPages > 1 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  {copy.prevPage}
+                </button>
+                <span style={{ fontSize: 13 }}>{copy.pageOf(page, totalPages)}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  {copy.nextPage}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {selectedSummary && (
+            <div className={wsStyles.splitInspector}>
+              <RecordInspector
+                title={selectedSummary.displayName}
+                isOpen={Boolean(selectedSummary)}
+                onClose={() => setSelectedId(null)}
+                rows={[
+                  { label: copy.emailField, value: selectedSummary.email, copyable: true },
+                  {
+                    label: copy.colSource,
+                    value: selectedSummary.sources.length ? selectedSummary.sources.join(', ') : '—',
+                  },
+                  {
+                    label: copy.colValidity,
+                    value: `${selectedSummary.validity === 'PERMANENT' ? copy.permanent : copy.temporary}${
+                      selectedSummary.expiresAt ? ` · ${formatStamp(selectedSummary.expiresAt)}` : ` · ${copy.noExpiry}`
+                    }`,
+                  },
+                  {
+                    label: copy.colStatus,
+                    value:
+                      selectedSummary.effectiveStatus === 'ACTIVE'
+                        ? copy.active
+                        : selectedSummary.effectiveStatus === 'EXPIRED'
+                          ? copy.expired
+                          : copy.disabled,
+                  },
+                  {
+                    label: copy.colLastLogin,
+                    value: selectedSummary.lastLoginAt ? formatStamp(selectedSummary.lastLoginAt) : copy.noLoginYet,
+                  },
+                  {
+                    label: copy.createdAtLabel,
+                    value: formatStamp(selectedSummary.createdAt),
+                  },
+                ]}
               >
-                {copy.prevPage}
-              </button>
-              <span style={{ fontSize: 13 }}>{copy.pageOf(page, totalPages)}</span>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={page >= totalPages || loading}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                {copy.nextPage}
-              </button>
+                <div className={wsStyles.inspectorBadges}>
+                  {renderStatusBadge(selectedSummary)}
+                  <span className={`badge ${selectedSummary.validity === 'PERMANENT' ? 'badge-success' : 'badge-neutral'}`}>
+                    {selectedSummary.validity === 'PERMANENT' ? copy.permanent : copy.temporary}
+                  </span>
+                  {selectedSummary.isPlatformAdmin && <span className="badge badge-warning">{copy.platformAdminTag}</span>}
+                  {selectedSummary.id === actorId && <span className="badge badge-neutral">{copy.yourAccount}</span>}
+                </div>
+
+                <div className={wsStyles.inspectorSection}>
+                  <h3 className={wsStyles.inspectorSectionTitle}>{copy.colActions}</h3>
+                  <div className={wsStyles.inspectorActions}>{renderActionButtons(selectedSummary, true)}</div>
+                </div>
+
+                <div className={wsStyles.inspectorSection}>
+                  <h3 className={wsStyles.inspectorSectionTitle}>
+                    {copy.membershipsHeading} ({detail?.id === selectedSummary.id ? detail.memberships.length : selectedSummary.membershipCount})
+                  </h3>
+                  {detailLoading ? (
+                    <p role="status" className={wsStyles.inspectorHint}>{copy.loadingDetail}</p>
+                  ) : detailError ? (
+                    <div role="alert" style={{ display: 'grid', gap: 6 }}>
+                      <span style={{ fontSize: 12, color: 'var(--status-danger)' }}>{detailError}</span>
+                      <button type="button" className="btn btn-secondary" onClick={() => setDetailRevision((v) => v + 1)}>
+                        {copy.retry}
+                      </button>
+                    </div>
+                  ) : !detail || detail.id !== selectedSummary.id || detail.memberships.length === 0 ? (
+                    <p className={wsStyles.inspectorHint}>{copy.noMemberships}</p>
+                  ) : (
+                    <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+                      {detail.memberships.map((m) => (
+                        <li
+                          key={m.membershipId}
+                          style={{
+                            padding: 8,
+                            border: '1px solid var(--border-subtle)',
+                            borderRadius: 4,
+                            background: 'var(--bg-surface)',
+                            display: 'grid',
+                            gap: 4,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                            <strong style={{ overflowWrap: 'anywhere' }}>{m.eventName}</strong>
+                            <span className={`badge ${m.status === 'ACTIVE' ? 'badge-success' : 'badge-neutral'}`}>
+                              {m.status === 'ACTIVE' ? copy.membershipActive : copy.membershipInactive}
+                            </span>
+                          </div>
+                          {m.units.length > 0 && (
+                            <div style={{ color: 'var(--text-secondary)' }}>
+                              {copy.unitsLabel}: {m.units.map((u) => u.name).join(', ')}
+                            </div>
+                          )}
+                          {m.roles.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {m.roles.map((r, idx) => (
+                                <span key={`${r.id}:${r.unitId ?? idx}`} className="badge badge-neutral">
+                                  {r.name} · {r.unitName ?? copy.eventWideRole}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </RecordInspector>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {createOpen && (
@@ -1014,7 +1458,7 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="create-account-title" style={{ maxWidth: 560 }}>
             <div className="modal-header">
               <h2 id="create-account-title">{copy.createTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setCreateOpen(false)} aria-label={copy.cancel}>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={closeCreateModal} aria-label={copy.cancel}>
                 ×
               </button>
             </div>
@@ -1046,18 +1490,8 @@ export function AdminAccountsManager({
                   onChange={(e) => setCreateName(e.target.value)}
                 />
               </label>
-              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 16 }}>
                 <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
-                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
-                    type="radio"
-                    name="create-validity"
-                    checked={createMode === 'PERMANENT'}
-                    disabled={busy}
-                    onChange={() => setCreateMode('PERMANENT')}
-                  />
-                  {copy.permanent}
-                </label>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     type="radio"
@@ -1067,6 +1501,16 @@ export function AdminAccountsManager({
                     onChange={() => setCreateMode('TEMPORARY')}
                   />
                   {copy.temporary}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="create-validity"
+                    checked={createMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setCreateMode('PERMANENT')}
+                  />
+                  {copy.permanent}
                 </label>
               </fieldset>
               {createMode === 'TEMPORARY' && (
@@ -1146,8 +1590,8 @@ export function AdminAccountsManager({
                 </div>
               )}
               {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setCreateOpen(false)}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={closeCreateModal}>
                   {copy.cancel}
                 </button>
                 <button
@@ -1157,6 +1601,8 @@ export function AdminAccountsManager({
                     busy ||
                     !createEmail.trim() ||
                     createName.trim().length < 3 ||
+                    (createMode === 'TEMPORARY' &&
+                      (!Number.isInteger(createHours) || createHours < 1 || createHours > 8760)) ||
                     (Boolean(createEventId) && (!createUnitId || !createRoleId))
                   }
                 >
@@ -1173,24 +1619,23 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-validity-title" style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h2 id="edit-validity-title">{copy.validityModalTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setValidityTarget(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setValidityTarget(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
             <p><strong>{validityTarget.displayName}</strong> · {validityTarget.email}</p>
             <form onSubmit={(e) => void handleSaveValidity(e)} style={{ display: 'grid', gap: 12 }}>
-              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', gap: 16 }}>
+              <fieldset style={{ border: '1px solid var(--border-subtle)', padding: 10, display: 'flex', flexWrap: 'wrap', gap: 16 }}>
                 <legend style={{ fontSize: 12, paddingInline: 6 }}>{copy.validityLabel}</legend>
-                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
-                    type="radio"
-                    name="edit-validity"
-                    checked={editMode === 'PERMANENT'}
-                    disabled={busy}
-                    onChange={() => setEditMode('PERMANENT')}
-                  />
-                  {copy.permanent}
-                </label>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     type="radio"
@@ -1200,6 +1645,16 @@ export function AdminAccountsManager({
                     onChange={() => setEditMode('TEMPORARY')}
                   />
                   {copy.temporary}
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="edit-validity"
+                    checked={editMode === 'PERMANENT'}
+                    disabled={busy}
+                    onChange={() => setEditMode('PERMANENT')}
+                  />
+                  {copy.permanent}
                 </label>
               </fieldset>
               {editMode === 'TEMPORARY' && (
@@ -1218,11 +1673,28 @@ export function AdminAccountsManager({
                   />
                 </label>
               )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setValidityTarget(null)}>
+              {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setValidityTarget(null);
+                    setActionError('');
+                  }}
+                >
                   {copy.cancel}
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={busy}>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    busy ||
+                    (editMode === 'TEMPORARY' &&
+                      (!Number.isInteger(editHours) || editHours < 1 || editHours > 8760))
+                  }
+                >
                   {copy.save}
                 </button>
               </div>
@@ -1236,7 +1708,16 @@ export function AdminAccountsManager({
           <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="enroll-account-title" style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <h2 id="enroll-account-title">{copy.enrollTitle}</h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEnrollTarget(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setEnrollTarget(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
@@ -1293,8 +1774,17 @@ export function AdminAccountsManager({
                   ))}
                 </select>
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setEnrollTarget(null)}>
+              {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setEnrollTarget(null);
+                    setActionError('');
+                  }}
+                >
                   {copy.cancel}
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={busy || !enrollEventId || !enrollUnitId || !enrollRoleId}>
@@ -1317,7 +1807,16 @@ export function AdminAccountsManager({
                     ? copy.confirmResetTitle
                     : copy.confirmRevokeTitle}
               </h2>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setConfirmState(null)} aria-label={copy.cancel}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmState(null);
+                  setActionError('');
+                }}
+                aria-label={copy.cancel}
+              >
                 ×
               </button>
             </div>
@@ -1328,8 +1827,17 @@ export function AdminAccountsManager({
                   ? copy.confirmResetDesc(confirmState.account.displayName)
                   : copy.confirmRevokeDesc(confirmState.account.displayName)}
             </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirmState(null)}>
+            {actionError && <p role="alert" className="roster-action-error">{actionError}</p>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmState(null);
+                  setActionError('');
+                }}
+              >
                 {copy.cancel}
               </button>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleConfirmedAction()}>

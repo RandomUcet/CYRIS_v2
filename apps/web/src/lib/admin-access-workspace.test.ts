@@ -95,11 +95,12 @@ test('global LDAP account list works without exercise while event-team assignmen
 
 test('exercise membership pause is distinct from global account deactivation',()=>{
   const page=readFileSync(new URL('../app/admin/users/page.tsx',import.meta.url),'utf8');
+  const copy=readFileSync(new URL('../app/admin/users/admin-users-copy.ts',import.meta.url),'utf8');
   const api=readFileSync(new URL('./api-client.ts',import.meta.url),'utf8');
   assert.ok(page.includes('pauseMembership(member)'));
   assert.ok(page.includes('activateMembership(member.eventId, member.id)'));
   assert.ok(page.includes('deactivateMembership(member.eventId,member.id)'));
-  assert.ok(page.includes('Účet CYRIS zůstane aktivní.'));
+  assert.ok(page.includes('copy.confirmPause(') && copy.includes('Účet CYRIS zůstane aktivní.'));
   assert.ok(api.includes("status: 'INACTIVE'"));
   assert.ok(api.includes("status: 'ACTIVE'"));
 });
@@ -132,11 +133,12 @@ test('access management handles network failures and confirms command or members
   const admins=readFileSync(new URL('../components/admin/PlatformAdministrators.tsx',import.meta.url),'utf8');
   assert.match(users, /\.catch\(\(\) => finishFailure\(copyRef\.current\.membersUnavailable, false\)\)/, 'a transport error must settle the request and discard an unverified roster');
   assert.ok(users.includes("setChangingRole(true);"),'role operations still available');
-  assert.ok(users.includes("if (!window.confirm(operation + target"),'exercise-command grant requires confirmation');
-  assert.ok(users.includes("if (!window.confirm(tr("),'membership activation requires confirmation');
+  assert.ok(users.includes("setConfirmDialog({\n        message: operation + targetName"),'exercise-command grant requires confirmation');
+  assert.ok(users.includes("setConfirmDialog({\n      message: copy.confirmReactivate("),'membership activation requires confirmation');
+  assert.ok(users.includes('role="alertdialog"'),'confirmation must use accessible modal dialog');
   assert.ok(admins.includes("if (active) setLoading(false)"),'spinner must stop even if the admin API throws');
   assert.ok(admins.includes("} catch (err) {"),'platform admin role updates need error feedback');
-  assert.ok(admins.includes("cs ? 'Zkusit znovu' : 'Retry'"));
+  assert.ok(admins.includes('{copy.retry}'));
 });
 
 test('account audit drilldown uses server resource ID filtering and paginated history',()=>{
