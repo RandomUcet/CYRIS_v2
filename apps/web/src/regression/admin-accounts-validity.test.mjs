@@ -134,7 +134,6 @@ test('admin users workspace integrates RecordInspector, mobile cards, clear filt
       }
     } else {
       assert.doesNotMatch(code, /<LocalTestAccounts\b/, 'admin/users/page.tsx must not duplicate LocalTestAccounts');
-      assert.match(code, /compact=\{\{/);
     }
   }
 });

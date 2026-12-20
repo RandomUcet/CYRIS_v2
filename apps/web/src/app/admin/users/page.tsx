@@ -704,51 +704,6 @@ export default function AdminUsersPage() {
                   pageResetKey={JSON.stringify([scopeKey, query, status, team, roleFilter, revision])}
                   emptyTitle={copy.noParticipants}
                   emptyDescription={filtersActive ? copy.tryDiffFilter : copy.noParticipantsYet}
-                  compact={{
-                    label: copy.compactListLabel,
-                    renderRow: (member) => (
-                      <div style={{ display: 'grid', gap: 6, padding: 12, border: '1px solid var(--border-subtle)', borderRadius: 4, background: 'var(--bg-surface)' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <strong style={{ display: 'block', overflowWrap: 'anywhere' }}>
-                              {member.user?.displayName || member.user?.email || copy.unnamedAccount}
-                            </strong>
-                            <small style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
-                              {member.user?.email?.endsWith('@test.cyris.invalid') ? copy.localTempAccount : member.user?.email}
-                            </small>
-                          </div>
-                          <span className={`roster-status ${rosterStatus(member) === 'ACTIVE' ? 'is-active' : ''}`}>
-                            {rosterStatus(member) === 'ACCOUNT_UNAVAILABLE'
-                              ? copy.accountUnavailable
-                              : rosterStatus(member) === 'ACTIVE'
-                                ? copy.active
-                                : copy.inactiveMembership}
-                          </span>
-                        </div>
-                        {member.units.length > 0 && (
-                          <div className={`roster-tags ${styles.tagList}`}>
-                            {member.units.map((unit) => <span key={unit.id}>{unit.name}</span>)}
-                          </div>
-                        )}
-                        {member.roles.length > 0 && (
-                          <div className={`roster-tags ${styles.tagList}`}>
-                            {member.roles.map((role) => (
-                              <span key={`${role.id}:${role.unitId ?? ''}`}>
-                                {labelRole(role)}
-                                {role.unitId ? ` · ${member.units.find((unit) => unit.id === role.unitId)?.name ?? copy.inactiveTeam}` : ''}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                          <small style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                            {formatDate(member.joinedAt)}
-                          </small>
-                          {renderRosterActions(member)}
-                        </div>
-                      </div>
-                    ),
-                  }}
                 />
               </>
             )}

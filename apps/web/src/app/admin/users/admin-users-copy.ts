@@ -91,7 +91,6 @@ export interface AdminUsersCopy {
   accountsTab: string;
   confirmActionTitle: string;
   confirmAction: string;
-  compactListLabel: string;
 }
 
 const COPY: Record<AdminLocale, AdminUsersCopy> = {
@@ -186,7 +185,6 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     accountsTab: 'Lokální a platformní účty',
     confirmActionTitle: 'Potvrdit akci',
     confirmAction: 'Potvrdit',
-    compactListLabel: 'Seznam účastníků',
   },
   en: {
     pageTitle: 'Users & access',
@@ -279,7 +277,6 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     accountsTab: 'Local & platform accounts',
     confirmActionTitle: 'Confirm action',
     confirmAction: 'Confirm',
-    compactListLabel: 'Participant list',
   },
   de: {
     pageTitle: 'Benutzer & Zugriffe',
@@ -372,7 +369,6 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     accountsTab: 'Lokale & Plattformkonten',
     confirmActionTitle: 'Aktion bestätigen',
     confirmAction: 'Bestätigen',
-    compactListLabel: 'Teilnehmerliste',
   },
   pl: {
     pageTitle: 'Użytkownicy i dostępy',
@@ -465,7 +461,6 @@ const COPY: Record<AdminLocale, AdminUsersCopy> = {
     accountsTab: 'Konta lokalne i platformowe',
     confirmActionTitle: 'Potwierdź akcję',
     confirmAction: 'Potwierdź',
-    compactListLabel: 'Lista uczestników',
   },
 };
 
