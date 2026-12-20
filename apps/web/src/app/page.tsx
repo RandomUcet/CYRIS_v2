@@ -107,7 +107,10 @@ export default function RootPage() {
 
   const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const search = normalize(query.trim());
-  const matches = assigned.filter(ev => normalize(`${ev.name} ${ev.slug}`).includes(search));
+  // Keep the API's recency order within each group. Never auto-open a search result.
+  const matches = assigned
+    .filter(ev => !search || normalize(`${ev.name} ${ev.slug}`).includes(search))
+    .sort((a, b) => Number(b.status === 'ACTIVE') - Number(a.status === 'ACTIVE'));
   const pending = loading || (!!currentUser && (loadingEvents || !!destination));
 
   const ldapProviders = publicProviders.filter(provider => provider.category === 'LDAP');
@@ -178,7 +181,7 @@ export default function RootPage() {
                     {matches.map(ev => (
                       <li key={ev.id}>
                         <Link href={`/events/${ev.id}/my-work`} prefetch={false} onClick={() => selectEvent(ev.id)}>
-                          <span><strong>{ev.name}</strong><code>{ev.slug}</code></span>
+                          <span><strong>{ev.name}</strong><small>{ev.slug}</small></span>
                           <StatusBadge status={ev.status} />
                           <ArrowRight size={17} aria-hidden="true" />
                         </Link>

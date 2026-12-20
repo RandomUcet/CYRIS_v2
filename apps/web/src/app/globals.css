@@ -1676,7 +1676,7 @@ a.my-work-item { color: inherit; text-decoration: none; }
   text-decoration: none;
 }
 .entry-list a:is(:hover, :focus-visible) { background: var(--bg-surface); text-decoration: none; }
-.entry-list code { display: block; margin-top: 3px; font: 12px var(--font-mono); color: var(--text-secondary); }
+.entry-list small { display: block; margin-top: 3px; font: 12px var(--font-mono); color: var(--text-secondary); }
 .entry-list svg { color: var(--accent-primary); }
 .login-language { position: relative; display: flex; align-items: center; justify-self: end; color: var(--text-secondary); }
 .login-language svg { position: absolute; left: 6px; pointer-events: none; }

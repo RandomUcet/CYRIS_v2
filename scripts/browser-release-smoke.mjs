@@ -1117,39 +1117,39 @@ try{
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
-  // The participant above took the real single-operation route. Mock only the list
-  // in a second tab to exercise entry states without granting a second membership.
-  const entryTab=await participant.newPage();
+  // The team member assigned above also holds an archived membership.
+  const multi=await login(fixture.pendingEmail);
   try {
-    let list=null;
-    await entryTab.route('**/api/events',route=>list===null
-      ? route.fulfill({status:503,json:{}})
-      : route.fulfill({json:list}));
-    await entryTab.goto(base);
-    await entryTab.getByRole('alert').filter({hasText:'Could not load operations'}).waitFor();
-    list=[];
-    await entryTab.getByRole('button',{name:'Try again'}).click();
-    await entryTab.getByRole('heading',{name:'No operations assigned'}).waitFor();
-    list=[
-      {id:fixture.archived,name:'Archiv',slug:'archive',status:'ARCHIVED'},
-      {id:fixture.event,name:'Řízení provozu',slug:'ops-01',status:'ACTIVE'}
-    ];
-    await entryTab.getByRole('button',{name:'Refresh',exact:true}).click();
+    const entryTab=multi.page;
     const search=entryTab.getByRole('searchbox');
-    await search.waitFor();
-    assert.equal(await entryTab.locator('.entry-list a').count(),2);
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    const results=entryTab.locator('.entry-list a');
+    assert.deepEqual(await results.evaluateAll(links=>links.map(a=>a.getAttribute('href'))),[
+      '/events/'+fixture.event+'/my-work','/events/'+fixture.archived+'/my-work'
+    ],'active first, no unrelated operations');
+    await entryTab.locator('.login-art').evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
     await entryTab.screenshot({path:join(output,'operation-selection.png'),fullPage:true});
     await entryTab.setViewportSize({width:390,height:844});
-    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
     assert.ok(await entryTab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await entryTab.screenshot({path:join(output,'operation-selection-mobile.png'),fullPage:true});
-    await search.fill('rizeni');
-    const result=entryTab.locator('.entry-list a');
-    assert.equal(await result.count(),1);
-    assert.equal(await result.getAttribute('href'),'/events/'+fixture.event+'/my-work');
-    await result.press('Enter');
+    await search.fill('browser-other');
+    await entryTab.getByRole('button',{name:'Clear filters'}).click();
+    await search.fill('BROWSER-ACTIVE');
+    await results.press('Enter');
     await entryTab.waitForURL(base+'/events/'+fixture.event+'/my-work');
-  } finally { await entryTab.close(); }
+
+    // Only the two recovery states use synthetic responses. Refresh returns to the real API.
+    await entryTab.goto('about:blank');
+    await entryTab.route('**/api/events',route=>route.fulfill({status:503,json:{}}),{times:1});
+    await entryTab.goto(base);
+    await entryTab.getByRole('alert').filter({hasText:'Could not load operations'}).waitFor();
+    await entryTab.route('**/api/events',route=>route.fulfill({json:[]}),{times:1});
+    await entryTab.getByRole('button',{name:'Try again'}).click();
+    await entryTab.getByRole('heading',{name:'No operations assigned'}).waitFor();
+    await entryTab.getByRole('button',{name:'Refresh',exact:true}).click();
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    assert.equal(await results.count(),2,'a saved selection must not skip the chooser');
+  } finally { await multi.context.close(); }
   await work.goto(base+'/events/'+fixture.event+'/my-work');
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);
