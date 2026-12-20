@@ -4,18 +4,20 @@ import React, { useState, useEffect } from 'react';
 import { CyrisWordmark, CylabLogo } from '@/components/layout/Brand';
 import { previewTeams, previewTeamEmail } from '@cyris/contracts';
 import { usePreferences } from '@/contexts/PreferencesContext';
+import { SUPPORTED_LOCALES, translate } from '@/lib/i18n';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
-import { Shield, ArrowRight, Calendar, AlertCircle } from 'lucide-react';
+import { Shield, ArrowRight, Calendar, AlertCircle, Globe, Eye, EyeOff, ChevronDown } from 'lucide-react';
 import { StatusBadge } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
 
 export default function RootPage() {
   const router = useRouter();
-  const { locale } = usePreferences();
+  const { locale, setLocale } = usePreferences();
   const teamPage = usePathname() === '/login/teams';
+  const [languageChosen, setLanguageChosen] = useState(false);
   const [previewEnabled, setPreviewEnabled] = useState(false);
   const preview = teamPage && previewEnabled;
   useEffect(() => {
@@ -28,7 +30,10 @@ export default function RootPage() {
     });
     return () => { active = false; };
   }, [teamPage, router]);
-  const cs = locale === 'cs' || (preview && locale === 'en' && typeof window !== 'undefined' && !window.localStorage.getItem('cyris_locale'));
+  const cs = locale === 'cs' || (preview && !languageChosen && locale === 'en' && typeof window !== 'undefined' && !window.localStorage.getItem('cyris_locale'));
+
+  const loginLocale = cs ? 'cs' : locale;
+  const label = (key: string) => translate(loginLocale, key);
 
   const { currentUser, loading, login, refreshSession, isPlatformAdmin, logout } = useAuth();
   const { events, selectedEventId, selectEvent, loadingEvents } = useEvent();
@@ -37,6 +42,7 @@ export default function RootPage() {
   const [email, setEmail] = useState('');
   const [ldapProviderId, setLdapProviderId] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [publicProviders, setPublicProviders] = useState<Array<{ id: string; name: string; category: string; displayName: string }>>([]);
@@ -76,6 +82,7 @@ export default function RootPage() {
     if (!email || !password) return;
 
     setSubmitting(true);
+    setShowPassword(false);
     setLoginError(null);
 
     const res = ldapProviderId && !teamPage
@@ -83,7 +90,7 @@ export default function RootPage() {
       : await login({ identifier: email, password });
     if (res.ok && ldapProviderId && !teamPage) await refreshSession();
     if (!res.ok) {
-      setLoginError(res.error || (cs ? 'Přihlášení se nezdařilo.' : 'Sign-in failed.'));
+      setLoginError(res.error || label('auth.failed'));
     }
     setSubmitting(false);
   };
@@ -223,61 +230,82 @@ export default function RootPage() {
   const oidcProviders = publicProviders.filter(provider => provider.category === 'OIDC');
 
   return (
-    <main className="login-page">
-      <section className="login-card" aria-labelledby="login-title">
-        <header className="login-brand"><CyrisWordmark /><span>{systemVersion}</span></header>
+    <main className="login-page" lang={loginLocale}>
+      <header className="login-brand">
+        <CyrisWordmark />
+        <div className="login-caption">
+          <span lang="en">Cybertron Registry &amp; Intelligence System</span>
+          <span>{systemVersion}</span>
+        </div>
+      </header>
+      <section className="login-panel" aria-labelledby="login-title">
+        <div className="login-language">
+          <Globe size={16} aria-hidden="true" />
+          <select aria-label={label('pref.language')} value={loginLocale} disabled={submitting}
+            onChange={event => {
+              const next = SUPPORTED_LOCALES.find(item => item.code === event.target.value);
+              if (!next) return;
+              setLanguageChosen(true);
+              void setLocale(next.code);
+              setLoginError(null);
+            }}>
+            {SUPPORTED_LOCALES.map(item => <option key={item.code} value={item.code} lang={item.code}>{item.name}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden="true" />
+        </div>
         <div className="login-body">
-          <h1 id="login-title">{cs ? 'Přihlášení ke cvičení' : 'Exercise sign-in'}</h1>
-          <p className="login-subtitle">
-            {cs
-              ? 'Provozní a koordinační systém cvičení · CYLAB'
-              : 'Operational exercise management platform · CYLAB'}
-          </p>
+          <h1 id="login-title">{label('auth.title')}</h1>
           {oidcProviders.map(provider => (
             <a key={provider.id} href={`/api/auth/oidc/${provider.id}/authorize`} className="btn-secondary">
-              {cs ? 'Přihlásit přes' : 'Sign in with'} {provider.displayName}
+              {label('auth.with')} {provider.displayName}
             </a>
           ))}
           <form onSubmit={handleLogin}>
             {!teamPage && ldapProviders.length > 0 && (
-              <label>{cs ? 'Způsob přihlášení' : 'Sign-in method'}
+              <label>{label('auth.method')}
                 <select value={ldapProviderId} disabled={submitting} onChange={event => {
                   setLdapProviderId(event.target.value);
                   setEmail('');
+                  setShowPassword(false);
                   setPassword('');
                   setLoginError(null);
                 }}>
-                  <option value="">{cs ? 'Místní účet CYRIS' : 'Local CYRIS account'}</option>
+                  <option value="">{label('auth.local')}</option>
                   {ldapProviders.map(provider => <option key={provider.id} value={provider.id}>LDAP · {provider.displayName}</option>)}
                 </select>
               </label>
             )}
             {preview && (
-              <label>{cs ? 'Vyzkoušet tým' : 'Preview a team'}
+              <label>{label('auth.team')}
                 <select value={previewTeams.some(team => previewTeamEmail(team.login) === email) ? email : ''}
-                  onChange={event => { setEmail(event.target.value); setPassword(''); setLoginError(null); }}
+                  onChange={event => { setEmail(event.target.value); setShowPassword(false); setPassword(''); setLoginError(null); }}
                   disabled={submitting}>
-                  <option value="">{cs ? 'Vlastní přihlášení' : 'Use my own account'}</option>
+                  <option value="">{label('auth.own')}</option>
                   {previewTeams.map(team => <option key={team.slug} value={previewTeamEmail(team.login)}>{team.name}</option>)}
                 </select>
               </label>
             )}
-            <label>{ldapProviderId && !teamPage ? (cs ? 'Uživatelské jméno v adresáři' : 'Directory username') : (cs ? 'Uživatel nebo e-mail' : 'Username or email')}
+            <label>{label(ldapProviderId && !teamPage ? 'auth.directory' : 'auth.username')}
               <input name="identifier" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required disabled={submitting} />
             </label>
-            <label>{cs ? 'Heslo' : 'Password'}
-              <input name="password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required disabled={submitting} />
-            </label>
+            <div className="login-password">
+              <label htmlFor="login-password">{label('auth.password')}</label>
+              <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required disabled={submitting} />
+              <button type="button" aria-label={label(showPassword ? 'auth.hide' : 'auth.show')}
+                onClick={() => setShowPassword(value => !value)} disabled={submitting}>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
             {preview && previewTeams.some(team => previewTeamEmail(team.login) === email) && (
-              <p className="login-hint">{cs ? 'Heslo pro tým zobrazíš v terminálu příkazem' : 'Read the local team password with'} <code>pnpm teams:list</code>.</p>
+              <p className="login-hint">{label('auth.hint')} <code>pnpm teams:list</code>.</p>
             )}
             {loginError && <p role="alert" className="login-error"><AlertCircle size={16} />{loginError}</p>}
             <button type="submit" className="btn-primary" disabled={submitting}>
-              {submitting ? (cs ? 'Přihlašování…' : 'Signing in…') : (cs ? 'Přihlásit se' : 'Sign in')}<ArrowRight size={16} />
+              {label(submitting ? 'auth.pending' : 'auth.signInButton')}<ArrowRight size={19} aria-hidden="true" />
             </button>
           </form>
         </div>
-        <footer className="workspace-brand-footer"><span>CzechCybertron</span><CylabLogo /></footer>
+        <footer className="login-footer"><span>CzechCybertron</span><CylabLogo /></footer>
       </section>
     </main>
   );
