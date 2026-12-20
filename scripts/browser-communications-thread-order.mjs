@@ -72,6 +72,8 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await page.getByRole('heading',{name:'Internal Communications',exact:true}).waitFor();
    const earlier=page.getByRole('button',{name:/Earlier row/});
    const current=page.getByRole('button',{name:/Current row/});
+   const back=page.getByRole('button',{name:/Back to list/});
+   const ensureList=async()=>{if(await back.isVisible())await back.click();};
    const currentTitle=page.getByRole('heading',{name:'Current detail',exact:true});
    const oldTitle=page.getByRole('heading',{name:'Earlier detail',exact:true});
    const draft=page.getByRole('textbox',{name:'Reply to thread',exact:true});
@@ -94,6 +96,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    assert.equal(stale,false,'The late response must not replace the selected thread');
    await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
    await page.setViewportSize({width,height:844});
+   await ensureList();
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'');
    assert.equal(await removeCase.count(),0);
    await draft.fill('Only for earlier thread');
@@ -102,6 +105,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    assert.deepEqual(await links.locator('option').evaluateAll(options => options.map(option => option.value)),['','one-doc']);
    await links.selectOption('one-doc');
    await removeDoc.waitFor();
+   await ensureList();
    await current.click();await currentTitle.waitFor();assert.equal(await draft.inputValue(),'Only for current thread');
    assert.equal(await removeDoc.count(),0);
    assert.equal(await attachmentSearch.inputValue(),'','Another reply does not reuse this search');
@@ -109,15 +113,16 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await page.keyboard.press('Enter');
    await removeCase.waitFor({state:'hidden'});
    assert(await links.evaluate(el=>document.activeElement===el),'After removal the link selector regains focus');
+   await ensureList();
    await earlier.click();await oldTitle.waitFor();assert.equal(await draft.inputValue(),'Only for earlier thread');
    await removeDoc.waitFor();
    currentStatus=503;
+   await ensureList();
    await current.click();
    await page.getByRole('alert').getByText('The conversation could not be loaded.',{exact:true}).waitFor();
    assert.equal(await draft.count(),0);
    assert.equal(await oldTitle.count(),0);
-   await earlier.waitFor();
-   await current.waitFor();
+   await back.waitFor({state:'visible'});
    const retry=page.getByRole('button',{name:'Try again',exact:true});
    const beforeRetry=detailReads.length;
    currentStatus=200;
@@ -128,10 +133,12 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await page.waitForFunction(()=>document.activeElement?.textContent==='Current detail');
    assert.equal(await removeDoc.count(),0);
    currentStatus=403;
+   await ensureList();
    await current.click();
    await page.getByRole('alert').getByText('This conversation is unavailable.',{exact:true}).waitFor();
    assert.equal(await retry.count(),0);
    assert.equal(await draft.count(),0);
+   await ensureList();
    await page.getByRole('button',{name:'New message',exact:true}).click();
    await page.getByRole('heading',{name:'Compose internal message',exact:true}).waitFor();
    const composeBody = page.getByRole('textbox',{name:'Message body',exact:true});
@@ -150,6 +157,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    const drafts=page.getByRole('tab',{name:'Drafts',exact:true});
    const inbox=page.getByRole('tab',{name:/^Inbox/});
    const empty=page.getByText('No messages in this folder.',{exact:true});
+   await ensureList();
    await filter.fill('hold');
    await Promise.race([startedFolder,new Promise((_,reject)=>setTimeout(()=>reject(new Error('older folder request did not start')),5000))]);
    assert.equal(await earlier.count(),0,'The new search must not present rows from the old query');
@@ -176,6 +184,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await editDraft.click();
    await subjectField.fill('Only the first revised subject');
    await bodyField.fill('First draft, not yet saved');
+   await ensureList();
    await otherDraft.click();
    await editDraft.click();
    assert.equal(await subjectField.inputValue(),'Saved draft-second');
@@ -195,10 +204,12 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await editDraft.click();
    assert.equal(await subjectField.inputValue(),'Saved draft');
    assert.equal(await bodyField.inputValue(),'Fixture content');
+   await ensureList();
    await otherDraft.click();
    await page.getByRole('button',{name:'Save changes',exact:true}).waitFor();
    assert.equal(await bodyField.inputValue(),'Second draft, not yet saved');
    console.log('Unsaved edits to saved drafts survive folder and thread switches independently; Cancel resets only that draft.');
+   await ensureList();
    await filter.fill('none');
    await empty.waitFor();
    folderStatus=403;
@@ -211,6 +222,7 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await page.getByRole('button',{name:'New message',exact:true}).click();
    const compose=page.getByRole('textbox',{name:'Message body',exact:true});
    await compose.fill('Unsent text must survive folder recovery');
+   await ensureList();
    await filter.fill('paged');
    await page.getByText('Page 1 of 2 (21)',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Next',exact:true}).click();
@@ -223,7 +235,9 @@ export async function checkCommunicationsThreads(browser, base, width = 390) {
    await page.getByRole('button',{name:/Remaining search result 1\b/}).waitFor();
    assert.deepEqual(folderReads.slice(beforePageRetry),[['INBOX','paged','2'],['INBOX','paged','1']]);
    assert.equal(await filter.inputValue(),'paged');
+   await page.getByRole('button',{name:'New message',exact:true}).click();
    assert.equal(await compose.inputValue(),'Unsent text must survive folder recovery');
+   await ensureList();
    assert.equal(await empty.count(),0);
    assert.deepEqual(errors,[]);
    console.log('Communications folders: late results cannot replace another folder; retry preserves the folder and search.');
