@@ -34,6 +34,7 @@ import { generateId, Permissions } from '@cyris/shared';
 import { AuthorizationService } from '../modules/authorization/authorization.service.js';
 import { AuditService } from '../modules/audit/audit.service.js';
 import { ResourceAccessService } from '../modules/resources/resource-access.service.js';
+import { CommunicationsController } from '../modules/communications/communications.controller.js';
 import { CommunicationsService } from '../modules/communications/communications.service.js';
 import { MailService } from '../modules/mail/mail.service.js';
 import { inspectRelationalRetention } from '../scripts/retention-relational-plan.js';
@@ -1475,6 +1476,95 @@ skipWithoutVerifiedDatabase(
       // Original sender Alice still retains access
       const aliceLegacy = await service.getThread(eventId, alice, legacyThreadId);
       assert.equal(aliceLegacy.messages.length, 1);
+
+      // 11. Server-side unreadOnly filtering across multiple inbox pages, search, out-of-range total, mark-read, and isolation
+      const ctrl = new CommunicationsController(service);
+      assert.throws(() => ctrl.listThreads(eventId, bobActor, 'INBOX', '', '1', '2', 'maybe'), BadRequestException);
+
+      // Create 6 distinct threads sent by Alice to Bob in a fresh test set.
+      // Newer 3 threads (idx 3, 4, 5) will be marked READ; older 3 (idx 0, 1, 2) remain UNREAD.
+      const pagedTag = `pg-unread-${generateId().slice(0, 8)}`;
+      const createdThreadIds: string[] = [];
+      for (let i = 0; i < 6; i++) {
+          const res = await service.createMessage(eventId, alice, {
+          subject: `${pagedTag} ${i % 2 === 0 ? 'alpha' : 'beta'} thread ${i}`,
+          body: `Server-side unread paging test message ${i} for ${pagedTag}.`,
+          recipients: [{ type: 'USER', id: bobId }],
+          linkedResourceIds: [],
+          saveAsDraft: false,
+        });
+        createdThreadIds.push(res.threadId);
+        // Ensure strictly ordered timestamps in PostgreSQL
+        await db.execute(sql`
+          UPDATE internal_messages
+          SET sent_at = ${new Date(Date.now() - (10 - i) * 60_000).toISOString()}::timestamptz,
+              updated_at = ${new Date(Date.now() - (10 - i) * 60_000).toISOString()}::timestamptz
+          WHERE thread_id = ${res.threadId}::uuid
+        `);
+      }
+      // Mark the 3 newest threads (idx 3, 4, 5) as read by Bob
+      for (const readTid of createdThreadIds.slice(3)) {
+        await service.getThread(eventId, bobActor, readTid);
+      }
+
+      // Page 1 (limit=2) without unreadOnly returns only the read newer threads (idx 5, 4)
+      const allPage1 = await service.listThreads(eventId, bobActor, 'INBOX', pagedTag, 1, 2, false);
+      assert.equal(allPage1.total, 6);
+      assert.equal(allPage1.items.length, 2);
+      assert.equal(allPage1.items.every((t) => !t.unread), true);
+      assert.ok(allPage1.folderCounts.inbox >= 6);
+      assert.ok(allPage1.folderCounts.unread >= 3);
+      assert.equal(allPage1.hasMore, true);
+
+      // Page 1 (limit=2) WITH unreadOnly=true pulls unread threads from pages 2-3 (idx 2, 1)
+      const unreadPage1 = await service.listThreads(eventId, bobActor, 'INBOX', pagedTag, 1, 2, true);
+      assert.equal(unreadPage1.total, 3);
+      assert.equal(unreadPage1.hasMore, true);
+      assert.deepEqual(unreadPage1.items.map((t) => t.threadId), [createdThreadIds[2], createdThreadIds[1]]);
+      assert.equal(unreadPage1.items.every((t) => t.unread), true);
+      assert.equal(unreadPage1.folderCounts.inbox, allPage1.folderCounts.inbox);
+      assert.equal(unreadPage1.folderCounts.unread, allPage1.folderCounts.unread);
+
+      // Page 2 (limit=2) WITH unreadOnly=true returns the remaining unread thread (idx 0)
+      const unreadPage2 = await service.listThreads(eventId, bobActor, 'INBOX', pagedTag, 2, 2, true);
+      assert.equal(unreadPage2.total, 3);
+      assert.equal(unreadPage2.hasMore, false);
+      assert.deepEqual(unreadPage2.items.map((t) => t.threadId), [createdThreadIds[0]]);
+
+      // Out-of-range page preserves accurate non-zero total with empty items
+      const unreadOutOfRange = await service.listThreads(eventId, bobActor, 'INBOX', pagedTag, 9, 2, true);
+      assert.equal(unreadOutOfRange.total, 3);
+      assert.equal(unreadOutOfRange.items.length, 0);
+      assert.equal(unreadOutOfRange.hasMore, false);
+
+      // unreadOnly combined with search term 'alpha' matches only idx 2 and idx 0
+      const unreadSearch = await service.listThreads(eventId, bobActor, 'INBOX', `${pagedTag} alpha`, 1, 10, true);
+      assert.equal(unreadSearch.total, 2);
+      assert.deepEqual(unreadSearch.items.map((t) => t.threadId), [createdThreadIds[2], createdThreadIds[0]]);
+
+      // Marking idx 2 read updates unreadOnly total and folderCounts.unread immediately
+      await service.getThread(eventId, bobActor, createdThreadIds[2]!);
+      const afterRead = await service.listThreads(eventId, bobActor, 'INBOX', pagedTag, 1, 10, true);
+      assert.equal(afterRead.total, 2);
+      assert.equal(afterRead.folderCounts.unread, allPage1.folderCounts.unread - 1);
+      assert.equal(afterRead.folderCounts.inbox, allPage1.folderCounts.inbox);
+
+      // unreadOnly is ignored on SENT folder (returns Alice's sent threads normally)
+      const aliceSentUnreadFlag = await service.listThreads(eventId, alice, 'SENT', pagedTag, 1, 10, true);
+      assert.equal(aliceSentUnreadFlag.total, 6);
+
+      // Cross-user isolation: excon (not a recipient of Bob's threads) does not see them
+      const exconUnread = await service.listThreads(eventId, excon, 'INBOX', pagedTag, 1, 10, true);
+      assert.equal(exconUnread.total, 0);
+      assert.equal(exconUnread.items.length, 0);
+      // Cross-event isolation: Bob cannot query unread threads in another event
+      const isolatedOtherEventId = generateId();
+      await db.insert(events).values({ id: isolatedOtherEventId, slug: isolatedOtherEventId, name: 'Other Unread Op', status: 'ACTIVE' });
+      try {
+        await assert.rejects(service.listThreads(isolatedOtherEventId, bobActor, 'INBOX', pagedTag, 1, 10, true), ForbiddenException);
+      } finally {
+        await db.delete(events).where(eq(events.id, isolatedOtherEventId));
+      }
     } finally {
       await db.delete(outboundEmailDispatches).where(eq(outboundEmailDispatches.eventId, eventId));
       await db.delete(internalThreads).where(eq(internalThreads.eventId, eventId));

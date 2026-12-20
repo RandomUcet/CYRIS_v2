@@ -9,6 +9,7 @@ import {
   cases, persons, locations, courtCases, courtCaseParties, courtDecisions,
   unitCapabilities, resources, evidence, exerciseDisruptions, operationalTasks, auditEvents, outboxEvents, forensicAnalyses, resourceAssignments, notifications as notificationRows,
   canonicalTeamRoleProfiles,
+  previewTeamAccounts,
 } from '@cyris/db';
 import { generateId, Permissions, type PermissionKey } from '@cyris/shared';
 import { MyWorkQuerySchema, CreateOperationalTaskRequestSchema, ForensicQueryFiltersSchema, CreateEvidenceRequestSchema, CreateForensicAcquisitionRequestSchema, TaskAssignmentOptionsSchema } from '@cyris/contracts';
@@ -1211,6 +1212,83 @@ test('operational permissions and workflows against real isolated PostgreSQL', {
       const approved = await disruptions.reviewRecoveryObjective(eventA, objective.id, { expectedRevision: published.revision, decision: 'APPROVE' }, admin);
       await disruptions.restoreFromRecoveryObjective(eventA, objective.id, { expectedRevision: approved.revision, reason }, admin);
       assert.deepEqual((await disruptions.getServiceStatus(eventA, worker)).items, []);
+    });
+
+    await t.test('autoAssign balances eligible unit workers, skips inactive/disabled/preview, falls back safely, and listMyWork returns assignedToDisplayName', async () => {
+      const autoUnit = generateId();
+      const emptyUnit = generateId();
+      const previewUserId = generateId();
+      const previewMemberId = generateId();
+      const w1 = worker.id;
+      const w2 = secondWorker.id;
+      await db.insert(organizationalUnits).values([
+        { id: autoUnit, eventId: eventA, name: 'Auto Assign Unit', slug: `auto-${autoUnit.slice(0, 8)}` },
+        { id: emptyUnit, eventId: eventA, name: 'Empty Auto Unit', slug: `empty-${emptyUnit.slice(0, 8)}` },
+      ]);
+      await db.insert(users).values({
+        id: previewUserId,
+        email: `preview-${previewUserId}@example.invalid`,
+        displayName: 'Preview Account',
+        status: 'ACTIVE',
+      });
+      await db.insert(eventMemberships).values({ id: previewMemberId, eventId: eventA, userId: previewUserId, status: 'ACTIVE' });
+      await db.insert(previewTeamAccounts).values({
+        userId: previewUserId,
+        enabled: true,
+      });
+      for (const uid of [w1, w2, inactive.id, disabled.id]) {
+        await db.insert(membershipUnitAssignments).values({ membershipId: memberships.get(uid)!, unitId: autoUnit });
+      }
+      await db.insert(membershipUnitAssignments).values({ membershipId: previewMemberId, unitId: autoUnit });
+
+      // Ensure organizer can create and assign tasks in autoUnit & emptyUnit
+      const autoRoleId = generateId();
+      await db.insert(roles).values({ id: autoRoleId, eventId: eventA, name: `auto-org-${autoRoleId.slice(0, 6)}`, slug: `auto-org-${autoRoleId.slice(0, 6)}` });
+      await db.insert(rolePermissions).values([
+        { roleId: autoRoleId, permissionKey: Permissions.TASK_CREATE, scope: 'EVENT' },
+        { roleId: autoRoleId, permissionKey: Permissions.TASK_ASSIGN, scope: 'EVENT' },
+        { roleId: autoRoleId, permissionKey: Permissions.TASK_READ, scope: 'EVENT' },
+      ]);
+      await db.insert(roleAssignments).values({ roleId: autoRoleId, membershipId: memberships.get(organizer.id)! });
+
+      const t1 = await tasks.createTask(eventA, {
+        title: 'Auto task 1',
+        priority: 'NORMAL',
+        visibility: 'EVENT',
+        assignedUnitId: autoUnit,
+        autoAssign: true,
+        sourceType: 'MANUAL',
+      }, organizer);
+      const t2 = await tasks.createTask(eventA, {
+        title: 'Auto task 2',
+        priority: 'NORMAL',
+        visibility: 'EVENT',
+        assignedUnitId: autoUnit,
+        autoAssign: true,
+        sourceType: 'MANUAL',
+      }, organizer);
+      assert.deepEqual([t1.assignedUserId, t2.assignedUserId].sort(), [w1, w2].sort());
+      assert.ok(![inactive.id, disabled.id, previewUserId].includes(t1.assignedUserId!));
+      assert.ok(![inactive.id, disabled.id, previewUserId].includes(t2.assignedUserId!));
+
+      // Safe fallback to team queue when unit has no eligible workers
+      const fallbackTask = await tasks.createTask(eventA, {
+        title: 'Fallback task',
+        priority: 'NORMAL',
+        visibility: 'EVENT',
+        assignedUnitId: emptyUnit,
+        autoAssign: true,
+        sourceType: 'MANUAL',
+      }, organizer);
+      assert.equal(fallbackTask.assignedUserId ?? null, null);
+      assert.equal(fallbackTask.assignedUnitId, emptyUnit);
+
+      // listMyWork populates assignedToDisplayName
+      const unitWork = await tasks.listMyWork(eventA, { view: 'unit', unitId: autoUnit, kind: 'TASK', page: 1, limit: 20 }, organizer);
+      const w1Item = unitWork.items.find((i) => i.id === (t1.assignedUserId === w1 ? t1.id : t2.id));
+      const w2Item = unitWork.items.find((i) => i.id === (t1.assignedUserId === w2 ? t1.id : t2.id));
+      assert.equal(w1Item?.assignedToDisplayName, worker.displayName);
+      assert.equal(w2Item?.assignedToDisplayName, secondWorker.displayName);
     });
   } finally {
     // Audit is append-only. These uniquely named fixtures belong to the verified

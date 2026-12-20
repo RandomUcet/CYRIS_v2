@@ -99,7 +99,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.equal(created.status,'OPEN');
     const work=(user:AuthenticatedUser,view:'personal'|'requested',event=eventA)=>listCourtWork(db,authz as any,access as any,event,user,view);
     assert.deepEqual((await work(responder,'personal')).map(x=>x.id),[created.id]);
-    assert.deepEqual((await work(requester,'requested')).map(x=>x.id),[created.id]);
+    assert.deepEqual((await work(requester,'requested')).map(x=>[x.id,x.href]),[[created.id,`/events/${eventA}/court/${caseA}?tab=requests&request=${created.id}`]]);
     assert.equal((await work(responder,'requested')).length,0);
     assert.equal((await work(requester,'personal')).length,0);
     assert.equal((await work(stranger,'personal')).length,0);
@@ -206,7 +206,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.equal(returned.revision,3);
     responderCaseAccess=true;
     assert.equal((await work(responder,'personal')).length,0);
-    assert.deepEqual((await work(requester,'requested')).map(x=>[x.id,x.status]),[[created.id,'FULFILLED']]);
+    assert.deepEqual((await work(requester,'requested')).map(x=>[x.id,x.status,x.href]),[[created.id,'FULFILLED',`/events/${eventA}/court/${caseA}?tab=requests&request=${created.id}`]]);
     assert.deepEqual(returned.history.map(x=>x.status),['IN_PROGRESS','FULFILLED']);
     assert.equal(returned.history[0]?.response,'Expert team is preparing the report.');
     assert.equal(returned.respondedByUserId,responderId);
@@ -215,8 +215,10 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     const redacted=(await service.list(eventA,caseA,requester))[0]!;
     assert.equal(redacted.linkedResourceId,null);assert.equal(redacted.history.at(-1)?.linkedResourceId,null);
     const replyAlerts=await db.select().from(notifications).where(eq(notifications.eventId,eventA));
-    assert.equal(replyAlerts.filter(row=>row.type==='COURT_REQUEST_RESPONDED').length,2);
-    assert.ok(replyAlerts.filter(row=>row.type==='COURT_REQUEST_RESPONDED').every(row=>row.userId===requesterId));
+    const respondedAlerts=replyAlerts.filter(row=>row.type==='COURT_REQUEST_RESPONDED');
+    assert.equal(respondedAlerts.length,2);
+    assert.ok(respondedAlerts.every(row=>row.userId===requesterId));
+    assert.ok(respondedAlerts.every(row=>row.actionUrl===`/events/${eventA}/court/${caseA}?tab=requests&request=${created.id}`));
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{
       expectedRevision:1,status:'FULFILLED',response:'Late, stale response.',
     },responder),ConflictException);

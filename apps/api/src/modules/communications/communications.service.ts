@@ -535,11 +535,13 @@ export class CommunicationsService implements OnApplicationShutdown {
     q = '',
     rawPage = 1,
     rawLimit = 25,
+    unreadOnly = false,
   ): Promise<CommunicationThreadListResponse> {
     await this.assertEventParticipant(eventId, user);
     const page = Math.max(1, Math.floor(rawPage));
     const limit = Math.min(100, Math.max(1, Math.floor(rawLimit)));
     const offset = (page - 1) * limit;
+    const effectiveUnreadOnly = folder === 'INBOX' && unreadOnly;
 
     // 1. Accurate per-user folder & unread counts computed directly in PostgreSQL
     //    without any global event-level row cap.
@@ -605,6 +607,7 @@ export class CommunicationsService implements OnApplicationShutdown {
             JOIN internal_messages m ON m.id = d.message_id
             WHERE d.folder = 'INBOX'
             GROUP BY d.thread_id
+            ${effectiveUnreadOnly ? sql`HAVING BOOL_OR(d.read_at IS NULL)` : sql``}
           `
         : folder === 'ARCHIVED'
           ? sql`
@@ -670,7 +673,7 @@ export class CommunicationsService implements OnApplicationShutdown {
         `
       : sql``;
 
-    const pageRows = await this.db.client.execute<{ thread_id: string; total: number }>(sql`
+    const pageRows = await this.db.client.execute<{ thread_id: string | null; total: number }>(sql`
       WITH my_deliveries AS (
         SELECT d.thread_id, d.message_id, d.folder, d.read_at
         FROM internal_message_user_deliveries d
@@ -690,16 +693,31 @@ export class CommunicationsService implements OnApplicationShutdown {
       ),
       folder_threads AS (
         ${folderQuery}
+      ),
+      matched_threads AS (
+        SELECT ft.thread_id, ft.last_ts
+        FROM folder_threads ft
+        ${searchClause}
+      ),
+      total_count AS (
+        SELECT COUNT(*)::int AS total FROM matched_threads
+      ),
+      paged_threads AS (
+        SELECT thread_id, last_ts
+        FROM matched_threads
+        ORDER BY last_ts DESC, thread_id DESC
+        LIMIT ${limit} OFFSET ${offset}
       )
-      SELECT ft.thread_id, COUNT(*) OVER()::int AS total
-      FROM folder_threads ft
-      ${searchClause}
-      ORDER BY ft.last_ts DESC, ft.thread_id DESC
-      LIMIT ${limit} OFFSET ${offset}
+      SELECT tc.total, pt.thread_id
+      FROM total_count tc
+      LEFT JOIN paged_threads pt ON true
+      ORDER BY pt.last_ts DESC NULLS LAST, pt.thread_id DESC NULLS LAST
     `);
 
     const total = Number(pageRows[0]?.total ?? 0);
-    const pageThreadIds = pageRows.map((r) => r.thread_id);
+    const pageThreadIds = pageRows
+      .map((r) => r.thread_id)
+      .filter((id): id is string => Boolean(id));
     if (pageThreadIds.length === 0) {
       return {
         items: [],

@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { eq, and, desc, count, inArray, notInArray, sql, isNull, isNotNull, or } from 'drizzle-orm';
+import { eq, and, desc, count, inArray, notInArray, sql, isNull, isNotNull, or, gt } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
 import { ResourceAccessService } from '../resources/resource-access.service.js';
@@ -23,6 +23,7 @@ import {
   resourceRelationships,
   labAnalyses,forensicAnalyses,medicalEncounters,
   membershipUnitAssignments,
+  previewTeamAccounts,
   MembershipStatus,
   UserStatus,
 } from '@cyris/db';
@@ -99,6 +100,14 @@ export class TasksService {
     const taskId = generateId();
 
     const result = await this.db.transaction(async (tx) => {
+      // 0. Optional balanced auto-assignment inside unit lock
+      let resolvedAssignedUserId = dto.assignedUserId || null;
+      const autoAssigned = Boolean(dto.autoAssign && dto.assignedUnitId && !resolvedAssignedUserId);
+      if (autoAssigned && dto.assignedUnitId) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`task-assign:${eventId}:${dto.assignedUnitId}`}))`);
+        resolvedAssignedUserId = await this.selectAutoAssignee(eventId, dto.assignedUnitId, tx);
+      }
+
       // 1. Concurrency-safe identifier allocation: TASK-0001
       const taskNumber = await this.identifierAllocator.allocate(
         eventId,
@@ -129,7 +138,7 @@ export class TasksService {
           priority: dto.priority || 'NORMAL',
           owningUnitId: dto.owningUnitId || dto.assignedUnitId || null,
           assignedUnitId: dto.assignedUnitId || null,
-          assignedUserId: dto.assignedUserId || null,
+          assignedUserId: resolvedAssignedUserId,
           sourceType: dto.sourceType || 'MANUAL',
           sourceResourceId: dto.sourceResourceId || null,
           dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
@@ -163,6 +172,8 @@ export class TasksService {
           title: dto.title,
           priority: dto.priority,
           assignedUnitId: dto.assignedUnitId,
+          assignedUserId: resolvedAssignedUserId,
+          autoAssigned: autoAssigned && Boolean(resolvedAssignedUserId),
           sourceType: dto.sourceType,
           sourceResourceId: dto.sourceResourceId,
         },
@@ -192,9 +203,10 @@ export class TasksService {
       });
     });
 
-    if (dto.assignedUserId) {
+    const notifyUserId = result.assignedUserId ?? null;
+    if (notifyUserId) {
       await this.notificationsService.emit({
-        userId: dto.assignedUserId,
+        userId: notifyUserId,
         eventId,
         type: 'TASK_ASSIGNED',
         severity: 'ACTION',
@@ -205,7 +217,7 @@ export class TasksService {
         },
         resourceId: taskId,
         actionUrl: `/events/${eventId}/tasks/${taskId}`,
-        sourceEventId: `task-assign-${taskId}-${dto.assignedUserId}`,
+        sourceEventId: `task-assign-${taskId}-${notifyUserId}`,
       });
     }
     return result;
@@ -1209,8 +1221,29 @@ export class TasksService {
     });
 
     const paged = sortAndPaginateMyWork(filteredItems, query.page, query.limit, query.sort ?? 'updated', nowMs);
+    const otherAssigneeIds = [
+      ...new Set(
+        paged.items
+          .map((item) => item.assignedToUserId)
+          .filter((id): id is string => Boolean(id) && id !== user.id)
+      ),
+    ];
+    const assigneeNames = new Map<string, string>();
+    if (user.displayName) assigneeNames.set(user.id, user.displayName);
+    if (otherAssigneeIds.length > 0) {
+      const userRows = await this.db
+        .select({ id: users.id, displayName: users.displayName })
+        .from(users)
+        .where(inArray(users.id, otherAssigneeIds));
+      for (const u of userRows) assigneeNames.set(u.id, u.displayName);
+    }
+    const itemsWithOwners = paged.items.map((item) =>
+      item.assignedToUserId && assigneeNames.has(item.assignedToUserId)
+        ? { ...item, assignedToDisplayName: assigneeNames.get(item.assignedToUserId) }
+        : item
+    );
     return {
-      items: paged.items,
+      items: itemsWithOwners,
       total: paged.total,
       page: query.page,
       limit: query.limit,
@@ -1233,6 +1266,75 @@ export class TasksService {
         resultsReadyCount: Number(globalSummaryRows[0]?.resultsReady ?? 0),
       },
     };
+  }
+
+  private async selectAutoAssignee(
+    eventId: string,
+    unitId: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    txClient: any
+  ): Promise<string | null> {
+    const now = new Date();
+    const members = await txClient
+      .select({
+        id: users.id,
+        email: users.email,
+        displayName: users.displayName,
+        status: users.status,
+      })
+      .from(eventMemberships)
+      .innerJoin(membershipUnitAssignments, eq(membershipUnitAssignments.membershipId, eventMemberships.id))
+      .innerJoin(users, eq(users.id, eventMemberships.userId))
+      .leftJoin(previewTeamAccounts, eq(previewTeamAccounts.userId, users.id))
+      .where(
+        and(
+          eq(eventMemberships.eventId, eventId),
+          eq(eventMemberships.status, MembershipStatus.ACTIVE),
+          eq(membershipUnitAssignments.unitId, unitId),
+          eq(users.status, UserStatus.ACTIVE),
+          isNull(previewTeamAccounts.userId),
+          or(isNull(users.testExpiresAt), gt(users.testExpiresAt, now))
+        )
+      );
+
+    const required = [Permissions.TASK_READ, Permissions.TASK_WORK] as const;
+    const eligibleIds: string[] = [];
+    const seen = new Set<string>();
+    for (const member of members) {
+      if (seen.has(member.id)) continue;
+      seen.add(member.id);
+      const allowed = await this.authorizationService.eventCapabilities({
+        user: member,
+        permissions: required,
+        eventId,
+        unitId,
+        resourceScopes: ['ASSIGNED'],
+        requireUnitMembership: true,
+      });
+      if (required.every((permission) => allowed.has(permission))) {
+        eligibleIds.push(member.id);
+      }
+    }
+    if (eligibleIds.length === 0) return null;
+
+    const workloadRows = await txClient
+      .select({ assignedUserId: operationalTasks.assignedUserId })
+      .from(operationalTasks)
+      .where(
+        and(
+          eq(operationalTasks.eventId, eventId),
+          eq(operationalTasks.assignedUnitId, unitId),
+          inArray(operationalTasks.status, ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS', 'BLOCKED']),
+          inArray(operationalTasks.assignedUserId, eligibleIds)
+        )
+      );
+    const loadByUser = new Map<string, number>();
+    for (const id of eligibleIds) loadByUser.set(id, 0);
+    for (const row of workloadRows) {
+      if (row.assignedUserId) loadByUser.set(row.assignedUserId, (loadByUser.get(row.assignedUserId) ?? 0) + 1);
+    }
+    eligibleIds.sort((a, b) => (loadByUser.get(a) ?? 0) - (loadByUser.get(b) ?? 0) || a.localeCompare(b));
+    return eligibleIds[0] ?? null;
   }
 
   private activeTaskUnits(eventId: string) {

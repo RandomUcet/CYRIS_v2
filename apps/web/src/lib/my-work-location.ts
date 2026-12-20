@@ -1,4 +1,4 @@
-import { MyWorkKindSchema, MyWorkQuerySchema, MyWorkViewSchema, type MyWorkKind, type MyWorkView } from '@cyris/contracts';
+import { MyWorkKindSchema, MyWorkQuerySchema, MyWorkSortSchema, MyWorkViewSchema, type MyWorkKind, type MyWorkSort, type MyWorkView } from '@cyris/contracts';
 
 type SearchParams = Pick<URLSearchParams, 'get'>;
 
@@ -7,19 +7,28 @@ export interface MyWorkLocation {
   unitId: string;
   page: number;
   kind: MyWorkKind | '';
+  sort: MyWorkSort;
+  q: string;
+  overdueOnly: boolean;
 }
 
 export function readMyWorkLocation(search: SearchParams): MyWorkLocation {
   const view = MyWorkViewSchema.safeParse(search.get('view'));
   const unitId = MyWorkQuerySchema.shape.unitId.safeParse(search.get('unitId'));
   const kind = MyWorkKindSchema.safeParse(search.get('kind'));
+  const sort = MyWorkSortSchema.safeParse(search.get('sort'));
   const page = Number(search.get('page'));
+  const q = (search.get('q') ?? '').trim().slice(0, 120);
+  const rawOverdue = search.get('overdue');
 
   return {
     view: view.data ?? 'personal',
     unitId: view.data === 'unit' ? unitId.data ?? '' : '',
     page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     kind: kind.data ?? '',
+    sort: sort.data ?? 'urgency',
+    q,
+    overdueOnly: rawOverdue === '1' || rawOverdue === 'true',
   };
 }
 
@@ -43,6 +52,17 @@ export function detailFromMyWorkHref(
   return `/events/${eventId}/${section}/${encodeURIComponent(id)}?${query}`;
 }
 
+export function courtRequestFromMyWorkHref(href: string, location: MyWorkLocation): string {
+  if (!href.startsWith('/')) return href;
+  const [pathAndHash, hash = ''] = href.split('#');
+  const [pathname = '', existing = ''] = (pathAndHash ?? '').split('?');
+  const query = new URLSearchParams(existing);
+  const locParams = locationParams(location);
+  locParams.forEach((value, key) => query.set(key, value));
+  query.set('from', 'my-work');
+  return `${pathname}?${query.toString()}${hash ? '#' + hash : ''}`;
+}
+
 export function myWorkDetailReturnHref(eventId: string, search: SearchParams): string | null {
   return search.get('from') === 'my-work' ? myWorkHref(eventId, readMyWorkLocation(search)) : null;
 }
@@ -54,11 +74,14 @@ export const myWorkReturnLabel = {
   pl: 'Wróć do Mojej pracy',
 } as const;
 
-function locationParams({ view, unitId, page, kind }: MyWorkLocation): URLSearchParams {
+function locationParams({ view, unitId, page, kind, sort, q, overdueOnly }: MyWorkLocation): URLSearchParams {
   const query = new URLSearchParams();
   if (view !== 'personal') query.set('view', view);
   if (view === 'unit' && unitId) query.set('unitId', unitId);
   if (kind) query.set('kind', kind);
+  if (sort !== 'urgency') query.set('sort', sort);
+  if (q.trim()) query.set('q', q.trim().slice(0, 120));
+  if (overdueOnly) query.set('overdue', '1');
   if (page > 1) query.set('page', String(page));
   return query;
 }

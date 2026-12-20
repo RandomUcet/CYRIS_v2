@@ -51,6 +51,9 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   const [threads, setThreads] = useState<CommunicationThreadSummary[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const unreadOnlyRef = useRef(unreadOnly);
+  unreadOnlyRef.current = unreadOnly;
+  const effectiveUnreadOnly = activeView === 'INBOX' && unreadOnly;
   const [folderCounts, setFolderCounts] = useState<CommunicationFolderCounts>({
     inbox: 0,
     unread: 0,
@@ -162,14 +165,15 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
       : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   const folderRequest = useRef(0);
-  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page, effectiveUnreadOnly]);
   const currentFolder = useRef(folderKey);
   currentFolder.current = folderKey;
   const [folderLoad, setFolderLoad] = useState<{ key: string; state: 'pending' | 'ready' | 'failed' | 'unavailable' } | null>(null);
   const folderState = folderLoad?.key === folderKey ? folderLoad.state : 'pending';
   const loadFolder = useCallback(
-    async (folder: CommunicationFolder, q: string, targetPage: number) => {
-      const key = JSON.stringify([eventId, folder, q, targetPage]);
+    async (folder: CommunicationFolder, q: string, targetPage: number, onlyUnread = false) => {
+      const effectiveOnlyUnread = folder === 'INBOX' && onlyUnread;
+      const key = JSON.stringify([eventId, folder, q, targetPage, effectiveOnlyUnread]);
       if (key !== currentFolder.current) return;
       const request = ++folderRequest.current;
       setFolderLoad(current => current?.key === key && current.state === 'ready' ? current : { key, state: 'pending' });
@@ -187,7 +191,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
         }
       };
       try {
-        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
+        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE, effectiveOnlyUnread);
         if (!isCurrent()) return;
         if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)
             && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
@@ -244,9 +248,9 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     if (activeView === 'OUTBOUND_EMAIL') {
       void loadOutbound();
     } else {
-      void loadFolder(activeView, searchQuery, page);
+      void loadFolder(activeView, searchQuery, page, effectiveUnreadOnly);
     }
-  }, [activeView, searchQuery, page, loadFolder, loadOutbound]);
+  }, [activeView, searchQuery, page, effectiveUnreadOnly, loadFolder, loadOutbound]);
 
   const threadRequest = useRef(0);
   const threadEvent = useRef(eventId);
@@ -307,7 +311,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
         setThreadLoad(null);
         setThreadDetail(res.data);
         if (requestView !== 'OUTBOUND_EMAIL') {
-          void loadFolder(requestView, searchQuery, page);
+          void loadFolder(requestView, searchQuery, page, requestView === 'INBOX' && unreadOnlyRef.current);
         }
       } else {
         focusAfterRetry.current = null;
@@ -332,10 +336,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     }
   };
 
-  const displayedThreads = useMemo(
-    () => (activeView === 'INBOX' && unreadOnly ? threads.filter((t) => t.unread) : threads),
-    [activeView, unreadOnly, threads],
-  );
+  const displayedThreads = threads;
 
   const handleThreadKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     const list = displayedThreads;
@@ -450,7 +451,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
         setThreadDetail(res.data);
         clearDraftEdit(editKey);
         setStatusMsg(copy.draftSavedStatus);
-        if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
+        if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page, activeView === 'INBOX' && unreadOnlyRef.current);
       } else {
         setErrorMsg(res.error || copy.genericError);
       }
@@ -520,7 +521,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
         setThreadDetail(res.data);
         setReplyDrafts(({ [sentKey]: _sent, ...remaining }) => remaining);
         setStatusMsg(copy.messageSentStatus);
-        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page);
+        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page, activeViewRef.current === 'INBOX' && unreadOnlyRef.current);
       } else {
         setErrorMsg(res.error || copy.genericError);
       }
@@ -541,7 +542,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
       if (!aliveRef.current) return;
       if (res.ok) {
         setThreadDetail((prev) => (prev ? { ...prev, archived: nextArchived } : null));
-        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page);
+        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page, activeViewRef.current === 'INBOX' && unreadOnlyRef.current);
       } else {
         setErrorMsg(res.error || copy.genericError);
       }
@@ -1062,7 +1063,10 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                     type="button"
                     className={styles.filterToggle}
                     aria-pressed={unreadOnly}
-                    onClick={() => setUnreadOnly((prev) => !prev)}
+                    onClick={() => {
+                      setUnreadOnly((prev) => !prev);
+                      setPage(1);
+                    }}
                   >
                     {copy.unreadOnlyFilter}
                   </button>
@@ -1075,7 +1079,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                   <div className={styles.infoBox}>
                     <p role="alert">{folderState === 'failed' ? copy.folderLoadFailed : copy.folderUnavailable}</p>
                     {folderState === 'failed' && activeView !== 'OUTBOUND_EMAIL' && (
-                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page)}>
+                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page, effectiveUnreadOnly)}>
                         {copy.folderRetry}
                       </button>
                     )}
