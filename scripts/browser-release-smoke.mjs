@@ -59,6 +59,28 @@ async function login(email){
   return {context,page};
 }
 try{
+  // Capture the public entry point in a fresh context, before any credentials are entered.
+  const entry=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'no-preference'});
+  try {
+    await entry.goto(base);
+    await entry.locator('input[name=identifier]').waitFor();
+    const art=entry.locator('.login-art');
+    await art.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
+    await entry.screenshot({path:join(output,'sign-in-desktop.png'),fullPage:true});
+    await entry.emulateMedia({reducedMotion:'reduce'});
+    await entry.reload();
+    await art.waitFor();
+    assert.equal(await art.evaluate(node=>node.getAnimations({subtree:true}).length),0,'skip sign-in motion');
+    await entry.setViewportSize({width:390,height:844});
+    await entry.locator('.login-language select').selectOption('cs');
+    await entry.getByRole('heading',{name:'Přihlášení',exact:true}).waitFor();
+    assert.equal(await entry.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'mobile sign-in fits');
+    await entry.screenshot({path:join(output,'sign-in-mobile.png'),fullPage:true});
+    await entry.getByRole('button',{name:'Zobrazit heslo'}).click();
+    assert.equal(await entry.locator('input[name=password]').getAttribute('type'),'text');
+    await entry.getByRole('button',{name:'Skrýt heslo'}).click();
+    assert.equal(await entry.locator('input[name=password]').getAttribute('type'),'password');
+  } finally { await entry.close(); }
   await checkCommunicationsThreads(browser,base);
   await checkLegalCorpusStatus(browser,base);
   await checkLegalCatalogRecovery(browser,base);
@@ -1934,5 +1956,5 @@ try{
     }
   }
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed.');
 }finally{await browser.close();}
