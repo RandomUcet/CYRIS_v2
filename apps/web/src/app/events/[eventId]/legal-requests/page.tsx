@@ -314,10 +314,10 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
             <h3 id="legal-request-title">{display(req.kind)} · {req.subject}</h3>
             <div className={styles.meta}>
               <strong>{display(req.status)}</strong>
-              <span>{formatDate(req.createdAt)} · {formatTime(req.createdAt)}</span>
+              <span>{formatTime(req.createdAt)}</span>
               <span>{tr4('Revize','Revision','Version','Wersja')} {req.revision} · {tr4('Vyjádření','Replies','Antworten','Odpowiedzi')}: {req.history.length}</span>
             </div>
-            {req.dueAt && <p className={requestOverdue(req,now) ? styles.late : undefined}>{tr4('Termín','Due','Frist','Termin')}: {formatDate(req.dueAt)} · {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+overdueLabel:''}</p>}
+            {req.dueAt && <p className={requestOverdue(req,now) ? styles.late : undefined}>{tr4('Termín','Due','Frist','Termin')}: {formatTime(req.dueAt)}{requestOverdue(req,now)?' · '+overdueLabel:''}</p>}
             <p style={{whiteSpace:'pre-wrap'}}>{req.details}</p>
             <RequestDeliveryHistory eventId={eventId} request={req}/>
           </div>}
