@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { CyrisWordmark, CylabLogo } from '@/components/layout/Brand';
+import { SignInArtwork } from '@/components/layout/SignInArtwork';
 import { previewTeams, previewTeamEmail } from '@cyris/contracts';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { SUPPORTED_LOCALES, translate } from '@/lib/i18n';
@@ -232,6 +233,7 @@ export default function RootPage() {
   return (
     <main className="login-page" lang={loginLocale}>
       <header className="login-brand">
+        <SignInArtwork />
         <CyrisWordmark />
         <div className="login-caption">
           <span lang="en">Cybertron Registry &amp; Intelligence System</span>

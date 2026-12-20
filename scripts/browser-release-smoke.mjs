@@ -60,11 +60,17 @@ async function login(email){
 }
 try{
   // Capture the public entry point in a fresh context, before any credentials are entered.
-  const entry=await browser.newPage({viewport:{width:1440,height:900}});
+  const entry=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'no-preference'});
   try {
     await entry.goto(base);
     await entry.locator('input[name=identifier]').waitFor();
+    const art=entry.locator('.login-art');
+    await art.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
     await entry.screenshot({path:join(output,'sign-in-desktop.png'),fullPage:true});
+    await entry.emulateMedia({reducedMotion:'reduce'});
+    await entry.reload();
+    await art.waitFor();
+    assert.equal(await art.evaluate(node=>node.getAnimations({subtree:true}).length),0,'skip sign-in motion');
     await entry.setViewportSize({width:390,height:844});
     await entry.locator('.login-language select').selectOption('cs');
     await entry.getByRole('heading',{name:'Přihlášení',exact:true}).waitFor();

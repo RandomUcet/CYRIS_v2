@@ -1585,8 +1585,46 @@ a.my-work-item { color: inherit; text-decoration: none; }
   flex-direction: column;
   justify-content: space-between;
   padding: clamp(32px, 4vw, 72px);
-  background: url('/brand/cyris-layers.svg') center / min(55vw, 76svh) auto no-repeat,
-    radial-gradient(ellipse at 42% 34%, #313131, #191a19 85%);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 42% 34%, #313131, #191a19 85%);
+}
+.login-art {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(55vw, 76svh);
+  height: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Each plate starts near the back and slides along the same 5:2 projection. */
+  .login-art :is(.login-rear, .login-middle, .login-front, .login-face) {
+    animation: cyris-assemble 620ms cubic-bezier(.22, .72, .2, 1) backwards;
+  }
+  .login-art .login-rear { --offset: -40px; animation-delay: 180ms; }
+  .login-art .login-middle { --offset: -72px; animation-delay: 140ms; }
+  .login-art .login-front { --offset: -104px; animation-delay: 100ms; }
+  .login-art .login-face { --offset: -128px; animation-delay: 60ms; }
+  .login-art .login-wires { animation: cyris-ink 280ms ease-out backwards; }
+  .login-art .login-ink { animation: cyris-ink 330ms 185ms ease-out backwards; }
+  .login-art .login-trace { animation: cyris-trace 795ms 60ms ease-in-out backwards; }
+  .login-body .btn-primary svg { transition: transform 160ms ease-out; }
+  .login-body .btn-primary:is(:hover, :focus-visible):not(:disabled) svg { transform: translateX(4px); }
+  @keyframes cyris-assemble {
+    from { transform: translate(var(--offset), calc(var(--offset) * .4)); }
+    to { transform: translate(0, 0); }
+  }
+  @keyframes cyris-ink { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes cyris-trace {
+    from { stroke-dasharray: 0 2300; opacity: 0; }
+    25% { opacity: 1; }
+    75% { opacity: .9; }
+    to { stroke-dasharray: 2300 0; opacity: 0; }
+  }
 }
 .login-brand .cyris-signature { width: 184px; height: auto; }
 .login-caption, .login-footer {
@@ -1699,9 +1737,8 @@ a.my-work-item { color: inherit; text-decoration: none; }
   .login-brand {
     padding: 24px;
     min-height: clamp(112px, 19svh, 180px);
-    background-size: min(64vw, 360px) auto, cover;
-    background-position: right -7vw center, center;
   }
+  .login-art { left: auto; right: -7vw; width: min(64vw, 360px); transform: translateY(-50%); }
   .login-brand .cyris-signature { width: min(39vw, 156px); }
   .login-caption span:first-child { display: none; }
   .login-panel { gap: 20px; padding: 8px 24px 20px; }
