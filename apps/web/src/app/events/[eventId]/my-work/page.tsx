@@ -13,7 +13,7 @@ import { useServiceStatus } from '@/hooks/useServiceStatus';
 import { useEvent } from '@/contexts/EventContext';
 import { workspaceItemLabel } from '@/lib/workspace-navigation';
 import { workViewCopy } from '@/lib/work-view-copy';
-import { detailFromMyWorkHref, myWorkHref, readMyWorkLocation, type MyWorkLocation } from '@/lib/my-work-location';
+import { courtRequestFromMyWorkHref, detailFromMyWorkHref, myWorkHref, readMyWorkLocation, type MyWorkLocation } from '@/lib/my-work-location';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { serviceModuleLabels, type MyWorkResponse, type MyWorkSort, type MyWorkView, type MyWorkKind } from '@cyris/contracts';
 import { getMyWorkCopy, resolveParticipantLocale } from './my-work-copy';
@@ -66,10 +66,11 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const cs = loc === 'cs';
   const search = useSearchParams();
   const location = readMyWorkLocation(search);
-  const { view, unitId, page, kind } = location;
-  const [sortMode, setSortMode] = useState<MyWorkSort>('urgency');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [overdueOnly, setOverdueOnly] = useState(false);
+  const { view, unitId, page, kind, sort: sortMode, q: urlQuery, overdueOnly } = location;
+  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  useEffect(() => {
+    setSearchQuery((current) => (current.trim() === urlQuery ? current : urlQuery));
+  }, [urlQuery]);
   const replaceLocation = useCallback((next: MyWorkLocation) => {
     window.history.replaceState(null, '', myWorkHref(eventId, next));
   }, [eventId]);
@@ -134,11 +135,11 @@ function WorkQueue({ eventId }: { eventId: string }) {
           setLastUpdated(new Date().toISOString());
           if (needsUnitSelection) return;
           if (kind && response.data.availableKinds && !response.data.availableKinds.includes(kind)) {
-            replaceLocation({ view, unitId, kind: '', page: 1 });
+            replaceLocation({ ...location, kind: '', page: 1 });
             return;
           }
           const lastPage = Math.max(1, Math.ceil(response.data.total / response.data.limit));
-          if (page > lastPage) replaceLocation({ view, unitId, kind, page: lastPage });
+          if (page > lastPage) replaceLocation({ ...location, page: lastPage });
         } else {
           setResult(null);
           setError(response.error || copyRef.current.loadError);
@@ -163,12 +164,14 @@ function WorkQueue({ eventId }: { eventId: string }) {
 
   const selectView = (next: MyWorkView) => {
     replaceLocation({
+      ...location,
       view: next,
       unitId: next === 'unit' ? unitId || (units.length > 0 ? units[0]!.id : '') : '',
       kind: '',
       page: 1,
     });
   };
+  const hasActiveFilters = Boolean(kind || urlQuery || overdueOnly);
 
   return (
     <AppShell breadcrumbs={[{ label: copy.breadcrumbOps }, { label: copy.title }]}>
@@ -250,8 +253,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
               aria-pressed={overdueOnly}
               className={styles.triagePill}
               onClick={() => {
-                setOverdueOnly((v) => !v);
-                replaceLocation({ ...location, page: 1 });
+                replaceLocation({ ...location, overdueOnly: !overdueOnly, page: 1 });
               }}
             >
               <span>{copy.urgentFilterBtn}</span>
@@ -275,7 +277,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
           {view === 'unit' && (
             <select
               value={unitId}
-              onChange={(event) => replaceLocation({ view, unitId: event.target.value, kind: '', page: 1 })}
+              onChange={(event) => replaceLocation({ ...location, view, unitId: event.target.value, kind: '', page: 1 })}
               aria-label={copy.selectTeamAria}
             >
               <option value="">{copy.selectTeamPlaceholder}</option>
@@ -304,8 +306,9 @@ function WorkQueue({ eventId }: { eventId: string }) {
             type="search"
             value={searchQuery}
             onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (page !== 1) replaceLocation({ ...location, page: 1 });
+              const nextQ = e.target.value;
+              setSearchQuery(nextQ);
+              replaceLocation({ ...location, q: nextQ.trim(), page: 1 });
             }}
             placeholder={copy.searchPlaceholder}
             aria-label={copy.searchPlaceholder}
@@ -314,7 +317,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
           />
           <select
             value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as MyWorkSort)}
+            onChange={(e) => replaceLocation({ ...location, sort: e.target.value as MyWorkSort, page: 1 })}
             aria-label={copy.sortAria}
           >
             <option value="urgency">{copy.sortUrgency}</option>
@@ -358,15 +361,18 @@ function WorkQueue({ eventId }: { eventId: string }) {
             <div className={styles.emptyWork}>
               <EmptyState
                 title={viewCopy.empty}
-                description={kind ? copy.clearFilterDesc : copy.noRecordsDesc}
-                actionLabel={kind ? copy.clearFilterBtn : undefined}
+                description={hasActiveFilters ? copy.clearFilterDesc : copy.noRecordsDesc}
+                actionLabel={hasActiveFilters ? copy.clearFilterBtn : undefined}
                 onAction={
-                  kind
-                    ? () => replaceLocation({ ...location, kind: '', page: 1 })
+                  hasActiveFilters
+                    ? () => {
+                        setSearchQuery('');
+                        replaceLocation({ ...location, kind: '', q: '', overdueOnly: false, page: 1 });
+                      }
                     : undefined
                 }
               />
-              {!kind && canReadBriefings && (
+              {!hasActiveFilters && canReadBriefings && (
                 <nav className={styles.emptyActions} aria-label={copy.nextActionsAria}>
                   <Link className="btn btn-secondary" href={`/events/${eventId}/briefings`}>
                     {copy.briefingsLink}
@@ -394,6 +400,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                       : item.kind === 'LAB_ANALYSIS' ? detailFromMyWorkHref(eventId, 'lab', item.id, location)
                       : item.kind === 'FORENSIC_ANALYSIS' ? detailFromMyWorkHref(eventId, 'forensics', item.id, location)
                       : item.kind === 'MEDICAL_ENCOUNTER' ? detailFromMyWorkHref(eventId, 'medical', item.id, location)
+                      : item.kind === 'COURT_REQUEST' ? courtRequestFromMyWorkHref(item.href, location)
                       : item.href}
                     className="my-work-item"
                   >
@@ -409,6 +416,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                       <small>
                         {copy.kindItemLabels[item.kind]}
                         {item.assignedUnitName ? ' · ' + item.assignedUnitName : ''}
+                        {item.assignedToDisplayName ? ' · ' + item.assignedToDisplayName : ''}
                         {item.reportAvailable ? ' · ' + copy.approvedReport : ''}
                       </small>
                     </span>

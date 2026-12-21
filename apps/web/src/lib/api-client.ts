@@ -1,5 +1,5 @@
 import type {DiagnosticAnalysisInput,DiagnosticAnalysisResult,MaintenanceAction} from '@cyris/contracts';
-import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated,AdminAccountListQuery,AdminAccountListResponse,CreateAdminLocalAccount,AdminAccountCredentialResponse,UpdateAdminAccount,AdminAccountSummary,AssignAdminAccountMembership} from '@cyris/contracts';
+import type {CreateLocalTestAccount,LocalTestAccount,LocalTestAccountCreated,AdminAccountListQuery,AdminAccountListResponse,CreateAdminLocalAccount,AdminAccountCredentialResponse,UpdateAdminAccount,AdminAccountSummary,AdminAccountDetail,AssignAdminAccountMembership} from '@cyris/contracts';
 import type {ExerciseTeamSetupInput,ExerciseInjectSetupInput} from '@cyris/contracts';
 import type {ExercisePhaseSetupInput} from '@cyris/contracts';
 import type {ExerciseObserverHistory} from '@cyris/contracts';
@@ -223,6 +223,9 @@ export class CyrisApiClient {
     if (query.page) params.set('page', String(query.page));
     if (query.pageSize) params.set('pageSize', String(query.pageSize));
     return this.fetchJson<AdminAccountListResponse>(`/admin/accounts${params.size ? '?' + params : ''}`, signal);
+  }
+  getAdminAccount(userId: string, signal?: AbortSignal) {
+    return this.fetchJson<AdminAccountDetail>(`/admin/accounts/${encodeURIComponent(userId)}`, signal);
   }
   createAdminLocalAccount(input: CreateAdminLocalAccount) {
     return this.postJson<AdminAccountCredentialResponse>('/admin/accounts', input);
@@ -1270,8 +1273,9 @@ export class CyrisApiClient {
     return this.postJson<CourtDecision>(`/events/${eventId}/court/${courtCaseId}/decisions`, payload);
   }
 
-  listLegalRequests(eventId: string,signal?:AbortSignal) {
-    return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests',signal);
+  listLegalRequests(eventId: string, signal?: AbortSignal, requestId?: string) {
+    const query = requestId ? '?request=' + encodeURIComponent(requestId) : '';
+    return this.fetchJson<CourtRequestItem[]>('/events/' + encodeURIComponent(eventId) + '/legal-requests' + query, signal);
   }
   replyAssignedLegalRequest(eventId:string,requestId:string,input:ReplyCourtRequest){return this.postJson<CourtRequestItem>('/events/'+encodeURIComponent(eventId)+'/legal-requests/'+encodeURIComponent(requestId)+'/reply',input);}
   listCourtRequests(eventId: string, courtCaseId: string) {
@@ -1348,7 +1352,7 @@ export class CyrisApiClient {
   deleteLegalResearchNote(eventId:string,noteId:string){return this.deleteJson<{deleted:true}>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes/'+encodeURIComponent(noteId));}
   attachLegalResearchNote(eventId:string,noteId:string,input:import('@cyris/contracts').AttachLegalResearchNoteInput){return this.postJson<import('@cyris/contracts').LegalResearchNote>('/events/'+encodeURIComponent(eventId)+'/legal-library/notes/'+encodeURIComponent(noteId)+'/attach',input);}
   getCommunicationDirectory(eventId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationDirectory>('/events/'+encodeURIComponent(eventId)+'/communications/directory',signal);}
-  listCommunicationThreads(eventId:string,folder:import('@cyris/contracts').CommunicationFolder='INBOX',q='',page=1,limit=25,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationThreadListResponse>('/events/'+encodeURIComponent(eventId)+'/communications/threads?'+new URLSearchParams({folder,q,page:String(page),limit:String(limit)}),signal);}
+  listCommunicationThreads(eventId:string,folder:import('@cyris/contracts').CommunicationFolder='INBOX',q='',page=1,limit=25,unreadOnly=false,signal?:AbortSignal){const params=new URLSearchParams({folder,q,page:String(page),limit:String(limit)});if(unreadOnly&&folder==='INBOX')params.set('unreadOnly','true');return this.fetchJson<import('@cyris/contracts').CommunicationThreadListResponse>('/events/'+encodeURIComponent(eventId)+'/communications/threads?'+params,signal);}
   getCommunicationThread(eventId:string,threadId:string,signal?:AbortSignal){return this.fetchJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/threads/'+encodeURIComponent(threadId),signal);}
   createInternalMessage(eventId:string,input:import('@cyris/contracts').CreateInternalMessageInput){return this.postJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/messages',input);}
   updateInternalDraft(eventId:string,messageId:string,input:import('@cyris/contracts').UpdateInternalDraftInput){return this.patchJson<import('@cyris/contracts').CommunicationThreadDetail>('/events/'+encodeURIComponent(eventId)+'/communications/drafts/'+encodeURIComponent(messageId),input);}

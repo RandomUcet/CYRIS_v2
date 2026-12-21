@@ -1,5 +1,7 @@
 'use client';
 import Link from 'next/link';
+import { ArrowUpRight } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import type { CourtRequestItem } from '@cyris/contracts';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { ct } from '@/app/events/[eventId]/court/court-i18n';
@@ -20,12 +22,16 @@ export type InboxRequest = Omit<CourtRequestItem, 'history'> & {
 
 function DeliveredRecord({eventId, record}: {eventId: string; record?: DeliveredResource | null}) {
   const {locale} = usePreferences();
+  const {viewAs} = useAuth();
+  const newTab = locale === 'cs' ? 'Nová karta' : locale === 'de' ? 'Neuer Tab' : locale === 'pl' ? 'Nowa karta' : 'New tab';
   if (!record || !['document','evidence','lab_analysis','forensic_analysis','medical_encounter'].includes(record.type)) return null;
   return (
     <Link className="btn btn-secondary btn-sm"
       style={{justifySelf: 'start', maxWidth: '100%', whiteSpace: 'normal'}}
+      target={viewAs ? undefined : '_blank'} rel="noopener noreferrer" title={viewAs ? undefined : newTab}
       href={buildCourtResourceHref(eventId, record.type, record.id)}>
       {ct(locale, 'requests.linkedRecord')}: {formatHumanLabel(record.identifier, record.title, record.type)}
+      {!viewAs && <ArrowUpRight size={14} aria-hidden="true"/>}
     </Link>
   );
 }

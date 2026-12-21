@@ -43,9 +43,17 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   const readOnlyPreview = Boolean(viewAs);
 
   const [activeView, setActiveView] = useState<CommunicationFolder | 'OUTBOUND_EMAIL'>('INBOX');
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
   const [directory, setDirectory] = useState<CommunicationDirectory | null>(null);
+  const [directoryState, setDirectoryState] = useState<'pending' | 'ready' | 'failed' | 'unavailable'>('pending');
+  const directoryRequest = useRef(0);
   const [threads, setThreads] = useState<CommunicationThreadSummary[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const unreadOnlyRef = useRef(unreadOnly);
+  unreadOnlyRef.current = unreadOnly;
+  const effectiveUnreadOnly = activeView === 'INBOX' && unreadOnly;
   const [folderCounts, setFolderCounts] = useState<CommunicationFolderCounts>({
     inbox: 0,
     unread: 0,
@@ -59,11 +67,15 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   const PAGE_SIZE = 20;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const lastThreadIdRef = useRef<string | null>(null);
+  const threadBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [threadDetail, setThreadDetail] = useState<CommunicationThreadDetail | null>(null);
   const [threadLoad, setThreadLoad] = useState<{ id: string; state: 'loading' | 'retrying' | 'retry' | 'unavailable' } | null>(null);
   const focusAfterRetry = useRef<string | null>(null);
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const selectedLoad = threadLoad?.id === selectedThreadId ? threadLoad.state : null;
   const [composing, setComposing] = useState(false);
+  const mobileDetailOpen = Boolean(composing || selectedThreadId);
 
   // Inline draft editing state
   const [draftEdits, setDraftEdits] = useState<Record<string, { subject: string; body: string }>>({});
@@ -98,6 +110,8 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
 
   // Authorized Outbound Email state
   const [dispatches, setDispatches] = useState<OutboundEmailDispatchRecord[]>([]);
+  const [outboundState, setOutboundState] = useState<'pending' | 'ready' | 'failed' | 'unavailable'>('pending');
+  const outboundRequest = useRef(0);
   const [outboundTarget, setOutboundTarget] = useState('');
   const [outboundSubject, setOutboundSubject] = useState('');
   const [outboundNotice, setOutboundNotice] = useState('');
@@ -125,8 +139,24 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   }, []);
 
   const loadDirectory = useCallback(async () => {
-    const res = await apiClient.getCommunicationDirectory(eventId);
-    if (aliveRef.current && res.ok && res.data) setDirectory(res.data);
+    const request = ++directoryRequest.current;
+    setDirectoryState('pending');
+    try {
+      const res = await apiClient.getCommunicationDirectory(eventId);
+      if (!aliveRef.current || request !== directoryRequest.current) return;
+      if (res.ok && res.data) {
+        setDirectory(res.data);
+        setDirectoryState('ready');
+      } else {
+        const unavailable = res.status === 401 || res.status === 403 || res.status === 404;
+        setDirectoryState(unavailable ? 'unavailable' : 'failed');
+        if (unavailable) setDirectory(null);
+      }
+    } catch {
+      if (aliveRef.current && request === directoryRequest.current) {
+        setDirectoryState('failed');
+      }
+    }
   }, [eventId]);
 
   const freshIdempotencyKey = () =>
@@ -135,14 +165,15 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
       : `outbound-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   const folderRequest = useRef(0);
-  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page]);
+  const folderKey = JSON.stringify([eventId, activeView, searchQuery, page, effectiveUnreadOnly]);
   const currentFolder = useRef(folderKey);
   currentFolder.current = folderKey;
   const [folderLoad, setFolderLoad] = useState<{ key: string; state: 'pending' | 'ready' | 'failed' | 'unavailable' } | null>(null);
   const folderState = folderLoad?.key === folderKey ? folderLoad.state : 'pending';
   const loadFolder = useCallback(
-    async (folder: CommunicationFolder, q: string, targetPage: number) => {
-      const key = JSON.stringify([eventId, folder, q, targetPage]);
+    async (folder: CommunicationFolder, q: string, targetPage: number, onlyUnread = false) => {
+      const effectiveOnlyUnread = folder === 'INBOX' && onlyUnread;
+      const key = JSON.stringify([eventId, folder, q, targetPage, effectiveOnlyUnread]);
       if (key !== currentFolder.current) return;
       const request = ++folderRequest.current;
       setFolderLoad(current => current?.key === key && current.state === 'ready' ? current : { key, state: 'pending' });
@@ -160,7 +191,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
         }
       };
       try {
-        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE);
+        const res = await apiClient.listCommunicationThreads(eventId, folder, q, targetPage, PAGE_SIZE, effectiveOnlyUnread);
         if (!isCurrent()) return;
         if (res.ok && res.data?.page === targetPage && Array.isArray(res.data.items)
             && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
@@ -189,8 +220,24 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   );
 
   const loadOutbound = useCallback(async () => {
-    const res = await apiClient.listOutboundEmailDispatches(eventId);
-    if (aliveRef.current && res.ok && res.data) setDispatches(res.data);
+    const request = ++outboundRequest.current;
+    setOutboundState('pending');
+    try {
+      const res = await apiClient.listOutboundEmailDispatches(eventId);
+      if (!aliveRef.current || request !== outboundRequest.current) return;
+      if (res.ok && res.data) {
+        setDispatches(res.data);
+        setOutboundState('ready');
+      } else {
+        const unavailable = res.status === 401 || res.status === 403 || res.status === 404;
+        setOutboundState(unavailable ? 'unavailable' : 'failed');
+        if (unavailable) setDispatches([]);
+      }
+    } catch {
+      if (aliveRef.current && request === outboundRequest.current) {
+        setOutboundState('failed');
+      }
+    }
   }, [eventId]);
 
   useEffect(() => {
@@ -201,35 +248,130 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     if (activeView === 'OUTBOUND_EMAIL') {
       void loadOutbound();
     } else {
-      void loadFolder(activeView, searchQuery, page);
+      void loadFolder(activeView, searchQuery, page, effectiveUnreadOnly);
     }
-  }, [activeView, searchQuery, page, loadFolder, loadOutbound]);
+  }, [activeView, searchQuery, page, effectiveUnreadOnly, loadFolder, loadOutbound]);
 
   const threadRequest = useRef(0);
   const threadEvent = useRef(eventId);
   threadEvent.current = eventId;
+
+  const switchView = (nextView: CommunicationFolder | 'OUTBOUND_EMAIL') => {
+    threadRequest.current++;
+    focusAfterRetry.current = null;
+    setThreadLoad(null);
+    setSelectedThreadId(null);
+    setThreadDetail(null);
+    setComposing(false);
+    setErrorMsg('');
+    setStatusMsg('');
+    setUnreadOnly(false);
+    setActiveView(nextView);
+    setPage(1);
+  };
+
+  const closeDetailToList = () => {
+    threadRequest.current++;
+    focusAfterRetry.current = null;
+    setThreadLoad(null);
+    setComposing(false);
+    setSelectedThreadId(null);
+    setThreadDetail(null);
+    setErrorMsg('');
+    const restoreId = lastThreadIdRef.current;
+    if (restoreId) {
+      window.setTimeout(() => {
+        threadBtnRefs.current.get(restoreId)?.focus();
+      }, 0);
+    }
+  };
+
   const openThread = async (threadId: string, retry = false) => {
     if (busy) return;
     const request = ++threadRequest.current;
+    const requestView = activeViewRef.current;
+    lastThreadIdRef.current = threadId;
     setComposing(false);
     setSelectedThreadId(threadId);
     setThreadDetail(null);
     setThreadLoad({ id: threadId, state: retry ? 'retrying' : 'loading' });
     focusAfterRetry.current = retry ? threadId : null;
     setErrorMsg('');
-    const res = await apiClient.getCommunicationThread(eventId, threadId);
-    if (!aliveRef.current || request !== threadRequest.current || threadEvent.current !== eventId) return;
-    if (res.ok && res.data?.threadId === threadId) {
-      setThreadLoad(null);
-      setThreadDetail(res.data);
-      if (activeView !== 'OUTBOUND_EMAIL') {
-        void loadFolder(activeView, searchQuery, page);
+    try {
+      const res = await apiClient.getCommunicationThread(eventId, threadId);
+      if (
+        !aliveRef.current ||
+        request !== threadRequest.current ||
+        threadEvent.current !== eventId ||
+        activeViewRef.current !== requestView
+      ) {
+        return;
       }
-    } else {
+      if (res.ok && res.data?.threadId === threadId) {
+        setThreadLoad(null);
+        setThreadDetail(res.data);
+        if (requestView !== 'OUTBOUND_EMAIL') {
+          void loadFolder(requestView, searchQuery, page, requestView === 'INBOX' && unreadOnlyRef.current);
+        }
+      } else {
+        focusAfterRetry.current = null;
+        const transient = !res.ok && (res.status == null || res.status === 408 || res.status === 429 || res.status >= 500);
+        setThreadLoad({ id: threadId, state: transient ? 'retry' : 'unavailable' });
+        if (transient) {
+          window.setTimeout(() => retryBtnRef.current?.focus(), 0);
+        }
+      }
+    } catch {
+      if (
+        !aliveRef.current ||
+        request !== threadRequest.current ||
+        threadEvent.current !== eventId ||
+        activeViewRef.current !== requestView
+      ) {
+        return;
+      }
       focusAfterRetry.current = null;
-      const transient = !res.ok && (res.status == null || res.status === 408 || res.status === 429 || res.status >= 500);
-      setThreadLoad({ id: threadId, state: transient ? 'retry' : 'unavailable' });
+      setThreadLoad({ id: threadId, state: 'retry' });
+      window.setTimeout(() => retryBtnRef.current?.focus(), 0);
     }
+  };
+
+  const displayedThreads = threads;
+
+  const handleThreadKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const list = displayedThreads;
+    if (list.length === 0) return;
+    let nextIdx: number | null = null;
+    if (event.key === 'ArrowDown') nextIdx = Math.min(list.length - 1, idx + 1);
+    else if (event.key === 'ArrowUp') nextIdx = Math.max(0, idx - 1);
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = list.length - 1;
+    if (nextIdx !== null) {
+      event.preventDefault();
+      const targetId = list[nextIdx]?.threadId;
+      if (targetId) threadBtnRefs.current.get(targetId)?.focus();
+    }
+  };
+
+  const handleDetailKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape') return;
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (selectedThreadId || composing) {
+      event.preventDefault();
+      closeDetailToList();
+    }
+  };
+
+  const hasUnsentReply = (threadId: string) => {
+    const draft = replyDrafts[JSON.stringify([eventId, threadId])];
+    return Boolean(draft && (draft.body.trim().length > 0 || draft.links.length > 0));
+  };
+
+  const formatThreadTime = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   };
 
   const addRecipient = (composite: string) => {
@@ -262,30 +404,35 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     setBusy(true);
     setErrorMsg('');
     setStatusMsg('');
-    const res = await apiClient.createInternalMessage(eventId, {
-      subject: composeSubject.trim(),
-      body: composeBody.trim(),
-      recipients: composeRecipients,
-      linkedResourceIds: composeLinks,
-      saveAsDraft,
-    });
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok && res.data) {
-      setComposeRecipients([]);
-      setComposeLinks([]);
-      setComposeSubject('');
-      setComposeBody('');
-      setComposing(false);
-      setThreadDetail(res.data);
-      setSelectedThreadId(res.data.threadId);
-      setStatusMsg(saveAsDraft ? copy.draftSavedStatus : copy.messageSentStatus);
-      const nextFolder: CommunicationFolder = saveAsDraft ? 'DRAFTS' : 'SENT';
-      setActiveView(nextFolder);
-      setPage(1);
-      void loadFolder(nextFolder, searchQuery, 1);
-    } else {
-      setErrorMsg(res.error || copy.genericError);
+    try {
+      const res = await apiClient.createInternalMessage(eventId, {
+        subject: composeSubject.trim(),
+        body: composeBody.trim(),
+        recipients: composeRecipients,
+        linkedResourceIds: composeLinks,
+        saveAsDraft,
+      });
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setComposeRecipients([]);
+        setComposeLinks([]);
+        setComposeSubject('');
+        setComposeBody('');
+        setComposing(false);
+        setThreadDetail(res.data);
+        setSelectedThreadId(res.data.threadId);
+        setStatusMsg(saveAsDraft ? copy.draftSavedStatus : copy.messageSentStatus);
+        const nextFolder: CommunicationFolder = saveAsDraft ? 'DRAFTS' : 'SENT';
+        setActiveView(nextFolder);
+        setPage(1);
+        void loadFolder(nextFolder, searchQuery, 1);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -294,19 +441,24 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     if (readOnlyPreview || busy || !edit || edit.subject.trim().length < 2 || !edit.body.trim()) return;
     setBusy(true);
     setErrorMsg('');
-    const res = await apiClient.updateInternalDraft(eventId, messageId, {
-      subject: edit.subject.trim(),
-      body: edit.body.trim(),
-    });
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok && res.data) {
-      setThreadDetail(res.data);
-      clearDraftEdit(editKey);
-      setStatusMsg(copy.draftSavedStatus);
-      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
-    } else {
-      setErrorMsg(res.error || copy.genericError);
+    try {
+      const res = await apiClient.updateInternalDraft(eventId, messageId, {
+        subject: edit.subject.trim(),
+        body: edit.body.trim(),
+      });
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setThreadDetail(res.data);
+        clearDraftEdit(editKey);
+        setStatusMsg(copy.draftSavedStatus);
+        if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page, activeView === 'INBOX' && unreadOnlyRef.current);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -314,63 +466,90 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
     if (readOnlyPreview || busy) return;
     setBusy(true);
     setErrorMsg('');
-    const res = await apiClient.sendInternalDraft(eventId, messageId);
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok && res.data) {
-      setThreadDetail(res.data);
-      setStatusMsg(copy.messageSentStatus);
-      setActiveView('SENT');
-      setPage(1);
-      void loadFolder('SENT', searchQuery, 1);
-    } else {
-      setErrorMsg(res.error || copy.genericError);
+    try {
+      const res = await apiClient.sendInternalDraft(eventId, messageId);
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setThreadDetail(res.data);
+        setStatusMsg(copy.messageSentStatus);
+        setActiveView('SENT');
+        setPage(1);
+        void loadFolder('SENT', searchQuery, 1);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
   const handleDeleteDraft = async (messageId: string) => {
     if (readOnlyPreview || busy) return;
     setBusy(true);
-    const res = await apiClient.deleteInternalDraft(eventId, messageId);
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok) {
-      setThreadDetail(null);
-      setSelectedThreadId(null);
-      void loadFolder('DRAFTS', searchQuery, page);
+    setErrorMsg('');
+    try {
+      const res = await apiClient.deleteInternalDraft(eventId, messageId);
+      if (!aliveRef.current) return;
+      if (res.ok) {
+        setThreadDetail(null);
+        setSelectedThreadId(null);
+        void loadFolder('DRAFTS', searchQuery, page);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
   const handleReply = async () => {
     if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId || !replyBody.trim()) return;
+    const sentKey = replyKey;
     setBusy(true);
     setErrorMsg('');
-    const res = await apiClient.replyInternalThread(eventId, threadDetail.threadId, {
-      body: replyBody.trim(),
-      linkedResourceIds: replyLinks,
-    });
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok && res.data) {
-      setThreadDetail(res.data);
-      setReplyDrafts(({ [replyKey]: _sent, ...remaining }) => remaining);
-      setStatusMsg(copy.messageSentStatus);
-      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
-    } else {
-      setErrorMsg(res.error || copy.genericError);
+    try {
+      const res = await apiClient.replyInternalThread(eventId, threadDetail.threadId, {
+        body: replyBody.trim(),
+        linkedResourceIds: replyLinks,
+      });
+      if (!aliveRef.current) return;
+      if (res.ok && res.data) {
+        setThreadDetail(res.data);
+        setReplyDrafts(({ [sentKey]: _sent, ...remaining }) => remaining);
+        setStatusMsg(copy.messageSentStatus);
+        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page, activeViewRef.current === 'INBOX' && unreadOnlyRef.current);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
   const handleToggleArchive = async () => {
     if (readOnlyPreview || busy || !threadDetail || threadDetail.threadId !== selectedThreadId) return;
     setBusy(true);
+    setErrorMsg('');
     const nextArchived = !threadDetail.archived;
-    const res = await apiClient.archiveInternalThread(eventId, threadDetail.threadId, nextArchived);
-    if (!aliveRef.current) return;
-    setBusy(false);
-    if (res.ok) {
-      setThreadDetail((prev) => (prev ? { ...prev, archived: nextArchived } : null));
-      if (activeView !== 'OUTBOUND_EMAIL') void loadFolder(activeView, searchQuery, page);
+    try {
+      const res = await apiClient.archiveInternalThread(eventId, threadDetail.threadId, nextArchived);
+      if (!aliveRef.current) return;
+      if (res.ok) {
+        setThreadDetail((prev) => (prev ? { ...prev, archived: nextArchived } : null));
+        if (activeViewRef.current !== 'OUTBOUND_EMAIL') void loadFolder(activeViewRef.current, searchQuery, page, activeViewRef.current === 'INBOX' && unreadOnlyRef.current);
+      } else {
+        setErrorMsg(res.error || copy.genericError);
+      }
+    } catch {
+      if (aliveRef.current) setErrorMsg(copy.genericError);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -466,8 +645,11 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
   return (
     <AppShell title={copy.title}>
       <div className={styles.workspace}>
+        {readOnlyPreview && (
+          <p role="status" className={styles.previewNotice}>{copy.readOnlyPreviewNotice}</p>
+        )}
         <div className={styles.toolbar}>
-          <div className={styles.folderTabs} role="tablist">
+          <div className={styles.folderTabs} role="tablist" aria-label={copy.folderTabsAria}>
             {(
               [
                 ['INBOX', `${copy.folderInbox}${unreadCount > 0 ? ` (${unreadCount})` : folderCounts.inbox > 0 ? ` (${folderCounts.inbox})` : ''}`],
@@ -482,11 +664,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                 role="tab"
                 aria-selected={activeView === folder}
                 className={`${styles.folderBtn} ${activeView === folder ? styles.folderBtnActive : ''}`}
-                onClick={() => {
-                  setActiveView(folder);
-                  setPage(1);
-                  setComposing(false);
-                }}
+                onClick={() => switchView(folder)}
               >
                 {label}
               </button>
@@ -497,10 +675,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                 role="tab"
                 aria-selected={activeView === 'OUTBOUND_EMAIL'}
                 className={`${styles.folderBtn} ${activeView === 'OUTBOUND_EMAIL' ? styles.folderBtnActive : ''}`}
-                onClick={() => {
-                  setActiveView('OUTBOUND_EMAIL');
-                  setComposing(false);
-                }}
+                onClick={() => switchView('OUTBOUND_EMAIL')}
               >
                 {copy.tabOutboundEmail}
               </button>
@@ -527,6 +702,14 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
 
         {statusMsg && <p role="status" className={styles.infoBox}>{statusMsg}</p>}
         {errorMsg && <p role="alert" className={styles.alertBox}>{errorMsg}</p>}
+        {directoryState === 'failed' && (
+          <div role="alert" className={styles.alertBox}>
+            <span>{copy.directoryLoadFailed}</span>
+            <button type="button" className={styles.smallBtn} onClick={() => void loadDirectory()}>
+              {copy.directoryRetry}
+            </button>
+          </div>
+        )}
 
         {activeView === 'OUTBOUND_EMAIL' && directory?.canSendOutboundEmail ? (
           <div className={styles.outboundGrid}>
@@ -631,7 +814,18 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
 
             <section className={styles.pane} aria-label={copy.outboundHistoryTitle}>
               <h2 className={styles.subject}>{copy.outboundHistoryTitle}</h2>
-              {dispatches.length === 0 ? (
+              {outboundState === 'pending' ? (
+                <p role="status" className={styles.infoBox}>{copy.folderLoading}</p>
+              ) : outboundState === 'failed' ? (
+                <div role="alert" className={styles.alertBox}>
+                  <span>{copy.outboundLoadFailed}</span>
+                  <button type="button" className={styles.smallBtn} onClick={() => void loadOutbound()}>
+                    {copy.outboundRetryLoad}
+                  </button>
+                </div>
+              ) : outboundState === 'unavailable' ? (
+                <p role="alert" className={styles.infoBox}>{copy.outboundUnavailable}</p>
+              ) : dispatches.length === 0 ? (
                 <p className={styles.infoBox}>{copy.outboundEmpty}</p>
               ) : (
                 dispatches.map((d) => (
@@ -641,7 +835,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                       <span
                         className={
                           d.deliveryState === 'ACCEPTED'
-                            ? styles.badgeOk
+                            ? styles.badgeStatusOk
                             : d.deliveryState === 'FAILED' || d.deliveryState === 'QUARANTINED'
                               ? styles.badgeErr
                               : styles.badgeWarn
@@ -745,7 +939,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                             placeholder={d.attemptOwnerId ?? ''}
                           />
                         </label>
-                        <label className={styles.checkboxRow}>
+                        <label className={styles.checkRow}>
                           <input
                             type="checkbox"
                             checked={recoverConfirmed}
@@ -836,21 +1030,48 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
             </section>
           </div>
         ) : (
-          <div className={styles.splitGrid}>
+          <div className={`${styles.splitGrid} ${mobileDetailOpen ? styles.splitGridDetailOpen : ''}`}>
             {/* Thread list */}
-            <section className={styles.pane} aria-label={copy.title}>
-              <label className={styles.field}>
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setPage(1);
-                  }}
-                  placeholder={copy.searchPlaceholder}
-                  aria-label={copy.searchPlaceholder}
-                />
-              </label>
+            <section className={`${styles.pane} ${styles.listPane}`} aria-label={copy.threadListAria}>
+              <div className={styles.filterRow}>
+                <div className={styles.searchWrap}>
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder={copy.searchPlaceholder}
+                    aria-label={copy.searchPlaceholder}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      className={styles.smallBtn}
+                      onClick={() => {
+                        setSearchQuery('');
+                        setPage(1);
+                      }}
+                    >
+                      {copy.clearSearch}
+                    </button>
+                  )}
+                </div>
+                {activeView === 'INBOX' && (
+                  <button
+                    type="button"
+                    className={styles.filterToggle}
+                    aria-pressed={unreadOnly}
+                    onClick={() => {
+                      setUnreadOnly((prev) => !prev);
+                      setPage(1);
+                    }}
+                  >
+                    {copy.unreadOnlyFilter}
+                  </button>
+                )}
+              </div>
               <div className={styles.threadList}>
                 {folderState === 'pending' ? (
                   <p className={styles.infoBox} role="status">{copy.folderLoading}</p>
@@ -858,36 +1079,65 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                   <div className={styles.infoBox}>
                     <p role="alert">{folderState === 'failed' ? copy.folderLoadFailed : copy.folderUnavailable}</p>
                     {folderState === 'failed' && activeView !== 'OUTBOUND_EMAIL' && (
-                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page)}>
+                      <button type="button" className={styles.smallBtn} onClick={() => void loadFolder(activeView, searchQuery, page, effectiveUnreadOnly)}>
                         {copy.folderRetry}
                       </button>
                     )}
                   </div>
-                ) : threads.length === 0 ? (
-                  <p className={styles.infoBox}>{copy.emptyFolder}</p>
+                ) : displayedThreads.length === 0 ? (
+                  <p className={styles.infoBox}>
+                    {activeView === 'INBOX' && unreadOnly ? copy.noUnreadInPage : copy.emptyFolder}
+                  </p>
                 ) : (
-                  threads.map((t) => (
-                    <button
-                      key={t.threadId}
-                      type="button"
-                      className={`${styles.threadItem} ${selectedThreadId === t.threadId ? styles.threadItemActive : ''}`}
-                      disabled={busy}
-                      onClick={() => void openThread(t.threadId)}
-                    >
-                      <div className={styles.rowBetween}>
-                        <span className={styles.subject}>{t.subject}</span>
-                        {t.status === 'DRAFT' ? (
-                          <span className={styles.badgeWarn}>{copy.draftBadge}</span>
-                        ) : t.unread ? (
-                          <span className={styles.badgeOk}>{copy.unreadBadge}</span>
-                        ) : null}
-                      </div>
-                      <div className={styles.meta}>
-                        {t.senderName} → {t.recipientSummary.join(', ')}
-                      </div>
-                      <div className={styles.preview}>{t.preview}</div>
-                    </button>
-                  ))
+                  displayedThreads.map((t, idx) => {
+                    const isSelected = selectedThreadId === t.threadId;
+                    const isUnread = t.status !== 'DRAFT' && t.unread;
+                    const hasLocalDraft = hasUnsentReply(t.threadId);
+                    return (
+                      <button
+                        key={t.threadId}
+                        ref={(el) => {
+                          if (el) threadBtnRefs.current.set(t.threadId, el);
+                          else threadBtnRefs.current.delete(t.threadId);
+                        }}
+                        type="button"
+                        aria-current={isSelected ? 'true' : undefined}
+                        className={`${styles.threadItem} ${isUnread ? styles.threadItemUnread : ''} ${isSelected ? styles.threadItemActive : ''}`}
+                        disabled={busy}
+                        onKeyDown={(e) => handleThreadKeyDown(e, idx)}
+                        onClick={() => void openThread(t.threadId)}
+                      >
+                        <div className={styles.threadHeadingRow}>
+                          <span className={styles.subjectWrap}>
+                            {isUnread && <span className={styles.unreadDot} aria-hidden="true" />}
+                            <span className={`${styles.subject} ${!isUnread && t.status !== 'DRAFT' ? styles.subjectRead : ''}`}>
+                              {t.subject}
+                            </span>
+                          </span>
+                          <span className={styles.timestamp}>{formatThreadTime(t.lastMessageAt)}</span>
+                        </div>
+                        <div className={styles.rowBetween}>
+                          <span className={styles.meta}>
+                            {t.senderName} → {t.recipientSummary.join(', ')}
+                          </span>
+                          <span className={styles.badgeRow}>
+                            {t.status === 'DRAFT' ? (
+                              <span className={styles.badgeWarn}>{copy.draftBadge}</span>
+                            ) : isUnread ? (
+                              <span className={styles.badgeOk}>{copy.unreadBadge}</span>
+                            ) : null}
+                            {hasLocalDraft && (
+                              <span className={styles.draftTag}>{copy.unsentDraftTag}</span>
+                            )}
+                            {t.messageCount > 1 && (
+                              <span className={styles.countTag}>{copy.messagesCount(t.messageCount)}</span>
+                            )}
+                          </span>
+                        </div>
+                        <div className={styles.preview}>{t.preview}</div>
+                      </button>
+                    );
+                  })
                 )}
               </div>
               {folderState === 'ready' && totalThreads > PAGE_SIZE && (
@@ -916,7 +1166,12 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
             </section>
 
             {/* Right Pane: Compose or Thread Detail */}
-            <section className={styles.pane}>
+            <section className={`${styles.pane} ${styles.detailPane}`} aria-label={copy.detailPaneAria} onKeyDown={handleDetailKeyDown}>
+              {mobileDetailOpen && (
+                <button type="button" className={styles.mobileBackBtn} onClick={closeDetailToList}>
+                  ← {copy.backToList}
+                </button>
+              )}
               {composing ? (
                 <>
                   <h2 className={styles.subject}>{copy.composeTitle}</h2>
@@ -1049,6 +1304,7 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                     <p role={selectedLoad === 'retrying' ? 'status' : 'alert'}>{selectedLoad === 'retrying' ? copy.threadLoading : copy.threadRetryMessage}</p>
                     <button
                       type="button"
+                      ref={retryBtnRef}
                       className="btn btn-secondary"
                       aria-disabled={selectedLoad === 'retrying'}
                       onClick={() => {
@@ -1065,8 +1321,8 @@ function CommunicationsWorkspace({ eventId }: { eventId: string }) {
                 ) : <p className={styles.infoBox}>{copy.selectThreadPrompt}</p>
               ) : (
                 <>
-                  <div className={styles.rowBetween}>
-                    <h2 className={styles.subject} tabIndex={-1} ref={(heading) => {
+                  <div className={styles.detailHeader}>
+                    <h2 className={styles.detailHeading} tabIndex={-1} ref={(heading) => {
                       if (heading && focusAfterRetry.current === threadDetail.threadId) {
                         focusAfterRetry.current = null;
                         heading.focus();

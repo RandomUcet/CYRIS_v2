@@ -8,7 +8,7 @@
 ## 1. Visual Foundations & Semantic Tokens (`apps/web/src/app/globals.css`)
 
 ### Brand & Ecosystem DNA (Shared with CYLAB)
-- **CYLAB Brand Orange (`--cylab-orange`):** `#E15C19` (`#C94E12` hover; `#E86A2C` in dark mode). Reserved strictly for brand recognition (initial `C` signal mark in `CyrisWordmark` / `icon.svg`), active navigation section accent, brand rules (`.login-brand`), and the primary brand CTA on Sign-in.
+- **CYLAB Brand Orange (`--cylab-orange`):** `#E15C19` (`#C94E12` hover; `#E86A2C` in dark mode). Reserved strictly for brand recognition (initial `C` signal mark in `CyrisWordmark` / `icon.svg`), active navigation section accent, and the layered C artwork on Sign-in. The sign-in button uses a darker orange (`#BE450B`) for contrast with white text.
 - **CYLAB Graphite (`--cylab-graphite`):** `#313131` (`#3B3B3B` elevated, `#454545` hover, `#4A4A4A` border). Used for the collapsible application navigation rail and authentication header bar.
 - **Work Surfaces (Light Default):** Neutral cool canvas `--bg-canvas: #F5F6F7`, working panel `--bg-panel: #FFFFFF`, subtle secondary surface `--bg-surface: #F0F2F4`, crisp borders (`#E7EAEE` subtle, `#D9DEE5` default, `#B8C1CC` strong).
 
@@ -51,7 +51,7 @@
 ## 3. Priority Reference Screens — Architectural & Visual Direction
 
 ### Track A — Implemented / P0 Reference Foundations (`ag/cylab-design-foundation`)
-1. **Sign-in (`apps/web/src/app/page.tsx`, `.login-card`):** Compact `420px` rectangular surface (`6px` radius, `1px` border), CYLAB graphite header (`#313131`) with crisp white+orange `CyrisWordmark`, `3px` `#E15C19` top/bottom signal rule, local/LDAP/OIDC selector preserving clean focus states, high-contrast `#E15C19` primary Sign-in CTA, and restrained `CzechCybertron · CylabLogo` footer.
+1. **Sign-in (`apps/web/src/app/page.tsx`, `.login-page`)** pairs the CYRIS wordmark and a layered projection of its C with a single-column form. At 860px and below, the graphic becomes a cropped masthead. The language selector is available before login. Local, LDAP and OIDC options follow the configured providers.
 2. **Shared Shell, Theme Switching & 4-Locale Consistency (`SideNav.module.css`, `TopBar.tsx`, `PreferencesContext.tsx`, `DataTable.tsx`, `admin/layout.tsx`, `i18n.ts`):**
    - Tokenized CYLAB graphite sidebar (`--bg-sidebar-hover`) + `#1E607A` / `#4EA3C4` active operational states on light `#F5F6F7` and `:root[data-theme="dark"]` `#17191C` canvases.
    - End-to-end **Light / Dark / System** appearance preference in `PreferencesContext` (`cyris_theme` localStorage persistence + `prefers-color-scheme: dark` sync + `document.documentElement.dataset.theme`), exposed via a 4-locale segmented toggle (`pref.theme*`) inside the `TopBar` user menu (with `pref.language` Polish `Język` fix).

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detailFromMyWorkHref, myWorkDetailReturnHref, myWorkHref, readMyWorkLocation, taskFromMyWorkHref } from './my-work-location';
+import { courtRequestFromMyWorkHref, detailFromMyWorkHref, myWorkDetailReturnHref, myWorkHref, readMyWorkLocation, taskFromMyWorkHref } from './my-work-location';
 
 const eventId = 'c658b0d7-d6f5-4c3a-98ad-4158bed64fb8';
 const unitId = '3b059a83-a73b-427e-aebc-3a4b5cbe33a5';
@@ -22,7 +22,7 @@ test('the return URL is event-local and ignores unrecognized or invalid queue pa
   });
   const location = readMyWorkLocation(search);
 
-  assert.deepEqual(location, { view: 'personal', unitId: '', kind: '', page: 1 });
+  assert.deepEqual(location, { view: 'personal', unitId: '', kind: '', page: 1, sort: 'urgency', q: '', overdueOnly: false });
   assert.equal(myWorkHref(eventId, location), `/events/${eventId}/my-work`);
 });
 
@@ -40,4 +40,17 @@ test('laboratory and forensics return to the same filtered My Work page', () => 
     assert.equal(myWorkDetailReturnHref(eventId, details.searchParams), `/events/${eventId}/my-work?${query}`);
   }
   assert.equal(myWorkDetailReturnHref(eventId, new URLSearchParams({ page: '2' })), null);
+});
+
+test('sort, search query, and overdue filter survive navigation including court requests', () => {
+  const search = new URLSearchParams({ view: 'requested', kind: 'COURT_REQUEST', sort: 'updated', q: 'router', overdue: '1', page: '2' });
+  const location = readMyWorkLocation(search);
+  assert.deepEqual(location, { view: 'requested', unitId: '', kind: 'COURT_REQUEST', page: 2, sort: 'updated', q: 'router', overdueOnly: true });
+  const courtHref = courtRequestFromMyWorkHref(`/events/${eventId}/court/${taskId}?tab=requests&request=req-1`, location);
+  const url = new URL(courtHref, 'https://cyris.example');
+  assert.equal(url.pathname, `/events/${eventId}/court/${taskId}`);
+  assert.equal(url.searchParams.get('tab'), 'requests');
+  assert.equal(url.searchParams.get('request'), 'req-1');
+  assert.equal(url.searchParams.get('from'), 'my-work');
+  assert.equal(myWorkDetailReturnHref(eventId, url.searchParams), `/events/${eventId}/my-work?${search}`);
 });

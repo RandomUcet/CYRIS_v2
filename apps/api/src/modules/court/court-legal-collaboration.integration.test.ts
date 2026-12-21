@@ -1436,7 +1436,7 @@ test(
           const item=workItems.find(w=>w.id===id);
           assert.ok(item,'Explicitly addressed request is visible without a whole-case grant');
           assert.equal(item.identifier,'—');
-          assert.equal(item.href,`/events/${eventA}/legal-requests`);
+          assert.equal(item.href,`/events/${eventA}/legal-requests?request=${id}`);
         }
 
         // The addressed request does not confer access to the underlying judicial case.

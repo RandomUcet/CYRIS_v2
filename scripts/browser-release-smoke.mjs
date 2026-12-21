@@ -59,6 +59,28 @@ async function login(email){
   return {context,page};
 }
 try{
+  // Capture the public entry point in a fresh context, before any credentials are entered.
+  const entry=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'no-preference'});
+  try {
+    await entry.goto(base);
+    await entry.locator('input[name=identifier]').waitFor();
+    const art=entry.locator('.login-art');
+    await art.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
+    await entry.screenshot({path:join(output,'sign-in-desktop.png'),fullPage:true});
+    await entry.emulateMedia({reducedMotion:'reduce'});
+    await entry.reload();
+    await art.waitFor();
+    assert.equal(await art.evaluate(node=>node.getAnimations({subtree:true}).length),0,'skip sign-in motion');
+    await entry.setViewportSize({width:390,height:844});
+    await entry.locator('.login-language select').selectOption('cs');
+    await entry.getByRole('heading',{name:'Přihlášení',exact:true}).waitFor();
+    assert.equal(await entry.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'mobile sign-in fits');
+    await entry.screenshot({path:join(output,'sign-in-mobile.png'),fullPage:true});
+    await entry.getByRole('button',{name:'Zobrazit heslo'}).click();
+    assert.equal(await entry.locator('input[name=password]').getAttribute('type'),'text');
+    await entry.getByRole('button',{name:'Skrýt heslo'}).click();
+    assert.equal(await entry.locator('input[name=password]').getAttribute('type'),'password');
+  } finally { await entry.close(); }
   await checkCommunicationsThreads(browser,base);
   await checkLegalCorpusStatus(browser,base);
   await checkLegalCatalogRecovery(browser,base);
@@ -636,20 +658,18 @@ try{
       await manager.waitFor({state:'hidden'});
 
       await page.setViewportSize({width:390,height:844});
-      const disclosure=row.locator('summary').filter({hasText:'Akce'});
+      const mobileEntry=page.locator('ul[aria-label="Seznam účastníků"] li').filter({hasText:fixture.participantEmail});
+      await mobileEntry.waitFor({state:'visible'});
+      const disclosure=mobileEntry.locator('summary').filter({hasText:'Akce'});
       const tray=disclosure.locator('..');
       if(await tray.getAttribute('open')!==null)await disclosure.press('Enter');
-      const manageOnMobile=row.getByRole('button',{name:'Spravovat role',exact:true});
-      const inFirstTableView=locator=>locator.evaluate(el=>{
-        const container=el.closest('.data-table-container');
-        if(!container)return false;
-        container.scrollLeft=0;
-        const bounds=container.getBoundingClientRect();
+      const manageOnMobile=mobileEntry.getByRole('button',{name:'Spravovat role',exact:true});
+      const inMobileViewport=locator=>locator.evaluate(el=>{
         const control=el.getBoundingClientRect();
-        return control.left>=bounds.left-1&&control.right<=Math.min(bounds.right,window.innerWidth)+1;
+        return control.left>=-1&&control.right<=window.innerWidth+1;
       });
       await page.setViewportSize({width:320,height:844});
-      const readableColumns=await row.evaluate(el=>{
+      const mobileLayout=await mobileEntry.evaluate(el=>{
         const identity=el.querySelector('.roster-identity');
         const tags=el.querySelector('.roster-tags');
         const rootEm=parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -658,19 +678,20 @@ try{
           tags:tags?.getBoundingClientRect().width??0,
           identityFloor:Math.min(9.5*rootEm,0.4*window.innerWidth),
           tagFloor:7*rootEm,
+          scrollWidth:document.documentElement.scrollWidth,
+          clientWidth:document.documentElement.clientWidth,
         };
       });
-      // Measure the CSS minimum in the active responsive type scale (7rem is
-      // 98px on a 320px viewport), not in hard-coded desktop pixels.
       assert.ok(
-        readableColumns.identity>=readableColumns.identityFloor-1 && readableColumns.tags>=readableColumns.tagFloor-1,
-        'narrow roster must reserve room for identity and role labels: '+JSON.stringify(readableColumns),
+        mobileLayout.identity>=mobileLayout.identityFloor-1 && mobileLayout.tags>=mobileLayout.tagFloor-1,
+        'narrow roster card must reserve room for identity and role labels: '+JSON.stringify(mobileLayout),
       );
-      assert.ok(await inFirstTableView(disclosure),'mobile roster must show Actions next to the identity without sideways scrolling');
+      assert.ok(mobileLayout.scrollWidth<=mobileLayout.clientWidth+1,'mobile roster cards must not overflow horizontally at 320px: '+JSON.stringify(mobileLayout));
+      assert.ok(await inMobileViewport(disclosure),'mobile roster must show Actions inside the viewport without sideways scrolling');
       await page.setViewportSize({width:390,height:844});
       await disclosure.press('Enter');
       await manageOnMobile.waitFor();
-      assert.ok(await inFirstTableView(manageOnMobile),'expanded role action must also fit in the initial mobile roster view');
+      assert.ok(await inMobileViewport(manageOnMobile),'expanded role action must fit in the mobile roster card viewport');
       await page.screenshot({path:join(output,'admin-roster-actions-cs-mobile.png'),fullPage:true});
       await manageOnMobile.press('Enter');
       await manager.locator('strong').filter({hasText:/^Laboratorní pracovník$/}).waitFor();
@@ -680,29 +701,29 @@ try{
       const refreshRoster=page.getByRole('button',{name:'Obnovit',exact:true});
       const roleFilter=page.getByRole('combobox',{name:'Filtrovat podle role',exact:true});
       await roleFilter.selectOption({label:'Laboratorní pracovník'});
-      await row.waitFor({state:'visible'});
+      await mobileEntry.waitFor({state:'visible'});
       rosterResponse=503;
       await refreshRoster.click();
       const lastRoster=page.getByRole('status').filter({hasText:'Seznam se nepodařilo obnovit.'});
       await lastRoster.waitFor();
-      await row.waitFor({state:'visible'});
+      await mobileEntry.waitFor({state:'visible'});
       await disclosure.waitFor({state:'hidden'});
       assert.equal(await manager.count(),0,'no role changes while the roster is stale');
       rosterResponse=200;
       await refreshRoster.click();
       await lastRoster.waitFor({state:'hidden'});
       await disclosure.waitFor();
-      await row.getByText('Laboratorní pracovník',{exact:true}).waitFor();
+      await mobileEntry.getByText('Laboratorní pracovník',{exact:true}).waitFor();
       assert.equal(await roleFilter.inputValue(),'Laboratorní pracovník','a successful retry keeps the localized role filter');
       rosterResponse=403;
       await refreshRoster.click();
       await page.getByText('Synthetic roster read failure',{exact:true}).waitFor();
-      assert.equal(await row.count(),0,'an explicitly denied roster cannot be shown');
+      assert.equal(await mobileEntry.count(),0,'an explicitly denied roster cannot be shown');
       assert.equal(await roleFilter.locator('option').count(),1,'old role names cannot remain in the selector');
       assert.equal(await search.inputValue(),'');
       rosterResponse=200;
       await refreshRoster.click();
-      await row.waitFor({state:'visible'});
+      await mobileEntry.waitFor({state:'visible'});
       await disclosure.waitFor();
     } finally {
       await page.unroute(rosterUrl,projectStockRole);
@@ -1095,6 +1116,39 @@ try{
   await admin.close();
   const {context:participant,page:work}=await login(fixture.participantEmail);
   await work.waitForURL(/\/events\/.+\/my-work/);
+  // The team member assigned above also holds an archived membership.
+  const multi=await login(fixture.pendingEmail);
+  try {
+    const entryTab=multi.page;
+    const search=entryTab.getByRole('searchbox');
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    const results=entryTab.locator('.entry-list a');
+    assert.deepEqual(await results.evaluateAll(links=>links.map(a=>a.getAttribute('href'))),[
+      '/events/'+fixture.event+'/my-work','/events/'+fixture.archived+'/my-work'
+    ],'active first, no unrelated operations');
+    await entryTab.locator('.login-art').evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(a=>a.finished)));
+    await entryTab.screenshot({path:join(output,'operation-selection.png'),fullPage:true});
+    await entryTab.setViewportSize({width:390,height:844});
+    assert.ok(await entryTab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await entryTab.screenshot({path:join(output,'operation-selection-mobile.png'),fullPage:true});
+    await search.fill('browser-other');
+    await entryTab.getByRole('button',{name:'Clear filters'}).click();
+    await search.fill('BROWSER-ACTIVE');
+    await results.press('Enter');
+    await entryTab.waitForURL(base+'/events/'+fixture.event+'/my-work');
+
+    // Only the two recovery states use synthetic responses. Refresh returns to the real API.
+    await entryTab.goto('about:blank');
+    await entryTab.route('**/api/events',route=>route.fulfill({status:503,json:{}}),{times:1});
+    await entryTab.goto(base);
+    await entryTab.getByRole('alert').filter({hasText:'Could not load operations'}).waitFor();
+    await entryTab.route('**/api/events',route=>route.fulfill({json:[]}),{times:1});
+    await entryTab.getByRole('button',{name:'Try again'}).click();
+    await entryTab.getByRole('heading',{name:'No operations assigned'}).waitFor();
+    await entryTab.getByRole('button',{name:'Refresh',exact:true}).click();
+    await entryTab.getByRole('heading',{name:'Choose an operation'}).waitFor();
+    assert.equal(await results.count(),2,'a saved selection must not skip the chooser');
+  } finally { await multi.context.close(); }
   await work.goto(base+'/events/'+fixture.event+'/my-work');
   await work.getByText('Browser assigned report review',{exact:true}).waitFor();
   assert.equal(await work.getByText('Foreign hidden report',{exact:true}).count(),0);
@@ -1934,5 +1988,5 @@ try{
     }
   }
   assert.deepEqual(errors,[],'Unexpected browser JavaScript errors');
-  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed; 23 screenshots captured.');
+  console.log('Real-browser admin, participant and canonical specialist workflow smoke passed.');
 }finally{await browser.close();}

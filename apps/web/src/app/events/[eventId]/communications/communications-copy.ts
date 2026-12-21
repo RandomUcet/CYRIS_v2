@@ -97,6 +97,22 @@ export interface CommunicationsCopy {
   draftSavedStatus: string;
   outboundDispatchedStatus: string;
   genericError: string;
+  backToList: string;
+  unreadOnlyFilter: string;
+  clearSearch: string;
+  readOnlyPreviewNotice: string;
+  unsentDraftTag: string;
+  directoryLoadFailed: string;
+  directoryRetry: string;
+  outboundLoadFailed: string;
+  outboundUnavailable: string;
+  outboundRetryLoad: string;
+  messagesCount: (n: number) => string;
+  threadListAria: string;
+  detailPaneAria: string;
+  noUnreadInPage: string;
+  folderTabsAria: string;
+  readStatusLabel: string;
 }
 
 const CS: CommunicationsCopy = {
@@ -196,6 +212,22 @@ const CS: CommunicationsCopy = {
   draftSavedStatus: 'Koncept byl uložen.',
   outboundDispatchedStatus: 'Odchozí e-mail zpracován.',
   genericError: 'Operace se nezdařila.',
+  backToList: 'Zpět na seznam',
+  unreadOnlyFilter: 'Jen nepřečtené',
+  clearSearch: 'Vymazat',
+  readOnlyPreviewNotice: 'Režim náhledu (pouze pro čtení). Odesílání, úpravy konceptů i archivace jsou vypnuté.',
+  unsentDraftTag: 'Koncept',
+  directoryLoadFailed: 'Adresář příjemců a příloh se nepodařilo načíst.',
+  directoryRetry: 'Obnovit adresář',
+  outboundLoadFailed: 'Historii odchozích e-mailů se nepodařilo načíst.',
+  outboundUnavailable: 'Přehled odchozích e-mailů není dostupný.',
+  outboundRetryLoad: 'Načíst znovu',
+  messagesCount: (n) => `${n} zpr.`,
+  threadListAria: 'Seznam vláken',
+  detailPaneAria: 'Detail konverzace',
+  noUnreadInPage: 'V doručené poště nejsou žádná nepřečtená vlákna.',
+  folderTabsAria: 'Složky komunikace',
+  readStatusLabel: 'Přečteno',
 };
 
 const EN: CommunicationsCopy = {
@@ -295,10 +327,25 @@ const EN: CommunicationsCopy = {
   draftSavedStatus: 'Draft saved.',
   outboundDispatchedStatus: 'Outbound email processed.',
   genericError: 'Operation failed.',
+  backToList: 'Back to list',
+  unreadOnlyFilter: 'Unread only',
+  clearSearch: 'Clear',
+  readOnlyPreviewNotice: 'Read-only preview mode. Sending, draft edits, and archiving are disabled.',
+  unsentDraftTag: 'Draft',
+  directoryLoadFailed: 'Unable to load recipients and attachable records.',
+  directoryRetry: 'Retry directory',
+  outboundLoadFailed: 'Unable to load outbound email history.',
+  outboundUnavailable: 'Outbound email ledger is unavailable.',
+  outboundRetryLoad: 'Retry',
+  messagesCount: (n) => `${n} msg`,
+  threadListAria: 'Conversation list',
+  detailPaneAria: 'Conversation detail',
+  noUnreadInPage: 'No unread threads in inbox.',
+  folderTabsAria: 'Communication folders',
+  readStatusLabel: 'Read',
 };
 
 const DE: CommunicationsCopy = {
-  ...EN,
   title: 'Interne Kommunikation',
   folderInbox: 'Posteingang',
   folderSent: 'Gesendet',
@@ -395,10 +442,25 @@ const DE: CommunicationsCopy = {
   draftSavedStatus: 'Entwurf gespeichert.',
   outboundDispatchedStatus: 'Ausgehende E-Mail verarbeitet.',
   genericError: 'Vorgang fehlgeschlagen.',
+  backToList: 'Zurück zur Liste',
+  unreadOnlyFilter: 'Nur ungelesene',
+  clearSearch: 'Leeren',
+  readOnlyPreviewNotice: 'Schreibgeschützte Vorschau. Senden, Entwurfsbearbeitung und Archivierung sind deaktiviert.',
+  unsentDraftTag: 'Entwurf',
+  directoryLoadFailed: 'Empfänger- und Anhangsverzeichnis konnte nicht geladen werden.',
+  directoryRetry: 'Verzeichnis neu laden',
+  outboundLoadFailed: 'Verlauf ausgehender E-Mails konnte nicht geladen werden.',
+  outboundUnavailable: 'Übersicht ausgehender E-Mails ist nicht verfügbar.',
+  outboundRetryLoad: 'Erneut laden',
+  messagesCount: (n) => `${n} Nachr.`,
+  threadListAria: 'Konversationsliste',
+  detailPaneAria: 'Konversationsdetail',
+  noUnreadInPage: 'Keine ungelesenen Threads im Posteingang.',
+  folderTabsAria: 'Kommunikationsordner',
+  readStatusLabel: 'Gelesen',
 };
 
 const PL: CommunicationsCopy = {
-  ...EN,
   title: 'Komunikacja wewnętrzna',
   folderInbox: 'Odebrane',
   folderSent: 'Wysłane',
@@ -495,6 +557,22 @@ const PL: CommunicationsCopy = {
   draftSavedStatus: 'Szkic zapisany.',
   outboundDispatchedStatus: 'E-mail wychodzący przetworzony.',
   genericError: 'Operacja nie powiodła się.',
+  backToList: 'Powrót do listy',
+  unreadOnlyFilter: 'Tylko nieprzeczytane',
+  clearSearch: 'Wyczyść',
+  readOnlyPreviewNotice: 'Tryb podglądu tylko do odczytu. Wysyłanie, edycja szkiców i archiwizacja są wyłączone.',
+  unsentDraftTag: 'Szkic',
+  directoryLoadFailed: 'Nie udało się wczytać katalogu odbiorców i załączników.',
+  directoryRetry: 'Odśwież katalog',
+  outboundLoadFailed: 'Nie udało się wczytać historii wychodzących e-maili.',
+  outboundUnavailable: 'Rejestr wychodzących e-maili jest niedostępny.',
+  outboundRetryLoad: 'Spróbuj ponownie',
+  messagesCount: (n) => `${n} wiad.`,
+  threadListAria: 'Lista wątków',
+  detailPaneAria: 'Szczegóły rozmowy',
+  noUnreadInPage: 'Brak nieprzeczytanych wątków w skrzynce odbiorczej.',
+  folderTabsAria: 'Foldery komunikacji',
+  readStatusLabel: 'Przeczytane',
 };
 
 const DICTIONARIES: Record<Locale, CommunicationsCopy> = { cs: CS, en: EN, de: DE, pl: PL };

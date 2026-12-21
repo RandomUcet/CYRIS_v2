@@ -52,9 +52,18 @@ export class CommunicationsController {
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('unreadOnly') unreadOnly?: string,
   ) {
     const parsedFolder = CommunicationFolderSchema.safeParse(folder ?? 'INBOX');
     if (!parsedFolder.success) throw new BadRequestException('Invalid folder');
+    let parsedUnreadOnly = false;
+    if (unreadOnly === undefined || unreadOnly === '' || unreadOnly === 'false' || unreadOnly === '0') {
+      parsedUnreadOnly = false;
+    } else if (unreadOnly === 'true' || unreadOnly === '1') {
+      parsedUnreadOnly = true;
+    } else {
+      throw new BadRequestException('Invalid unreadOnly filter');
+    }
     const parsedPage = page ? Number.parseInt(page, 10) : 1;
     const parsedLimit = limit ? Number.parseInt(limit, 10) : 25;
     return this.comms.listThreads(
@@ -64,6 +73,7 @@ export class CommunicationsController {
       typeof q === 'string' ? q.slice(0, 160) : '',
       Number.isFinite(parsedPage) ? parsedPage : 1,
       Number.isFinite(parsedLimit) ? parsedLimit : 25,
+      parsedUnreadOnly,
     );
   }
 

@@ -55,3 +55,85 @@
     padding-inline: 16px;
   }
 }
+
+.approvedBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--status-success, #16a34a);
+  border-left: 3px solid var(--status-success, #16a34a);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+}
+
+.approvedBannerMeta {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.approvedBannerMeta strong {
+  font-size: 13px;
+  color: var(--color-text-main);
+}
+
+.pendingNotice {
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-subtle);
+  border-left: 3px solid var(--accent-primary, #E15C19);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-panel);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.reportReadGrid {
+  display: grid;
+  gap: 14px;
+}
+
+.reportReadBlock {
+  display: grid;
+  gap: 4px;
+}
+
+.reportReadLabel {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-dim);
+}
+
+.reportReadText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-main);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reportReadonlyField {
+  width: 100%;
+  resize: none;
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+  color: var(--color-text-main);
+  font-size: 13px;
+  line-height: 1.55;
+  box-shadow: none;
+  cursor: default;
+}
+
+.reportReadonlyField:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: transparent;
+}

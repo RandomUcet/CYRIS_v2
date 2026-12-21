@@ -86,15 +86,23 @@ export async function checkCourtDisclosureRetry(browser, base) {
     }
     const inbox = base+'/events/'+event+'/legal-requests';
     await page.goto(inbox,{waitUntil:'domcontentloaded'});
-    await page.getByRole('article').filter({hasText:target.details})
-      .getByRole('link',{name:'Otevřít žádost v soudním spisu',exact:true}).click();
-    await page.waitForURL(base+path+'?tab=requests&request='+requestId);
-    const panel = page.getByRole('region',{name:'Žádosti o důkazy, zprávy a posudky',exact:true});
+    const rows = page.getByRole('article').filter({hasText:target.subject});
+    await rows.filter({hasText:'Vyřízeno'}).getByRole('button').click();
+    assert.equal(await rows.count(),2);
+    const detail = page.locator('#legal-request-detail');
+    await detail.getByText(target.details,{exact:true}).waitFor();
+    const [casePage] = await Promise.all([
+      ctx.waitForEvent('page',{timeout:12000}),
+      detail.getByRole('link',{name:'Otevřít žádost v soudním spisu',exact:true}).click(),
+    ]);
+    casePage.setDefaultTimeout(12000);
+    await casePage.waitForURL(base+path+'?tab=requests&request='+requestId);
+    const panel = casePage.getByRole('region',{name:'Žádosti o důkazy, zprávy a posudky',exact:true});
     const exactRow = panel.getByRole('article',{name:target.subject,exact:true});
     const missing = panel.getByText('Žádost z odkazu není v tomto spise dostupná.',{exact:true});
     await exactRow.getByText('Žádost otevřená z přehledu',{exact:true}).waitFor();
     assert.equal(await panel.getByRole('article').first().getByText(target.details,{exact:true}).count(),1);
-    await page.waitForFunction(text => document.activeElement?.textContent?.includes(text),target.details);
+    await casePage.waitForFunction(text => document.activeElement?.textContent?.includes(text),target.details);
     requestMode='missing';
     await panel.getByRole('button',{name:'Obnovit spisy',exact:true}).click();
     await missing.waitFor();
@@ -104,6 +112,10 @@ export async function checkCourtDisclosureRetry(browser, base) {
     await panel.getByRole('alert').getByText('Žádosti v tomto spise se nepodařilo načíst.',{exact:true}).waitFor();
     assert.equal(await missing.count(),0,'A rejected response cannot establish that the request is absent');
     assert.equal(await panel.getByRole('article').count(),0);
+    await casePage.close();
+    assert.equal(page.url(),inbox);
+    assert(await detail.getByText(target.details,{exact:true}).isVisible());
+    assert.equal(await rows.filter({hasText:'Vyřízeno'}).getByRole('button').getAttribute('aria-current'),'true');
     console.log('Legal inbox opens and focuses the exact permitted request, even with repeated subjects.');
     await open('outage');
     await page.getByText('Záznamy o zpřístupnění se nepodařilo načíst.',{exact:true}).waitFor();
