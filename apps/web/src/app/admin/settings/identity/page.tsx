@@ -5,14 +5,13 @@ import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { AppShell } from '@/components/layout/AppShell';
+import { BinarySwitch } from '@/components/common/BinarySwitch';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {
   Users,
   Plus,
   CheckCircle2,
   Trash2,
-  ToggleLeft,
-  ToggleRight,
   Pencil,
   RefreshCw,
 } from 'lucide-react';
@@ -286,25 +285,16 @@ export default function IdentitySettingsPage() {
                 </div>
 
                 <div>
-                  <button
-                    type="button"
-                    disabled={Boolean(providerBusy)||Boolean(testingId)}
-                    aria-label={cs ? (p.enabled?'Vypnout ':'Zapnout ')+p.name : (p.enabled?'Disable ':'Enable ')+p.name}
-                    onClick={() => void handleToggle(p.id, p.enabled)}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '11px',
-                      color: p.enabled ? 'var(--status-success)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {providerBusy===p.id?'…':p.enabled ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
-                    {p.enabled ? t('admin.enabled') : t('admin.disabled')}
-                  </button>
+                  <BinarySwitch
+                    checked={p.enabled}
+                    variant="enabled"
+                    busy={providerBusy === p.id}
+                    disabled={Boolean(providerBusy) || Boolean(testingId)}
+                    label={cs ? (p.enabled ? 'Vypnout ' : 'Zapnout ') + p.name : (p.enabled ? 'Disable ' : 'Enable ') + p.name}
+                    onLabel={t('admin.enabled')}
+                    offLabel={t('admin.disabled')}
+                    onToggle={() => handleToggle(p.id, p.enabled)}
+                  />
                 </div>
 
                 <div className={styles.providerActions}>

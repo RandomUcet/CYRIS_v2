@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BinarySwitch } from '@/components/common/BinarySwitch';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { resolveAdminLocale, type AdminLocale } from '@/app/admin/units/admin-units-copy';
@@ -103,9 +104,16 @@ export function TeamPreviewAccess() {
   return <details className="preview-access">
     <summary>{copy.summary}</summary>
     <p>{copy.description}</p>
-    <button type="button" role="switch" aria-checked={enabled === true} disabled={saving || enabled === null} onClick={toggle}>
-      {copy.switchLabel} · {enabled === null ? '…' : enabled ? copy.on : copy.off}
-    </button>
+    <BinarySwitch
+      checked={enabled === true}
+      variant="onOff"
+      busy={saving || enabled === null}
+      disabled={enabled === null}
+      label={copy.switchLabel}
+      onLabel={copy.on}
+      offLabel={copy.off}
+      onToggle={toggle}
+    />
     {enabled && <div><a href="/login/teams">/login/teams</a> <button type="button" onClick={copyLink}>
       {copied ? copy.copied : copy.copyLink}</button></div>}
     {error && <p role="alert">{error}</p>}

@@ -2,6 +2,7 @@
 
 import { useId } from 'react';
 import { Activity, Cpu, Pencil, Trash2 } from 'lucide-react';
+import { BinarySwitch } from '@/components/common/BinarySwitch';
 import type { AIProviderResponse, TestConnectionResponse } from '@cyris/contracts';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './providers.module.css';
@@ -33,7 +34,6 @@ function checkLabel(status: string, t: (key: string) => string) {
 export function ProviderCard({ provider, busy, pending, error, test, otherActive, onToggle, onTest, onEdit, onDelete, inference,onInference }: Props) {
   const { t, formatTime } = usePreferences();
   const heading = useId();
-  const switchLabel = useId();
   const spark = provider.systemProfile === 'DGX_SPARK';
   const status = test?.status ?? (provider.lastCheckedAt ? provider.status : 'NOT_CONFIGURED');
   const checking = pending === 'test';
@@ -66,21 +66,22 @@ export function ProviderCard({ provider, busy, pending, error, test, otherActive
 
     <div className={styles.switchRow}>
       <div>
-        <span className={styles.controlLabel} id={switchLabel}>
+        <span className={styles.controlLabel}>
           {spark ? (t('ai.settings.useSpark'))
             : (t('ai.settings.useProvider'))}
         </span>
         {otherActive && <p className={styles.help}>{t('ai.settings.switchWarning', { provider: otherActive })}</p>}
       </div>
-      <label className={styles.switch}>
-        <input type="checkbox" role="switch" aria-labelledby={switchLabel}
-          checked={provider.enabled} disabled={busy} onChange={onToggle} />
-        <span className={styles.switchTrack} aria-hidden="true" />
-        <span className={styles.switchState} aria-live="polite">
-          {pending === 'toggle' ? (t('ai.settings.saving')) :
-            (provider.enabled ? (t('ai.settings.on')) : (t('ai.settings.off')))}
-        </span>
-      </label>
+      <BinarySwitch
+        checked={provider.enabled}
+        variant="onOff"
+        busy={pending === 'toggle'}
+        disabled={busy}
+        label={spark ? t('ai.settings.useSpark') : t('ai.settings.useProvider')}
+        onLabel={t('ai.settings.on')}
+        offLabel={t('ai.settings.off')}
+        onToggle={onToggle}
+      />
     </div>
 
     <dl className={styles.endpoints}>
