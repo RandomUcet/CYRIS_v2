@@ -115,6 +115,30 @@ export interface ExconOpsCopy {
   releaseNow: string;
   releaseConfirmTitle: string;
   releaseInjectFailed: string;
+  cancel: string;
+  releasingNow: string;
+  releaseConfirmPrompt: (code: string, title: string) => string;
+  releaseSuccess: (code: string) => string;
+  releaseAlreadyReleased: (code: string) => string;
+  releaseBlockedStale: string;
+  releaseBlockedAutoRefreshStale: string;
+  releaseBlockedOutage: string;
+  releaseBlockedOperationalHold: string;
+  releaseBlockedServiceReadOnly: string;
+  releaseBlockedServiceUnavailable: string;
+  releaseBlockedPermission: string;
+  releaseBlockedViewAs: string;
+  releaseBlockedEventClosed: string;
+  releaseCancelledTargetChanged: (code: string) => string;
+  releaseCancelledPermission: string;
+  releaseCancelledRestriction: string;
+  releaseCancelledStale: string;
+  releaseTimeoutChecking: (code: string) => string;
+  releaseTimeoutConfirmedGone: (code: string) => string;
+  releaseTimeoutStillReady: (code: string) => string;
+  releaseTimeoutRefreshFailed: (code: string) => string;
+  releaseRefreshFailedAfterSuccess: (code: string) => string;
+  clockPausedManualReleaseNote: string;
   timelineLink: string;
   evaluationLink: string;
   observationsLink: string;
@@ -141,7 +165,7 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     freshCurrent: 'Aktuální snímek',
     freshPaused: 'Automatická aktualizace pozastavena',
     freshStale: 'Zobrazený stav nemusí být aktuální',
-    autoRefreshPausedNote: 'Automatická aktualizace je vypnutá. Zobrazené údaje mohou být zastaralé.',
+    autoRefreshPausedNote: 'Automatická aktualizace snímku je vypnutá (hodiny scénáře ani provozní omezení tím nejsou dotčeny). Ruční tlačítko Obnovit funguje dál.',
     activeAccountsNote: 'Aktivní účty označují členství, nikoli právě připojené uživatele.',
     infraLabel: 'Infrastruktura platformy',
     infraOperational: 'Provozní',
@@ -240,6 +264,30 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     releaseNow: 'Vydat ihned',
     releaseConfirmTitle: 'Potvrdit okamžité vydání připraveného vstupu účastníkům?',
     releaseInjectFailed: 'Vstup se nepodařilo vydat.',
+    cancel: 'Zrušit',
+    releasingNow: 'Vydávám…',
+    releaseConfirmPrompt: (code, title) => `Potvrdit okamžité vydání vstupu ${code} (${title}) účastníkům?`,
+    releaseSuccess: (code) => `Vstup ${code} byl vydán a stav EXCON byl obnoven.`,
+    releaseAlreadyReleased: (code) => `Vstup ${code} už byl vydán dříve. Stav EXCON byl obnoven.`,
+    releaseBlockedStale: 'Rychlé vydání je zablokováno: snímek stavu je zastaralý (starší než 60 s). Klikněte na Obnovit.',
+    releaseBlockedAutoRefreshStale: 'Rychlé vydání je zablokováno: automatická aktualizace je vypnutá a poslední snímek je zastaralý (starší než 60 s). Použijte ruční Obnovit.',
+    releaseBlockedOutage: 'Rychlé vydání je zablokováno kvůli výpadku nebo chybě načítání stavu. Po obnovení spojení klikněte na Obnovit.',
+    releaseBlockedOperationalHold: 'Rychlé vydání je zablokováno aktivním provozním omezením pro scénář. Nejde o pozastavené hodiny scénáře ani vypnutou automatickou aktualizaci.',
+    releaseBlockedServiceReadOnly: 'Rychlé vydání je zablokováno: modul scénáře je momentálně v režimu pouze ke čtení.',
+    releaseBlockedServiceUnavailable: 'Rychlé vydání je zablokováno: modul scénáře je momentálně nedostupný.',
+    releaseBlockedPermission: 'Rychlé vydání vyžaduje aktivní oprávnění k vydávání vstupů scénáře.',
+    releaseBlockedViewAs: 'V režimu náhledu účastníka nelze vydávat vstupy scénáře.',
+    releaseBlockedEventClosed: 'Operace je uzavřena nebo archivována; nové vstupy nelze vydat.',
+    releaseCancelledTargetChanged: (code) => `Potvrzení vydání vstupu ${code} bylo zrušeno, protože položka už není ve stavu Připraveno.`,
+    releaseCancelledPermission: 'Potvrzení vydání bylo zrušeno kvůli ztrátě oprávnění nebo přepnutí do režimu pouze ke čtení.',
+    releaseCancelledRestriction: 'Potvrzení vydání bylo zrušeno kvůli aktivnímu provoznímu omezení nebo nedostupnosti modulu scénáře.',
+    releaseCancelledStale: 'Potvrzení vydání bylo zrušeno, protože zobrazená data zastarala nebo došlo k výpadku. Obnovte stav před dalším pokusem.',
+    releaseTimeoutChecking: (code) => `Požadavek na vydání vstupu ${code} vypršel bez jednoznačného potvrzení. Akce se automaticky neposílá znovu – ověřuji skutečný stav ze serveru…`,
+    releaseTimeoutConfirmedGone: (code) => `Stav byl znovu načten: vstup ${code} už není mezi čekajícími připravenými vstupy. Zkontrolujte stav scénáře, akci neposílejte znovu.`,
+    releaseTimeoutStillReady: (code) => `Stav byl znovu načten: vstup ${code} je stále ve stavu Připraveno. Po kontrole jej můžete vydat ručně.`,
+    releaseTimeoutRefreshFailed: (code) => `Po vypršení požadavku pro vstup ${code} se nepodařilo znovu načíst stav. Akci neposílejte automaticky znovu a nejprve klikněte na Obnovit.`,
+    releaseRefreshFailedAfterSuccess: (code) => `Vstup ${code} byl serverem přijat, ale následné obnovení přehledu se nezdařilo. Klikněte na Obnovit pro kontrolu stavu.`,
+    clockPausedManualReleaseNote: 'Hodiny scénáře jsou pozastavené (automatické vydávání stojí). Ruční vydání připraveného vstupu zůstává oddělené a je možné, pokud neplatí provozní omezení.',
     timelineLink: 'Časová osa',
     evaluationLink: 'Cíle hodnocení',
     observationsLink: 'Pozorování',
@@ -270,7 +318,7 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     freshCurrent: 'Current snapshot',
     freshPaused: 'Automatic refresh paused',
     freshStale: 'Snapshot may be stale',
-    autoRefreshPausedNote: 'Automatic refresh is paused. Displayed data may be stale.',
+    autoRefreshPausedNote: 'Automatic snapshot refresh is turned off (this does not pause the scenario clock or add operational holds). Manual Refresh remains available.',
     activeAccountsNote: 'Active accounts indicate membership, not currently connected users.',
     infraLabel: 'Platform infrastructure',
     infraOperational: 'Operational',
@@ -369,6 +417,30 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     releaseNow: 'Release now',
     releaseConfirmTitle: 'Confirm immediate release of ready inject to targeted participants?',
     releaseInjectFailed: 'Failed to release inject.',
+    cancel: 'Cancel',
+    releasingNow: 'Releasing…',
+    releaseConfirmPrompt: (code, title) => `Confirm immediate release of inject ${code} (${title}) to targeted participants?`,
+    releaseSuccess: (code) => `Inject ${code} was released and the EXCON snapshot was refreshed.`,
+    releaseAlreadyReleased: (code) => `Inject ${code} had already been released. The EXCON snapshot was refreshed.`,
+    releaseBlockedStale: 'Quick release is blocked: the snapshot is stale (older than 60s). Click Refresh first.',
+    releaseBlockedAutoRefreshStale: 'Quick release is blocked: automatic refresh is off and the snapshot is stale (older than 60s). Use manual Refresh.',
+    releaseBlockedOutage: 'Quick release is blocked due to a loading error or outage. Click Refresh once connectivity returns.',
+    releaseBlockedOperationalHold: 'Quick release is blocked by an active operational hold on the scenario module. This is separate from a paused scenario clock or disabled auto-refresh.',
+    releaseBlockedServiceReadOnly: 'Quick release is blocked: the scenario module is currently read-only.',
+    releaseBlockedServiceUnavailable: 'Quick release is blocked: the scenario module is currently unavailable.',
+    releaseBlockedPermission: 'Quick release requires active permission to release scenario injects.',
+    releaseBlockedViewAs: 'Scenario injects cannot be released in participant preview mode.',
+    releaseBlockedEventClosed: 'The operation is closed or archived; injects can no longer be released.',
+    releaseCancelledTargetChanged: (code) => `Release confirmation for ${code} was cancelled because the item is no longer Ready.`,
+    releaseCancelledPermission: 'Release confirmation was cancelled due to lost permissions or read-only preview mode.',
+    releaseCancelledRestriction: 'Release confirmation was cancelled due to an active operational hold or module unavailability.',
+    releaseCancelledStale: 'Release confirmation was cancelled because the displayed data became stale or unavailable. Refresh before trying again.',
+    releaseTimeoutChecking: (code) => `Release request for ${code} timed out without a clear confirmation. It will not be retried automatically — verifying current server state…`,
+    releaseTimeoutConfirmedGone: (code) => `State reloaded: inject ${code} is no longer listed as pending Ready. Verify scenario status before taking further action.`,
+    releaseTimeoutStillReady: (code) => `State reloaded: inject ${code} is still Ready. You may release it manually after reviewing.`,
+    releaseTimeoutRefreshFailed: (code) => `After timeout for ${code}, reloading state failed. Do not auto-retry; click Refresh to verify the actual outcome.`,
+    releaseRefreshFailedAfterSuccess: (code) => `Inject ${code} was accepted by the server, but refreshing the overview failed. Click Refresh to verify the updated state.`,
+    clockPausedManualReleaseNote: 'The scenario clock is paused (automatic releases are halted). Manual release of Ready injects remains separate and is allowed unless restricted by an operational hold.',
     timelineLink: 'Live timeline',
     evaluationLink: 'Evaluation',
     observationsLink: 'Observations',
@@ -399,7 +471,7 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     freshCurrent: 'Aktueller Stand',
     freshPaused: 'Automatische Aktualisierung pausiert',
     freshStale: 'Angezeigter Stand möglicherweise veraltet',
-    autoRefreshPausedNote: 'Automatische Aktualisierung ist pausiert. Angezeigte Daten können veraltet sein.',
+    autoRefreshPausedNote: 'Die automatische Aktualisierung ist ausgeschaltet (Szenariouhr und Betriebssperren bleiben davon unberührt). Manuelles Aktualisieren funktioniert weiterhin.',
     activeAccountsNote: 'Aktive Konten zeigen Mitgliedschaften, nicht aktuell verbundene Nutzer.',
     infraLabel: 'Plattform-Infrastruktur',
     infraOperational: 'Betriebsbereit',
@@ -498,6 +570,30 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     releaseNow: 'Jetzt auslösen',
     releaseConfirmTitle: 'Sofortige Auslösung dieser bereiten Einspielung bestätigen?',
     releaseInjectFailed: 'Einspielung konnte nicht ausgelöst werden.',
+    cancel: 'Abbrechen',
+    releasingNow: 'Wird ausgelöst…',
+    releaseConfirmPrompt: (code, title) => `Sofortige Auslösung von ${code} (${title}) für die Zielteilnehmer bestätigen?`,
+    releaseSuccess: (code) => `Einspielung ${code} wurde ausgelöst und der EXCON-Stand aktualisiert.`,
+    releaseAlreadyReleased: (code) => `Einspielung ${code} war bereits freigegeben. Der EXCON-Stand wurde aktualisiert.`,
+    releaseBlockedStale: 'Schnellfreigabe gesperrt: Der Stand ist veraltet (älter als 60 s). Bitte zuerst aktualisieren.',
+    releaseBlockedAutoRefreshStale: 'Schnellfreigabe gesperrt: Automatische Aktualisierung ist aus und der Stand ist veraltet (älter als 60 s). Bitte manuell aktualisieren.',
+    releaseBlockedOutage: 'Schnellfreigabe gesperrt wegen eines Ladefehlers oder Ausfalls. Nach Wiederherstellung manuell aktualisieren.',
+    releaseBlockedOperationalHold: 'Schnellfreigabe gesperrt durch eine aktive Betriebssperre für das Szenario. Dies ist getrennt von einer pausierten Szenariouhr oder deaktivierter Aktualisierung.',
+    releaseBlockedServiceReadOnly: 'Schnellfreigabe gesperrt: Das Szenariomodul ist derzeit schreibgeschützt.',
+    releaseBlockedServiceUnavailable: 'Schnellfreigabe gesperrt: Das Szenariomodul ist derzeit nicht verfügbar.',
+    releaseBlockedPermission: 'Für die Schnellfreigabe ist eine aktive Berechtigung zur Szenariofreigabe erforderlich.',
+    releaseBlockedViewAs: 'In der Teilnehmervorschau können keine Einspielungen ausgelöst werden.',
+    releaseBlockedEventClosed: 'Der Einsatz ist geschlossen oder archiviert; es können keine Einspielungen ausgelöst werden.',
+    releaseCancelledTargetChanged: (code) => `Freigabebestätigung für ${code} wurde abgebrochen, da der Eintrag nicht mehr im Status Bereit ist.`,
+    releaseCancelledPermission: 'Freigabebestätigung wurde wegen fehlender Berechtigung oder Schreibschutz-Vorschau abgebrochen.',
+    releaseCancelledRestriction: 'Freigabebestätigung wurde wegen einer aktiven Betriebssperre oder Modulstörung abgebrochen.',
+    releaseCancelledStale: 'Freigabebestätigung wurde abgebrochen, da die Daten veraltet oder nicht verfügbar sind. Bitte zuerst aktualisieren.',
+    releaseTimeoutChecking: (code) => `Freigabeanfrage für ${code} hat das Zeitlimit überschritten. Kein automatischer Neuversuch — aktueller Serverstand wird geprüft…`,
+    releaseTimeoutConfirmedGone: (code) => `Stand neu geladen: Einspielung ${code} steht nicht mehr als Bereit aus. Prüfen Sie den Szenariostatus.`,
+    releaseTimeoutStillReady: (code) => `Stand neu geladen: Einspielung ${code} ist weiterhin Bereit. Sie können sie nach Prüfung manuell auslösen.`,
+    releaseTimeoutRefreshFailed: (code) => `Nach Zeitüberschreitung für ${code} konnte der Stand nicht neu geladen werden. Nicht automatisch erneut senden; bitte manuell aktualisieren.`,
+    releaseRefreshFailedAfterSuccess: (code) => `Einspielung ${code} wurde vom Server angenommen, aber das Aktualisieren der Übersicht ist fehlgeschlagen. Bitte aktualisieren.`,
+    clockPausedManualReleaseNote: 'Die Szenariouhr ist pausiert (automatische Freigaben stehen still). Manuelle Freigaben bereiter Einspielungen bleiben davon getrennt und sind ohne Betriebssperre zulässig.',
     timelineLink: 'Zeitachse',
     evaluationLink: 'Bewertung',
     observationsLink: 'Beobachtungen',
@@ -528,7 +624,7 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     freshCurrent: 'Aktualny stan',
     freshPaused: 'Automatyczne odświeżanie wstrzymane',
     freshStale: 'Wyświetlany stan może być nieaktualny',
-    autoRefreshPausedNote: 'Automatyczne odświeżanie jest wyłączone. Wyświetlane dane mogą być nieaktualne.',
+    autoRefreshPausedNote: 'Automatyczne odświeżanie widoku jest wyłączone (nie zatrzymuje to zegara scenariusza ani nie wprowadza blokad operacyjnych). Ręczne Odśwież nadal działa.',
     activeAccountsNote: 'Aktywne konta oznaczają członkostwo, nie aktualnie zalogowanych użytkowników.',
     infraLabel: 'Infrastruktura platformy',
     infraOperational: 'Sprawna',
@@ -627,6 +723,30 @@ const COPY: Record<ExconOpsLocale, ExconOpsCopy> = {
     releaseNow: 'Wydaj teraz',
     releaseConfirmTitle: 'Potwierdzić natychmiastowe wydanie gotowego zdarzenia uczestnikom?',
     releaseInjectFailed: 'Nie udało się wydać zdarzenia.',
+    cancel: 'Anuluj',
+    releasingNow: 'Wydawanie…',
+    releaseConfirmPrompt: (code, title) => `Potwierdzić natychmiastowe wydanie zdarzenia ${code} (${title}) uczestnikom?`,
+    releaseSuccess: (code) => `Zdarzenie ${code} zostało wydane, a stan EXCON został odświeżony.`,
+    releaseAlreadyReleased: (code) => `Zdarzenie ${code} było już wcześniej wydane. Stan EXCON został odświeżony.`,
+    releaseBlockedStale: 'Szybkie wydanie zablokowane: dane są nieaktualne (starsze niż 60 s). Najpierw kliknij Odśwież.',
+    releaseBlockedAutoRefreshStale: 'Szybkie wydanie zablokowane: automatyczne odświeżanie jest wyłączone, a dane są nieaktualne (starsze niż 60 s). Użyj ręcznego Odśwież.',
+    releaseBlockedOutage: 'Szybkie wydanie zablokowane z powodu błędu odczytu lub awarii. Po odzyskaniu połączenia kliknij Odśwież.',
+    releaseBlockedOperationalHold: 'Szybkie wydanie zablokowane przez aktywną blokadę operacyjną dla scenariusza. Jest to niezależne od wstrzymanego zegara scenariusza i wyłączonego odświeżania.',
+    releaseBlockedServiceReadOnly: 'Szybkie wydanie zablokowane: moduł scenariusza jest obecnie w trybie tylko do odczytu.',
+    releaseBlockedServiceUnavailable: 'Szybkie wydanie zablokowane: moduł scenariusza jest obecnie niedostępny.',
+    releaseBlockedPermission: 'Szybkie wydanie wymaga aktywnych uprawnień do wydawania zdarzeń scenariusza.',
+    releaseBlockedViewAs: 'W trybie podglądu uczestnika nie można wydawać zdarzeń scenariusza.',
+    releaseBlockedEventClosed: 'Operacja jest zamknięta lub zarchiwizowana; nie można wydawać zdarzeń.',
+    releaseCancelledTargetChanged: (code) => `Potwierdzenie wydania ${code} zostało anulowane, ponieważ pozycja nie ma już statusu Gotowe.`,
+    releaseCancelledPermission: 'Potwierdzenie wydania zostało anulowane z powodu utraty uprawnień lub trybu podglądu.',
+    releaseCancelledRestriction: 'Potwierdzenie wydania zostało anulowane z powodu aktywnej blokady operacyjnej lub niedostępności modułu.',
+    releaseCancelledStale: 'Potwierdzenie wydania zostało anulowane, ponieważ dane stały się nieaktualne lub niedostępne. Odśwież przed kolejną próbą.',
+    releaseTimeoutChecking: (code) => `Żądanie wydania zdarzenia ${code} przekroczyło limit czasu. Brak automatycznego ponowienia — sprawdzam rzeczywisty stan na serwerze…`,
+    releaseTimeoutConfirmedGone: (code) => `Stan odświeżony: zdarzenie ${code} nie znajduje się już na liście gotowych zdarzeń. Sprawdź stan scenariusza.`,
+    releaseTimeoutStillReady: (code) => `Stan odświeżony: zdarzenie ${code} nadal ma status Gotowe. Po sprawdzeniu możesz wydać je ręcznie.`,
+    releaseTimeoutRefreshFailed: (code) => `Po przekroczeniu czasu dla ${code} nie udało się odświeżyć stanu. Nie ponawiaj automatycznie; kliknij Odśwież.`,
+    releaseRefreshFailedAfterSuccess: (code) => `Zdarzenie ${code} zostało przyjęte przez serwer, ale odświeżenie przeglądu nie powiodło się. Kliknij Odśwież, aby zweryfikować stan.`,
+    clockPausedManualReleaseNote: 'Zegar scenariusza jest wstrzymany (automatyczne wydawanie zatrzymane). Ręczne wydanie gotowych zdarzeń pozostaje oddzielne i dozwolone, jeśli nie obowiązuje blokada operacyjna.',
     timelineLink: 'Oś czasu',
     evaluationLink: 'Ewaluacja',
     observationsLink: 'Obserwacje',

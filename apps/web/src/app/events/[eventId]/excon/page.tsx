@@ -15,9 +15,19 @@ import {
 } from 'lucide-react';
 import { ExconDashboardResponseSchema, type ExconDashboardResponse } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
-import { exconAttention, exconInfrastructureStatus, snapshotFreshness, type ExconInfrastructureStatus } from '@/lib/excon-workspace';
+import { BinarySwitch } from '@/components/common/BinarySwitch';
+import {
+  EXCON_QUICK_RELEASE_TIMEOUT_MS,
+  evaluateQuickReleaseGate,
+  exconAttention,
+  exconInfrastructureStatus,
+  isUncertainReleaseOutcome,
+  snapshotFreshness,
+  type ExconInfrastructureStatus,
+  type ExconQuickReleaseBlockReason,
+} from '@/lib/excon-workspace';
 import { ExconGenerationJobs } from '@/components/excon/ExconGenerationJobs';
-import { useServiceReadOnly } from '@/hooks/useServiceStatus';
+import { useServiceReadOnly, useServiceStatus } from '@/hooks/useServiceStatus';
 import { DefconPanel } from '@/components/command/DefconPanel';
 import { ExconScenarioTimeline } from '@/components/excon/ExconScenarioTimeline';
 import { useAuth } from '@/contexts/AuthContext';
@@ -36,6 +46,49 @@ import styles from './ExconConsole.module.css';
 type Dashboard = ExconDashboardResponse;
 type FeedTab = 'injects' | 'scheduled' | 'recent' | 'activity';
 type InfraState = 'checking' | 'stale' | ExconInfrastructureStatus;
+type QuickReleaseConfirmTarget = {
+  eventId: string;
+  injectId: string;
+  number: string;
+  title: string;
+};
+type QuickReleaseFeedback = {
+  tone: 'info' | 'warning' | 'error' | 'success';
+  message: string;
+  showRefresh?: boolean;
+};
+
+function releaseBlockMessage(
+  reason: ExconQuickReleaseBlockReason,
+  autoRefresh: boolean,
+  copy: ReturnType<typeof getExconOpsCopy>,
+): string {
+  switch (reason) {
+    case 'view_as':
+      return copy.releaseBlockedViewAs;
+    case 'permission':
+      return copy.releaseBlockedPermission;
+    case 'event_closed':
+      return copy.releaseBlockedEventClosed;
+    case 'service_unavailable':
+      return copy.releaseBlockedServiceUnavailable;
+    case 'service_read_only':
+      return copy.releaseBlockedServiceReadOnly;
+    case 'operational_hold':
+      return copy.releaseBlockedOperationalHold;
+    case 'outage':
+      return copy.releaseBlockedOutage;
+    case 'stale':
+    case 'no_snapshot':
+    case 'wrong_event':
+      return autoRefresh ? copy.releaseBlockedStale : copy.releaseBlockedAutoRefreshStale;
+    case 'target_missing':
+    case 'target_not_ready':
+      return copy.releaseInjectFailed;
+    default:
+      return '';
+  }
+}
 
 const FEED_TABS: readonly FeedTab[] = ['injects', 'scheduled', 'recent', 'activity'];
 
@@ -78,7 +131,7 @@ function Progress({
 }
 
 function DashboardPage({ eventId }: { eventId: string }) {
-  const { hasPermission, viewAs, isPlatformAdmin, loading: authLoading } = useAuth();
+  const { hasPermission, viewAs, isPlatformAdmin, loading: authLoading, refreshSession } = useAuth();
   const { locale, t, formatTime } = usePreferences();
   const copy = getExconOpsCopy(locale);
   const copyRef = useRef(copy);
@@ -95,18 +148,23 @@ function DashboardPage({ eventId }: { eventId: string }) {
   const [infra, setInfra] = useState<{ status: ExconInfrastructureStatus; checkedAt: number } | null>(null);
   const infraRequest = useRef<AbortController | null>(null);
 
+  const serviceStatus = useServiceStatus();
   const clockReadOnly = useServiceReadOnly('scenario');
+  const scenarioUnavailable =
+    serviceStatus.data?.items.some((item) => item.service === 'scenario' && item.impact === 'UNAVAILABLE') ?? false;
   const clockMutation = useRef(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [clockError, setClockError] = useState('');
   const [clockConfirmAction, setClockConfirmAction] = useState<'PAUSE' | 'RESUME' | null>(null);
+  const releaseMutation = useRef(false);
   const [releasingInjectId, setReleasingInjectId] = useState<string | null>(null);
-  const [confirmInjectId, setConfirmInjectId] = useState<string | null>(null);
-  const [injectError, setInjectError] = useState('');
+  const [confirmTarget, setConfirmTarget] = useState<QuickReleaseConfirmTarget | null>(null);
+  const [releaseFeedback, setReleaseFeedback] = useState<QuickReleaseFeedback | null>(null);
   const canControlDefcon=allowed&&hasPermission('command.read',eventId)&&hasPermission('command.defcon.change',eventId);
-  const canReleaseInject = allowed && !clockReadOnly && hasPermission('scenario.release', eventId);
+  const hasReleasePermission = hasPermission('scenario.release', eventId);
 
   const [now, setNow] = useState(() => Date.now());
+  const scopeEpoch = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const tabRefs = useRef<Record<FeedTab, HTMLButtonElement | null>>({
     injects: null,
@@ -153,8 +211,15 @@ function DashboardPage({ eventId }: { eventId: string }) {
     }
   }, [authLoading, allowed, isPlatformAdmin, viewAs]);
 
-  const refresh = useCallback(async () => {
-    if (authLoading || !allowed || clockMutation.current || inFlight.current !== null) return;
+  const refresh = useCallback(async (options?: { force?: boolean; allowDuringRelease?: boolean }): Promise<Dashboard | null> => {
+    if (authLoading || !allowed || clockMutation.current) return null;
+    if (!options?.allowDuringRelease && releaseMutation.current) return null;
+    if (inFlight.current !== null) {
+      if (!options?.force) return null;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      inFlight.current = null;
+    }
     const request = ++generation.current;
     inFlight.current = request;
     const controller = new AbortController();
@@ -162,23 +227,25 @@ function DashboardPage({ eventId }: { eventId: string }) {
     setRefreshing(true);
     try {
       const result = await apiClient.getExconDashboard(eventId, controller.signal);
-      if (generation.current !== request) return;
+      if (generation.current !== request) return null;
       const parsed = result.ok ? ExconDashboardResponseSchema.safeParse(result.data) : null;
       if (parsed?.success && parsed.data.event.id === eventId) {
         setSnapshot(parsed.data);
         setNow(Date.now());
         setError('');
-      } else {
-        const responseEventId = result.ok ? result.data?.event?.id : null;
-        if ([401, 403, 404].includes(result.status ?? 0) || (responseEventId && responseEventId !== eventId)) {
-          setSnapshot(null);
-        }
-        setError(copyRef.current.loadError);
+        return parsed.data;
       }
+      const responseEventId = result.ok ? result.data?.event?.id : null;
+      if ([401, 403, 404].includes(result.status ?? 0) || (responseEventId && responseEventId !== eventId)) {
+        setSnapshot(null);
+      }
+      setError(copyRef.current.loadError);
+      return null;
     } catch {
       if (!controller.signal.aborted && generation.current === request) {
         setError(copyRef.current.connectionError);
       }
+      return null;
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
       if (inFlight.current === request) inFlight.current = null;
@@ -194,12 +261,17 @@ function DashboardPage({ eventId }: { eventId: string }) {
     setError('');
     setLoading(true);
     setRefreshing(false);
+    setConfirmTarget(null);
+    setClockConfirmAction(null);
+    setReleaseFeedback(null);
     if (!authLoading && allowed) {
       void refresh();
     }
     return () => {
+      scopeEpoch.current++;
       generation.current++;
       inFlight.current = null;
+      releaseMutation.current = false;
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
@@ -272,6 +344,112 @@ function DashboardPage({ eventId }: { eventId: string }) {
     !refreshing &&
     !clockBusy;
 
+  const panelReleaseGate = evaluateQuickReleaseGate({
+    eventId,
+    allowed,
+    hasReleasePermission,
+    viewAs: Boolean(viewAs),
+    isPlatformAdmin,
+    serviceReadOnly: clockReadOnly,
+    serviceUnavailable: scenarioUnavailable,
+    snapshot,
+    now,
+    autoRefresh,
+    hasError: Boolean(error),
+    refreshing,
+    releasing: Boolean(releasingInjectId),
+  });
+  const canReleaseInject = panelReleaseGate.allowed;
+
+  useEffect(() => {
+    if (clockConfirmAction && !canChangeClock) {
+      setClockConfirmAction(null);
+    }
+  }, [clockConfirmAction, canChangeClock]);
+
+  useEffect(() => {
+    if (!confirmTarget) return;
+    if (confirmTarget.eventId !== eventId || activeTab !== 'injects') {
+      setConfirmTarget(null);
+      return;
+    }
+    const targetGate = evaluateQuickReleaseGate({
+      eventId,
+      allowed,
+      hasReleasePermission,
+      viewAs: Boolean(viewAs),
+      isPlatformAdmin,
+      serviceReadOnly: clockReadOnly,
+      serviceUnavailable: scenarioUnavailable,
+      snapshot,
+      now,
+      autoRefresh,
+      hasError: Boolean(error),
+      refreshing,
+      releasing: Boolean(releasingInjectId),
+      targetInjectId: confirmTarget.injectId,
+    });
+    if (targetGate.allowed || targetGate.reason === 'refreshing' || targetGate.reason === 'releasing') return;
+    setConfirmTarget(null);
+    const activeCopy = copyRef.current;
+    if (targetGate.reason === 'target_missing' || targetGate.reason === 'target_not_ready') {
+      setReleaseFeedback({
+        tone: 'warning',
+        message: activeCopy.releaseCancelledTargetChanged(confirmTarget.number),
+        showRefresh: true,
+      });
+    } else if (targetGate.reason === 'permission' || targetGate.reason === 'view_as') {
+      setReleaseFeedback({
+        tone: 'error',
+        message: activeCopy.releaseCancelledPermission,
+      });
+    } else if (
+      targetGate.reason === 'operational_hold' ||
+      targetGate.reason === 'service_read_only' ||
+      targetGate.reason === 'service_unavailable'
+    ) {
+      setReleaseFeedback({
+        tone: 'warning',
+        message: activeCopy.releaseCancelledRestriction,
+        showRefresh: targetGate.canRefresh,
+      });
+    } else if (targetGate.reason === 'stale' || targetGate.reason === 'outage' || targetGate.reason === 'no_snapshot') {
+      setReleaseFeedback({
+        tone: 'warning',
+        message: activeCopy.releaseCancelledStale,
+        showRefresh: true,
+      });
+    } else {
+      setReleaseFeedback({
+        tone: 'error',
+        message: releaseBlockMessage(targetGate.reason, autoRefresh, activeCopy),
+        showRefresh: targetGate.canRefresh,
+      });
+    }
+  }, [
+    confirmTarget,
+    eventId,
+    activeTab,
+    allowed,
+    hasReleasePermission,
+    viewAs,
+    isPlatformAdmin,
+    clockReadOnly,
+    scenarioUnavailable,
+    snapshot,
+    now,
+    autoRefresh,
+    error,
+    refreshing,
+    releasingInjectId,
+  ]);
+
+  const handleManualRefresh = () => {
+    void refresh({ force: true });
+    void checkInfra();
+    serviceStatus.refresh();
+  };
+
   async function toggleClock(confirmedAction?: 'PAUSE' | 'RESUME') {
     if (!canChangeClock || !snapshot?.scenarioClock || clockMutation.current) return;
     const action = snapshot.scenarioClock.paused ? 'RESUME' : 'PAUSE';
@@ -297,19 +475,191 @@ function DashboardPage({ eventId }: { eventId: string }) {
     }
   }
 
-  async function handleQuickRelease(injectId: string) {
-    if (!canReleaseInject || releasingInjectId) return;
-    setReleasingInjectId(injectId);
-    setInjectError('');
+  function openQuickReleaseConfirm(item: { id: string; number: string; title: string }) {
+    if (releaseMutation.current) return;
+    const checkNow = Date.now();
+    setNow(checkNow);
+    const gate = evaluateQuickReleaseGate({
+      eventId,
+      allowed,
+      hasReleasePermission,
+      viewAs: Boolean(viewAs),
+      isPlatformAdmin,
+      serviceReadOnly: clockReadOnly,
+      serviceUnavailable: scenarioUnavailable,
+      snapshot,
+      now: checkNow,
+      autoRefresh,
+      hasError: Boolean(error),
+      refreshing,
+      releasing: Boolean(releasingInjectId),
+      targetInjectId: item.id,
+    });
+    if (!gate.allowed) {
+      setConfirmTarget(null);
+      setReleaseFeedback({
+        tone: gate.reason === 'permission' || gate.reason === 'view_as' ? 'error' : 'warning',
+        message:
+          gate.reason === 'target_missing' || gate.reason === 'target_not_ready'
+            ? copy.releaseCancelledTargetChanged(item.number)
+            : releaseBlockMessage(gate.reason, autoRefresh, copy),
+        showRefresh: gate.canRefresh,
+      });
+      return;
+    }
+    setReleaseFeedback(null);
+    setConfirmTarget({ eventId, injectId: item.id, number: item.number, title: item.title });
+  }
+
+  async function handleQuickRelease(target: QuickReleaseConfirmTarget) {
+    if (releaseMutation.current) return;
+    const checkNow = Date.now();
+    setNow(checkNow);
+    if (target.eventId !== eventId || confirmTarget?.eventId !== eventId || confirmTarget?.injectId !== target.injectId) {
+      setConfirmTarget(null);
+      return;
+    }
+    const gate = evaluateQuickReleaseGate({
+      eventId,
+      allowed,
+      hasReleasePermission,
+      viewAs: Boolean(viewAs),
+      isPlatformAdmin,
+      serviceReadOnly: clockReadOnly,
+      serviceUnavailable: scenarioUnavailable,
+      snapshot,
+      now: checkNow,
+      autoRefresh,
+      hasError: Boolean(error),
+      refreshing,
+      releasing: false,
+      targetInjectId: target.injectId,
+    });
+    if (!gate.allowed) {
+      setConfirmTarget(null);
+      setReleaseFeedback({
+        tone: gate.reason === 'permission' || gate.reason === 'view_as' ? 'error' : 'warning',
+        message:
+          gate.reason === 'target_missing' || gate.reason === 'target_not_ready'
+            ? copy.releaseCancelledTargetChanged(target.number)
+            : releaseBlockMessage(gate.reason, autoRefresh, copy),
+        showRefresh: gate.canRefresh,
+      });
+      return;
+    }
+
+    releaseMutation.current = true;
+    const epoch = scopeEpoch.current;
+    setReleasingInjectId(target.injectId);
+    setReleaseFeedback(null);
+
+    let timeoutId: number | undefined;
     try {
-      const res = await apiClient.releaseScenarioInject(eventId, injectId);
-      if (!res.ok) throw new Error(res.error || copy.releaseInjectFailed);
-      setConfirmInjectId(null);
-      void refresh();
-    } catch (cause) {
-      setInjectError(cause instanceof Error ? cause.message : copy.releaseInjectFailed);
+      const outcome = await Promise.race([
+        apiClient
+          .releaseScenarioInject(eventId, target.injectId)
+          .then((res) => ({
+            ok: res.ok,
+            data: res.data,
+            error: res.error,
+            status: 'status' in res && typeof res.status === 'number' ? res.status : undefined,
+            timedOut: false,
+          }))
+          .catch((cause: unknown) => ({
+            ok: false,
+            data: undefined,
+            error: cause instanceof Error ? cause.message : copyRef.current.releaseInjectFailed,
+            status: undefined,
+            timedOut: false,
+          })),
+        new Promise<{ ok: false; data: undefined; error: string; status: undefined; timedOut: true }>((resolve) => {
+          timeoutId = window.setTimeout(
+            () =>
+              resolve({
+                ok: false,
+                data: undefined,
+                error: copyRef.current.releaseInjectFailed,
+                status: undefined,
+                timedOut: true,
+              }),
+            EXCON_QUICK_RELEASE_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      if (scopeEpoch.current !== epoch) return;
+
+      setConfirmTarget(null);
+      if (outcome.ok) {
+        const alreadyReleased = Boolean(
+          outcome.data &&
+            typeof outcome.data === 'object' &&
+            'alreadyReleased' in outcome.data &&
+            (outcome.data as { alreadyReleased?: unknown }).alreadyReleased === true,
+        );
+        const refreshed = await refresh({ force: true, allowDuringRelease: true });
+        if (scopeEpoch.current !== epoch) return;
+        if (refreshed) {
+          setReleaseFeedback({
+            tone: 'success',
+            message: alreadyReleased
+              ? copyRef.current.releaseAlreadyReleased(target.number)
+              : copyRef.current.releaseSuccess(target.number),
+          });
+        } else {
+          setReleaseFeedback({
+            tone: 'warning',
+            message: copyRef.current.releaseRefreshFailedAfterSuccess(target.number),
+            showRefresh: true,
+          });
+        }
+        return;
+      }
+
+      if (isUncertainReleaseOutcome(outcome)) {
+        // Never auto-retry an ambiguous or timed-out release; reload state to verify the real outcome.
+        setReleaseFeedback({
+          tone: 'warning',
+          message: copyRef.current.releaseTimeoutChecking(target.number),
+        });
+        const verified = await refresh({ force: true, allowDuringRelease: true });
+        if (scopeEpoch.current !== epoch) return;
+        if (!verified) {
+          setReleaseFeedback({
+            tone: 'error',
+            message: copyRef.current.releaseTimeoutRefreshFailed(target.number),
+            showRefresh: true,
+          });
+          return;
+        }
+        const stillReady = verified.upcomingInjects.some(
+          (inject) => inject.id === target.injectId && inject.status === 'READY',
+        );
+        setReleaseFeedback({
+          tone: stillReady ? 'warning' : 'info',
+          message: stillReady
+            ? copyRef.current.releaseTimeoutStillReady(target.number)
+            : copyRef.current.releaseTimeoutConfirmedGone(target.number),
+        });
+        return;
+      }
+
+      setReleaseFeedback({
+        tone: 'error',
+        message: outcome.error || copyRef.current.releaseInjectFailed,
+        showRefresh: true,
+      });
+      if (outcome.status === 401 || outcome.status === 403) {
+        void refreshSession();
+        serviceStatus.refresh();
+      }
+      await refresh({ force: true, allowDuringRelease: true });
     } finally {
-      setReleasingInjectId(null);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      releaseMutation.current = false;
+      if (scopeEpoch.current === epoch) {
+        setReleasingInjectId(null);
+      }
     }
   }
 
@@ -374,25 +724,23 @@ function DashboardPage({ eventId }: { eventId: string }) {
                 </span>
               </Link>
             )}
-            <label className={styles.liveToggle}>
-              <input
-                type="checkbox"
+            <div className={styles.liveToggle}>
+              <span>{copy.liveRefresh}</span>
+              <BinarySwitch
                 checked={autoRefresh}
-                onChange={(e) => setAutoRefresh(e.target.checked)}
+                variant="onOff"
+                label={copy.liveRefresh}
+                onToggle={(next) => setAutoRefresh(next)}
               />
-              {copy.liveRefresh}
-            </label>
+            </div>
             <div className={styles.updatedMeta}>
               <span>{copy.updated}</span>
               <strong>{snapshot ? format(snapshot.asOf) : '—'}</strong>
             </div>
             <button
               type="button"
-              disabled={refreshing || authLoading}
-              onClick={() => {
-                void refresh();
-                void checkInfra();
-              }}
+              disabled={refreshing || authLoading || Boolean(releasingInjectId)}
+              onClick={handleManualRefresh}
               aria-label={copy.refreshInfo}
               className={styles.refreshBtn}
             >
@@ -801,8 +1149,57 @@ function DashboardPage({ eventId }: { eventId: string }) {
                       className={styles.feedList}
                     >
                       <p className={styles.tabNote}>{copy.injectScheduleNote}</p>
-                      {injectError && (
-                        <p role="alert" className={styles.alertBanner}>{injectError}</p>
+                      {snapshot.scenarioClock?.paused && hasReleasePermission && !viewAs && (
+                        <p role="status" className={`${styles.injectNoticeRow} ${styles.injectNoticeInfo}`}>
+                          <span>{copy.clockPausedManualReleaseNote}</span>
+                        </p>
+                      )}
+                      {hasReleasePermission &&
+                        !viewAs &&
+                        snapshot.upcomingInjects.some((item) => item.status === 'READY') &&
+                        !panelReleaseGate.allowed &&
+                        !['refreshing', 'releasing', 'event_closed'].includes(panelReleaseGate.reason) && (
+                          <div role="alert" className={styles.injectNoticeRow}>
+                            <span>{releaseBlockMessage(panelReleaseGate.reason, autoRefresh, copy)}</span>
+                            {panelReleaseGate.canRefresh && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={refreshing || authLoading || Boolean(releasingInjectId)}
+                                onClick={handleManualRefresh}
+                              >
+                                <RefreshCw size={13} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
+                                {copy.refresh}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      {releaseFeedback && (
+                        <div
+                          role={releaseFeedback.tone === 'error' || releaseFeedback.tone === 'warning' ? 'alert' : 'status'}
+                          className={`${styles.injectNoticeRow} ${
+                            releaseFeedback.tone === 'success'
+                              ? styles.injectNoticeSuccess
+                              : releaseFeedback.tone === 'info'
+                                ? styles.injectNoticeInfo
+                                : releaseFeedback.tone === 'error'
+                                  ? styles.injectNoticeError
+                                  : ''
+                          }`}
+                        >
+                          <span>{releaseFeedback.message}</span>
+                          {releaseFeedback.showRefresh && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={refreshing || authLoading || Boolean(releasingInjectId)}
+                              onClick={handleManualRefresh}
+                            >
+                              <RefreshCw size={13} aria-hidden="true" className={refreshing ? 'animate-spin' : ''} />
+                              {copy.refresh}
+                            </button>
+                          )}
+                        </div>
                       )}
                       {snapshot.upcomingInjects.length > 0 ? (
                         snapshot.upcomingInjects.map((item) => (
@@ -837,33 +1234,36 @@ function DashboardPage({ eventId }: { eventId: string }) {
                                 )}
                               </div>
                             </Link>
-                            {canReleaseInject && item.status === 'READY' && !['CLOSED', 'ARCHIVED'].includes(snapshot.event.status) && (
+                            {hasReleasePermission && !viewAs && item.status === 'READY' && !['CLOSED', 'ARCHIVED'].includes(snapshot.event.status) && (
                               <div className={styles.injectQuickActions}>
-                                {confirmInjectId === item.id ? (
+                                {confirmTarget?.eventId === eventId && confirmTarget.injectId === item.id ? (
                                   <>
-                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{copy.releaseConfirmTitle}</span>
+                                    <span className={styles.injectConfirmText}>
+                                      {copy.releaseConfirmPrompt(item.number, item.title)}
+                                    </span>
                                     <button
                                       type="button"
                                       className={styles.injectReleaseBtn}
-                                      disabled={releasingInjectId === item.id}
-                                      onClick={() => void handleQuickRelease(item.id)}
+                                      disabled={Boolean(releasingInjectId) || !canReleaseInject}
+                                      onClick={() => void handleQuickRelease(confirmTarget)}
                                     >
-                                      {copy.releaseNow}
+                                      {releasingInjectId === item.id ? copy.releasingNow : copy.releaseNow}
                                     </button>
                                     <button
                                       type="button"
                                       className="btn btn-secondary"
-                                      disabled={releasingInjectId === item.id}
-                                      onClick={() => setConfirmInjectId(null)}
+                                      disabled={Boolean(releasingInjectId)}
+                                      onClick={() => setConfirmTarget(null)}
                                     >
-                                      {locale === 'cs' ? 'Zrušit' : locale === 'de' ? 'Abbrechen' : locale === 'pl' ? 'Anuluj' : 'Cancel'}
+                                      {copy.cancel}
                                     </button>
                                   </>
                                 ) : (
                                   <button
                                     type="button"
                                     className="btn btn-secondary"
-                                    onClick={() => setConfirmInjectId(item.id)}
+                                    disabled={!canReleaseInject}
+                                    onClick={() => openQuickReleaseConfirm(item)}
                                   >
                                     {copy.releaseNow}
                                   </button>

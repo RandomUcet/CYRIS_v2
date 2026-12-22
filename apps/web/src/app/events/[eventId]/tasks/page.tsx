@@ -12,6 +12,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { apiClient } from '@/lib/api-client';
 import { useServiceReadOnly } from '@/hooks/useServiceStatus';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { TASK_QUICK_FILTERS, TASK_SEARCH_MAX_LENGTH, parseTaskQueuePage, taskQueueParams, type TaskQuickFilter } from '@/lib/task-queue-location';
 import { isTaskOverdue } from '@/lib/task-deadline';
@@ -177,6 +178,14 @@ export default function TasksPage() {
   const [memberships, setMemberships] = useState<Array<{ userId: string; user?: { displayName: string }; units?: Array<{ id: string; name: string }> }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { rememberScroll } = useListScrollMemory({
+    userId: user?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'tasks',
+    query: searchParams.toString(),
+    ready: !loading && !error,
+  });
   const readOnly = useServiceReadOnly('tasks');
 
   const initialTabParam = searchParams.get('tab');
@@ -578,7 +587,7 @@ export default function TasksPage() {
               {visibleTasks.map((item) => (
                 <li key={item.id} className={item.status === 'BLOCKED' ? styles.rowBlocked : undefined}>
                   <RecordIdentifier code={item.taskNumber} />
-                  <Link href={taskLink(item.id)} className={styles.mobileTitle}>
+                  <Link href={taskLink(item.id)} onClick={() => rememberScroll()} className={styles.mobileTitle}>
                     {item.title}
                   </Link>
                   <div className={styles.mobileBadges}>
@@ -625,14 +634,14 @@ export default function TasksPage() {
                     return (
                       <tr
                         key={item.id}
-                        onClick={() => { if (!isReassigning) router.push(href); }}
+                        onClick={() => { if (!isReassigning) { rememberScroll(); router.push(href); } }}
                         className={`${styles.row} ${isBlocked ? styles.rowBlocked : ''}`}
                       >
                         <td>
                           <RecordIdentifier code={item.taskNumber} />
                         </td>
                         <td>
-                          <Link href={href} onClick={(e) => e.stopPropagation()} className={styles.titleLink}>
+                          <Link href={href} onClick={(e) => { e.stopPropagation(); rememberScroll(); }} className={styles.titleLink}>
                             {item.title}
                           </Link>
                           {item.blockedReason && (

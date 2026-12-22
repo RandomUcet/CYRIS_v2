@@ -24,6 +24,7 @@ test('BinarySwitch is adopted across immediate binary settings without replacing
     '../admin/TeamPreviewAccess.tsx',
     '../../app/admin/settings/integrations/ai/ProviderCard.tsx',
     '../../app/events/[eventId]/timeline/page.tsx',
+    '../../app/events/[eventId]/excon/page.tsx',
   ]) {
     assert.match(read(rel), /<BinarySwitch\b/, `${rel} must use BinarySwitch`);
   }

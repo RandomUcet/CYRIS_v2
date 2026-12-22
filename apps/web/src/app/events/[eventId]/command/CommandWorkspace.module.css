@@ -8,10 +8,13 @@
 }
 
 .banner {
+  position: relative;
   background: var(--bg-panel);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 12px 14px;
+  border-left: 4px solid var(--cylab-orange);
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  padding: 13px 16px;
   display: grid;
   gap: 10px;
 }

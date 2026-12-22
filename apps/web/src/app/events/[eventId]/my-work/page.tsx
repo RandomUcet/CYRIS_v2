@@ -9,6 +9,7 @@ import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateV
 import { PriorityBadge, StatusBadge } from '@/components/common/Badges';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { useServiceStatus } from '@/hooks/useServiceStatus';
 import { useEvent } from '@/contexts/EventContext';
 import { workspaceItemLabel } from '@/lib/workspace-navigation';
@@ -37,7 +38,7 @@ export default function MyWorkPage() {
 }
 
 function WorkQueue({ eventId }: { eventId: string }) {
-  const { viewAs, hasPermission } = useAuth();
+  const { currentUser, viewAs, hasPermission } = useAuth();
   const { data: serviceStatus, error: serviceStatusError } = useServiceStatus();
   const [guideOpen, setGuideOpen] = useState(false);
   const { formatDate, formatTime, t, locale } = usePreferences();
@@ -86,6 +87,14 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const { rememberScroll } = useListScrollMemory({
+    userId: currentUser?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'my-work',
+    query: queryKey,
+    ready: !loading && !error && !needsUnitSelection && Boolean(displayResult),
+  });
 
   const requestSequence = useRef(0);
   const availableViews = result?.availableViews ?? ['personal', 'requested', 'completed'];
@@ -396,6 +405,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                   return (
                   <Link
                     key={`${item.kind}-${item.id}`}
+                    onClick={() => rememberScroll()}
                     href={item.kind === 'TASK' ? detailFromMyWorkHref(eventId, 'tasks', item.id, location)
                       : item.kind === 'LAB_ANALYSIS' ? detailFromMyWorkHref(eventId, 'lab', item.id, location)
                       : item.kind === 'FORENSIC_ANALYSIS' ? detailFromMyWorkHref(eventId, 'forensics', item.id, location)
