@@ -10,7 +10,6 @@ import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import {
   Users,
   Plus,
-  CheckCircle2,
   Trash2,
   Pencil,
   RefreshCw,
@@ -228,11 +227,10 @@ export default function IdentitySettingsPage() {
               letterSpacing: '0.05em',
             }}
           >
-            <div>{cs ? 'Poskytovatel / adresa' : 'Provider / endpoint'}</div>
-            <div>{cs ? 'Typ' : 'Type'}</div>
-            <div>{cs ? 'Uložené heslo' : 'Stored credential'}</div>
-            <div>{cs ? 'Stav' : 'Status'}</div>
-            <div style={{ textAlign: 'right' }}>{cs ? 'Akce' : 'Actions'}</div>
+            <div>{locale === 'cs' ? 'Poskytovatel' : locale === 'de' ? 'Anbieter' : locale === 'pl' ? 'Dostawca' : 'Provider'}</div>
+            <div>{locale === 'cs' ? 'Typ' : locale === 'de' ? 'Typ' : locale === 'pl' ? 'Typ' : 'Type'}</div>
+            <div>{locale === 'cs' ? 'Stav' : locale === 'de' ? 'Status' : locale === 'pl' ? 'Status' : 'Status'}</div>
+            <div style={{ textAlign: 'right' }}>{locale === 'cs' ? 'Akce' : locale === 'de' ? 'Aktionen' : locale === 'pl' ? 'Akcje' : 'Actions'}</div>
           </div>
 
           {loading ? <p role="status" style={{ padding: '12px 16px' }}>{cs ? 'Načítání…' : 'Loading…'}</p> : providers.length === 0 ? (
@@ -252,10 +250,7 @@ export default function IdentitySettingsPage() {
                 }}
               >
                 <div>
-                  <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{p.name}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                    {p.category === 'LDAP' ? p.config.url : p.config.issuerUrl}
-                  </div>
+                  <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text-primary)' }}>{p.name}</div>
                 </div>
 
                 <div>
@@ -264,24 +259,15 @@ export default function IdentitySettingsPage() {
                       display: 'inline-block',
                       padding: '2px 8px',
                       borderRadius: 'var(--radius-xs)',
-                      fontSize: '10px',
+                      fontSize: '10.5px',
                       fontWeight: 700,
-                      background: p.category === 'LDAP' ? 'rgba(234, 88, 12, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                      color: p.category === 'LDAP' ? 'var(--cylab-orange)' : 'var(--accent-active)',
+                      fontFamily: 'var(--font-mono)',
+                      background: p.category === 'LDAP' ? 'var(--cylab-orange-subtle)' : 'var(--accent-subtle)',
+                      color: p.category === 'LDAP' ? 'var(--cylab-orange)' : 'var(--accent-primary)',
                     }}
                   >
                     {p.category}
                   </span>
-                </div>
-
-                <div>
-                  {p.hasSecretConfigured ? (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--status-success)', fontSize: '11px' }}>
-                      <CheckCircle2 size={12} /> {cs ? 'Uloženo' : 'Stored'}
-                    </span>
-                  ) : (
-                    <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>{cs ? 'Chybí' : 'None'}</span>
-                  )}
                 </div>
 
                 <div>
@@ -301,9 +287,9 @@ export default function IdentitySettingsPage() {
                   {p.category === 'LDAP' && (
                     <>
                       <button type="button" className="btn-ghost" disabled={Boolean(providerBusy)||Boolean(testingId)}
-                        onClick={() => { setEditingLdap(p); setFeedback(null); setIsLdapModalOpen(true); }} aria-label={cs ? `Upravit LDAP · ${p.name}` : `Edit LDAP · ${p.name}`} title={cs ? 'Upravit LDAP' : 'Edit LDAP'}><Pencil size={14} /> {cs ? 'Upravit LDAP' : 'Edit LDAP'}</button>
+                        onClick={() => { setEditingLdap(p); setFeedback(null); setIsLdapModalOpen(true); }} aria-label={cs ? `Upravit LDAP · ${p.name}` : `Edit LDAP · ${p.name}`} title={cs ? 'Upravit LDAP' : 'Edit LDAP'}><Pencil size={14} /> {locale === 'cs' ? 'Upravit' : locale === 'de' ? 'Bearbeiten' : locale === 'pl' ? 'Edytuj' : 'Edit'}</button>
                       <button type="button" className="btn-ghost" disabled={Boolean(providerBusy)||Boolean(testingId)} onClick={() => void handleTest(p.id)} title={cs ? 'Zkontroluje pravidla a formát nastavení' : 'Check configuration and rules'}>
-                        {testingId === p.id ? '…' : (cs ? 'Ověřit konfiguraci' : 'Check settings')}
+                        {testingId === p.id ? '…' : (locale === 'cs' ? 'Ověřit' : locale === 'de' ? 'Prüfen' : locale === 'pl' ? 'Sprawdź' : 'Verify')}
                       </button>
                     </>
                   )}
