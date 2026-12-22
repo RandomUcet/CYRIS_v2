@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { eq, desc, and, inArray, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
@@ -567,11 +567,18 @@ export class InvestigationService {
         ...entities.map(row => ({ id: row.id, type: row.resourceType, title: row.title, identifier: '' })),
       ]);
 
-      const recentActivity = impacts.get('timeline') === 'UNAVAILABLE' ? [] : await this.activityService.getActivityFeed({
-        eventId,
-        resourceId: caseId,
-        limit: 25,
-      }, user);
+      let recentActivity: Awaited<ReturnType<ActivityService['getActivityFeed']>> = [];
+      if (impacts.get('timeline') !== 'UNAVAILABLE') {
+        try {
+          recentActivity = await this.activityService.getActivityFeed({
+            eventId,
+            resourceId: caseId,
+            limit: 25,
+          }, user);
+        } catch (err) {
+          if (!(err instanceof ForbiddenException)) throw err;
+        }
+      }
 
       return {
         case: caseData,

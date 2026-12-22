@@ -204,6 +204,14 @@ export default function CaseDetailPage() {
       const res = await apiClient.getCaseTimeline(caseId);
       if (res.ok && res.data) {
         setTimelineItems(Array.isArray(res.data) ? res.data : (res.data.items ?? []));
+      } else if (res.status === 403) {
+        setTimelineItems([]);
+        setTimelineError(tr(
+          'Nemáte oprávnění zobrazit časovou osu tohoto případu.',
+          'You do not have permission to view this case timeline.',
+          'Sie haben keine Berechtigung, die Zeitachse dieses Falls anzuzeigen.',
+          'Nie masz uprawnień do przeglądania osi czasu tej sprawy.',
+        ));
       } else {
         setTimelineItems([]);
         setTimelineError(res.error || 'Timeline could not be loaded.');

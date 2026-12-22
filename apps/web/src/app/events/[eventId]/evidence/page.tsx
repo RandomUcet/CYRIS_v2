@@ -15,6 +15,7 @@ import { RecordIdentifier, StatusBadge } from '@/components/common/Badges';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getEvidenceDomainCopy } from '@/lib/domain-workspaces-copy';
 import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
@@ -87,6 +88,22 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
   const [typeFilter, setTypeFilter] = useState(() => searchParams.get('type') || '');
   const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
   const [custodyFilter, setCustodyFilter] = useState(() => searchParams.get('custody') || '');
+  const listQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (search.trim()) params.set('q', search.trim());
+    if (typeFilter) params.set('type', typeFilter);
+    if (statusFilter) params.set('status', statusFilter);
+    if (custodyFilter) params.set('custody', custodyFilter);
+    return params.toString();
+  }, [search, typeFilter, statusFilter, custodyFilter]);
+  const { rememberScroll } = useListScrollMemory({
+    userId: currentUser?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'evidence',
+    query: listQuery,
+    ready: !loading && !error,
+  });
 
   useEffect(() => {
     const next = new URLSearchParams(searchParams.toString());
@@ -528,6 +545,7 @@ function EvidenceListWorkspace({ eventId, requestedCaseId }: { eventId: string; 
             if (statusFilter) query.set('status', statusFilter);
             if (custodyFilter) query.set('custody', custodyFilter);
             rememberView({ evidenceId: item.id, query: query.toString() });
+            rememberScroll();
             router.push(`/events/${eventId}/evidence/${item.id}`);
           };
           const tableNode = (

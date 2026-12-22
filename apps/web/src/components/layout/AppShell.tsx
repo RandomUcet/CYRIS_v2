@@ -172,7 +172,7 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
       <div ref={mainColumn} className="workspace-main-column">
         <ViewAsBanner />
         <TopBar menuOpen={mobile && drawer} menuButton={menuButton} onOpenMenu={() => setDrawer(true)} onOpenSearch={() => setIsSearchOpen(true)} breadcrumbs={localBreadcrumbs} />
-        <main id="workspace-main" tabIndex={-1} style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', background: 'var(--bg-canvas)' }}>
+        <main id="workspace-main" tabIndex={-1} className="workspace-main-sheet">
           {currentUser && !isPlatformAdmin && (
             <div className="workspace-help-bar">
               <button type="button" onClick={() => setShowWorkspaceHelp((value) => !value)} aria-expanded={showWorkspaceHelp}>

@@ -46,8 +46,10 @@ export async function checkExconInfrastructure(browser, base) {
     health = 'up';
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await badge.getByText('Provozní', {exact: true}).waitFor();
-    const refresh = page.getByRole('checkbox', {name: 'Živá aktualizace', exact: true});
-    await refresh.uncheck();
+    const refresh = page.getByRole('switch', {name: 'Živá aktualizace', exact: true});
+    assert.equal(await refresh.getAttribute('aria-checked'), 'true');
+    await refresh.click();
+    assert.equal(await refresh.getAttribute('aria-checked'), 'false');
     await page.clock.fastForward(70000);
     await badge.getByText('Stav už není aktuální', {exact: true}).waitFor();
     assert.deepEqual(unexpectedWrites, []);

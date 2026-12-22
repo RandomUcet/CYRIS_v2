@@ -10,7 +10,7 @@ test('globals.css defines :root[data-theme="dark"] with higher specificity, dark
   assert.match(css, /:root\[data-theme="dark"\]\s*\{[\s\S]*color-scheme:\s*dark;/);
   assert.match(css, /:root\[data-theme="dark"\]\s*\{[\s\S]*--status-success:\s*#34d399;/);
   assert.match(css, /:root\[data-theme="dark"\]\s*\{[\s\S]*--status-danger:\s*#f87171;/);
-  assert.match(css, /--btn-primary-bg:\s*#1d6480;/);
+  assert.match(css, /--btn-primary-bg:\s*#b93d0a;/);
   assert.match(css, /button\.btn-primary,\s*a\.btn-primary\s*\{[\s\S]*var\(--btn-primary-bg\)/);
   assert.match(css, /\.topbar-broadcast-trigger\{[^}]*var\(--btn-primary-bg\)/);
   assert.match(css, /\.app-sidebar a:hover\s*\{background:var\(--bg-sidebar-hover\)\}/);

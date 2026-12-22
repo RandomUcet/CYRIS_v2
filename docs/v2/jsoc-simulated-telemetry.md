@@ -46,7 +46,7 @@ monitoring connector, incident detector or source of live health information.
 
 ## Acceptance checklist
 
-The [source investigation acceptance](jsoc-source-acceptance/README.md) records the focused PostgreSQL and browser checks.
+Historical screenshot dumps from the earlier acceptance wave were removed in the 2.7.3 docs cleanup.
 
 - Before applying a new version, back up the isolated Preview DB.
 - Run all migrations on a disposable test database first.

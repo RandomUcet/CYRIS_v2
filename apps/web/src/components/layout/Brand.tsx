@@ -9,6 +9,14 @@ export function CyrisWordmark({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function CylabLogo() {
-  return <img className="cylab-wordmark" src="/brand/cylab.svg" width="94" height="32" alt="CYLAB" />;
+export function CylabLogo({ dark = false }: { dark?: boolean }) {
+  return (
+    <img
+      className="cylab-wordmark"
+      src={dark ? '/brand/cylab-dark.svg' : '/brand/cylab.svg'}
+      width={dark ? 68 : 94}
+      height={dark ? 23 : 32}
+      alt="CYLAB"
+    />
+  );
 }

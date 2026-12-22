@@ -8,6 +8,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { TimelineView } from '@/components/common/TimelineView';
 import { FilterBar } from '@/components/common/FilterBar';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
+import { BinarySwitch } from '@/components/common/BinarySwitch';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { apiClient } from '@/lib/api-client';
 import { Clock, RefreshCw } from 'lucide-react';
@@ -295,11 +296,16 @@ function TimelineWorkspace({ eventId }: { eventId: string }) {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
-              {copy.liveAutoRefresh}
-            </label>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+              <span>{copy.liveAutoRefresh}</span>
+              <BinarySwitch
+                checked={autoRefresh}
+                variant="onOff"
+                label={copy.liveAutoRefresh}
+                onToggle={(next) => setAutoRefresh(next)}
+              />
+            </span>
             <button
               type="button"
               onClick={() => void fetchTimeline()}

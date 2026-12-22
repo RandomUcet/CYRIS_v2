@@ -50,11 +50,11 @@
 .providerToolbar, .providerActions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .providerToolbar { justify-content: space-between; margin-bottom: 1rem; }
 .providerActions { justify-content: flex-end; gap: .35rem; }
-.providerTableHead, .providerRow { display: grid; grid-template-columns: minmax(8rem, 2fr) .7fr .8fr .8fr minmax(11rem, 1.5fr); gap: .45rem; }
+.providerTableHead, .providerRow { display: grid; grid-template-columns: minmax(12rem, 1.8fr) 5.5rem 8.5rem minmax(13rem, auto); gap: .6rem 1rem; align-items: center; }
 .providerRow > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .providerTableHead { display: none; }
-  .providerRow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .providerRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .providerRow > div:first-child, .providerActions { grid-column: 1 / -1; }
   .providerActions { justify-content: flex-start; }
 }

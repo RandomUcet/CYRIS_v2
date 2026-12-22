@@ -119,6 +119,11 @@ export function LdapProviderForm({ provider, onClose, onSaved }: {
         <label>{cs ? 'Heslo servisního účtu' : 'Service account password'}
           <input type="password" autoComplete="new-password" value={password}
             placeholder={provider?.hasSecretConfigured ? (cs ? 'Ponechat uložené heslo' : 'Keep stored password') : undefined} onChange={e => setPassword(e.target.value)} />
+          <small style={{ color: provider?.hasSecretConfigured ? 'var(--status-success)' : 'var(--text-muted)', fontWeight: 500 }}>
+            {provider?.hasSecretConfigured
+              ? (locale === 'cs' ? 'Uložené heslo: nakonfigurováno (hodnota se nezobrazuje).' : locale === 'de' ? 'Gespeichertes Passwort: vorhanden (Wert ausgeblendet).' : locale === 'pl' ? 'Zapisane hasło: skonfigurowane (wartość ukryta).' : 'Stored credential: configured (value hidden).')
+              : (locale === 'cs' ? 'Uložené heslo: není nastaveno.' : locale === 'de' ? 'Gespeichertes Passwort: nicht gesetzt.' : locale === 'pl' ? 'Zapisane hasło: brak.' : 'Stored credential: none configured.')}
+          </small>
         </label>
         <label className={styles.full}>{cs ? 'DN pro hledání uživatelů (Base DN)' : 'User search base DN'}
           <input required value={config.baseDn} onChange={e => field('baseDn', e.target.value)} />

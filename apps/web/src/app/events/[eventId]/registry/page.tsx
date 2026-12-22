@@ -20,6 +20,7 @@ import { getQueueInspectorCopy } from '@/lib/queue-inspector-copy';
 import { DEFAULT_REGISTRY_PAGE_LIMIT, MAX_REGISTRY_PAGE_OFFSET, type RegistryListQueryInput, type RegistryProvenance } from '@cyris/contracts';
 import { parseRegistryOffset, rememberRegistryList } from '@/lib/registry-list-return';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import {
   Database,
@@ -384,6 +385,14 @@ export default function RegistryPage() {
   }, [queryScope]);
 
   const visibleData = loadedScope === queryScope ? dataList : [];
+  const { rememberScroll } = useListScrollMemory({
+    userId: currentUser?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'registry',
+    query: queryScope,
+    ready: !loading && !error && loadedScope === queryScope,
+  });
   const hasActiveFilters = Boolean(
     debouncedSearch || provenanceFilter || (activeTab === 'licences' && (categoryFilter || statusFilter))
   );
@@ -899,6 +908,7 @@ export default function RegistryPage() {
         ) : (() => {
           const selectedRecord = visibleData.find((item) => item.id === selectedId) ?? null;
           const openRegistryRecord = (item: any) => {
+            rememberScroll();
             rememberRegistryList({ eventId, entityType: activeTab, recordId: item.id, accountId: currentUser?.user.id, previewId: viewAs?.id },
               { q: debouncedSearch, provenance: provenanceFilter, offset });
             router.push(`/events/${eventId}/registry/${activeTab}/${item.id}?from=registry`);

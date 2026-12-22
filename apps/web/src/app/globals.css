@@ -3,64 +3,64 @@
 
 :root {
   color-scheme: light;
-  /* Foundations & Surfaces (CYLAB Product Family · Operational Light Canvas) */
-  --bg-canvas: #f5f6f7;
-  --bg-panel: #ffffff;
-  --bg-surface: #f0f2f4;
-  --bg-surface-hover: #e7eaee;
-  --bg-active: #e2edf3;
-  --bg-inset: #fafafa;
+  /* Foundations & Surfaces (CYRIS Signature Balanced · Calm Light Sheet) */
+  --bg-canvas: #f0f0ec;
+  --bg-panel: #fbfbf9;
+  --bg-surface: #ecece7;
+  --bg-surface-hover: #e4e5df;
+  --bg-active: #e4edf0;
+  --bg-inset: #f4f4f0;
 
-  /* CYLAB Graphite Navigation Shell */
-  --cylab-graphite: #313131;
-  --cylab-graphite-elevated: #3b3b3b;
-  --cylab-graphite-hover: #454545;
-  --cylab-graphite-border: #4a4a4a;
+  /* CYLAB Graphite Outer Frame (TopBar + SideNav) */
+  --cylab-graphite: #232422;
+  --cylab-graphite-elevated: #2e302c;
+  --cylab-graphite-hover: #383a36;
+  --cylab-graphite-border: #3d403b;
   --bg-sidebar: var(--cylab-graphite);
   --bg-sidebar-elevated: var(--cylab-graphite-elevated);
   --bg-sidebar-hover: var(--cylab-graphite-hover);
   --border-sidebar: var(--cylab-graphite-border);
-  --text-sidebar: #f3f4f6;
-  --text-sidebar-muted: #b8bec6;
+  --text-sidebar: #e7e7e1;
+  --text-sidebar-muted: #b1b2aa;
 
   /* Borders */
-  --border-subtle: #e7eaee;
-  --border-default: #d9dee5;
-  --border-strong: #b8c1cc;
-  --border-focus: #1e607a;
+  --border-subtle: #e5e6e0;
+  --border-default: #d8d9d3;
+  --border-strong: #b8bab2;
+  --border-focus: #e15c19;
 
   /* Typography Colors */
-  --text-primary: #171a1f;
-  --text-secondary: #4f5966;
-  --text-muted: #667085;
-  --text-dim: #8a94a3;
+  --text-primary: #202320;
+  --text-secondary: #505650;
+  --text-muted: #626862;
+  --text-dim: #737872;
 
-  /* CYRIS Operational Steel-Blue / Petrol Accent */
-  --accent-primary: #1e607a;
-  --accent-hover: #174b60;
-  --accent-subtle: rgba(30, 96, 122, 0.11);
-  --accent-active: #1e607a;
-  --btn-primary-bg: #1e607a;
-  --btn-primary-hover: #174b60;
+  /* CYRIS Petrol Accent (Links & Operational Selection) */
+  --accent-primary: #1d6076;
+  --accent-hover: #15495a;
+  --accent-subtle: rgba(29, 96, 118, 0.11);
+  --accent-active: #1d6076;
 
-  /* CYLAB Brand Orange (Brand Recognition & Primary Actions) */
+  /* CYLAB Brand Orange & Accessible Dark-Orange Primary Action */
   --cylab-orange: #e15c19;
   --cylab-orange-hover: #c94e12;
-  --cylab-orange-subtle: rgba(225, 92, 25, 0.12);
+  --cylab-orange-subtle: rgba(225, 92, 19, 0.12);
+  --btn-primary-bg: #b93d0a;
+  --btn-primary-hover: #9f3307;
 
   /* Status Colors (Strictly Separated from Brand Colors) */
-  --status-success: #10b981;
-  --status-success-bg: rgba(16, 185, 129, 0.12);
-  --status-warning: #f59e0b;
-  --status-warning-bg: rgba(245, 158, 11, 0.12);
-  --status-danger: #ef4444;
-  --status-danger-bg: rgba(239, 68, 68, 0.12);
-  --status-info: #0ea5e9;
-  --status-info-bg: rgba(14, 165, 233, 0.12);
-  --status-restricted: #8b5cf6;
-  --status-restricted-bg: rgba(139, 92, 246, 0.12);
-  --status-neutral: #64748b;
-  --status-neutral-bg: rgba(100, 116, 139, 0.14);
+  --status-success: #16745b;
+  --status-success-bg: rgba(22, 116, 91, 0.11);
+  --status-warning: #a15c07;
+  --status-warning-bg: rgba(217, 119, 6, 0.12);
+  --status-danger: #af342b;
+  --status-danger-bg: rgba(175, 52, 43, 0.11);
+  --status-info: #1d6076;
+  --status-info-bg: rgba(29, 96, 118, 0.11);
+  --status-restricted: #6d28d9;
+  --status-restricted-bg: rgba(109, 40, 217, 0.11);
+  --status-neutral: #5e6560;
+  --status-neutral-bg: rgba(94, 101, 96, 0.12);
 
   /* Typography */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -73,18 +73,18 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --table-row-height: 36px;
+  --table-row-height: 46px;
 
-  /* Radii (Modest & Disciplined) */
+  /* Radii (Disciplined Signature Balanced geometry) */
   --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
 
   /* Layout Dimensions */
-  --nav-width: 210px;
+  --nav-width: 204px;
   --nav-collapsed-width: 52px;
-  --topbar-height: 44px;
-  --inspector-width: 380px;
+  --topbar-height: 54px;
+  --inspector-width: 360px;
 
   /* Institutional Aliases & Disciplined Shadows */
   --color-text-main: var(--text-primary);
@@ -131,45 +131,45 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* CYLAB Graphite Dark Workspace Surfaces */
-  --bg-canvas: #17191c;
-  --bg-panel: #1f2226;
-  --bg-surface: #262a2f;
-  --bg-surface-hover: #2f343b;
-  --bg-active: #24343e;
-  --bg-inset: #131518;
+  /* CYRIS Signature Balanced Dark Workspace Surfaces */
+  --bg-canvas: #252724;
+  --bg-panel: #282a27;
+  --bg-surface: #30342f;
+  --bg-surface-hover: #383d37;
+  --bg-active: #273b42;
+  --bg-inset: #222421;
 
-  --cylab-graphite: #222426;
-  --cylab-graphite-elevated: #2b2e31;
-  --cylab-graphite-hover: #35383c;
-  --cylab-graphite-border: #3c4045;
+  --cylab-graphite: #1c1e1c;
+  --cylab-graphite-elevated: #262926;
+  --cylab-graphite-hover: #323531;
+  --cylab-graphite-border: #383b36;
   --bg-sidebar: var(--cylab-graphite);
   --bg-sidebar-elevated: var(--cylab-graphite-elevated);
   --bg-sidebar-hover: var(--cylab-graphite-hover);
   --border-sidebar: var(--cylab-graphite-border);
-  --text-sidebar: #f1f5f9;
-  --text-sidebar-muted: #a6b0bc;
+  --text-sidebar: #ecece7;
+  --text-sidebar-muted: #a5ada6;
 
-  --border-subtle: #2c3138;
-  --border-default: #353b43;
-  --border-strong: #4a525e;
-  --border-focus: #4ea3c4;
+  --border-subtle: #333732;
+  --border-default: #3d413b;
+  --border-strong: #525750;
+  --border-focus: #e15c19;
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #b8c0cc;
-  --text-muted: #8c96a5;
-  --text-dim: #687382;
+  --text-primary: #efefe9;
+  --text-secondary: #c9cec5;
+  --text-muted: #b0b6ac;
+  --text-dim: #8c948b;
 
-  --accent-primary: #4ea3c4;
-  --accent-hover: #64b5d4;
-  --accent-subtle: rgba(78, 163, 196, 0.16);
-  --accent-active: #4ea3c4;
-  --btn-primary-bg: #1d6480;
-  --btn-primary-hover: #26799a;
+  --accent-primary: #8cc9da;
+  --accent-hover: #a8dae8;
+  --accent-subtle: rgba(140, 201, 218, 0.14);
+  --accent-active: #8cc9da;
+  --btn-primary-bg: #b93d0a;
+  --btn-primary-hover: #cf4810;
 
-  --cylab-orange: #e86a2c;
+  --cylab-orange: #e15c19;
   --cylab-orange-hover: #f27b40;
-  --cylab-orange-subtle: rgba(232, 106, 44, 0.16);
+  --cylab-orange-subtle: rgba(225, 92, 19, 0.18);
 
   /* Accessible Dark Status Colors */
   --status-success: #34d399;
@@ -178,12 +178,12 @@
   --status-warning-bg: rgba(251, 191, 36, 0.16);
   --status-danger: #f87171;
   --status-danger-bg: rgba(248, 113, 113, 0.16);
-  --status-info: #38bdf8;
-  --status-info-bg: rgba(56, 189, 248, 0.16);
-  --status-restricted: #a78bfa;
+  --status-info: #8cc9da;
+  --status-info-bg: rgba(140, 201, 218, 0.16);
+  --status-restricted: #c4b5fd;
   --status-restricted-bg: rgba(167, 139, 250, 0.16);
-  --status-neutral: #94a3b8;
-  --status-neutral-bg: rgba(148, 163, 184, 0.18);
+  --status-neutral: #a5ada6;
+  --status-neutral-bg: rgba(165, 173, 166, 0.18);
 
   --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.36);
   --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.48);
@@ -587,7 +587,16 @@
   --bg-active: #424242;
 }
 
-.app-topbar { color: var(--text-primary); }
+.app-topbar {
+  background: var(--bg-sidebar);
+  color: var(--text-sidebar);
+  border-bottom: 1px solid var(--border-sidebar);
+  --topbar-text-primary: var(--text-sidebar);
+  --topbar-text-secondary: #c9cbc3;
+  --topbar-border: #4b4e47;
+  --topbar-surface: var(--bg-sidebar-elevated);
+  --topbar-surface-hover: var(--bg-sidebar-hover);
+}
 
 html, body {
   height: 100%;
@@ -667,12 +676,20 @@ a.btn-primary {
   background-color: var(--btn-primary-bg);
   border-color: var(--btn-primary-bg);
   color: #ffffff;
+  border-radius: 0;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  padding-inline: 13px;
 }
 button.btn-primary:hover:not(:disabled),
 a.btn-primary:hover {
   background-color: var(--btn-primary-hover);
   border-color: var(--btn-primary-hover);
   text-decoration: none;
+}
+button.btn-primary:focus-visible,
+a.btn-primary:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -3px;
 }
 
 button.btn-danger {
@@ -1816,18 +1833,140 @@ a.my-work-item { color: inherit; text-decoration: none; }
   height: 100dvh;
   width: 100%;
   overflow: hidden;
+  background: var(--bg-sidebar);
 }
 
 .workspace-main-column {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--bg-sidebar);
+}
+
+/* Preserve Signature Balanced chamfered sheet corners without putting clip-path
+   on the scrolling container (clip-path creates a stacking context that traps
+   position:fixed modals inside <main> below .app-topbar at z-index: 80). */
+.workspace-main-column::before,
+.workspace-main-column::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  width: 13px;
+  height: 13px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.workspace-main-column::before {
+  top: var(--topbar-height);
+  background: linear-gradient(
+    135deg,
+    var(--bg-sidebar) 0 49%,
+    var(--cylab-orange) 49% calc(49% + 2.2px),
+    transparent calc(49% + 2.2px)
+  );
+}
+
+.workspace-shell:has(.preview-banner) .workspace-main-column::before {
+  display: none;
+}
+
+.workspace-main-column::after {
+  bottom: 8px;
+  background: linear-gradient(
+    45deg,
+    var(--bg-sidebar) 0 50%,
+    transparent 50%
+  );
+}
+
+.workspace-main-sheet {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  margin: 0 8px 8px 0;
+  border-top: 2px solid var(--cylab-orange);
+}
+
+.workspace-page-header {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 18px 22px 15px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--bg-panel);
+}
+
+.workspace-page-header::after {
+  content: '';
+  position: absolute;
+  left: 22px;
+  bottom: -1px;
+  width: 40px;
+  height: 5px;
+  background: var(--cylab-orange);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+  pointer-events: none;
+}
+
+.workspace-page-header h1 {
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  margin: 0;
 }
 
 .workspace-shell .app-sidebar {
   height: 100%!important;
+  border-right: 0!important;
+}
+
+.record-tab-btn.active {
+  position: relative;
+  color: var(--text-primary)!important;
+  border-bottom-color: transparent!important;
+  font-weight: 650!important;
+}
+.record-tab-btn.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--cylab-orange);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 100%, 0 100%);
+}
+
+@media (max-width: 700px) {
+  .workspace-main-column::before,
+  .workspace-main-column::after {
+    display: none;
+  }
+  .workspace-main-sheet {
+    margin: 0 4px 4px;
+  }
+  .workspace-page-header {
+    padding: 14px 14px 12px;
+  }
+  .workspace-page-header::after {
+    left: 14px;
+  }
+  .workspace-page-header h1 {
+    font-size: 22px;
+  }
 }
 
 .nav-toggle,.mobile-nav-trigger {
