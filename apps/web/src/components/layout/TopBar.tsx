@@ -86,8 +86,6 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
         className={`app-topbar ${styles.bar}`}
         style={{
           height: 'var(--topbar-height)',
-          background: 'var(--bg-panel)',
-          borderBottom: '1px solid var(--border-default)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -144,7 +142,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
                   height: '28px',
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 'var(--radius-xs)',
-                  color: 'var(--text-primary)',
+                  color: 'var(--text-sidebar)',
                   fontSize: '10px',
                   fontWeight: 700,
                   textDecoration: 'none',
@@ -190,12 +188,9 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
               alignItems: 'center',
               gap: '8px',
               padding: '3px 10px',
-              height: '28px',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
+              height: '30px',
               borderRadius: 'var(--radius-xs)',
-              color: 'var(--text-secondary)',
-              fontSize: '11px',
+              fontSize: '11.5px',
               cursor: 'pointer',
             }}
           >

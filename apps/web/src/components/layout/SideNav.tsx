@@ -1,6 +1,7 @@
 'use client';
 
-import { CyrisWordmark } from './Brand';
+import { CylabLogo, CyrisWordmark } from './Brand';
+import { SidebarArtwork } from './SignInArtwork';
 import styles from './SideNav.module.css';
 import React, { useState } from 'react';
 import { canOpenOperationControl, isPrivateControlShortcut } from '@/lib/operation-control-navigation';
@@ -235,25 +236,13 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px',
-                  padding: collapsed ? '9px 0' : '7px 10px',
+                  padding: collapsed ? '9px 0' : '7px 10px 7px 14px',
                   justifyContent: collapsed ? 'center' : 'flex-start',
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
-                  borderLeft: isActive ? '2px solid var(--accent-active)' : '2px solid transparent',
-                  borderRadius:3,minHeight:36,
-                  fontSize: '13px',
-                  fontWeight: isActive ? 600 : 500,
-                  transition: 'background-color 0.1s ease, color 0.1s ease',
+                  fontSize: '12.5px',
                   textDecoration: 'none',
                 }}
               >
-                <span
-                  style={{
-                    color: isActive ? 'var(--accent-active)' : 'var(--text-muted)',
-                    display: 'flex',
-                    alignItems: 'center',
-                  }}
-                >
+                <span className={styles.navIcon}>
                   {renderIcon(item.iconKey)}
                 </span>
                 {!collapsed && (
@@ -349,9 +338,11 @@ export function SideNav({ collapsed, mobile, onNavigate, onToggleCollapse }: Sid
         </div>
       </div>
 
+      {!collapsed && <div className={styles.sideArt} aria-hidden="true"><SidebarArtwork className={styles.sideArtSvg} /></div>}
+
       {!collapsed && <footer className={styles.footer}>
-        <span>CzechCybertron · CYLAB</span>
-        <small title="CYRIS build version">{process.env.NEXT_PUBLIC_CYRIS_VERSION || 'v2'}</small>
+        <CylabLogo dark />
+        <small title="CYRIS build version">v{(process.env.NEXT_PUBLIC_CYRIS_VERSION || '2').replace(/^v/, '')}</small>
       </footer>}
     </nav>
   );

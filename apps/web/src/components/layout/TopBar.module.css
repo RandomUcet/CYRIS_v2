@@ -1,19 +1,31 @@
-/* Local presentation only; leave AppShell and global runtime CSS to PR #90. */
-.bar{gap:12px;min-width:0}
-.bar :global(.workspace-topbar-context){gap:8px;min-width:0}
+/* CYRIS Signature Balanced graphite topbar */
+.bar{gap:12px;min-width:0;background:var(--bg-sidebar);color:var(--text-sidebar);border-bottom:0}
+.bar :global(.workspace-topbar-context){gap:10px;min-width:0}
 .bar :global(.workspace-topbar-actions){gap:8px}
-.bar :is(.event,.readiness,.search,.account,.broadcast){min-height:34px!important;border-radius:3px!important;font-size:12px!important}
-.bar .event{min-width:0;flex-shrink:1!important;max-width:100%;gap:6px!important}
-.bar .event :global(.workspace-event-name){min-width:0;max-width:220px}
+.bar :global(.workspace-breadcrumbs){color:var(--text-sidebar-muted);font-family:var(--font-mono);font-size:10.5px;letter-spacing:.04em;text-transform:uppercase}
+.bar :global(.workspace-breadcrumbs) a{color:var(--text-sidebar-muted)!important}
+.bar :global(.workspace-breadcrumbs) span{color:var(--text-sidebar)!important}
+.bar :is(.event,.readiness,.search,.account,.broadcast){min-height:32px!important;border-radius:2px!important;font-size:12px!important}
+.bar .event{position:relative;min-width:0;flex-shrink:1!important;max-width:100%;gap:7px!important;padding-inline:12px!important;margin-inline-start:6px;background:transparent!important;border-color:transparent!important;color:var(--text-sidebar)!important}
+.bar .event::before{content:'';position:absolute;left:0;top:5px;bottom:5px;width:2px;background:#787a72;transform:skew(-32deg)}
+.bar .event:hover{background:var(--bg-sidebar-hover)!important;border-color:transparent!important}
+.bar .event :global(.workspace-event-name){min-width:0;max-width:220px;font-weight:600;color:var(--text-sidebar)}
 .bar .event :global(.badge){flex-shrink:0}
-.bar .readiness{font-weight:650!important;flex-shrink:0;border-color:transparent!important}
+.bar .readiness{font-weight:650!important;flex-shrink:0;border-color:rgba(255,255,255,.16)!important;background:var(--bg-sidebar-elevated)!important;color:var(--text-sidebar)!important}
 .signal{width:8px;height:8px;flex-shrink:0;border-radius:50%;border:1px solid currentColor}
 .readiness[data-stale=true]{border-color:var(--status-warning)!important}
-.bar .search{min-width:0;background:var(--bg-surface)!important}
-.bar .search kbd{color:var(--text-muted)}
+.bar .search{min-width:0;background:var(--bg-sidebar-elevated)!important;border:1px solid var(--border-sidebar)!important;color:var(--text-sidebar-muted)!important}
+.bar .search:hover{background:var(--bg-sidebar-hover)!important;color:var(--text-sidebar)!important}
+.bar .search kbd{color:var(--text-sidebar-muted);border-color:var(--border-sidebar);background:var(--bg-sidebar)}
+.bar .account{background:var(--bg-sidebar-elevated)!important;border:1px solid #525650!important;color:var(--text-sidebar)!important;clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px);padding-inline:10px!important}
+.bar .account:hover{background:var(--bg-sidebar-hover)!important}
+.bar :global(.workspace-user-menu){color:var(--text-primary)}
+.bar :global(.topbar-broadcast-trigger){background:var(--btn-primary-bg)!important;border-color:var(--btn-primary-bg)!important;color:#fff!important;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);padding-inline:11px!important}
+.bar :global(.topbar-broadcast-trigger:hover){background:var(--btn-primary-hover)!important}
+.bar :global(.mobile-nav-trigger){color:var(--text-sidebar)}
 @media(max-width:1250px){.bar :global(.workspace-breadcrumbs){display:none}.bar .event :global(.workspace-event-name){max-width:155px}}
 @media(max-width:900px){.bar .search>span,.bar .search>kbd,.bar .broadcast>span{display:none}.bar .search,.bar .broadcast{min-width:34px;justify-content:center;padding-inline:8px!important}.bar .event :global(.workspace-event-name){max-width:140px}}
-@media(max-width:700px){.bar{height:auto!important;min-height:var(--topbar-height);flex-wrap:wrap;gap:4px;padding-block:6px!important}.bar :global(.workspace-topbar-context){flex:1 1 100%;overflow:visible;justify-content:flex-start}.bar :global(.workspace-topbar-actions){flex:1 1 100%;justify-content:flex-end;gap:6px}.bar .event :global(.workspace-event-name){max-width:none}.bar .event :global(.status-badge){display:inline-flex!important}.bar :is(.event,.readiness,.search,.account,.broadcast){min-height:44px!important}.bar .account :global(.workspace-user-name){display:inline!important;max-width:110px}.bar .event :global(.badge){font-size:10px}}
+@media(max-width:700px){.bar{height:auto!important;min-height:var(--topbar-height);flex-wrap:wrap;gap:4px;padding-block:6px!important}.bar .event::before{display:none}.bar .event{margin-inline-start:0;padding-inline:8px!important}.bar :global(.workspace-topbar-context){flex:1 1 100%;overflow:visible;justify-content:flex-start}.bar :global(.workspace-topbar-actions){flex:1 1 100%;justify-content:flex-end;gap:6px}.bar .event :global(.workspace-event-name){max-width:none}.bar .event :global(.status-badge){display:inline-flex!important}.bar :is(.event,.readiness,.search,.account,.broadcast){min-height:44px!important}.bar .account :global(.workspace-user-name){display:inline!important;max-width:110px}.bar .event :global(.badge){font-size:10px}}
 @media(max-width:380px){.bar .account :global(.workspace-user-name){display:none!important}}
 
 /* Keep exercise state and readiness visible even when the name is long. */
