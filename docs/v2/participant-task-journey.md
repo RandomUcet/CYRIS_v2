@@ -6,13 +6,7 @@ The task detail highlights the next authorized action and shows the requesting t
 
 ## Browser evidence
 
-| View | v2.6.0 | Recovery |
-| --- | --- | --- |
-| Team work page 2, desktop | [Before](participant-task-journey/before-queue-1440.png) | [After](participant-task-journey/after-queue-1440.png) |
-| Team work page 2, phone | [Before](participant-task-journey/before-queue-390.png) | [After](participant-task-journey/after-queue-390.png) |
-| Assigned task, desktop | [Before](participant-task-journey/before-detail-1440.png) | [After](participant-task-journey/after-detail-1440.png) |
-| Assigned task, phone | [Before](participant-task-journey/before-detail-390.png) | [After](participant-task-journey/after-detail-390.png) |
-| Requester opens the completed task | | [Desktop](participant-task-journey/requester-result-1440.png) · [Phone](participant-task-journey/requester-result-390.png) |
+Historical before/after screenshots for this acceptance wave were removed during the 2.7.3 documentation cleanup.
 
 Headless Chromium ran against a real isolated Next.js, API and worker stack, with PostgreSQL 17.12, Redis 7, Typesense 27.1, the pinned S3-compatible Silo image and Mailpit capture. All accounts, tasks, results and linked records are synthetic. Health readiness returned 200 with all five dependencies up.
 
@@ -28,4 +22,3 @@ Headless Chromium ran against a real isolated Next.js, API and worker stack, wit
 4. Run `node scripts/participant-task-journey.mjs` against the branch web on port 3000. It changes the synthetic task state. To repeat the full journey, start with a fresh fixture database.
 5. The URL-state regression tests run with `pnpm exec tsx --test apps/web/src/lib/my-work-location.test.ts`. Authorization and scope integration tests live in `apps/api/src/regression/tasks-authorization.test.ts`.
 
-Broader route and role acceptance remains tracked in the [product recovery ledger](product-recovery-ledger.md).

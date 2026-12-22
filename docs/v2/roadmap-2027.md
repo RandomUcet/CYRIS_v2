@@ -2,7 +2,7 @@
 
 This backlog covers CzechCybertron exercise preparation, participant work, EXCON and after-action review across releases. PostgreSQL owns the records, Typesense holds search projections, S3 stores files, Redis handles queues and sessions, and CYRIS accesses Spark through its gateway. Preserve event, role and unit boundaries, Argon2id, explicit migrations and the cyrisctl/systemd/GHCR update and recovery path. EXCON controls disclosure to participants. Organizers must be able to distinguish exercise effects from platform incidents.
 
-The published v2.6.0 baseline and current product-recovery delivery order are tracked in the [product recovery ledger](product-recovery-ledger.md). The milestones below retain their historical context.
+The milestones below retain their historical context.
 
 Published baseline on 28 November 2026 was [v2.5.2](https://github.com/RandomUcet/CYRIS_v2/releases/tag/v2.5.2). The [2.5.3 candidate](https://github.com/RandomUcet/CYRIS_v2/pull/55) has a frozen scope. Use its [publication criteria](../releases/2.5.3.md) and the [delivery ledger](delivery-ledger.md) for per-gate evidence, integration and publication. A passing test in a disposable installation establishes only the behavior it exercised.
 
@@ -13,7 +13,7 @@ Published baseline on 28 November 2026 was [v2.5.2](https://github.com/RandomUce
 | UX-01 | P1 | Entire sidebar, singleton groups, locale consistency, spacing, accessibility, desktop/mobile/light/dark, CYRIS/CYLAB/version branding. Search/filter added; acceptance pending. |
 | UX-02 | P1 | UUID-free operational references: audit names and record labels, pickers for all medical/legal/court/evidence/forensic/task/simulation/admin forms, clear technical details only. Review old embedded panels too. |
 | UX-03 | P1 | EXCON and presentation rework, compact meaningful status, no Zabbix-style visual clutter, role-specific workspaces, module availability, notification center, broken form/layout and unsaved-record handling. Actual browser screenshots required. |
-| UX-05 | P1 | 17 operator screenshots from deployed v2.5.5: functional request lifecycle P0, locale consistency, width/density, permissions and empty states. [Acceptance backlog](operator-screenshot-acceptance-2.5.5.md) |
+| UX-05 | P1 | 17 operator screenshots from deployed v2.5.5: functional request lifecycle P0, locale consistency, width/density, permissions and empty states. |
 | UX-04 | P2 | Multitasking: reusable inspectors, preserving form drafts, cross-record navigation, graph and timeline with actionable relationships. |
 | AI-01 | P1 | Verify real DGX Spark inference, timeout, JSON mode, admission, throughput, FAST/DETAILED quality and scenario publication separately; no silent fallback. Fix long-running/minimum data generation with evidence. |
 | AI-02 | P1 | Contextual Architect: blueprint to coherent people/orgs/locations/assets, media/photos, relations, permits and documents; reviewed phased injects/teams implemented, improve actual context and preparation workflows. |
