@@ -11,6 +11,7 @@ import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/commo
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { getIncidentsCopy } from '@/lib/investigation-copy';
 import { useIncidentView } from './incident-view';
@@ -27,7 +28,7 @@ export default function IncidentsListPage() {
   const { rememberView } = useIncidentView();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { hasPermission, viewAs } = useAuth();
+  const { currentUser, hasPermission, viewAs } = useAuth();
   const { formatTime, t, locale } = usePreferences();
   const copy = getIncidentsCopy(locale);
 
@@ -42,6 +43,21 @@ export default function IncidentsListPage() {
   const [priorityFilter, setPriorityFilter] = useState<string>(() => {
     const parsed = IncidentPrioritySchema.safeParse(searchParams.get('priority'));
     return parsed.success ? parsed.data : '';
+  });
+  const listQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (search.trim()) params.set('q', search.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (priorityFilter) params.set('priority', priorityFilter);
+    return params.toString();
+  }, [search, statusFilter, priorityFilter]);
+  const { rememberScroll } = useListScrollMemory({
+    userId: currentUser?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'incidents',
+    query: listQuery,
+    ready: !loading && !error,
   });
 
   useEffect(() => {
@@ -339,6 +355,7 @@ export default function IncidentsListPage() {
                 if (statusFilter) query.set('status', statusFilter);
                 if (priorityFilter) query.set('priority', priorityFilter);
                 rememberView({ incidentId: item.id, query: query.toString() });
+                rememberScroll();
                 router.push(`/events/${eventId}/incidents/${item.id}`);
               }}
               emptyMessage={copy.emptyFiltered}

@@ -14,6 +14,7 @@ import { RecordIdentifier, StatusBadge, PriorityBadge } from '@/components/commo
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { caseSearchTerms, matchesCaseSearch } from '@/lib/case-list-search';
 import { CASE_LIST_SEARCH_MAX, caseHrefFromList, caseListParams } from '@/lib/case-list-location';
@@ -46,7 +47,7 @@ export default function CasesPage() {
 function CasesWorkspace({ eventId }: { eventId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { hasPermission, viewAs } = useAuth();
+  const { currentUser, hasPermission, viewAs } = useAuth();
   const { formatDate, locale } = usePreferences();
   const copy = getCasesCopy(locale);
 
@@ -63,6 +64,15 @@ function CasesWorkspace({ eventId }: { eventId: string }) {
   const [priorityFilter, setPriorityFilter] = useState(() => initialFilters.get('priority') || '');
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('selected'));
   const qCopy = getQueueInspectorCopy(locale);
+  const listQuery = caseListParams({ q: search, status: statusFilter, priority: priorityFilter }).toString();
+  const { rememberScroll } = useListScrollMemory({
+    userId: currentUser?.user.id,
+    viewAsId: viewAs?.id,
+    eventId,
+    listKey: 'cases',
+    query: listQuery,
+    ready: listCurrent,
+  });
   const caseHref = (id: string) => caseHrefFromList(eventId, id, { q: search, status: statusFilter, priority: priorityFilter });
 
   useEffect(() => {
@@ -375,12 +385,12 @@ function CasesWorkspace({ eventId }: { eventId: string }) {
                 onRowSelect={(item) => {
                   if (selectedId) setSelectedId(item.id);
                 }}
-                onRowClick={(item) => router.push(caseHref(item.id))}
+                onRowClick={(item) => { rememberScroll(); router.push(caseHref(item.id)); }}
                 compact={{
                   label: copy.title,
                   renderRow: item => (
                     <article className={styles.caseEntry}>
-                      <Link href={caseHref(item.id)} className={styles.caseLink}>
+                      <Link href={caseHref(item.id)} onClick={rememberScroll} className={styles.caseLink}>
                         <RecordIdentifier id={item.caseNumber || '—'} prefix="" />
                         <strong>{item.title}</strong>
                       </Link>
