@@ -197,3 +197,7 @@ pnpm admin:create
 * Uses `argon2id` hashing.
 * Assigns the built-in `platform-admin` role.
 * Safe against duplicates: running repeatedly with the same email will gracefully report that the administrator already exists.
+
+## 10. Custom Team Provisioning & Access Verification (2.7.4)
+
+Administrators can provision a custom team (arbitrary slug, agendas, custom/cloned roles, and member assignments) atomically via `POST /events/:eventId/units/provision` and inspect effective server-side decisions via `POST /events/:eventId/authorization/check` and `GET /events/:eventId/authorization/effective/:userId`. Operator walkthrough: [Jak vytvořit tým a ověřit přístup](../prirucka-spravce.md#jak-vytvořit-tým-a-ověřit-přístup).
