@@ -647,7 +647,7 @@ export default function AdminUsersPage() {
             </button>
           )}
         </div>
-        {tab === 'ldap' && (
+        {(tab === 'participants' || tab === 'ldap') && (
           <div className="roster-toolbar">
             <label className="roster-event-label">
               {copy.operationLabel}
