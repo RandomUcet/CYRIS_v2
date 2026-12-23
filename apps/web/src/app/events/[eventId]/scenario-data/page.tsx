@@ -12,7 +12,7 @@ import type {
 } from '@cyris/contracts';
 import { AppShell } from '@/components/layout/AppShell';
 import { apiClient } from '@/lib/api-client';
-import { createDraftPollHealth, draftProgress, formatElapsed, scenarioBatchHistoryStatus, scenarioHistoryMatches } from '@/lib/scenario-draft-progress';
+import { createDraftPollHealth, draftProgress, estimateRemainingSeconds, formatElapsed, scenarioBatchHistoryStatus, scenarioHistoryMatches } from '@/lib/scenario-draft-progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import styles from './scenario-data.module.css';
@@ -636,6 +636,11 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                           {draft.strategy ? ` · ${draft.strategy === 'FAST' ? copy.strategyFastBadge : copy.strategyDetailedBadge}` : ''}
                         </span>
                       )}
+                      {draft?.generation?.phase && (
+                        <span className={styles.badge}>
+                          {copy.phaseLabel}: {copy.phases[draft.generation.phase] ?? draft.generation.phase}
+                        </span>
+                      )}
                       {draft?.generation && (
                         <span className={badgeClassForState(draft.generation.state)} role="status">
                           {jobStateName(draft.generation.state)}
@@ -709,14 +714,28 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                             ? copy.fastProgressNote
                             : copy.detailedProgressNote}
                         </span>
-                        {draft?.generation && (
-                          <>
-                            <span>{copy.attemptsLabel}: {draft.generation.attempts}</span>
-                            <span>
-                              {copy.updatedLabel}: {new Date(draft.generation.updatedAt).toLocaleTimeString(activeLocale)}
-                            </span>
-                          </>
-                        )}
+                        {draft?.generation && (() => {
+                          const lastProg = draft.generation.lastProgressAt ?? draft.generation.updatedAt;
+                          const eta = estimateRemainingSeconds({
+                            activeJob,
+                            strategy: draft.strategy ?? sparkStrategy,
+                            prepared: progress?.prepared ?? draft.prepared ?? 0,
+                            expected: progress?.expected ?? total(draft.configuration),
+                            completedWaves: draft.generation.completedWaves,
+                            metrics: draft.generation.metrics,
+                          });
+                          return (
+                            <>
+                              <span>{copy.attemptsLabel}: {draft.generation.attempts}</span>
+                              <span>
+                                {copy.lastProgressLabel}: {new Date(lastProg).toLocaleTimeString(activeLocale)}
+                              </span>
+                              {eta !== null && (
+                                <span>{copy.etaLabel}: ~{formatElapsed(eta)}</span>
+                              )}
+                            </>
+                          );
+                        })()}
                         {generating && (
                           <span>{copy.elapsedAttempt}: {formatElapsed(elapsed)} · {copy.submittingJob}</span>
                         )}
@@ -725,7 +744,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                         const m = draft.generation.metrics;
                         const seconds = (ms: number) => (ms / 1000).toLocaleString(activeLocale, { maximumFractionDigits: 1 }) + ' s';
                         return (
-                          <>
+                          <details className={styles.seedDetails}>
+                            <summary>{copy.metricsDetailsSummary}</summary>
                             <div className={styles.metaRow}>
                               <span>{copy.generationWaves}: {m.waves}</span>
                               <span>{copy.generationCalls}: {m.inferenceCalls}</span>
@@ -738,7 +758,7 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                               <span>{copy.generationInference}: {seconds(m.inferenceMs)}</span>
                               <span>{copy.generationProcessing}: {seconds(m.validationMs + m.dbWriteMs)}</span>
                             </div>
-                          </>
+                          </details>
                         );
                       })()}
                       {(generating || activeJob) && (draft?.strategy ?? sparkStrategy) === 'FAST' && (
@@ -755,7 +775,8 @@ function ScenarioDataWorkspace({ eventId }: { eventId: string }) {
                       )}
                       {draft?.generation?.error && (
                         <p className={styles.alertBox} role="alert">
-                          {copy.generationErrors[draft.generation.error] ?? draft.generation.error}
+                          <strong>{copy.generationErrors[draft.generation.error] ?? draft.generation.error}</strong>
+                          {copy.errorHints[draft.generation.error] ? ` — ${copy.errorHints[draft.generation.error]}` : ''}
                         </p>
                       )}
                     </>

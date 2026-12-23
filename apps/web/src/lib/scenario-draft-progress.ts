@@ -36,6 +36,37 @@ export function scenarioBatchHistoryStatus(batch: { status: string; generation?:
   return batch.status;
 }
 
+/**
+ * Conservative ETA estimate strictly gated on at least 2 completed server waves
+ * and actual positive progress. Returns null during FAST mode, startup, or
+ * wave 0/1 so the UI never displays fabricated remaining times.
+ */
+export function estimateRemainingSeconds(input: {
+  activeJob: boolean;
+  strategy?: 'FAST' | 'DETAILED';
+  prepared: number;
+  expected: number;
+  completedWaves?: number;
+  metrics?: { inferenceMs?: number; validationMs?: number; dbWriteMs?: number; queueWaitMs?: number; admissionMs?: number; waves?: number; peakConcurrency?: number };
+}): number | null {
+  if (!input.activeJob || input.strategy === 'FAST') return null;
+  const waves = input.completedWaves ?? input.metrics?.waves ?? 0;
+  if (waves < 2 || input.prepared <= 0 || input.prepared >= input.expected) return null;
+  const m = input.metrics;
+  if (!m) return null;
+  const concurrency = Math.max(1, m.peakConcurrency ?? 1);
+  // Approximate wall work from parallelized inference plus serial overhead
+  const estElapsedMs =
+    ((m.inferenceMs ?? 0) + (m.admissionMs ?? 0)) / concurrency +
+    (m.validationMs ?? 0) +
+    (m.dbWriteMs ?? 0) +
+    (m.queueWaitMs ?? 0);
+  if (!Number.isFinite(estElapsedMs) || estElapsedMs <= 0) return null;
+  const msPerRecord = estElapsedMs / input.prepared;
+  const remaining = Math.round(((input.expected - input.prepared) * msPerRecord) / 1000);
+  return Number.isFinite(remaining) && remaining > 0 ? remaining : null;
+}
+
 /** Match the operator's query against existing history fields, never changing stored content. */
 export function scenarioHistoryMatches(
   batch: { identifier: string; brief?: string | null; source?: string | null; seed?: number | null },

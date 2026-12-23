@@ -1,4 +1,4 @@
-import { generationView,isLive,queuedGeneration,type GenerationJob } from './scenario-generation-state.js';
+import { generationView,isLive,queuedGeneration,type GenerationJob,type GenerationPhase } from './scenario-generation-state.js';
 import {
   MIN_ADAPTIVE_PAGE_SIZE,
   adaptiveMaxTokens,
@@ -105,6 +105,11 @@ const batchPreview = {
       select jsonb_object_agg(kind, jsonb_path_query_array(entries, '$[0 to 3]'))
       from jsonb_each(${configuration}->'rows') as draft_rows(kind, entries)
     )) else '{}'::jsonb end`,
+};
+
+export type ScenarioRunCache = {
+  eventMeta?: { name: string; timezone: string; locale: string; startsAt: Date | null };
+  existingNames?: Set<string>;
 };
 
 @Injectable()
@@ -463,11 +468,12 @@ export class ScenarioDataService {
     expected: number,
     user: AuthenticatedUser,
     claimToken: string,
-    options?: { maxConcurrency?: number; maxPageSize?: number; adaptivePageSize?: number }
+    options?: { maxConcurrency?: number; maxPageSize?: number; adaptivePageSize?: number; runCache?: ScenarioRunCache }
   ): Promise<{
     batch: ScenarioDataBatchResponse;
     metrics: ScenarioGenerationMetrics;
     adaptivePageSize?: number;
+    phase?: GenerationPhase;
     complete: boolean;
     error?: HttpException | InferenceError;
   }> {
@@ -530,12 +536,15 @@ export class ScenarioDataService {
       const links = fastDraftLinks(world);
       const writeStart = performance.now();
       const [saved] = await db.update(scenarioDataBatches).set({
-        configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({ rows: world, draftLinks: links, prepared: targetTotal })}::jsonb`,
+        configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({rows:world,draftLinks:links,prepared:targetTotal})}::jsonb`,
       }).where(and(scope, eq(scenarioDataBatches.status, 'DRAFT'),
-        sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning();
+        sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning({
+          ...getTableColumns(scenarioDataBatches),
+          configuration: sql<Settings>`${scenarioDataBatches.configuration} - array['rows', 'draftLinks']::text[]`,
+        });
       metrics.dbWriteMs = Math.round(performance.now() - writeStart);
       const resolved = saved ? this.response(saved) : await this.get(eventId, batchId, user);
-      return { batch: resolved, metrics, adaptivePageSize: options?.adaptivePageSize, complete: resolved.prepared === targetTotal };
+      return { batch: resolved, metrics, adaptivePageSize: options?.adaptivePageSize, phase: 'BLUEPRINT' as GenerationPhase, complete: resolved.prepared === targetTotal };
     }
 
     const tuning = readScenarioTuning();
@@ -572,11 +581,27 @@ export class ScenarioDataService {
       };
     }
 
+    const runCache = options?.runCache;
     const needsPersons = tasks.some(task => task.kind === 'persons');
-    const [[event], taken] = await Promise.all([
-      db.select({ name: events.name, timezone: events.defaultTimezone, locale: events.defaultLocale, startsAt: events.startsAt }).from(events).where(eq(events.id, eventId)),
-      needsPersons ? this.existingNames(eventId) : Promise.resolve(new Set<string>()),
+    const wavePhase: GenerationPhase = tasks.some(t => t.kind === 'locations')
+      ? 'LOCATIONS'
+      : tasks.some(t => t.kind === 'organisations' || t.kind === 'vehicles' || t.kind === 'devices')
+        ? 'ENTITIES'
+        : needsPersons
+          ? 'PERSONS'
+          : 'WEAPONS';
+    const [eventRows, takenRaw] = await Promise.all([
+      runCache?.eventMeta
+        ? Promise.resolve([runCache.eventMeta])
+        : db.select({ name: events.name, timezone: events.defaultTimezone, locale: events.defaultLocale, startsAt: events.startsAt }).from(events).where(eq(events.id, eventId)),
+      needsPersons
+        ? (runCache?.existingNames ? Promise.resolve(runCache.existingNames) : this.existingNames(eventId))
+        : Promise.resolve(new Set<string>()),
     ]);
+    const event = eventRows[0];
+    if (runCache && event && !runCache.eventMeta) runCache.eventMeta = event;
+    const taken = takenRaw;
+    if (runCache && needsPersons && !runCache.existingNames) runCache.existingNames = taken;
     if (needsPersons) {
       for (const person of conf.rows.persons) taken.add(nameKey(fullName(person)));
     }
@@ -757,6 +782,7 @@ export class ScenarioDataService {
         batch: this.response(batch),
         metrics,
         adaptivePageSize: nextAdaptivePageSize,
+        phase: wavePhase,
         complete: false,
         error,
       };
@@ -768,7 +794,10 @@ export class ScenarioDataService {
     const [saved] = await db.update(scenarioDataBatches).set({
       configuration: sql`${scenarioDataBatches.configuration} || ${JSON.stringify({ rows: updated, draftLinks, prepared: nextPrepared })}::jsonb`,
     }).where(and(scope, eq(scenarioDataBatches.status, 'DRAFT'),
-      sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning();
+      sql`(${scenarioDataBatches.configuration}->>'prepared')::int = ${expected}`, fence)).returning({
+        ...getTableColumns(scenarioDataBatches),
+        configuration: sql<Settings>`${scenarioDataBatches.configuration} - array['rows', 'draftLinks']::text[]`,
+      });
     metrics.dbWriteMs = Math.round(performance.now() - writeStart);
 
     const resolved = saved ? this.response(saved) : await this.get(eventId, batchId, user);
@@ -776,6 +805,7 @@ export class ScenarioDataService {
       batch: resolved,
       metrics,
       adaptivePageSize: nextAdaptivePageSize,
+      phase: wavePhase,
       complete: (resolved.prepared ?? nextPrepared) >= targetTotal,
     };
   }
@@ -838,26 +868,26 @@ export class ScenarioDataService {
     for(const page of writeChunks(world.organisations.map((row,i)=>{
       const domain=key('ORG',i).toLowerCase()+'.example.test';
       return {id:ids.organisations[i]!,identifier:key('ORG',i),...row,email:'office@'+domain,website:'https://'+domain,...provenance};
-    })))await tx.insert(organisations).values(page);
-    for(const page of writeChunks(world.locations.map((row,i)=>({id:ids.locations[i]!,identifier:key('LOC',i),...row,...provenance}))))
+    }),500))await tx.insert(organisations).values(page);
+    for(const page of writeChunks(world.locations.map((row,i)=>({id:ids.locations[i]!,identifier:key('LOC',i),...row,...provenance})),500))
       await tx.insert(locations).values(page);
     for(const page of writeChunks(world.persons.map((row,i)=>({
       id:ids.persons[i]!,identifier:key('PER',i),...row,displayName:fullName(row),
       phones:i%3?[{value:String(1000+series.PER!+i),label:'Exercise extension',primary:true}]:[],
       emails:[{value:`${nameKey(fullName(row)).replace(/[^a-z0-9]+/g,'.').replace(/^\.|\.$/g,'').slice(0,40)||'staff'}.${series.PER!+i}@scenario.example.test`,primary:true}],
       ...provenance,
-    }))))await tx.insert(persons).values(page);
+    })),500))await tx.insert(persons).values(page);
     for(const page of writeChunks(world.vehicles.map((row,i)=>({
       id:ids.vehicles[i]!,identifier:key('VEH',i),...row,label:row.make+' '+row.model,registrationPlate:'SIM-'+String(series.VEH!+i).padStart(6,'0'),...provenance,
-    }))))await tx.insert(vehicles).values(page);
+    })),500))await tx.insert(vehicles).values(page);
     for(const page of writeChunks(world.devices.map((row,i)=>{
       const tag=key('DEV',i),address=(series.DEV!+i).toString(16).padStart(8,'0');
       return {id:ids.devices[i]!,identifier:tag,...row,label:row.manufacturer+' '+row.model,serialNumber:'SN-'+tag,assetTag:tag,
         hostname:tag.toLowerCase()+'.example.test',ipAddress:'2001:db8::'+address.slice(0,4)+':'+address.slice(4),...provenance};
-    })))await tx.insert(devices).values(page);
+    }),500))await tx.insert(devices).values(page);
     for(const page of writeChunks(world.weapons.map((row,i)=>({
       id:ids.weapons[i]!,identifier:key('WPN',i),...row,serialNumber:'PROP-'+key('WPN',i),...provenance,
-    }))))await tx.insert(weapons).values(page);
+    })),500))await tx.insert(weapons).values(page);
     // Draft media metadata becomes permanent atomically with the new registry
     // records. Binary objects are already in private MinIO; no payload reaches AI.
     const stagedImages = await tx.select().from(scenarioDraftMedia)
@@ -889,8 +919,8 @@ export class ScenarioDataService {
       ids.devices.forEach((deviceId, i) => { if (ids.locations.length && i % 3 === 0) links.push([deviceId, ids.locations[i % ids.locations.length]!, 'LOCATED_AT']); });
       ids.weapons.forEach((weaponId, i) => { if (ids.persons.length && i % 2 === 0) links.push([weaponId, ids.persons[i % ids.persons.length]!, 'RELATED_TO']); });
     }
-    for (let offset = 0; offset < links.length; offset += 250) {
-      const page = links.slice(offset, offset + 250);
+    for (let offset = 0; offset < links.length; offset += 500) {
+      const page = links.slice(offset, offset + 500);
       await tx.insert(resourceRelationships).values(page.map(([sourceResourceId, targetResourceId, relationshipType]) => ({
         id: generateId(), eventId, sourceResourceId, targetResourceId, relationshipType, createdByUserId: userId
       })));

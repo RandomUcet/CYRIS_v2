@@ -368,8 +368,12 @@ skipWithoutVerifiedDatabase('ScenarioGenerationService completes 108-record DETA
     assert.ok(!('token' in (finalDraft.generation ?? {})));
 
     // Publish and verify all 40 unique persons & relationships persisted cleanly
-    const published = await svc.publish(eventId, draft.id, user);
+    const [published, publishedDup] = await Promise.all([
+      svc.publish(eventId, draft.id, user),
+      svc.publish(eventId, draft.id, user),
+    ]);
     assert.equal(published.status, 'COMPLETED');
+    assert.equal(publishedDup.id, published.id);
     assert.equal(published.counts?.persons, 40);
     assert.ok(published.relationshipCount > 0);
     const savedPersons = await db.select({ displayName: persons.displayName }).from(persons).where(eq(persons.generationBatchId, published.id));
@@ -377,6 +381,86 @@ skipWithoutVerifiedDatabase('ScenarioGenerationService completes 108-record DETA
     assert.equal(new Set(savedPersons.map((p) => nameKey(p.displayName))).size, 40);
 
     await svc.cleanup(eventId, draft.id, user);
+  } finally {
+    queue.onModuleDestroy();
+    await closeDatabaseConnection();
+  }
+});
+
+skipWithoutVerifiedDatabase('ScenarioGenerationService enforces lease heartbeat fencing, double startDraft idempotency, and mid-run revocation', async () => {
+  const db = getDbClient({ url: requireVerifiedIsolatedDatabase()! });
+  const eventId = generateId();
+  const uid = generateId();
+  const user = { id: uid } as any;
+  const database = { client: db } as any;
+  const audit = new AuditService(database);
+  const index = new SearchIndexerService(database, {} as any);
+  const resource = new ResourceService(database, audit, {} as any, index);
+
+  let authorized = true;
+  let waveCount = 0;
+  const ai = {
+    regularLaneCapacity: () => 2,
+    getStatus: async () => ({ enabled: true }),
+    execute: async ({ messages }: any) => {
+      waveCount++;
+      const ctx = JSON.parse(messages[1].content);
+      const records = Array.from({ length: ctx.count }, () => ({ ...ctx.example, links: [] }));
+      // Revoke permission when wave 1 starts so committed wave 0 (4 locations) survives and wave 1 halts cleanly!
+      if (waveCount === 2) authorized = false;
+      return { text: JSON.stringify({ records }), admissionMs: 1, providerMs: 5 };
+    },
+  };
+  const auth = {
+    assertAuthorized: async () => {
+      if (!authorized) {
+        const { ForbiddenException } = await import('@nestjs/common');
+        throw new ForbiddenException('revoked');
+      }
+    },
+  };
+  const storage = { bucket: 'test', putObject: async () => ({}), getObject: async () => ({ body: new Uint8Array() }), deleteObject: async () => ({}) };
+  const svc = new ScenarioDataService(database, resource, ai as any, new IdentifierAllocatorService(database), index, audit, auth as any, storage as any);
+  const queue = new ScenarioGenerationService(database, auth as any, svc);
+
+  try {
+    await db.insert(users).values({ id: uid, email: `${uid}@example.test`, displayName: 'Fence Test', status: 'ACTIVE' });
+    await db.insert(events).values({ id: eventId, slug: eventId, name: 'Fence Exercise' });
+
+    // Double startDraft with identical requestId returns the exact same batch
+    const reqId = generateId();
+    const input = { preset: 'CUSTOM' as const, counts: { persons: 0, organisations: 4, locations: 4, vehicles: 0, devices: 0, weapons: 0 }, seed: 9191, brief: 'Idempotent brief', strategy: 'DETAILED' as const, requestId: reqId };
+    const [d1, d2] = await Promise.all([svc.startDraft(eventId, input, user), svc.startDraft(eventId, input, user)]);
+    assert.equal(d1.id, d2.id);
+
+    // Lease heartbeat accepts live token and rejects stale token
+    const claim = await queue.claim();
+    assert.ok(claim);
+    assert.equal(await queue.renewLease(d1.id, 'wrong-token'), false);
+    assert.equal(await queue.renewLease(d1.id, claim.job.token!), true);
+
+    // Expire lease in DB -> renewLease refuses to resurrect expired lease
+    const [expiredRow] = await db.select().from(scenarioDataBatches).where(eq(scenarioDataBatches.id, d1.id));
+    const expJob = { ...(expiredRow!.configuration as any).generationJob, leaseUntil: Date.now() - 1000 };
+    await db.update(scenarioDataBatches).set({ configuration: { ...(expiredRow!.configuration as any), generationJob: expJob } }).where(eq(scenarioDataBatches.id, d1.id));
+    assert.equal(await queue.renewLease(d1.id, claim.job.token!), false);
+
+    // Re-claim after expiry -> transitions expired row to INTERRUPTED, then enqueue & test mid-run revocation
+    assert.equal(await queue.claim(), null);
+    const afterExp = await svc.get(eventId, d1.id, user);
+    assert.equal(afterExp.generation?.state, 'INTERRUPTED');
+    assert.equal(afterExp.generation?.error, 'LEASE_EXPIRED');
+
+    await queue.enqueue(eventId, d1.id, user);
+    await queue.tick({ autoContinue: true });
+    // After wave 0 commits 4 locations, auth flips to false -> wave 1 halts cleanly with ACCESS_REVOKED
+    authorized = true;
+    const afterRevoke = await svc.get(eventId, d1.id, user);
+    assert.equal(afterRevoke.generation?.state, 'FAILED');
+    assert.equal(afterRevoke.generation?.error, 'ACCESS_REVOKED');
+    assert.equal(afterRevoke.prepared, 4, 'Committed wave 0 records must survive mid-run revocation');
+
+    await svc.cleanup(eventId, d1.id, user);
   } finally {
     queue.onModuleDestroy();
     await closeDatabaseConnection();
