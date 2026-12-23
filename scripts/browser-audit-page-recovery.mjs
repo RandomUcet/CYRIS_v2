@@ -34,7 +34,7 @@ export async function checkAuditPageRecovery(browser, base, width = 390) {
     page.setDefaultTimeout(12000);
     await page.goto(base+'/admin/audit?resourceId='+account,{timeout:55000,waitUntil:'domcontentloaded'});
     await page.getByText('Auditor strany 1',{exact:true}).waitFor();
-    const search=page.getByRole('textbox',{name:/Hledat akci/});
+    const search=page.getByRole('searchbox',{name:/Hledat akci/});
     await Promise.all([
       page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='historie'),
       search.fill('historie'),
