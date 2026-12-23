@@ -72,8 +72,11 @@ export async function checkAdminUnitScope(browser, base, width = 390) {
     const createDisabled = page.getByRole('button', {name: 'Nový tým', exact: true});
     const old = page.getByText('Jednotka pouze A', {exact: true});
     const current = page.getByText('Jednotka pouze B', {exact: true});
+    const compactList = page.getByRole('list', {name: 'Týmy', exact: true});
+    const oldCard = compactList.getByText('Jednotka pouze A', {exact: true});
+    const currentCard = compactList.getByText('Jednotka pouze B', {exact: true});
     const refresh = page.getByRole('button', {name: 'Obnovit', exact: true});
-    await old.waitFor();
+    await oldCard.waitFor();
     assert.equal(await createLink.isVisible(), true);
     assert.equal(await createDisabled.count(), 0);
     slowA = true;
@@ -87,7 +90,7 @@ export async function checkAdminUnitScope(browser, base, width = 390) {
     assert.equal(await createDisabled.isDisabled(), true);
     assert.equal(await picker.evaluate(el => el === document.activeElement), true);
     releaseB();
-    await current.waitFor();
+    await currentCard.waitFor();
     releaseA();
     await refresh.waitFor();
     assert.equal(await old.count(), 0);
@@ -100,7 +103,7 @@ export async function checkAdminUnitScope(browser, base, width = 390) {
     assert.equal(await createDisabled.isDisabled(), true);
     denyB = false;
     await refresh.click();
-    await current.waitFor();
+    await currentCard.waitFor();
     assert.equal(await old.count(), 0);
     assert.deepEqual(writes, []);
     console.log('Admin units: switching operations clears previous rows and disables edits until the selected operation loads.');
