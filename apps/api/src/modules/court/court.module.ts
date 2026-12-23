@@ -11,9 +11,10 @@ import { CourtController } from './court.controller.js';
 import { CourtRequestsController, CourtRequestInboxController } from './court-requests.controller.js';
 import { CourtRequestsService } from './court-requests.service.js';
 import { AuthorizationModule } from '../authorization/authorization.module.js';
+import { LaboratoryModule } from '../laboratory/laboratory.module.js';
 
 @Module({
-  imports: [DatabaseModule, AuditModule, ResourcesModule, AuthorizationModule, AIModule, SearchModule],
+  imports: [DatabaseModule, AuditModule, ResourcesModule, AuthorizationModule, AIModule, SearchModule, LaboratoryModule],
   controllers: [CourtController, CourtRequestsController, CourtRequestInboxController, LegalLibraryController],
   providers: [CourtService, CourtRequestsService, LegalLibraryService],
   exports: [CourtService],

@@ -27,13 +27,15 @@ import {
   labAnalyses,
   forensicAnalyses,
   medicalEncounters,
+  analysisReportRevisions,
 } from '@cyris/db';
-import { generateId, Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
+import { generateId, normalizeSearchText, Permissions, PermissionScopes, type PermissionKey } from '@cyris/shared';
 import type {
   CourtRequestItem,
   CourtRequestUpdate,
   CreateCourtRequest,
   ReplyCourtRequest,
+  LinkableCourtResource,
 } from '@cyris/contracts';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import { DatabaseService } from '../database/database.service.js';
@@ -134,6 +136,7 @@ export class CourtRequestsService {
       dueAt: row.dueAt?.toISOString() ?? null,
       response: row.response,
       linkedResourceId: row.linkedResourceId,
+      linkedRevisionId: row.linkedRevisionId ?? null,
       respondedByUserId: row.respondedByUserId,
       respondedAt: row.respondedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
@@ -150,6 +153,7 @@ export class CourtRequestsService {
       status: row.status as CourtRequestUpdate['status'],
       response: row.response,
       linkedResourceId: row.linkedResourceId,
+      linkedRevisionId: row.linkedRevisionId ?? null,
       actorUserId: row.actorUserId,
       createdAt: row.createdAt.toISOString(),
     };
@@ -318,16 +322,19 @@ export class CourtRequestsService {
     if (items.length === 0) return [];
 
     const allLinkIds = new Set<string>();
+    const allRevisionIds = new Set<string>();
     const allUserIds = new Set<string>();
     const allUnitIds = new Set<string>();
 
     for (const item of items) {
       if (item.linkedResourceId) allLinkIds.add(item.linkedResourceId);
+      if (item.linkedRevisionId) allRevisionIds.add(item.linkedRevisionId);
       if (item.requestedByUserId) allUserIds.add(item.requestedByUserId);
       if (item.respondedByUserId) allUserIds.add(item.respondedByUserId);
       if (item.requestedFromUnitId) allUnitIds.add(item.requestedFromUnitId);
       for (const update of item.history) {
         if (update.linkedResourceId) allLinkIds.add(update.linkedResourceId);
+        if (update.linkedRevisionId) allRevisionIds.add(update.linkedRevisionId);
         if (update.actorUserId) allUserIds.add(update.actorUserId);
       }
     }
@@ -432,22 +439,134 @@ export class CourtRequestsService {
 
     const resolvedLinks = await this.resolveAuthorizedLinkMetadata(eventId, authorizedByType);
 
+    // Load pinned & current-active revisions ONLY for resources the current viewer is authorized to read.
+    const authorizedAnalysisIds = [
+      ...(authorizedByType.get('lab_analysis') ?? []),
+      ...(authorizedByType.get('forensic_analysis') ?? []),
+    ];
+    const [pinnedRevRows, activeRevRows] = await Promise.all([
+      allRevisionIds.size > 0 && authorizedAnalysisIds.length > 0
+        ? this.db
+            .select({
+              id: analysisReportRevisions.id,
+              analysisId: analysisReportRevisions.analysisId,
+              analysisType: analysisReportRevisions.analysisType,
+              revisionNumber: analysisReportRevisions.revisionNumber,
+              status: analysisReportRevisions.status,
+            })
+            .from(analysisReportRevisions)
+            .where(
+              and(
+                eq(analysisReportRevisions.eventId, eventId),
+                inArray(analysisReportRevisions.id, Array.from(allRevisionIds)),
+                inArray(analysisReportRevisions.analysisId, authorizedAnalysisIds),
+              ),
+            )
+        : Promise.resolve([]),
+      authorizedAnalysisIds.length > 0
+        ? this.db
+            .select({
+              id: analysisReportRevisions.id,
+              analysisId: analysisReportRevisions.analysisId,
+              revisionNumber: analysisReportRevisions.revisionNumber,
+            })
+            .from(analysisReportRevisions)
+            .where(
+              and(
+                eq(analysisReportRevisions.eventId, eventId),
+                eq(analysisReportRevisions.status, 'ACTIVE'),
+                inArray(analysisReportRevisions.analysisId, authorizedAnalysisIds),
+              ),
+            )
+        : Promise.resolve([]),
+    ]);
+    const pinnedRevMap = new Map(pinnedRevRows.map((r) => [r.id, r]));
+    const activeRevByAnalysis = new Map(activeRevRows.map((r) => [r.analysisId, r]));
+
+    // Historical links pinned to a revision remain visible even if the analysis was later revoked/superseded
+    // (as long as viewer STILL has current read access to the analysis).
+    const labForensicResourceIds = [
+      ...new Set([...labCandidateIds, ...forensicCandidateIds]),
+    ];
+    const allowedEvenIfRevoked = new Map<string, string>();
+    for (const [type, allowedSet] of aclSets) {
+      if (type !== 'lab_analysis' && type !== 'forensic_analysis') continue;
+      for (const id of allowedSet) allowedEvenIfRevoked.set(id, type);
+    }
+    const revokedLinkedMetaIds = labForensicResourceIds.filter(
+      (id) => allowedEvenIfRevoked.has(id) && !resolvedLinks.has(id),
+    );
+    if (revokedLinkedMetaIds.length > 0) {
+      const revokedByType = new Map<string, string[]>();
+      for (const id of revokedLinkedMetaIds) {
+        const type = allowedEvenIfRevoked.get(id)!;
+        const arr = revokedByType.get(type) ?? [];
+        arr.push(id);
+        revokedByType.set(type, arr);
+      }
+      const extraMeta = await this.resolveAuthorizedLinkMetadata(eventId, revokedByType);
+      for (const [k, v] of extraMeta.entries()) resolvedLinks.set(k, v);
+      if (allRevisionIds.size > 0) {
+        const extraRevs = await this.db
+          .select({
+            id: analysisReportRevisions.id,
+            analysisId: analysisReportRevisions.analysisId,
+            analysisType: analysisReportRevisions.analysisType,
+            revisionNumber: analysisReportRevisions.revisionNumber,
+            status: analysisReportRevisions.status,
+          })
+          .from(analysisReportRevisions)
+          .where(
+            and(
+              eq(analysisReportRevisions.eventId, eventId),
+              inArray(analysisReportRevisions.id, Array.from(allRevisionIds)),
+              inArray(analysisReportRevisions.analysisId, revokedLinkedMetaIds),
+            ),
+          );
+        for (const r of extraRevs) pinnedRevMap.set(r.id, r);
+      }
+    }
+
+    const enrichLink = (resourceId: string | null, revisionId: string | null | undefined): ResolvedLinkedResource | null => {
+      if (!resourceId) return null;
+      const base = resolvedLinks.get(resourceId);
+      if (!base) return null;
+      const isAnalysis = base.type === 'lab_analysis' || base.type === 'forensic_analysis';
+      const isApprovedNow = visibleIds.has(resourceId);
+      if (!isApprovedNow && !(isAnalysis && revisionId && pinnedRevMap.has(revisionId))) return null;
+      if (!isAnalysis) return base;
+      const pinned = revisionId ? pinnedRevMap.get(revisionId) : undefined;
+      const active = activeRevByAnalysis.get(resourceId);
+      const targetRevId = pinned?.id ?? active?.id ?? null;
+      return {
+        ...base,
+        linkedRevisionId: targetRevId,
+        linkedRevisionNumber: pinned?.revisionNumber ?? active?.revisionNumber ?? null,
+        linkedRevisionStatus: (pinned?.status as ResolvedLinkedResource['linkedRevisionStatus']) ?? (active ? 'ACTIVE' : null),
+        currentActiveRevisionId: active?.id ?? null,
+        currentActiveRevisionNumber: active?.revisionNumber ?? null,
+        href: targetRevId ? `${base.href}?revision=${targetRevId}` : base.href,
+        currentHref: active ? `${base.href}?revision=${active.id}` : null,
+      };
+    };
+
     return items.map((item) => {
-      const visibleId = item.linkedResourceId && visibleIds.has(item.linkedResourceId) ? item.linkedResourceId : null;
+      const enriched = enrichLink(item.linkedResourceId, item.linkedRevisionId);
       return {
         ...item,
-        linkedResourceId: visibleId,
-        linkedResource: visibleId ? resolvedLinks.get(visibleId) ?? null : null,
+        linkedResourceId: enriched ? item.linkedResourceId : null,
+        linkedRevisionId: enriched?.linkedRevisionId ?? null,
+        linkedResource: enriched,
         requestedFromUnitName: item.requestedFromUnitId ? unitNames.get(item.requestedFromUnitId) ?? null : null,
         requestedByDisplayName: userNames.get(item.requestedByUserId) ?? null,
         respondedByDisplayName: item.respondedByUserId ? userNames.get(item.respondedByUserId) ?? null : null,
         history: item.history.map((update) => {
-          const updateVisibleId =
-            update.linkedResourceId && visibleIds.has(update.linkedResourceId) ? update.linkedResourceId : null;
+          const histEnriched = enrichLink(update.linkedResourceId, update.linkedRevisionId);
           return {
             ...update,
-            linkedResourceId: updateVisibleId,
-            linkedResource: updateVisibleId ? resolvedLinks.get(updateVisibleId) ?? null : null,
+            linkedResourceId: histEnriched ? update.linkedResourceId : null,
+            linkedRevisionId: histEnriched?.linkedRevisionId ?? null,
+            linkedResource: histEnriched,
             actorDisplayName: update.actorUserId ? userNames.get(update.actorUserId) ?? null : null,
           };
         }),
@@ -657,9 +776,37 @@ export class CourtRequestsService {
         }
       }
       if(['CLOSED','ARCHIVED'].includes(operation.status)||matter.status==='CLOSED')throw new ConflictException('Operation or legal matter is read-only');
+      let linkedRevisionId: string | null = null;
+      if (input.linkedResourceId) {
+        const [linkedRes] = await tx
+          .select({ type: resources.resourceType })
+          .from(resources)
+          .where(and(eq(resources.id, input.linkedResourceId), eq(resources.eventId, eventId)))
+          .limit(1);
+        if (linkedRes?.type === 'lab_analysis' || linkedRes?.type === 'forensic_analysis') {
+          const [activeRev] = await tx
+            .select({ id: analysisReportRevisions.id })
+            .from(analysisReportRevisions)
+            .where(
+              and(
+                eq(analysisReportRevisions.eventId, eventId),
+                eq(analysisReportRevisions.analysisType, linkedRes.type),
+                eq(analysisReportRevisions.analysisId, input.linkedResourceId),
+                eq(analysisReportRevisions.status, 'ACTIVE'),
+              ),
+            )
+            .for('share')
+            .limit(1);
+          if (!activeRev) {
+            throw new BadRequestException('Only an approved active report revision can be linked');
+          }
+          linkedRevisionId = activeRev.id;
+        }
+      }
       const [updated] = await tx.update(courtRequests).set({
         status: input.status, response: input.response,
         linkedResourceId: input.linkedResourceId ?? null,
+        linkedRevisionId,
         respondedByUserId: user.id, respondedAt: new Date(),
         revision: input.expectedRevision + 1, updatedAt: new Date(),
       }).where(and(eq(courtRequests.id, requestId), eq(courtRequests.eventId, eventId),
@@ -670,7 +817,9 @@ export class CourtRequestsService {
       if (!updated) throw new ConflictException('Request changed or was already answered; refresh before responding');
       await tx.insert(courtRequestUpdates).values({
         id: generateId(), requestId, revision: input.expectedRevision + 1,
-        status: input.status, response: input.response, linkedResourceId: input.linkedResourceId ?? null,
+        status: input.status, response: input.response,
+        linkedResourceId: input.linkedResourceId ?? null,
+        linkedRevisionId,
         actorUserId: user.id,
       });
       await this.audit.record({
@@ -719,5 +868,161 @@ export class CourtRequestsService {
       return updated;
     });
     return (await this.visibleLinks(eventId,user,await this.withHistory([this.view(updatedRow)])))[0]!;
+  }
+
+  /** Authorized picker for attaching approved specialist reports & evidence to legal replies without raw UUIDs. */
+  async listLinkableResources(
+    eventId: string,
+    user: AuthenticatedUser,
+    kind?: string,
+    q?: string,
+  ): Promise<LinkableCourtResource[]> {
+    await this.assertPermission(eventId, user, Permissions.COURT_REQUEST_RESPOND);
+    const needle = q ? normalizeSearchText(q.trim()) : '';
+    const requestedType = kind && Object.hasOwn(requestedLinkTypes, kind) ? requestedLinkTypes[kind] : undefined;
+    const targetTypes = requestedType
+      ? [requestedType]
+      : ['lab_analysis', 'forensic_analysis', 'evidence', 'document', 'medical_encounter'];
+
+    const results: LinkableCourtResource[] = [];
+
+    if (targetTypes.includes('lab_analysis')) {
+      const rows = await this.db
+        .select({
+          id: labAnalyses.id,
+          identifier: labAnalyses.analysisNumber,
+          title: labAnalyses.analysisType,
+          approvedAt: labAnalyses.approvedAt,
+          revisionId: analysisReportRevisions.id,
+          revisionNumber: analysisReportRevisions.revisionNumber,
+        })
+        .from(labAnalyses)
+        .innerJoin(resources, eq(resources.id, labAnalyses.id))
+        .innerJoin(
+          analysisReportRevisions,
+          and(
+            eq(analysisReportRevisions.analysisId, labAnalyses.id),
+            eq(analysisReportRevisions.analysisType, 'lab_analysis'),
+            eq(analysisReportRevisions.status, 'ACTIVE'),
+          ),
+        )
+        .where(
+          and(
+            eq(resources.eventId, eventId),
+            ne(resources.visibility, ResourceVisibility.SCENARIO),
+            eq(labAnalyses.status, 'APPROVED'),
+            isNotNull(labAnalyses.approvedAt),
+          ),
+        )
+        .orderBy(desc(labAnalyses.approvedAt))
+        .limit(80);
+      const allowed = await this.batchAccessible(user, eventId, rows.map((r) => r.id), Permissions.LAB_READ);
+      for (const r of rows) {
+        if (!allowed.has(r.id)) continue;
+        if (needle && !normalizeSearchText(`${r.identifier} ${r.title}`).includes(needle)) continue;
+        results.push({
+          id: r.id,
+          type: 'lab_analysis',
+          identifier: r.identifier,
+          title: r.title,
+          approvedAt: r.approvedAt?.toISOString() ?? null,
+          revisionId: r.revisionId,
+          revisionNumber: r.revisionNumber,
+          href: `${buildCourtResourceHref(eventId, 'lab_analysis', r.id)}?revision=${r.revisionId}`,
+        });
+      }
+    }
+
+    if (targetTypes.includes('forensic_analysis')) {
+      const rows = await this.db
+        .select({
+          id: forensicAnalyses.id,
+          identifier: forensicAnalyses.analysisNumber,
+          title: forensicAnalyses.analysisType,
+          approvedAt: forensicAnalyses.approvedAt,
+          revisionId: analysisReportRevisions.id,
+          revisionNumber: analysisReportRevisions.revisionNumber,
+        })
+        .from(forensicAnalyses)
+        .innerJoin(resources, eq(resources.id, forensicAnalyses.id))
+        .innerJoin(
+          analysisReportRevisions,
+          and(
+            eq(analysisReportRevisions.analysisId, forensicAnalyses.id),
+            eq(analysisReportRevisions.analysisType, 'forensic_analysis'),
+            eq(analysisReportRevisions.status, 'ACTIVE'),
+          ),
+        )
+        .where(
+          and(
+            eq(forensicAnalyses.eventId, eventId),
+            eq(resources.eventId, eventId),
+            ne(resources.visibility, ResourceVisibility.SCENARIO),
+            eq(forensicAnalyses.status, 'APPROVED'),
+            isNotNull(forensicAnalyses.approvedAt),
+          ),
+        )
+        .orderBy(desc(forensicAnalyses.approvedAt))
+        .limit(80);
+      const allowed = await this.batchAccessible(user, eventId, rows.map((r) => r.id), Permissions.FORENSICS_READ);
+      for (const r of rows) {
+        if (!allowed.has(r.id)) continue;
+        if (needle && !normalizeSearchText(`${r.identifier} ${r.title}`).includes(needle)) continue;
+        results.push({
+          id: r.id,
+          type: 'forensic_analysis',
+          identifier: r.identifier,
+          title: r.title,
+          approvedAt: r.approvedAt?.toISOString() ?? null,
+          revisionId: r.revisionId,
+          revisionNumber: r.revisionNumber,
+          href: `${buildCourtResourceHref(eventId, 'forensic_analysis', r.id)}?revision=${r.revisionId}`,
+        });
+      }
+    }
+
+    if (targetTypes.includes('evidence')) {
+      const rows = await this.db
+        .select({ id: evidence.id, identifier: evidence.evidenceNumber, title: evidence.title })
+        .from(evidence)
+        .innerJoin(resources, eq(resources.id, evidence.id))
+        .where(and(eq(resources.eventId, eventId), ne(resources.visibility, ResourceVisibility.SCENARIO)))
+        .limit(80);
+      const allowed = await this.batchAccessible(user, eventId, rows.map((r) => r.id), Permissions.EVIDENCE_READ);
+      for (const r of rows) {
+        if (!allowed.has(r.id)) continue;
+        if (needle && !normalizeSearchText(`${r.identifier} ${r.title}`).includes(needle)) continue;
+        results.push({
+          id: r.id,
+          type: 'evidence',
+          identifier: r.identifier,
+          title: r.title,
+          href: buildCourtResourceHref(eventId, 'evidence', r.id),
+        });
+      }
+    }
+
+    if (targetTypes.includes('document')) {
+      const rows = await this.db
+        .select({ id: documents.id, identifier: documents.documentNumber, title: documents.title })
+        .from(documents)
+        .innerJoin(resources, eq(resources.id, documents.id))
+        .where(and(eq(resources.eventId, eventId), ne(resources.visibility, ResourceVisibility.SCENARIO)))
+        .limit(80);
+      const allowed = await this.batchAccessible(user, eventId, rows.map((r) => r.id), Permissions.DOCUMENT_READ);
+      for (const r of rows) {
+        if (!allowed.has(r.id)) continue;
+        if (needle && !normalizeSearchText(`${r.identifier ?? ''} ${r.title}`).includes(needle)) continue;
+        results.push({
+          id: r.id,
+          type: 'document',
+          identifier: r.identifier || 'DOC',
+          title: r.title,
+          href: buildCourtResourceHref(eventId, 'document', r.id),
+        });
+      }
+    }
+
+    return results.slice(0, 50);
   }
 }

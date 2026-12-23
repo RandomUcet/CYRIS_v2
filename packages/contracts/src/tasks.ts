@@ -215,6 +215,7 @@ export const MyWorkQuerySchema = z.object({
   sort: MyWorkSortSchema.optional(),
   q: z.string().max(120).optional(),
   overdueOnly: z.coerce.boolean().optional(),
+  awaitingReceiptOnly: z.coerce.boolean().optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(50),
 });
@@ -225,6 +226,15 @@ export const MyWorkItemSchema = z.object({
   eventId: z.string().uuid(),
   kind: MyWorkKindSchema,
   reportAvailable:z.boolean().optional(),
+  approvedAt: z.string().nullable().optional(),
+  sourceCaseId: z.string().uuid().nullable().optional(),
+  sourceCaseNumber: z.string().nullable().optional(),
+  sourceCaseTitle: z.string().nullable().optional(),
+  latestRevisionId: z.string().uuid().nullable().optional(),
+  latestRevisionNumber: z.number().int().positive().nullable().optional(),
+  receiptStatus: z.enum(['AWAITING_RECEIPT', 'ACKNOWLEDGED', 'LEGACY_UNTRACKED']).nullable().optional(),
+  acknowledgedAt: z.string().nullable().optional(),
+  acknowledgedByName: z.string().nullable().optional(),
   identifier: z.string(),
   title: z.string(),
   status: z.string(),
@@ -254,6 +264,7 @@ export const MyWorkResponseSchema = z.object({
     pendingBriefingsCount: z.number().int().nonnegative(),
     unreadMessagesCount: z.number().int().nonnegative(),
     resultsReadyCount: z.number().int().nonnegative(),
+    awaitingReceiptCount: z.number().int().nonnegative().optional(),
   }).optional(),
 });
 export type MyWorkResponse = z.infer<typeof MyWorkResponseSchema>;

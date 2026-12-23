@@ -18,13 +18,14 @@ interface ResourcePickerProps {
   label: string;
   placeholder?: string;
   types?: string;
+  courtRequestKind?: string;
   required?: boolean;
   disabled?: boolean;
 }
 
 export function ResourcePicker(props:ResourcePickerProps){
   const {currentUser,viewAs}=useAuth();
-  return <PickerWorkspace key={[currentUser?.user.id??'',viewAs?.id??'',props.eventId??'',props.types??''].join(':')} {...props}/>;
+  return <PickerWorkspace key={[currentUser?.user.id??'',viewAs?.id??'',props.eventId??'',props.types??'',props.courtRequestKind??''].join(':')} {...props}/>;
 }
 function PickerWorkspace({
   eventId,
@@ -33,6 +34,7 @@ function PickerWorkspace({
   label,
   placeholder,
   types,
+  courtRequestKind,
   required,
   disabled,
 }: ResourcePickerProps) {
@@ -77,6 +79,17 @@ function PickerWorkspace({
           if(controller.signal.aborted)return;
           const item=response.ok?response.data:undefined;
           if(item&&item.id===value&&item.eventId===eventId&&registryTypes.split(',').includes(item.entityType))setSelected(canonicalItem(item));else setResolveError(true);
+        }else if(eventId && courtRequestKind){
+          const response=await apiClient.listLinkableCourtResources(eventId, courtRequestKind, undefined, controller.signal);
+          if(controller.signal.aborted)return;
+          const match=response.ok?response.data?.find(item=>item.id===value):undefined;
+          if(match){
+            setSelected({
+              id:match.id,canonicalId:match.id,type:match.type,
+              title:`${match.identifier} · ${match.title}${match.revisionNumber?` (v${match.revisionNumber})`:''}`,
+              subtitle:match.identifier,eventId,highlights:[],tags:[],
+            });
+          }else setResolveError(true);
         }else{
           const response=await apiClient.search(value,{eventId,types,limit:5,signal:controller.signal});
           if(controller.signal.aborted)return;
@@ -89,9 +102,11 @@ function PickerWorkspace({
     return()=>{controller.abort();window.clearTimeout(timer);};
   },[eventId,types,value,selected?.canonicalId]);
 
+  const courtBrowseOpen = Boolean(courtRequestKind && open);
   useEffect(()=>{
     setResults([]);setResultQuery('');setSearchFailure(null);
-    if(disabled||value||query.trim().length<2){setLoading(false);return;}
+    if(disabled||value||(!courtRequestKind && query.trim().length<2)){setLoading(false);return;}
+    if(courtRequestKind && !courtBrowseOpen && query.trim().length<2){setLoading(false);return;}
     setLoading(true);
     const controller=new AbortController();
     const searchQuery = query.trim();
@@ -104,7 +119,21 @@ function PickerWorkspace({
     };
     const timer=window.setTimeout(async()=>{
       try{
-        if(eventId && registryTypes){
+        if(eventId && courtRequestKind){
+          const response=await apiClient.listLinkableCourtResources(eventId, courtRequestKind, searchQuery || undefined, controller.signal);
+          if(controller.signal.aborted)return;
+          setResults(
+            response.ok && response.data
+              ? response.data.map(item=>({
+                  id:item.id,canonicalId:item.id,type:item.type,
+                  title:`${item.identifier} · ${item.title}${item.revisionNumber?` (v${item.revisionNumber})`:''}`,
+                  subtitle:item.type.replace('_',' '),
+                  eventId,highlights:[],tags:[],
+                }))
+              : [],
+          );
+          if(!response.ok)failSearch(response.error,response.status);
+        }else if(eventId && registryTypes){
           const response=await apiClient.searchRegistryRecords(eventId, query.trim(), controller.signal,registryTypes);
           if(controller.signal.aborted)return;
           setResults(response.ok&&response.data?response.data.filter(item=>item.eventId===eventId&&registryTypes.split(',').includes(item.entityType)).map(canonicalItem):[]);
@@ -118,9 +147,9 @@ function PickerWorkspace({
         setResultQuery(query.trim());
       }catch{if(!controller.signal.aborted)failSearch();}
       finally{if(!controller.signal.aborted)setLoading(false);}
-    },220);
+    },courtRequestKind && !searchQuery ? 40 : 220);
     return()=>{controller.abort();window.clearTimeout(timer);};
-  },[eventId,query,types,value,disabled,t,searchAttempt]);
+  },[eventId,query,types,courtRequestKind,courtBrowseOpen,value,disabled,t,searchAttempt]);
 
   const visibleResults=resultQuery===query.trim()?results:[];
   const visibleSelection=selected?.canonicalId===value?selected:null;
@@ -232,7 +261,7 @@ function PickerWorkspace({
           )}
           {open && !currentSearchFailure && (
             <div role="status" className="resource-picker__status">
-              {loading ? t('picker.searching') : query.trim().length >= 2 && resultQuery === query.trim() && !visibleResults.length
+              {loading ? t('picker.searching') : (courtRequestKind || query.trim().length >= 2) && resultQuery === query.trim() && !visibleResults.length
                 ? t('picker.noResults') : ''}
             </div>
           )}

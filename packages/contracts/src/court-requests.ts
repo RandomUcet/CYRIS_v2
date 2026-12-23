@@ -25,6 +25,7 @@ export const CourtRequestUpdateSchema = z.object({
   status: z.enum(['IN_PROGRESS','FULFILLED','DECLINED']),
   response: z.string(),
   linkedResourceId: z.string().uuid().nullable(),
+  linkedRevisionId: z.string().uuid().nullable().optional(),
   actorUserId: z.string().uuid().nullable(),
   createdAt: z.string(),
 });
@@ -37,6 +38,7 @@ export const CourtRequestItemSchema = z.object({
   requestedByUserId: z.string().uuid(), status: CourtRequestStatusSchema,
   revision: z.number().int().positive(), dueAt: z.string().nullable(),
   response: z.string().nullable(), linkedResourceId: z.string().uuid().nullable(),
+  linkedRevisionId: z.string().uuid().nullable().optional(),
   respondedByUserId: z.string().uuid().nullable(), respondedAt: z.string().nullable(),
   createdAt: z.string(), updatedAt: z.string(),
   history: z.array(CourtRequestUpdateSchema).default([]),
@@ -47,3 +49,15 @@ export const CourtRequestItemSchema = z.object({
 export type CreateCourtRequest = z.infer<typeof CreateCourtRequestSchema>;
 export type ReplyCourtRequest = z.infer<typeof ReplyCourtRequestSchema>;
 export type CourtRequestItem = z.infer<typeof CourtRequestItemSchema>;
+
+export const LinkableCourtResourceSchema = z.object({
+  id: z.string().uuid(),
+  type: z.enum(['evidence', 'document', 'lab_analysis', 'forensic_analysis', 'medical_encounter']),
+  identifier: z.string(),
+  title: z.string(),
+  approvedAt: z.string().nullable().optional(),
+  revisionId: z.string().uuid().nullable().optional(),
+  revisionNumber: z.number().int().positive().nullable().optional(),
+  href: z.string(),
+});
+export type LinkableCourtResource = z.infer<typeof LinkableCourtResourceSchema>;

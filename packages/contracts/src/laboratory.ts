@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { TeamChecklistSnapshotSchema, TeamChecklistSubmissionSchema } from './checklists.js';
 import { ResourceVisibilitySchema } from './resources.js';
+import {
+  AnalysisReceiptStateSchema,
+  AnalysisReportRevisionSummarySchema,
+  AnalysisSourceCaseLinkSchema,
+} from './analysis-reports.js';
 
 export const LabAnalysisStatusSchema = z.enum([
   'REQUESTED',
@@ -130,7 +135,17 @@ export const LabAnalysisDetailSchema = LabAnalysisResponseSchema.extend({
   })),
   actions: z.object({
     accept: z.boolean(), work: z.boolean(), complete: z.boolean(), approve: z.boolean(),
+    acknowledgeReceipt: z.boolean().optional(),
+    revokeApproval: z.boolean().optional(),
   }),
+  receiptState: AnalysisReceiptStateSchema.optional(),
+  currentRevision: AnalysisReportRevisionSummarySchema.nullable().optional(),
+  selectedRevision: AnalysisReportRevisionSummarySchema.nullable().optional(),
+  revisions: z.array(AnalysisReportRevisionSummarySchema).optional(),
+  canAcknowledgeReceipt: z.boolean().optional(),
+  canRevokeApproval: z.boolean().optional(),
+  requesterUnavailable: z.boolean().optional(),
+  sourceCases: z.array(AnalysisSourceCaseLinkSchema).optional(),
 });
 export type LabAnalysisDetail = z.infer<typeof LabAnalysisDetailSchema>;
 

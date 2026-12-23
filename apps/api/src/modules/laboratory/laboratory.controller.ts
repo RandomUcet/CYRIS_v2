@@ -18,6 +18,7 @@ import {
   UpdateLabAnalysisRequestSchema,
   ReassignLabAnalysisRequestSchema,
   CorrectLabAnalysisRequestSchema, ConfirmLabSampleReceiptSchema,
+  AcknowledgeAnalysisReceiptSchema, RevokeAnalysisApprovalSchema,
 } from '@cyris/contracts';
 import { Permissions, PermissionScopes } from '@cyris/shared';
 import { PermissionsGuard } from '../authorization/guards/permissions.guard.js';
@@ -71,9 +72,38 @@ export class LaboratoryController {
   async getAnalysis(
     @Param('eventId') eventId: string,
     @Param('analysisId') analysisId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('revision', new ParseUUIDPipe({ optional: true })) revision?: string,
   ) {
-    return this.laboratoryService.getAnalysisDetail(eventId, analysisId, user);
+    return this.laboratoryService.getAnalysisDetail(eventId, analysisId, user, revision);
+  }
+
+  @Post(':analysisId/acknowledge-receipt')
+  async acknowledgeReceipt(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('analysisId', ParseUUIDPipe) analysisId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const parsed = AcknowledgeAnalysisReceiptSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors[0]?.message ?? 'Invalid receipt acknowledgement payload');
+    }
+    return this.laboratoryService.acknowledgeReceipt(eventId, analysisId, parsed.data, user);
+  }
+
+  @Post(':analysisId/revoke-approval')
+  async revokeApproval(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('analysisId', ParseUUIDPipe) analysisId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const parsed = RevokeAnalysisApprovalSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors[0]?.message ?? 'Provide a reason for revoking approval');
+    }
+    return this.laboratoryService.revokeApproval(eventId, analysisId, parsed.data, user);
   }
 
   @Patch(':analysisId')

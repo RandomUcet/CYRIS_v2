@@ -83,6 +83,12 @@ export interface ResolvedLinkedResource {
   identifier: string;
   title: string;
   href: string;
+  linkedRevisionId?: string | null;
+  linkedRevisionNumber?: number | null;
+  linkedRevisionStatus?: 'ACTIVE' | 'SUPERSEDED' | 'REVOKED' | null;
+  currentActiveRevisionId?: string | null;
+  currentActiveRevisionNumber?: number | null;
+  currentHref?: string | null;
 }
 
 export interface CourtDisclosureItem {

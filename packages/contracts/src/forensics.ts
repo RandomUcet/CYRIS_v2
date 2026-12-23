@@ -4,6 +4,11 @@ import {
   TeamChecklistSubmissionSchema,
   type ForensicIntakeChecklistSnapshot,
 } from './checklists.js';
+import {
+  AnalysisReceiptStateSchema,
+  AnalysisReportRevisionSummarySchema,
+  AnalysisSourceCaseLinkSchema,
+} from './analysis-reports.js';
 
 export const ForensicAnalysisType = {
   DISK_IMAGE: 'DISK_IMAGE',
@@ -175,7 +180,15 @@ export type ForensicAnalysisItem = z.infer<typeof ForensicAnalysisItemSchema>;
 
 export const ForensicAnalysisDetailSchema = ForensicAnalysisItemSchema.extend({
   reportAvailable:z.boolean().optional(),
-  actions:z.object({accept:z.boolean(),work:z.boolean(),complete:z.boolean(),approve:z.boolean(),reassign:z.boolean().optional()}).optional(),
+  actions:z.object({accept:z.boolean(),work:z.boolean(),complete:z.boolean(),approve:z.boolean(),reassign:z.boolean().optional(),acknowledgeReceipt:z.boolean().optional(),revokeApproval:z.boolean().optional()}).optional(),
+  receiptState: AnalysisReceiptStateSchema.optional(),
+  currentRevision: AnalysisReportRevisionSummarySchema.nullable().optional(),
+  selectedRevision: AnalysisReportRevisionSummarySchema.nullable().optional(),
+  revisions: z.array(AnalysisReportRevisionSummarySchema).optional(),
+  canAcknowledgeReceipt: z.boolean().optional(),
+  canRevokeApproval: z.boolean().optional(),
+  requesterUnavailable: z.boolean().optional(),
+  sourceCases: z.array(AnalysisSourceCaseLinkSchema).optional(),
   findingsList: z.array(ForensicFindingSchema).default([]),
   acquisitions: z.array(ForensicAcquisitionSchema).default([]),
   evidenceLinks: z.array(z.object({

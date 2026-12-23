@@ -25,6 +25,7 @@ import {
   evidence,
   documents,
   forensicAnalyses,
+  analysisReportRevisions,
   labAnalyses,
   notifications,
   auditEvents,
@@ -365,10 +366,21 @@ test(
         },
       ]);
 
+      const approvedAt = new Date();
       await db.insert(forensicAnalyses).values([
         { id: forensicDraft, eventId: eventA, analysisNumber: 'FOR-DRAFT-01', status: 'IN_PROGRESS', conclusion: 'Unapproved forensic draft' },
-        { id: forensicApprovedRestricted, eventId: eventA, analysisNumber: 'FOR-APPR-01', status: 'APPROVED', approvedAt: new Date(), conclusion: 'Approved forensic finding' },
+        { id: forensicApprovedRestricted, eventId: eventA, analysisNumber: 'FOR-APPR-01', status: 'APPROVED', approvedAt, conclusion: 'Approved forensic finding' },
       ]);
+      await db.insert(analysisReportRevisions).values({
+        eventId: eventA,
+        analysisType: 'forensic_analysis',
+        analysisId: forensicApprovedRestricted,
+        revisionNumber: 1,
+        status: 'ACTIVE',
+        approvedByUserId: specialist.id,
+        approvedAt,
+        snapshot: { analysisNumber: 'FOR-APPR-01', conclusion: 'Approved forensic finding' },
+      });
 
       await db.insert(labAnalyses).values([
         { id: labDraft, analysisNumber: 'LAB-DRAFT-01', status: 'COMPLETED', requestedByUserId: prosecutor.id, analysisType: 'chemical', findings: 'Unapproved lab draft' },

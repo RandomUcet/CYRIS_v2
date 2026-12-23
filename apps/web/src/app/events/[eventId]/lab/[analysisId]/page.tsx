@@ -20,6 +20,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { useUnsavedDraft } from '@/hooks/useUnsavedDraft';
 import { labDetailCopy } from './lab-detail-copy';
+import { AnalysisReceiptBar } from '@/components/analysis/AnalysisReceiptBar';
 import styles from './lab-detail.module.css';
 import {
   FlaskConical,
@@ -51,7 +52,9 @@ export default function LabAnalysisDetailPage() {
 function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:string}){
   const { hasPermission, viewAs, currentUser, previewInvalid } = useAuth();
   const { formatTime, locale, t } = usePreferences();
-  const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
+  const detailSearchParams = useSearchParams();
+  const revisionId = detailSearchParams.get('revision') || undefined;
+  const workReturnHref = myWorkDetailReturnHref(eventId, detailSearchParams);
   const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const copy = labDetailCopy[locale];
 
@@ -155,11 +158,14 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
   );
   useUnsavedChangesGuard(labDraftDirty);
 
+  const fetchReqSeq = useRef(0);
   const fetchAnalysisDetails = async (preserveDraft = false) => {
+    const seq = ++fetchReqSeq.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getLabAnalysis(eventId, analysisId);
+      const res = await apiClient.getLabAnalysis(eventId, analysisId, undefined, revisionId);
+      if (seq !== fetchReqSeq.current) return;
       if (res.ok && res.data) {
         setAnalysisData(res.data);
         if (!preserveDraft) {
@@ -171,9 +177,9 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         setError(res.error || 'Failed to load analysis record');
       }
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      if (seq === fetchReqSeq.current) setError(err.message || 'Network error');
     } finally {
-      setLoading(false);
+      if (seq === fetchReqSeq.current) setLoading(false);
     }
   };
 
@@ -198,7 +204,7 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
         if (res.ok && res.data) setLabUnits(res.data);
       });
     }
-  }, [eventId, analysisId]);
+  }, [eventId, analysisId, revisionId]);
 
   useEffect(() => {
     let active=true;
@@ -439,8 +445,16 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
                 ? <a className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</a>
                 : <Link className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</Link>
               )}
-              {analysisData.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/lab/'+analysisId+'/print'}
-                target="_blank" rel="noopener noreferrer">{copy.print}</Link>}
+              {analysisData.reportAvailable && analysisData.selectedRevision?.status !== 'REVOKED' && (
+                <Link
+                  className="btn btn-secondary"
+                  href={`/events/${eventId}/lab/${analysisId}/print${analysisData.selectedRevision ? `?revision=${analysisData.selectedRevision.id}` : ''}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {copy.print}
+                </Link>
+              )}
               <button
                 ref={inspectorTrigger}
                 type="button"
@@ -461,6 +475,29 @@ function LabDetailWorkspace({eventId,analysisId}:{eventId:string;analysisId:stri
             </div>
           }
         />
+
+        <div style={{ padding: '10px 20px 0' }}>
+          <AnalysisReceiptBar
+            eventId={eventId}
+            basePath={`/events/${eventId}/lab/${analysisId}`}
+            receiptState={analysisData.receiptState}
+            currentRevision={analysisData.currentRevision}
+            selectedRevision={analysisData.selectedRevision}
+            revisions={analysisData.revisions}
+            canAcknowledgeReceipt={analysisData.canAcknowledgeReceipt}
+            canRevokeApproval={analysisData.canRevokeApproval}
+            requesterUnavailable={analysisData.requesterUnavailable}
+            sourceCases={analysisData.sourceCases}
+            readOnly={Boolean(viewAs)}
+            onAcknowledge={(expectedRevisionId) =>
+              apiClient.acknowledgeLabReceipt(eventId, analysisId, expectedRevisionId)
+            }
+            onRevokeApproval={(reason) =>
+              apiClient.revokeLabApproval(eventId, analysisId, reason)
+            }
+            onReloadCurrent={() => void fetchAnalysisDetails(false)}
+          />
+        </div>
 
         {canCorrect&&showCorrection&&<form id="lab-correction-form" aria-labelledby="lab-correction-title" aria-busy={updating} onSubmit={event=>{event.preventDefault();void handleCorrection();}} style={{padding:16,display:'grid',gap:8,borderBottom:'1px solid var(--color-border-subtle)'}}>
           <h2 id="lab-correction-title" style={{fontSize:14,margin:0}}>{copy.actionsUi.reopenTitle}</h2>

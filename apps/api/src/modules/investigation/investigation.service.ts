@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
 import { eq, desc, and, inArray, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { ResourceService } from '../resources/resource.service.js';
@@ -23,8 +23,13 @@ import {
   devices,
   organizationalUnits,
   users,
+  labAnalyses,
+  labAnalysisEvidence,
+  forensicAnalyses,
+  forensicAnalysisEvidence,
   type ResourceVisibilityValue,
 } from '@cyris/db';
+import { AnalysisReportRevisionsService } from '../laboratory/analysis-report-revisions.service.js';
 import { generateId, Permissions } from '@cyris/shared';
 import type {
   CreateIncidentRequest,
@@ -49,7 +54,8 @@ export class InvestigationService {
     private readonly identifierAllocatorService: IdentifierAllocatorService,
     private readonly auditService: AuditService,
     private readonly activityService: ActivityService,
-    private readonly searchIndexerService: SearchIndexerService
+    private readonly searchIndexerService: SearchIndexerService,
+    @Optional() private readonly reportRevisions?: AnalysisReportRevisionsService
   ) {}
 
   private get db() {
@@ -580,6 +586,124 @@ export class InvestigationService {
         }
       }
 
+      const caseEvidenceIds = evidenceRows.map((row) => row.id);
+      const [rawLabLinks, rawForensicLinks] = caseEvidenceIds.length
+        ? await Promise.all([
+            this.db
+              .select({
+                evidenceId: labAnalysisEvidence.evidenceId,
+                id: labAnalyses.id,
+                analysisNumber: labAnalyses.analysisNumber,
+                analysisType: labAnalyses.analysisType,
+                status: labAnalyses.status,
+                assignedUnitId: labAnalyses.assignedUnitId,
+                approvedAt: labAnalyses.approvedAt,
+              })
+              .from(labAnalysisEvidence)
+              .innerJoin(labAnalyses, eq(labAnalyses.id, labAnalysisEvidence.analysisId))
+              .innerJoin(resources, eq(resources.id, labAnalyses.id))
+              .where(and(inArray(labAnalysisEvidence.evidenceId, caseEvidenceIds), eq(resources.eventId, eventId))),
+            this.db
+              .select({
+                evidenceId: forensicAnalysisEvidence.evidenceId,
+                id: forensicAnalyses.id,
+                analysisNumber: forensicAnalyses.analysisNumber,
+                analysisType: forensicAnalyses.analysisType,
+                status: forensicAnalyses.status,
+                assignedUnitId: forensicAnalyses.assignedUnitId,
+                approvedAt: forensicAnalyses.approvedAt,
+              })
+              .from(forensicAnalysisEvidence)
+              .innerJoin(forensicAnalyses, eq(forensicAnalyses.id, forensicAnalysisEvidence.analysisId))
+              .innerJoin(resources, eq(resources.id, forensicAnalyses.id))
+              .where(and(inArray(forensicAnalysisEvidence.evidenceId, caseEvidenceIds), eq(resources.eventId, eventId))),
+          ])
+        : [[], []];
+
+      const [allowedLabIds, allowedForensicIds] = await Promise.all([
+        rawLabLinks.length
+          ? this.resourceAccessService.filterAccessibleResourceIds(
+              user, eventId, [...new Set(rawLabLinks.map((r) => r.id))], Permissions.LAB_READ,
+            )
+          : Promise.resolve(new Set<string>()),
+        rawForensicLinks.length
+          ? this.resourceAccessService.filterAccessibleResourceIds(
+              user, eventId, [...new Set(rawForensicLinks.map((r) => r.id))], Permissions.FORENSICS_READ,
+            )
+          : Promise.resolve(new Set<string>()),
+      ]);
+      const labIds = [...allowedLabIds];
+      const forensicIds = [...allowedForensicIds];
+      const [labRevMap, forensicRevMap] = await Promise.all([
+        this.reportRevisions && labIds.length
+          ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'lab_analysis', labIds)
+          : Promise.resolve(new Map()),
+        this.reportRevisions && forensicIds.length
+          ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'forensic_analysis', forensicIds)
+          : Promise.resolve(new Map()),
+      ]);
+      const specialistUnitIds = [
+        ...new Set(
+          [...rawLabLinks, ...rawForensicLinks]
+            .map((r) => r.assignedUnitId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const specialistUnitRows = specialistUnitIds.length
+        ? await this.db
+            .select({ id: organizationalUnits.id, name: organizationalUnits.name })
+            .from(organizationalUnits)
+            .where(and(inArray(organizationalUnits.id, specialistUnitIds), eq(organizationalUnits.eventId, eventId)))
+        : [];
+      const unitNameMap = new Map(specialistUnitRows.map((u) => [u.id, u.name]));
+
+      const labMap = new Map<string, any>();
+      for (const r of rawLabLinks) {
+        if (!allowedLabIds.has(r.id)) continue;
+        const rev = labRevMap.get(r.id);
+        const existing = labMap.get(r.id);
+        if (existing) {
+          if (!existing.evidenceIds.includes(r.evidenceId)) existing.evidenceIds.push(r.evidenceId);
+        } else {
+          labMap.set(r.id, {
+            id: r.id,
+            analysisNumber: r.analysisNumber,
+            analysisType: r.analysisType,
+            status: r.status,
+            assignedUnitName: r.assignedUnitId ? unitNameMap.get(r.assignedUnitId) ?? null : null,
+            approvedAt: r.approvedAt?.toISOString() ?? null,
+            latestRevisionId: rev?.revisionId ?? null,
+            latestRevisionNumber: rev?.revisionNumber ?? null,
+            receiptStatus: rev?.receiptStatus ?? null,
+            evidenceIds: [r.evidenceId],
+          });
+        }
+      }
+      const forensicMap = new Map<string, any>();
+      for (const r of rawForensicLinks) {
+        if (!allowedForensicIds.has(r.id)) continue;
+        const rev = forensicRevMap.get(r.id);
+        const existing = forensicMap.get(r.id);
+        if (existing) {
+          if (!existing.evidenceIds.includes(r.evidenceId)) existing.evidenceIds.push(r.evidenceId);
+        } else {
+          forensicMap.set(r.id, {
+            id: r.id,
+            analysisNumber: r.analysisNumber,
+            analysisType: r.analysisType,
+            status: r.status,
+            assignedUnitName: r.assignedUnitId ? unitNameMap.get(r.assignedUnitId) ?? null : null,
+            approvedAt: r.approvedAt?.toISOString() ?? null,
+            latestRevisionId: rev?.revisionId ?? null,
+            latestRevisionNumber: rev?.revisionNumber ?? null,
+            receiptStatus: rev?.receiptStatus ?? null,
+            evidenceIds: [r.evidenceId],
+          });
+        }
+      }
+      const linkedLabAnalyses = [...labMap.values()];
+      const linkedForensicAnalyses = [...forensicMap.values()];
+
       return {
         case: caseData,
         allowedActions: {
@@ -618,6 +742,8 @@ export class InvestigationService {
             assignedUserId: row.assignedUserId,
             dueAt: row.dueAt?.toISOString() ?? null,
           })),
+          labAnalyses: linkedLabAnalyses,
+          forensicAnalyses: linkedForensicAnalyses,
         },
         relationshipGraph,
         counts: {
@@ -625,6 +751,8 @@ export class InvestigationService {
           evidence: evidenceRows.length,
           entities: entities.length,
           tasks: taskRows.length,
+          labAnalyses: linkedLabAnalyses.length,
+          forensicAnalyses: linkedForensicAnalyses.length,
         },
         recentActivity,
       };

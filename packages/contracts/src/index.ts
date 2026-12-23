@@ -11,6 +11,7 @@ export * from './registry.js';
 export * from './investigation.js';
 export * from './evidence.js';
 export * from './laboratory.js';
+export * from './analysis-reports.js';
 export * from './timeline.js';
 export * from './search.js';
 export * from './intelligence.js';

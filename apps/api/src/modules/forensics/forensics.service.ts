@@ -11,6 +11,8 @@ import {selectLowestWorkloadCandidate} from '../laboratory/laboratory-assignment
 import {canTransitionForensic,canEditForensicReport,canReassignForensic} from './forensic-lifecycle.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ChecklistsService } from '../checklists/checklists.service.js';
+import { AnalysisReportRevisionsService } from '../laboratory/analysis-report-revisions.service.js';
+import { assertServiceOperation } from '../disruptions/disruption-policy.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { DatabaseService } from '../database/database.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -53,6 +55,7 @@ import type {
   CreateTechnicalIndicatorRequest,
   CreateForensicAcquisitionRequest,
   ForensicQueryFilters,SaveForensicReport,ReassignForensicAnalysis,
+  AcknowledgeAnalysisReceiptRequest, RevokeAnalysisApprovalRequest,
 } from '@cyris/contracts';
 
 @Injectable()
@@ -69,6 +72,7 @@ export class ForensicsService {
     private readonly authorizationService:AuthorizationService,
     @Optional() private readonly checklistsService?: ChecklistsService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly reportRevisions?: AnalysisReportRevisionsService,
   ) {}
 
   private get db() {
@@ -146,10 +150,16 @@ export class ForensicsService {
     tx:Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0],
     row:typeof forensicAnalyses.$inferSelect,
     actorUserId?:string,
+    revision?:{id:string;revisionNumber:number}|null,
   ){
     if(!row.requestedByUserId)return;
     const severity=['APPROVED','CANCELLED','REJECTED'].includes(row.status)?'ACTION':'INFO';
-    const sourceEventId=`forensics-status-${row.id}-${row.updatedAt.getTime()}`;
+    const sourceEventId = row.status === 'APPROVED' && revision
+      ? `forensics-approved-rev-${revision.id}`
+      : `forensics-status-${row.id}-${row.updatedAt.getTime()}`;
+    const actionUrl = row.status === 'APPROVED' && revision
+      ? `/events/${row.eventId}/forensics/${row.id}?revision=${revision.id}`
+      : `/events/${row.eventId}/forensics/${row.id}`;
     const recipients=new Set<string>([row.requestedByUserId]);
     if((row.status==='APPROVED'||row.status==='REJECTED')&&row.requestedFromUnitId){
       const teammates=await this.listActiveUnitUsersByPermission(
@@ -164,9 +174,13 @@ export class ForensicsService {
         type:'FORENSIC_STATUS',
         severity,
         templateKey:'forensics.request.status',
-        templateParams:{analysisNumber:row.analysisNumber,status:row.status},
+        templateParams:{
+          analysisNumber:row.analysisNumber,
+          status:row.status,
+          ...(revision ? { revisionNumber: revision.revisionNumber } : {}),
+        },
         resourceId:row.id,
-        actionUrl:`/events/${row.eventId}/forensics/${row.id}`,
+        actionUrl,
         sourceEventId,
         isMandatory:userId===row.requestedByUserId,
       });
@@ -327,6 +341,24 @@ export class ForensicsService {
         for(const examiner of pool){
           await this.emitForensicNotice(tx,{userId:examiner.id,eventId,type:'FORENSIC_ASSIGNED',severity:'ACTION',templateKey:'forensics.assigned',templateParams:{analysisNumber},resourceId:analysisId,actionUrl:`/events/${eventId}/forensics/${analysisId}`,sourceEventId:`forensics-pool-${analysisId}`});
         }
+        // Alert unit leads/approvers when 0 eligible examiners exist so unassigned work is visible.
+        const leads = new Set([
+          ...(await this.listActiveUnitUsersByPermission(tx, eventId, unit.id, Permissions.FORENSICS_REASSIGN, analysisId, [user.id])),
+          ...(await this.listActiveUnitUsersByPermission(tx, eventId, unit.id, Permissions.FORENSICS_APPROVE, analysisId, [user.id])),
+        ]);
+        for (const leadId of leads) {
+          await this.emitForensicNotice(tx, {
+            userId: leadId,
+            eventId,
+            type: 'FORENSIC_ASSIGNED',
+            severity: 'ACTION',
+            templateKey: 'forensics.assigned',
+            templateParams: { analysisNumber },
+            resourceId: analysisId,
+            actionUrl: `/events/${eventId}/forensics/${analysisId}`,
+            sourceEventId: `forensics-unassigned-lead-${analysisId}`,
+          });
+        }
       }
 
       // 3. Link Evidence
@@ -479,7 +511,38 @@ export class ForensicsService {
       const [resource]=await tx.select({visibility:resources.visibility}).from(resources).where(eq(resources.id,analysisId)).limit(1);
       await this.auditService.record({action:'forensics.'+dto.status.toLowerCase(),category:'forensics',eventId:existing.eventId,resourceType:'forensic_analysis',resourceId:analysisId,actorUserId:user.id,metadata:{analysisNumber:existing.analysisNumber,previousStatus:existing.status,newStatus:dto.status,notes:dto.notes,...(recordedIntakeSnapshot?{intakeChecklist:recordedIntakeSnapshot}:{})},txClient:tx});
       await this.activityService.recordActivity({eventId:existing.eventId,resourceId:analysisId,activityType:'forensics.'+dto.status.toLowerCase(),actorUserId:user.id,title:'Forensic analysis '+existing.analysisNumber+': '+dto.status,visibility:resource?.visibility as ResourceVisibilityValue},tx);
-      await this.notifyRequester(tx,row!,user.id);
+      let approvedRevision: { id: string; revisionNumber: number } | null = null;
+      if (dto.status === 'APPROVED' && existing.status !== 'APPROVED' && this.reportRevisions) {
+        const [evLinks, devLinks, fRows, aRows] = await Promise.all([
+          tx.select({ id: forensicAnalysisEvidence.evidenceId }).from(forensicAnalysisEvidence).where(eq(forensicAnalysisEvidence.analysisId, analysisId)),
+          tx.select({ id: forensicAnalysisDevices.deviceId }).from(forensicAnalysisDevices).where(eq(forensicAnalysisDevices.analysisId, analysisId)),
+          tx.select({ id: forensicFindings.id, title: forensicFindings.title, findingType: forensicFindings.findingType, description: forensicFindings.description, confidence: forensicFindings.confidence }).from(forensicFindings).where(eq(forensicFindings.analysisId, analysisId)),
+          tx.select({ id: forensicAcquisitions.id, acquisitionType: forensicAcquisitions.acquisitionType, toolName: forensicAcquisitions.toolName, hashAlgorithm: forensicAcquisitions.hashAlgorithm, sourceHash: forensicAcquisitions.sourceHash, imageHash: forensicAcquisitions.imageHash }).from(forensicAcquisitions).where(eq(forensicAcquisitions.analysisId, analysisId)),
+        ]);
+        const rev = await this.reportRevisions.createApprovedRevision(tx, {
+          eventId: existing.eventId,
+          analysisType: 'forensic_analysis',
+          analysisId,
+          approvedByUserId: user.id,
+          approvedAt: now,
+          snapshot: {
+            analysisType: 'forensic_analysis',
+            analysisNumber: existing.analysisNumber,
+            kind: existing.analysisType,
+            methodology: row!.methodology,
+            findings: row!.findings,
+            conclusion: row!.conclusion,
+            findingsList: fRows,
+            acquisitions: aRows,
+            evidenceIds: evLinks.map((e) => e.id),
+            deviceIds: devLinks.map((d) => d.id),
+            approvedAt: now.toISOString(),
+            approvedByUserId: user.id,
+          },
+        });
+        approvedRevision = { id: rev.id, revisionNumber: rev.revisionNumber };
+      }
+      await this.notifyRequester(tx,row!,user.id,approvedRevision);
       if(dto.status==='COMPLETED'&&existing.assignedUnitId){
         const approvers=await this.listActiveUnitUsersByPermission(tx,existing.eventId,existing.assignedUnitId,Permissions.FORENSICS_APPROVE,analysisId,[user.id]);
         for(const approverId of approvers){
@@ -809,7 +872,8 @@ export class ForensicsService {
    */
   async getAnalysisDetail(
     analysisId: string,
-    user: AuthenticatedUser
+    user: AuthenticatedUser,
+    requestedRevisionId?: string,
   ): Promise<ForensicAnalysisDetail> {
     await this.resourceAccessService.assertCanAccessResource(
       user,
@@ -905,6 +969,33 @@ export class ForensicsService {
         visibleDevices.push({id:item.id,name:item.name,deviceType:item.deviceType,canOpen});
       }
     }
+    const revisionPayload = this.reportRevisions
+      ? await this.reportRevisions.getRevisionPayload({
+          eventId: row.eventId,
+          analysisType: 'forensic_analysis',
+          analysisId,
+          requestedByUserId: row.requestedByUserId,
+          status: row.status,
+          user,
+          canSeeSpecialistDraft: Boolean(work || complete || approve),
+          canApprove: Boolean(approve),
+          evidenceIds: evidenceRows.map((item) => item.id),
+          requestedRevisionId,
+        })
+      : null;
+    const hideRevokedBody = Boolean(
+      revisionPayload?.selectedRevision?.status === 'REVOKED' &&
+      !(work || complete || approve),
+    );
+    const snapshot = revisionPayload?.selectedRevision && !revisionPayload.selectedRevision.snapshotRedacted
+      ? revisionPayload.selectedRevision.snapshot
+      : null;
+    const viewedAsHistorical = Boolean(
+      requestedRevisionId &&
+      revisionPayload?.selectedRevision &&
+      revisionPayload.selectedRevision.id !== revisionPayload.currentRevision?.id,
+    );
+
     return {
       id: row.id,
       analysisNumber: row.analysisNumber,
@@ -922,12 +1013,27 @@ export class ForensicsService {
       completedAt: row.completedAt ? row.completedAt.toISOString() : null,
       approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
       purpose: row.purpose,
-      methodology: canSeeReport?row.methodology:null,
-      findings: canSeeReport?row.findings:null,
-      conclusion: canSeeReport?row.conclusion:null,
+      methodology: hideRevokedBody ? null : viewedAsHistorical && snapshot ? ((snapshot.methodology as string | null | undefined) ?? null) : canSeeReport?row.methodology:null,
+      findings: hideRevokedBody ? null : viewedAsHistorical && snapshot ? ((snapshot.findings as string | null | undefined) ?? null) : canSeeReport?row.findings:null,
+      conclusion: hideRevokedBody ? null : viewedAsHistorical && snapshot ? ((snapshot.conclusion as string | null | undefined) ?? null) : canSeeReport?row.conclusion:null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      reportAvailable,actions:{accept,work,complete,approve,reassign},
+      reportAvailable,
+      actions:{
+        accept,work,complete,approve,reassign,
+        acknowledgeReceipt: revisionPayload?.canAcknowledgeReceipt ?? false,
+        revokeApproval: revisionPayload?.canRevokeApproval ?? false,
+      },
+      ...(revisionPayload ? {
+        receiptState: revisionPayload.receiptState,
+        currentRevision: revisionPayload.currentRevision,
+        selectedRevision: revisionPayload.selectedRevision,
+        revisions: revisionPayload.revisions,
+        canAcknowledgeReceipt: revisionPayload.canAcknowledgeReceipt,
+        canRevokeApproval: revisionPayload.canRevokeApproval,
+        requesterUnavailable: revisionPayload.requesterUnavailable,
+        sourceCases: revisionPayload.sourceCases,
+      } : {}),
       requesterName:row.requestedByUserId?(await this.db.select({name:users.displayName}).from(users).where(eq(users.id,row.requestedByUserId)).limit(1))[0]?.name??null:null,
       analystName:row.assignedToUserId?(await this.db.select({name:users.displayName}).from(users).where(eq(users.id,row.assignedToUserId)).limit(1))[0]?.name??null:null,
       unitName:row.assignedUnitId?(await this.db.select({name:organizationalUnits.name}).from(organizationalUnits).where(and(eq(organizationalUnits.id,row.assignedUnitId),eq(organizationalUnits.eventId,row.eventId))).limit(1))[0]?.name??null:null,
@@ -971,6 +1077,101 @@ export class ForensicsService {
   /**
    * Lists analyses with access filtering.
    */
+  async acknowledgeReceipt(
+    eventId: string,
+    analysisId: string,
+    input: AcknowledgeAnalysisReceiptRequest,
+    user: AuthenticatedUser,
+  ) {
+    if (!this.reportRevisions) {
+      throw new BadRequestException('Revision service unavailable');
+    }
+    await this.assertAnalysisEvent(eventId, analysisId);
+    return this.reportRevisions.acknowledgeReceipt(eventId, 'forensic_analysis', analysisId, input, user);
+  }
+
+  async revokeApproval(
+    eventId: string,
+    analysisId: string,
+    input: RevokeAnalysisApprovalRequest,
+    user: AuthenticatedUser,
+  ): Promise<ForensicAnalysisDetail> {
+    if (!this.reportRevisions) {
+      throw new BadRequestException('Revision service unavailable');
+    }
+    await this.assertAnalysisEvent(eventId, analysisId);
+    await this.resourceAccessService.assertCanAccessResource(user, analysisId, Permissions.FORENSICS_APPROVE);
+    await this.db.transaction(async (tx) => {
+      const [ev] = await tx.select({ status: events.status }).from(events).where(eq(events.id, eventId)).for('update').limit(1);
+      if (!ev || ['CLOSED', 'ARCHIVED'].includes(ev.status)) {
+        throw new ConflictException('Operation is read-only');
+      }
+      const impacts = await this.resourceAccessService.getModuleImpacts(eventId, user);
+      assertServiceOperation(impacts.get('forensics'), 'write');
+
+      const [locked] = await tx.select().from(forensicAnalyses).where(and(eq(forensicAnalyses.id, analysisId), eq(forensicAnalyses.eventId, eventId))).for('update').limit(1);
+      if (!locked || locked.status !== 'APPROVED') {
+        throw new ConflictException('Forensic analysis is not in APPROVED status; reload before revoking');
+      }
+      await this.resourceAccessService.assertCanAccessResource(user, analysisId, Permissions.FORENSICS_APPROVE, tx);
+      const now = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
+
+      const revoked = await this.reportRevisions!.revokeActiveRevision(tx, {
+        eventId,
+        analysisType: 'forensic_analysis',
+        analysisId,
+        revokedByUserId: user.id,
+        revokedAt: now,
+        reason: input.reason,
+      });
+
+      const [row] = await tx
+        .update(forensicAnalyses)
+        .set({ status: 'IN_PROGRESS', approvedAt: null, completedAt: null, updatedAt: now })
+        .where(eq(forensicAnalyses.id, analysisId))
+        .returning();
+
+      const [resRow] = await tx.select({ visibility: resources.visibility }).from(resources).where(eq(resources.id, analysisId)).limit(1);
+
+      await this.auditService.record({
+        action: 'forensics.approval.revoked',
+        category: 'forensics',
+        eventId,
+        resourceType: 'forensic_analysis',
+        resourceId: analysisId,
+        actorUserId: user.id,
+        metadata: {
+          analysisNumber: locked.analysisNumber,
+          previousStatus: 'APPROVED',
+          newStatus: 'IN_PROGRESS',
+          revokedRevisionId: revoked?.id ?? null,
+          revokedRevisionNumber: revoked?.revisionNumber ?? null,
+          reason: input.reason,
+        },
+        txClient: tx,
+      });
+
+      await this.activityService.recordActivity({
+        eventId,
+        resourceId: analysisId,
+        activityType: 'forensics.approval_revoked',
+        actorUserId: user.id,
+        title: `Forensic analysis ${locked.analysisNumber} approval revoked`,
+        visibility: resRow?.visibility as ResourceVisibilityValue,
+        metadata: { revokedRevisionId: revoked?.id ?? null, reason: input.reason },
+      }, tx);
+
+      await this.notifyRequester(tx, row!, user.id);
+      await tx.insert(outboxEvents).values({
+        id: generateId(),
+        eventType: 'search.upsert',
+        status: OutboxStatus.PENDING,
+        payload: { type: 'forensic_analysis', id: analysisId },
+      });
+    });
+    return this.getAnalysisDetail(analysisId, user);
+  }
+
   async listAnalyses(
     eventId: string,
     filters: ForensicQueryFilters,

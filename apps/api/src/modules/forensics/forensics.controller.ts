@@ -22,6 +22,8 @@ import {
   CreateTechnicalIndicatorRequestSchema,
   CreateForensicAcquisitionRequestSchema,
   ForensicQueryFiltersSchema,
+  AcknowledgeAnalysisReceiptSchema,
+  RevokeAnalysisApprovalSchema,
   type CreateForensicAnalysisRequest,
   type UpdateForensicStatusRequest,
   type CreateForensicFindingRequest,
@@ -65,10 +67,33 @@ export class ForensicsController {
   async getAnalysisDetail(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Param('analysisId', ParseUUIDPipe) analysisId: string,
-    @CurrentUser() user: AuthenticatedUser
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('revision', new ParseUUIDPipe({ optional: true })) revision?: string,
   ): Promise<ForensicAnalysisDetail> {
     await this.forensicsService.assertAnalysisEvent(eventId,analysisId);
-    return this.forensicsService.getAnalysisDetail(analysisId, user);
+    return this.forensicsService.getAnalysisDetail(analysisId, user, revision);
+  }
+
+  @Post('forensics/:analysisId/acknowledge-receipt')
+  async acknowledgeReceipt(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('analysisId', ParseUUIDPipe) analysisId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const dto = AcknowledgeAnalysisReceiptSchema.parse(body);
+    return this.forensicsService.acknowledgeReceipt(eventId, analysisId, dto, user);
+  }
+
+  @Post('forensics/:analysisId/revoke-approval')
+  async revokeApproval(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('analysisId', ParseUUIDPipe) analysisId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const dto = RevokeAnalysisApprovalSchema.parse(body);
+    return this.forensicsService.revokeApproval(eventId, analysisId, dto, user);
   }
 
   @Patch('forensics/:analysisId')

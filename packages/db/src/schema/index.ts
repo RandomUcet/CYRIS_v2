@@ -20,6 +20,7 @@ export * from './scenario-data.js';
 export * from './scenario-draft-media.js';
 export * from './documents.js';
 export * from './forensics.js';
+export * from './analysis-reports.js';
 export * from './court.js';
 export * from './court-requests.js';
 export * from './tasks.js';

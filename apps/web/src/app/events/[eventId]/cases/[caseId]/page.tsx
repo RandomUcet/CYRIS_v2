@@ -178,6 +178,8 @@ export default function CaseDetailPage() {
           incidents: workspace.related?.incidents ?? [],
           entities: workspace.related?.entities ?? [],
           tasks: workspace.related?.tasks ?? [],
+          labAnalyses: workspace.related?.labAnalyses ?? [],
+          forensicAnalyses: workspace.related?.forensicAnalyses ?? [],
           relationshipGraph: workspace.relationshipGraph,
           allowedTransitions: workspace.allowedTransitions ?? [],
           recentActivity: workspace.recentActivity ?? [],
@@ -395,6 +397,27 @@ export default function CaseDetailPage() {
 
   const linkedIncident = caseData.incident;
   const linkedEvidence = caseData.evidence || [];
+  const linkedLabAnalyses: any[] = caseData.labAnalyses || [];
+  const linkedForensicAnalyses: any[] = caseData.forensicAnalyses || [];
+  const resultsForEvidence = (evId: string) => {
+    const out: Array<{ id: string; kind: 'lab' | 'forensics'; number: string; status: string; receiptStatus?: string | null; revId?: string | null; revNum?: number | null; unit?: string | null }> = [];
+    for (const r of linkedLabAnalyses) {
+      if (Array.isArray(r.evidenceIds) && r.evidenceIds.includes(evId)) {
+        out.push({ id: r.id, kind: 'lab', number: r.analysisNumber, status: r.status, receiptStatus: r.receiptStatus, revId: r.latestRevisionId, revNum: r.latestRevisionNumber, unit: r.assignedUnitName });
+      }
+    }
+    for (const r of linkedForensicAnalyses) {
+      if (Array.isArray(r.evidenceIds) && r.evidenceIds.includes(evId)) {
+        out.push({ id: r.id, kind: 'forensics', number: r.analysisNumber, status: r.status, receiptStatus: r.receiptStatus, revId: r.latestRevisionId, revNum: r.latestRevisionNumber, unit: r.assignedUnitName });
+      }
+    }
+    return out;
+  };
+  const receiptChipText = (rs?: string | null) =>
+    rs === 'AWAITING_RECEIPT' ? tr('Čeká na převzetí', 'Awaiting receipt', 'Wartet auf Übernahme', 'Oczekuje na odbiór')
+    : rs === 'ACKNOWLEDGED' ? tr('Převzato', 'Acknowledged', 'Übernommen', 'Odebrano')
+    : rs === 'LEGACY_UNTRACKED' ? tr('Převzetí neevidováno', 'Not recorded', 'Nicht erfasst', 'Niezaewidencjonowano')
+    : null;
   const relationships: CaseWorkspaceLink[] | undefined = caseData.relationshipGraph;
   const specialistLinks = (relationships ?? []).filter((rel) =>
     ['lab_analysis', 'forensic_analysis', 'court_case', 'medical_encounter'].includes(
@@ -418,14 +441,44 @@ export default function CaseDetailPage() {
     },
     {
       header: tr('Název a popis', 'Title & Summary', 'Titel & Zusammenfassung', 'Tytuł i opis'),
-      accessor: (item) => (
-        <div>
-          <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</span>
-          {item.summary && (
-            <div style={{ fontSize: '11px', color: 'var(--color-text-dim)' }}>{item.summary}</div>
-          )}
-        </div>
-      ),
+      accessor: (item) => {
+        const resLinks = resultsForEvidence(item.id);
+        return (
+          <div style={{ display: 'grid', gap: '4px' }}>
+            <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>{item.title}</span>
+            {item.summary && (
+              <div style={{ fontSize: '11px', color: 'var(--color-text-dim)' }}>{item.summary}</div>
+            )}
+            {resLinks.length > 0 && (
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '2px' }}>
+                {resLinks.map((rl) => {
+                  const chip = receiptChipText(rl.receiptStatus);
+                  const href = `/events/${eventId}/${rl.kind}/${rl.id}${rl.revId ? `?revision=${rl.revId}` : ''}`;
+                  return (
+                    <Link
+                      key={`${rl.kind}:${rl.id}`}
+                      href={href}
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        padding: '1px 7px',
+                        borderRadius: '3px',
+                        border: `1px solid ${rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-primary)' : 'var(--border-default)'}`,
+                        background: rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                        color: rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-primary)' : 'var(--text-primary)',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      {rl.number}{rl.revNum ? ` v${rl.revNum}` : ''}{chip ? ` · ${chip}` : ` · ${rl.status}`}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       header: tr('Typ', 'Type', 'Typ', 'Typ'),
@@ -440,15 +493,33 @@ export default function CaseDetailPage() {
     {
       header: tr('Akce', 'Actions', 'Aktionen', 'Akcje'),
       accessor: (item) => (
-        <Link
-          href={`/events/${eventId}/evidence/${item.id}`}
-          className="btn btn-secondary"
-          style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-        >
-          {tr('Otevřít', 'Inspect', 'Prüfen', 'Otwórz')} <ArrowRight size={12} />
-        </Link>
+        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+          <Link
+            href={`/events/${eventId}/evidence/${item.id}`}
+            className="btn btn-secondary"
+            style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+          >
+            {tr('Otevřít', 'Inspect', 'Prüfen', 'Otwórz')} <ArrowRight size={12} />
+          </Link>
+          <Link
+            href={`/events/${eventId}/lab?evidenceId=${item.id}`}
+            className="btn btn-ghost"
+            style={{ padding: '3px 6px', fontSize: '11px' }}
+            title={tr('Odeslat do laboratoře', 'Send to lab', 'An Labor senden', 'Wyślij do lab.')}
+          >
+            {tr('Lab', 'Lab', 'Labor', 'Lab')}
+          </Link>
+          <Link
+            href={`/events/${eventId}/forensics?evidenceId=${item.id}`}
+            className="btn btn-ghost"
+            style={{ padding: '3px 6px', fontSize: '11px' }}
+            title={tr('Odeslat digitální forenzice', 'Send to forensics', 'An Forensik senden', 'Wyślij do krym.')}
+          >
+            {tr('Forenzika', 'Forensics', 'Forensik', 'Krym.')}
+          </Link>
+        </div>
       ),
-      width: '100px',
+      width: '210px',
     },
   ];
 
@@ -709,17 +780,47 @@ export default function CaseDetailPage() {
                         {tr('K tomuto případu nejsou připojeny žádné fyzické ani digitální důkazy.', 'No physical or digital evidence attached to this case.', 'Diesem Fall sind keine physischen oder digitalen Beweismittel zugeordnet.', 'Do tej sprawy nie dołączono żadnych dowodów fizycznych ani cyfrowych.')}
                       </div>
                     ) : (
-                      linkedEvidence.slice(0, 5).map((e: any) => (
-                        <div key={e.id} className="workspace-row">
-                          <div style={{ minWidth: '90px' }}>
-                            <RecordIdentifier id={e.evidenceNumber || e.id} prefix="" />
+                      linkedEvidence.slice(0, 5).map((e: any) => {
+                        const resLinks = resultsForEvidence(e.id);
+                        return (
+                          <div key={e.id} className="workspace-row" style={{ flexWrap: 'wrap' }}>
+                            <div style={{ minWidth: '90px' }}>
+                              <RecordIdentifier id={e.evidenceNumber || e.id} prefix="" />
+                            </div>
+                            <div style={{ flex: 1, fontSize: '12px', color: 'var(--text-primary)', fontWeight: 500, display: 'grid', gap: '3px' }}>
+                              <Link href={evidenceHrefFromCase(eventId, e.id, caseId, searchParams)} style={{ color: 'inherit', textDecoration: 'none' }}>
+                                {e.title}
+                              </Link>
+                              {resLinks.length > 0 && (
+                                <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                                  {resLinks.map((rl) => {
+                                    const chip = receiptChipText(rl.receiptStatus);
+                                    return (
+                                      <Link
+                                        key={`${rl.kind}:${rl.id}`}
+                                        href={`/events/${eventId}/${rl.kind}/${rl.id}${rl.revId ? `?revision=${rl.revId}` : ''}`}
+                                        style={{
+                                          fontSize: '11px',
+                                          fontWeight: 600,
+                                          padding: '1px 6px',
+                                          borderRadius: '3px',
+                                          border: `1px solid ${rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-primary)' : 'var(--border-default)'}`,
+                                          background: rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                                          color: rl.receiptStatus === 'AWAITING_RECEIPT' ? 'var(--accent-primary)' : 'var(--text-primary)',
+                                          textDecoration: 'none',
+                                        }}
+                                      >
+                                        {rl.number}{rl.revNum ? ` v${rl.revNum}` : ''}{chip ? ` · ${chip}` : ` · ${rl.status}`}
+                                      </Link>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                            <StatusBadge status={e.status} />
                           </div>
-                          <div style={{ flex: 1, fontSize: '12px', color: 'var(--text-primary)', fontWeight: 500 }}>
-                            {e.title}
-                          </div>
-                          <StatusBadge status={e.status} />
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>

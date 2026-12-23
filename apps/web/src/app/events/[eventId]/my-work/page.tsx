@@ -67,7 +67,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const cs = loc === 'cs';
   const search = useSearchParams();
   const location = readMyWorkLocation(search);
-  const { view, unitId, page, kind, sort: sortMode, q: urlQuery, overdueOnly } = location;
+  const { view, unitId, page, kind, sort: sortMode, q: urlQuery, overdueOnly, awaitingReceiptOnly = false } = location;
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   useEffect(() => {
     setSearchQuery((current) => (current.trim() === urlQuery ? current : urlQuery));
@@ -79,7 +79,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
   const [fetching, setFetching] = useState(true);
   const [resultKey, setResultKey] = useState('');
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const queryKey = JSON.stringify([eventId, view, view === 'unit' ? unitId : '', page, kind, sortMode, searchQuery.trim(), overdueOnly]);
+  const queryKey = JSON.stringify([eventId, view, view === 'unit' ? unitId : '', page, kind, sortMode, searchQuery.trim(), overdueOnly, view === 'requested' && awaitingReceiptOnly]);
   const needsUnitSelection = view === 'unit' && !unitId;
   const displayResult = !needsUnitSelection && resultKey === queryKey ? result : null;
   const loading = fetching && !displayResult && (!needsUnitSelection || !result);
@@ -135,6 +135,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
         sort: sortMode,
         q: searchQuery.trim() || undefined,
         overdueOnly: overdueOnly || undefined,
+        awaitingReceiptOnly: view === 'requested' && awaitingReceiptOnly ? true : undefined,
       })
       .then((response) => {
         if (sequence !== requestSequence.current) return;
@@ -177,10 +178,11 @@ function WorkQueue({ eventId }: { eventId: string }) {
       view: next,
       unitId: next === 'unit' ? unitId || (units.length > 0 ? units[0]!.id : '') : '',
       kind: '',
+      awaitingReceiptOnly: false,
       page: 1,
     });
   };
-  const hasActiveFilters = Boolean(kind || urlQuery || overdueOnly);
+  const hasActiveFilters = Boolean(kind || urlQuery || overdueOnly || (view === 'requested' && awaitingReceiptOnly));
 
   return (
     <AppShell breadcrumbs={[{ label: copy.breadcrumbOps }, { label: copy.title }]}>
@@ -252,6 +254,24 @@ function WorkQueue({ eventId }: { eventId: string }) {
             <button
               type="button"
               className={styles.triagePill}
+              aria-pressed={view === 'requested' && awaitingReceiptOnly}
+              onClick={() =>
+                replaceLocation({
+                  ...location,
+                  view: 'requested',
+                  unitId: '',
+                  kind: '',
+                  awaitingReceiptOnly: true,
+                  page: 1,
+                })
+              }
+            >
+              <span>{copy.awaitingReceiptFilterBtn}</span>
+              <span className={styles.triageCount}>{summary.awaitingReceiptCount ?? 0}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.triagePill}
               onClick={() => selectView('requested')}
             >
               <span>{copy.resultsReadyBtn}</span>
@@ -296,6 +316,21 @@ function WorkQueue({ eventId }: { eventId: string }) {
                 </option>
               ))}
             </select>
+          )}
+          {view === 'requested' && (
+            <button
+              type="button"
+              aria-pressed={awaitingReceiptOnly}
+              onClick={() => replaceLocation({ ...location, awaitingReceiptOnly: !awaitingReceiptOnly, page: 1 })}
+              className={styles.viewButton}
+              style={{
+                borderColor: awaitingReceiptOnly ? 'var(--accent-primary)' : undefined,
+                background: awaitingReceiptOnly ? 'var(--accent-subtle)' : undefined,
+              }}
+            >
+              {copy.awaitingReceiptFilterBtn}
+              {typeof summary?.awaitingReceiptCount === 'number' ? ` (${summary.awaitingReceiptCount})` : ''}
+            </button>
           )}
           {(availableKinds.length > 1 || kind) && !needsUnitSelection && (
             <select
@@ -376,7 +411,7 @@ function WorkQueue({ eventId }: { eventId: string }) {
                   hasActiveFilters
                     ? () => {
                         setSearchQuery('');
-                        replaceLocation({ ...location, kind: '', q: '', overdueOnly: false, page: 1 });
+                        replaceLocation({ ...location, kind: '', q: '', overdueOnly: false, awaitingReceiptOnly: false, page: 1 });
                       }
                     : undefined
                 }
@@ -402,16 +437,22 @@ function WorkQueue({ eventId }: { eventId: string }) {
                     Date.parse(item.dueAt) < Date.now() &&
                     !['COMPLETED', 'CANCELLED', 'APPROVED', 'REJECTED', 'FULFILLED', 'DECLINED', 'CLOSED', 'DECEASED'].includes(item.status)
                   );
-                  return (
-                  <Link
-                    key={`${item.kind}-${item.id}`}
-                    onClick={() => rememberScroll()}
-                    href={item.kind === 'TASK' ? detailFromMyWorkHref(eventId, 'tasks', item.id, location)
+                  const baseDetailHref =
+                    item.kind === 'TASK' ? detailFromMyWorkHref(eventId, 'tasks', item.id, location)
                       : item.kind === 'LAB_ANALYSIS' ? detailFromMyWorkHref(eventId, 'lab', item.id, location)
                       : item.kind === 'FORENSIC_ANALYSIS' ? detailFromMyWorkHref(eventId, 'forensics', item.id, location)
                       : item.kind === 'MEDICAL_ENCOUNTER' ? detailFromMyWorkHref(eventId, 'medical', item.id, location)
                       : item.kind === 'COURT_REQUEST' ? courtRequestFromMyWorkHref(item.href, location)
-                      : item.href}
+                      : item.href;
+                  const itemHref =
+                    (item.kind === 'LAB_ANALYSIS' || item.kind === 'FORENSIC_ANALYSIS') && item.latestRevisionId
+                      ? `${baseDetailHref}${baseDetailHref.includes('?') ? '&' : '?'}revision=${encodeURIComponent(item.latestRevisionId)}`
+                      : baseDetailHref;
+                  return (
+                  <Link
+                    key={`${item.kind}-${item.id}`}
+                    onClick={() => rememberScroll()}
+                    href={itemHref}
                     className="my-work-item"
                   >
                     <span className="work-record-id">{item.identifier}</span>
@@ -425,13 +466,28 @@ function WorkQueue({ eventId }: { eventId: string }) {
                       </strong>
                       <small>
                         {copy.kindItemLabels[item.kind]}
+                        {item.sourceCaseNumber ? ` · ${copy.sourceCasePrefix}: ${item.sourceCaseNumber}` : ''}
                         {item.assignedUnitName ? ' · ' + item.assignedUnitName : ''}
                         {item.assignedToDisplayName ? ' · ' + item.assignedToDisplayName : ''}
                         {item.reportAvailable ? ' · ' + copy.approvedReport : ''}
+                        {item.latestRevisionNumber ? ` (v${item.latestRevisionNumber})` : ''}
+                        {item.approvedAt ? ` · ${copy.approvedAtPrefix}: ${formatTime(item.approvedAt)}` : ''}
+                        {item.receiptStatus === 'AWAITING_RECEIPT' ? ` · ${copy.nextStepAcknowledge}` : ''}
                       </small>
                     </span>
                     <span className="work-record-status">
                       <StatusBadge status={item.status} />
+                      {item.receiptStatus === 'AWAITING_RECEIPT' && (
+                        <span className={styles.overdueTag} style={{ background: 'var(--accent-subtle)', color: 'var(--accent-primary)', borderColor: 'var(--accent-primary)' }}>
+                          {copy.awaitingReceiptBadge}
+                        </span>
+                      )}
+                      {item.receiptStatus === 'ACKNOWLEDGED' && (
+                        <span className="badge badge-success">{copy.acknowledgedBadge}</span>
+                      )}
+                      {item.receiptStatus === 'LEGACY_UNTRACKED' && (
+                        <span className="badge badge-neutral">{copy.legacyReceiptBadge}</span>
+                      )}
                       {item.kind === 'TASK' && item.priority && <PriorityBadge priority={item.priority} />}
                       {isOverdue && <span className={styles.overdueTag}>{copy.overdueBadge}</span>}
                     </span>
