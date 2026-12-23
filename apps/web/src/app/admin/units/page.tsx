@@ -26,6 +26,22 @@ interface UnitItem {
 }
 
 const CAP_NAME_MAP = new Map<string, string>(CAPABILITY_CATALOG.map((c) => [c.key, c.name]));
+const CAP_LABELS: Record<string, Record<'cs' | 'en' | 'de' | 'pl', string>> = {
+  investigation: { cs: 'Vyšetřování', en: 'Investigation', de: 'Ermittlung', pl: 'Śledztwo' },
+  incident_operations: { cs: 'Incidenty', en: 'Incidents', de: 'Vorfälle', pl: 'Incydenty' },
+  evidence: { cs: 'Důkazy', en: 'Evidence', de: 'Beweismittel', pl: 'Dowody' },
+  chemical_analysis: { cs: 'Chemická laboratoř', en: 'Chemical lab', de: 'Chemielabor', pl: 'Laboratorium' },
+  digital_forensics: { cs: 'Digitální forenzika', en: 'Digital forensics', de: 'Digitale Forensik', pl: 'Kryminalistyka cyfr.' },
+  technical_operations: { cs: 'Bezpečnostní události', en: 'Security events', de: 'Sicherheitsereignisse', pl: 'Zdarzenia bezp.' },
+  crisis_management: { cs: 'Krizové řízení', en: 'Crisis management', de: 'Krisenführung', pl: 'Zarządzanie kryz.' },
+  tactical_operations: { cs: 'Taktické operace', en: 'Tactical ops', de: 'Taktische Einsätze', pl: 'Operacje taktyczne' },
+  medical_operations: { cs: 'Zdravotnictví', en: 'Medical', de: 'Medizin', pl: 'Medycyna' },
+  prosecution: { cs: 'Obžaloba', en: 'Prosecution', de: 'Anklage', pl: 'Oskarżenie' },
+  defence: { cs: 'Obhajoba', en: 'Defence', de: 'Verteidigung', pl: 'Obrona' },
+  court_proceedings: { cs: 'Soudní řízení', en: 'Court', de: 'Gericht', pl: 'Sąd' },
+  scenario_control: { cs: 'Řízení scénáře', en: 'Scenario control', de: 'Szenariosteuerung', pl: 'Sterowanie scen.' },
+  evaluation: { cs: 'Evaluace', en: 'Evaluation', de: 'Auswertung', pl: 'Ocena' },
+};
 
 const EXTRA_COPY = {
   cs: {
@@ -157,8 +173,8 @@ export default function AdminUnitsPage() {
         const caps = u.capabilities ?? [];
         if (!caps.length) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
         return (
-          <span title={caps.map((k) => CAP_NAME_MAP.get(k) ?? k).join(', ')} style={{ fontSize: '12.5px' }}>
-            {caps.slice(0, 2).map((k) => CAP_NAME_MAP.get(k) ?? k).join(', ')}
+          <span title={caps.map((k) => CAP_LABELS[k]?.[lang] ?? CAP_NAME_MAP.get(k) ?? k).join(', ')} style={{ fontSize: '12.5px' }}>
+            {caps.slice(0, 2).map((k) => CAP_LABELS[k]?.[lang] ?? CAP_NAME_MAP.get(k) ?? k).join(', ')}
             {caps.length > 2 ? ` +${caps.length - 2}` : ''}
           </span>
         );
@@ -252,7 +268,41 @@ export default function AdminUnitsPage() {
             ) : filtered.length === 0 ? (
               <EmptyState title={copy.noMatchTitle} description={copy.noMatchDesc} actionLabel={copy.clearSearch} onAction={() => setQuery('')} />
             ) : (
-              <DataTable columns={columns} data={filtered} keyExtractor={(u) => u.id} />
+              <DataTable
+                columns={columns}
+                data={filtered}
+                keyExtractor={(u) => u.id}
+                compact={{
+                  label: ec.bcTeams,
+                  renderRow: (u) => {
+                    const caps = u.capabilities ?? [];
+                    return (
+                      <article style={{ border: '1px solid var(--border-default)', borderRadius: '4px', padding: '10px 12px', display: 'grid', gap: '6px', background: 'var(--bg-panel)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <Link href={`/admin/units/${u.id}`} style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)', textDecoration: 'none' }}>
+                            {u.name}
+                          </Link>
+                          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                            {u.memberCount ?? 0} {ec.colMembers.toLowerCase()}
+                          </span>
+                        </div>
+                        <code style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>{u.slug}</code>
+                        {caps.length > 0 && (
+                          <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                            {caps.slice(0, 3).map((k) => CAP_LABELS[k]?.[lang] ?? CAP_NAME_MAP.get(k) ?? k).join(', ')}
+                            {caps.length > 3 ? ` +${caps.length - 3}` : ''}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <Link href={`/admin/units/${u.id}`} className="btn btn-secondary" style={{ fontSize: '12px', minHeight: '36px' }}>
+                            {ec.openDetail} <ArrowRight size={13} />
+                          </Link>
+                        </div>
+                      </article>
+                    );
+                  },
+                }}
+              />
             )}
           </>
         )}

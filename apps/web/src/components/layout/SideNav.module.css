@@ -25,8 +25,8 @@
 .navLink:global(.is-current):hover{background:#ee6824!important;color:#171c19!important}
 :global(.is-rail) .navLink:global(.is-current){margin-inline-end:0;clip-path:none}
 :global(.is-rail) .navLink:global(.is-current)::before{left:0;top:4px;bottom:4px}
-.sideArt{position:relative;flex:1 1 76px;min-height:76px;max-height:190px;overflow:hidden;pointer-events:none;z-index:0}
-.sideArtSvg{position:absolute;width:218px;max-width:none;bottom:-78px;left:-32px;opacity:.34}
+.sideArt{position:relative;flex:0 1 68px;min-height:0;max-height:92px;overflow:hidden;pointer-events:none;z-index:0}
+.sideArtSvg{position:absolute;width:200px;max-width:none;bottom:-104px;left:-28px;opacity:.3}
 .footer{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-shrink:0;border-top:1px solid var(--border-sidebar);color:var(--text-sidebar-muted);background:var(--bg-sidebar);padding:10px 12px 12px;font-size:11px}
 .footer small{font-variant-numeric:tabular-nums;font-family:var(--font-mono);font-size:10.5px;color:#b8bbb4}
 @media(max-width:700px){.groupTrigger,.tools :global(.workspace-mode-switch) a,.navLink{min-height:44px!important}.sideArt{display:none}}

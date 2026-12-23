@@ -711,7 +711,9 @@ export default function NewTeamWizardPage() {
                           />
                           <span>
                             <strong>{AGENDA_LABELS[cap.key]?.[lang] ?? cap.name}</strong>
-                            <small style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '11px' }}>{cap.description}</small>
+                            {lang === 'en' && (
+                              <small style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '11px' }}>{cap.description}</small>
+                            )}
                           </span>
                         </label>
                       );

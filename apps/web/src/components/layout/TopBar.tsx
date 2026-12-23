@@ -156,6 +156,29 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu }: TopBa
               </Link>
             )}
             </React.Fragment>
+          ) : events.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setIsSwitcherOpen(true)}
+              className={`workspace-event-button ${styles.event}`}
+              aria-haspopup="dialog"
+              aria-expanded={isSwitcherOpen}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: 'transparent',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-xs)',
+                padding: '3px 8px',
+                height: '28px',
+                cursor: 'pointer',
+              }}
+            >
+              <Calendar size={12} style={{ color: 'var(--accent-active)' }} />
+              <span className="workspace-event-name">{t('topbar.noEvent')}</span>
+              <ChevronDown size={11} style={{ color: 'var(--text-muted)' }} />
+            </button>
           ) : (
             <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('topbar.noEvent')}</span>
           )}
