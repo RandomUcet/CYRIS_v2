@@ -11,7 +11,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { ArrowLeft, Copy, Filter, RefreshCw, Search, X } from 'lucide-react';
 import type { AuditEventItem as AuditEntry } from '@cyris/contracts';
 
-const AUDIT_PAGE_SIZE = 50;
+const AUDIT_PAGE_SIZE = 100;
 type ALocale = 'cs' | 'en' | 'de' | 'pl';
 function pickLocale(locale?: string): ALocale {
   return locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
@@ -20,12 +20,13 @@ function pickLocale(locale?: string): ALocale {
 const COPY = {
   cs: {
     bcAdmin: 'Správa', bcOps: 'Systém a provoz', title: 'Auditní záznamy',
-    refresh: 'Obnovit', searchPlaceholder: 'Hledat akci, osobu, cíl nebo IP…',
+    refresh: 'Obnovit záznamy', searchPlaceholder: 'Hledat akci, osobu, cíl nebo IP…',
     moreFilters: 'Další filtry', clearFilters: 'Zrušit filtry', backFilter: 'Zpět na předchozí filtr',
     colWhen: 'Kdy', colWho: 'Kdo', colAction: 'Akce', colTarget: 'Cíl', colOutcome: 'Výsledek',
     allOutcomes: 'Všechny výsledky', allCategories: 'Všechny kategorie',
     from: 'Od', to: 'Do', category: 'Kategorie',
-    results: (n: number) => `Záznamů: ${n}`,
+    results: (n: number) => `${n} záznamů`,
+    pagerAria: 'Stránkování auditních záznamů',
     systemActor: 'Systém', unknownActor: 'Neznámý aktér',
     prev: 'Předchozí', next: 'Další', page: 'Strana',
     inspectorTitle: 'Detail záznamu', close: 'Zavřít',
@@ -41,12 +42,13 @@ const COPY = {
   },
   en: {
     bcAdmin: 'Admin', bcOps: 'System & operations', title: 'Audit Log',
-    refresh: 'Refresh', searchPlaceholder: 'Search action, actor, target or IP…',
+    refresh: 'Refresh logs', searchPlaceholder: 'Search action, actor, target or IP…',
     moreFilters: 'More filters', clearFilters: 'Clear filters', backFilter: 'Back to previous filter',
     colWhen: 'When', colWho: 'Who', colAction: 'Action', colTarget: 'Target', colOutcome: 'Outcome',
     allOutcomes: 'All outcomes', allCategories: 'All categories',
     from: 'From', to: 'To', category: 'Category',
-    results: (n: number) => `Records: ${n}`,
+    results: (n: number) => `${n} records`,
+    pagerAria: 'Audit pagination',
     systemActor: 'System', unknownActor: 'Unknown actor',
     prev: 'Previous', next: 'Next', page: 'Page',
     inspectorTitle: 'Entry detail', close: 'Close',
@@ -67,7 +69,8 @@ const COPY = {
     colWhen: 'Wann', colWho: 'Wer', colAction: 'Aktion', colTarget: 'Ziel', colOutcome: 'Ergebnis',
     allOutcomes: 'Alle Ergebnisse', allCategories: 'Alle Kategorien',
     from: 'Von', to: 'Bis', category: 'Kategorie',
-    results: (n: number) => `Einträge: ${n}`,
+    results: (n: number) => `${n} Einträge`,
+    pagerAria: 'Seitennavigation Prüfprotokoll',
     systemActor: 'System', unknownActor: 'Unbekannter Akteur',
     prev: 'Zurück', next: 'Weiter', page: 'Seite',
     inspectorTitle: 'Eintragsdetails', close: 'Schließen',
@@ -88,7 +91,8 @@ const COPY = {
     colWhen: 'Kiedy', colWho: 'Kto', colAction: 'Akcja', colTarget: 'Cel', colOutcome: 'Wynik',
     allOutcomes: 'Wszystkie wyniki', allCategories: 'Wszystkie kategorie',
     from: 'Od', to: 'Do', category: 'Kategoria',
-    results: (n: number) => `Zapisów: ${n}`,
+    results: (n: number) => `${n} zapisów`,
+    pagerAria: 'Stronicowanie audytu',
     systemActor: 'System', unknownActor: 'Nieznany aktor',
     prev: 'Poprzednia', next: 'Następna', page: 'Strona',
     inspectorTitle: 'Szczegóły wpisu', close: 'Zamknij',
@@ -396,9 +400,11 @@ function AuditWorkspace({ platformAdmin }: { platformAdmin: boolean }) {
           <button type="button" className="btn btn-secondary" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <Filter size={13} /> {c.moreFilters}
           </button>
-          <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', marginInlineStart: 'auto' }}>
-            {c.results(total)}
-          </span>
+          {!loading && !error && (
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', marginInlineStart: 'auto' }}>
+              {c.results(total)}
+            </span>
+          )}
         </div>
 
         {moreOpen && (
@@ -476,7 +482,7 @@ function AuditWorkspace({ platformAdmin }: { platformAdmin: boolean }) {
               />
             )}
             {!loading && !error && total > AUDIT_PAGE_SIZE && (
-              <nav aria-label="Pagination" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', padding: '12px 0' }}>
+              <nav aria-label={c.pagerAria} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', padding: '12px 0' }}>
                 <button type="button" className="btn btn-secondary" disabled={page <= 1} onClick={() => { setSelected(null); setPage((p) => Math.max(1, p - 1)); }}>{c.prev}</button>
                 <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{c.page} {page} / {totalPages}</span>
                 <button type="button" className="btn btn-secondary" disabled={page >= totalPages} onClick={() => { setSelected(null); setPage((p) => p + 1); }}>{c.next}</button>

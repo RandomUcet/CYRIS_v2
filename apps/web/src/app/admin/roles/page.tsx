@@ -496,12 +496,14 @@ export default function AdminRolesPage() {
                     const grants = permissionsWithinScope(role.permissions, scopeFilter);
                     const permissions = rolePermissionKeys(grants);
                     const open = expanded === role.id;
+                    const description = roleDisplayDescription(locale, role.slug, role.name, role.description);
                     return (
                       <Fragment key={role.id}>
                         <tr>
                           <td>
                             <strong>{roleDisplayName(locale, role.slug, role.name)}</strong>
                             <div className={styles.roleCode}><code>{role.slug}</code></div>
+                            {description && <p>{description}</p>}
                           </td>
                           <td>
                             <div className={styles.scopes}>

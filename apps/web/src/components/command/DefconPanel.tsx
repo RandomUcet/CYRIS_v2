@@ -286,6 +286,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
         background: 'var(--bg-panel)',
       }}
     >
+      <h3 className="sr-only">{copy.heading} / DEFCON</h3>
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '14px' }}>
           <Shield size={16} aria-hidden="true" style={{ color: snapshot?.level ? levels[snapshot.level].color : 'var(--text-secondary)' }} />
