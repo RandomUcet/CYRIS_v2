@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import styles from './TopBar.module.css';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEvent } from '@/contexts/EventContext';
 import { usePreferences, type ThemePreference } from '@/contexts/PreferencesContext';
@@ -32,7 +33,9 @@ interface TopBarProps {
   breadcrumbs?: { label: string; href?: string }[];
 }
 
-export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcrumbs = [] }: TopBarProps) {
+export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu }: TopBarProps) {
+  const pathname = usePathname();
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
   const { currentUser, isPlatformAdmin, hasPermission, logout, viewAs } = useAuth();
   const { selectedEvent, events } = useEvent();
   const { locale, timezone, theme, setLocale, setTimezone, setTheme, t } = usePreferences();
@@ -128,7 +131,7 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
               <ChevronDown size={11} style={{ color: 'var(--text-muted)' }} />
             </button>
 
-            {readiness && readiness.eventId === selectedEvent.id && (
+            {!isAdminRoute && readiness && readiness.eventId === selectedEvent.id && (
               <Link
                 href={`/events/${readiness.eventId}/command${hasPermission('command.read', readiness.eventId) ? '' : '/wallboard'}`}
                 className={`workspace-defcon-indicator ${styles.readiness}`}
@@ -155,23 +158,6 @@ export function TopBar({ onOpenSearch, menuButton, menuOpen, onOpenMenu, breadcr
             </React.Fragment>
           ) : (
             <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{t('topbar.noEvent')}</span>
-          )}
-          {breadcrumbs.length > 0 && (
-            <div className="workspace-breadcrumbs">
-              <span>/</span>
-              {breadcrumbs.map((b, i) => (
-                <React.Fragment key={i}>
-                  {b.href ? (
-                    <Link href={b.href} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>
-                      {b.label}
-                    </Link>
-                  ) : (
-                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{b.label}</span>
-                  )}
-                  {i < breadcrumbs.length - 1 && <span>/</span>}
-                </React.Fragment>
-              ))}
-            </div>
           )}
         </div>
 
