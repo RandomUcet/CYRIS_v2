@@ -487,7 +487,7 @@ export default function AdminRolesPage() {
                     <th scope="col">{t('roles.scope')}</th>
                     <th scope="col">{ec.usedBy}</th>
                     <th scope="col">{t('roles.grants')}</th>
-                    {canManage && <th scope="col" style={{ textAlign: 'right' }}></th>}
+                    {canManage && <th scope="col" style={{ textAlign: 'right', width: '175px', whiteSpace: 'nowrap' }}></th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -521,12 +521,12 @@ export default function AdminRolesPage() {
                             )}
                           </td>
                           {canManage && (
-                            <td>
-                              <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                                <button type="button" className="btn btn-secondary" style={{ minHeight: '28px', padding: '2px 8px', fontSize: '12px' }} onClick={() => openCopyRole(role)}>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                                <button type="button" className="btn btn-secondary" style={{ minHeight: '28px', padding: '2px 9px', fontSize: '12px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '4px' }} onClick={() => openCopyRole(role)}>
                                   <Copy size={12} /> {ec.copy}
                                 </button>
-                                <button type="button" className="btn btn-secondary" style={{ minHeight: '28px', padding: '2px 8px', fontSize: '12px' }} onClick={() => openEditRole(role)}>
+                                <button type="button" className="btn btn-secondary" style={{ minHeight: '28px', padding: '2px 9px', fontSize: '12px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '4px' }} onClick={() => openEditRole(role)}>
                                   <Pencil size={12} /> {ec.edit}
                                 </button>
                               </div>
