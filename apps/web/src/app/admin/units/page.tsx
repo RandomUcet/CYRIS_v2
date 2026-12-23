@@ -92,7 +92,7 @@ const EXTRA_COPY = {
 
 export default function AdminUnitsPage() {
   const { currentUser, viewAs, hasPermission } = useAuth();
-  const { currentEvent } = useEvent();
+  const { currentEvent, events, selectEvent, loadingEvents } = useEvent();
   const { locale } = usePreferences();
   const copy = getAdminUnitsCopy(locale);
   const lang = locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
@@ -103,6 +103,7 @@ export default function AdminUnitsPage() {
   const [units, setUnits] = useState<UnitItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const canCreateNow = canManage && !loading && !error;
   const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const listRequest = useRef<AbortController | null>(null);
@@ -116,6 +117,7 @@ export default function AdminUnitsPage() {
     }
     const controller = new AbortController();
     listRequest.current = controller;
+    setUnits([]);
     setLoading(true);
     setError(null);
     try {
@@ -218,43 +220,64 @@ export default function AdminUnitsPage() {
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> {copy.refresh}
           </button>
-          {canManage && (
-            <Link href="/admin/units/new" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Plus size={14} /> {ec.newTeam}
-            </Link>
-          )}
+          {canManage &&
+            (canCreateNow ? (
+              <Link href="/admin/units/new" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Plus size={14} /> {ec.newTeam}
+              </Link>
+            ) : (
+              <button type="button" className="btn btn-primary" disabled style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Plus size={14} /> {ec.newTeam}
+              </button>
+            ))}
         </div>
       }
     >
       <div style={{ padding: '12px 22px', display: 'grid', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <select
+            aria-label={copy.selectEventAria}
+            value={eventId ?? ''}
+            onChange={(e) => selectEvent(e.target.value)}
+            disabled={loadingEvents || events.length === 0}
+            style={{ minHeight: '32px', fontSize: '12.5px' }}
+          >
+            {!eventId && <option value="">{ec.noOp}</option>}
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.name}
+              </option>
+            ))}
+          </select>
+          {eventId && (
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '4px 10px',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-panel)',
+                minWidth: 'min(320px, 100%)',
+              }}
+            >
+              <Search size={14} aria-hidden="true" style={{ color: 'var(--text-secondary)' }} />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={copy.searchPlaceholder}
+                aria-label={copy.searchAria}
+                style={{ border: 0, background: 'transparent', width: '100%', fontSize: '12.5px', outline: 'none' }}
+              />
+            </label>
+          )}
+        </div>
         {!eventId ? (
           <EmptyState title={ec.bcTeams} description={ec.noOp} />
         ) : (
           <>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '4px 10px',
-                  border: '1px solid var(--border-default)',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-panel)',
-                  minWidth: 'min(320px, 100%)',
-                }}
-              >
-                <Search size={14} aria-hidden="true" style={{ color: 'var(--text-secondary)' }} />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={copy.searchPlaceholder}
-                  aria-label={copy.searchAria}
-                  style={{ border: 0, background: 'transparent', width: '100%', fontSize: '12.5px', outline: 'none' }}
-                />
-              </label>
-            </div>
 
             {loading ? (
               <LoadingState message={copy.loading} />

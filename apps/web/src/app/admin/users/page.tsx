@@ -570,7 +570,7 @@ export default function AdminUsersPage() {
         <div>
           {member.roles.length ? (
             <div className={`roster-tags ${styles.tagList}`}>
-              {member.roles.slice(0, 1).map((role) => (
+              {member.roles.slice(0, 2).map((role) => (
                 <span key={`${role.id}:${role.unitId ?? ''}`}>
                   {labelRole(role)}
                   {role.unitId
@@ -578,8 +578,8 @@ export default function AdminUsersPage() {
                     : ''}
                 </span>
               ))}
-              {member.roles.length > 1 && (
-                <span title={member.roles.map((r) => labelRole(r)).join(', ')}>+{member.roles.length - 1}</span>
+              {member.roles.length > 2 && (
+                <span title={member.roles.map((r) => labelRole(r)).join(', ')}>+{member.roles.length - 2}</span>
               )}
             </div>
           ) : (

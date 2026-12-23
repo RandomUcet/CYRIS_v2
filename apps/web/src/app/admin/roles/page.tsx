@@ -456,24 +456,26 @@ export default function AdminRolesPage() {
                   style={{ border: 0, background: 'transparent', width: '100%', outline: 'none' }}
                 />
               </label>
-              {ALL_SCOPES.map((scope) => (
-                <button
-                  key={scope}
-                  type="button"
-                  className="btn btn-secondary"
-                  aria-pressed={scopeFilter === scope}
-                  style={{
-                    minHeight: '30px',
-                    fontSize: '12px',
-                    padding: '3px 10px',
-                    borderColor: scopeFilter === scope ? 'var(--accent-primary)' : undefined,
-                    background: scopeFilter === scope ? 'var(--accent-subtle)' : undefined,
-                  }}
-                  onClick={() => setScopeFilter(scope)}
-                >
-                  {scope === 'ALL' ? ec.all : t('roles.scope.' + scope)}
-                </button>
-              ))}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }} role="group" aria-label={t('roles.scope')}>
+                {ALL_SCOPES.map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-pressed={scopeFilter === scope}
+                    style={{
+                      minHeight: '30px',
+                      fontSize: '12px',
+                      padding: '3px 10px',
+                      borderColor: scopeFilter === scope ? 'var(--accent-primary)' : undefined,
+                      background: scopeFilter === scope ? 'var(--accent-subtle)' : undefined,
+                    }}
+                    onClick={() => setScopeFilter(scope)}
+                  >
+                    {scope === 'ALL' ? ec.all : t('roles.scope.' + scope)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -526,7 +528,13 @@ export default function AdminRolesPage() {
                             {permissions.length === 0 ? (
                               <span className={styles.emptyScope}>{t('roles.noPermissions')}</span>
                             ) : (
-                              <button type="button" className={styles.expand} aria-expanded={open} onClick={() => setExpanded(open ? null : role.id)}>
+                              <button
+                                type="button"
+                                className={styles.expand}
+                                aria-expanded={open}
+                                aria-controls={open ? 'role-permissions-' + role.id : undefined}
+                                onClick={() => setExpanded(open ? null : role.id)}
+                              >
                                 {t('roles.permissions', { count: permissions.length })}
                               </button>
                             )}
@@ -547,19 +555,30 @@ export default function AdminRolesPage() {
                         {open && (
                           <tr>
                             <td colSpan={canManage ? 5 : 4} className={styles.expandedCell}>
-                              <div className={styles.matrixGrid}>
-                                {[...grants]
-                                  .sort((a, b) => a.permissionKey.localeCompare(b.permissionKey) || a.scope.localeCompare(b.scope))
-                                  .map((grant, index) => (
-                                    <div className={styles.matrixEntry} key={`${grant.permissionKey}:${grant.scope}:${index}`}>
-                                      <div>
-                                        <strong>{permissionDisplay(locale, grant.permissionKey)}</strong>
-                                        <code>{grant.permissionKey}</code>
+                              <section
+                                id={'role-permissions-' + role.id}
+                                className={styles.matrix}
+                                aria-label={
+                                  roleDisplayName(locale, role.slug, role.name) +
+                                  ' · ' +
+                                  t('roles.permissions', { count: permissions.length }) +
+                                  (scopeFilter === 'ALL' ? '' : ' · ' + t('roles.scope.' + scopeFilter))
+                                }
+                              >
+                                <div className={styles.matrixGrid}>
+                                  {[...grants]
+                                    .sort((a, b) => a.permissionKey.localeCompare(b.permissionKey) || a.scope.localeCompare(b.scope))
+                                    .map((grant, index) => (
+                                      <div className={styles.matrixEntry} key={`${grant.permissionKey}:${grant.scope}:${index}`}>
+                                        <div>
+                                          <strong>{permissionDisplay(locale, grant.permissionKey)}</strong>
+                                          <code>{grant.permissionKey}</code>
+                                        </div>
+                                        <span>{t('roles.scope.' + grant.scope)}</span>
                                       </div>
-                                      <span>{t('roles.scope.' + grant.scope)}</span>
-                                    </div>
-                                  ))}
-                              </div>
+                                    ))}
+                                </div>
+                              </section>
                             </td>
                           </tr>
                         )}

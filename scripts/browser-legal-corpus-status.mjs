@@ -35,7 +35,7 @@ export async function checkLegalCorpusStatus(browser, base) {
         catalog:{state:'SOURCE_UNAVAILABLE',supportedActs:null,rawRecords:null},
       }});
     });
-    await page.goto(base+'/admin/settings/integrations/ai',{timeout:55000,waitUntil:'domcontentloaded'});
+    await page.goto(base+'/admin/settings/integrations/legal',{timeout:55000,waitUntil:'domcontentloaded'});
     const panel = page.getByRole('region',{name:'Česká legislativa',exact:true});
     const refresh = panel.getByRole('button',{name:'Obnovit stav',exact:true});
     await panel.getByText('Bez dat',{exact:true}).waitFor();
