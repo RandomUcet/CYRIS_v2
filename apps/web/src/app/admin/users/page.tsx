@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, RefreshCw, Search, Shield, Users } from 'lucide-react';
+import Link from 'next/link';
+import { Eye, History, RefreshCw, Search, Shield, Users, UserMinus, X } from 'lucide-react';
 import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
-import type { MembershipResponse, RoleResponse } from '@cyris/contracts';
+import type { EffectiveUserAccessResponse, MembershipResponse, RoleResponse } from '@cyris/contracts';
+import { AccessCheckerPanel } from '@/components/admin/AccessCheckerPanel';
 import { LdapTeamAssignments } from '@/components/admin/LdapTeamAssignments';
 import { PlatformAdministrators } from '@/components/admin/PlatformAdministrators';
 import { AdminAccountsManager } from '@/components/admin/AdminAccountsManager';
@@ -46,6 +48,11 @@ export default function AdminUsersPage() {
   }
   const [target, setTarget] = useState<MembershipResponse | null>(null);
   const [roleTarget, setRoleTarget] = useState<MembershipResponse | null>(null);
+  const [detailMember, setDetailMember] = useState<MembershipResponse | null>(null);
+  const [detailTab, setDetailTab] = useState<'account' | 'membership' | 'access' | 'history'>('access');
+  const [effectiveAccess, setEffectiveAccess] = useState<EffectiveUserAccessResponse | null>(null);
+  const [effectiveLoading, setEffectiveLoading] = useState(false);
+  const [effectiveError, setEffectiveError] = useState('');
   const [roleSelection, setRoleSelection] = useState('');
   const [roleUnit, setRoleUnit] = useState('');
   const [roleCatalog, setRoleCatalog] = useState<RoleResponse[]>([]);
@@ -159,6 +166,37 @@ export default function AdminUsersPage() {
   useDialogAccessibility(Boolean(roleTarget && rosterReady && canManageRoles), () => {
     if (!changingRole) setRoleTarget(null);
   });
+  useDialogAccessibility(Boolean(detailMember), () => {
+    setDetailMember(null);
+  });
+  useEffect(() => {
+    if (!detailMember || !eventId) {
+      setEffectiveAccess(null);
+      setEffectiveError('');
+      return;
+    }
+    let alive = true;
+    const controller = new AbortController();
+    setEffectiveLoading(true);
+    setEffectiveError('');
+    void apiClient
+      .getEffectiveUserAccess(eventId, detailMember.userId, controller.signal)
+      .then((res) => {
+        if (!alive) return;
+        if (res.ok && res.data) setEffectiveAccess(res.data);
+        else setEffectiveError(res.error || 'Failed to load access summary');
+      })
+      .catch((err) => {
+        if (alive && !controller.signal.aborted) setEffectiveError(err instanceof Error ? err.message : 'Network error');
+      })
+      .finally(() => {
+        if (alive) setEffectiveLoading(false);
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [detailMember, eventId, revision]);
   useDialogAccessibility(Boolean(confirmDialog), () => {
     if (!confirmBusy && !changingRole && !activating) {
       setConfirmDialog(null);
@@ -494,7 +532,13 @@ export default function AdminUsersPage() {
       header: copy.colParticipant,
       accessor: (member) => (
         <div className={`roster-identity ${styles.identity}`}>
-          <strong>{member.user?.displayName || member.user?.email || copy.unnamedAccount}</strong>
+          <button
+            type="button"
+            onClick={() => { setDetailTab('access'); setDetailMember(member); }}
+            style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', fontWeight: 600, color: 'var(--text-primary)' }}
+          >
+            {member.user?.displayName || member.user?.email || copy.unnamedAccount}
+          </button>
           {member.user?.email?.endsWith('@test.cyris.invalid') ? (
             <details>
               <summary>{copy.localTempAccount}</summary>
@@ -506,17 +550,15 @@ export default function AdminUsersPage() {
         </div>
       ),
     },
-    ...(isPlatformAdmin || canManageRoles
-      ? [{ header: copy.colActions, accessor: (member: MembershipResponse) => renderRosterActions(member) }]
-      : []),
     {
       header: copy.colTeams,
       accessor: (member) =>
         member.units.length ? (
           <div className={`roster-tags ${styles.tagList}`}>
-            {member.units.map((unit) => (
+            {member.units.slice(0, 2).map((unit) => (
               <span key={unit.id}>{unit.name}</span>
             ))}
+            {member.units.length > 2 && <span title={member.units.map((u) => u.name).join(', ')}>+{member.units.length - 2}</span>}
           </div>
         ) : (
           <span className="roster-muted">{copy.noTeam}</span>
@@ -528,7 +570,7 @@ export default function AdminUsersPage() {
         <div>
           {member.roles.length ? (
             <div className={`roster-tags ${styles.tagList}`}>
-              {member.roles.map((role) => (
+              {member.roles.slice(0, 2).map((role) => (
                 <span key={`${role.id}:${role.unitId ?? ''}`}>
                   {labelRole(role)}
                   {role.unitId
@@ -536,6 +578,9 @@ export default function AdminUsersPage() {
                     : ''}
                 </span>
               ))}
+              {member.roles.length > 2 && (
+                <span title={member.roles.map((r) => labelRole(r)).join(', ')}>+{member.roles.length - 2}</span>
+              )}
             </div>
           ) : (
             <span className="roster-muted">{copy.noAssignedRole}</span>
@@ -565,20 +610,23 @@ export default function AdminUsersPage() {
         </div>
       ),
     },
-    { header: copy.colJoined, accessor: (member) => formatDate(member.joinedAt), sortKey: 'joinedAt' },
+    ...(isPlatformAdmin || canManageRoles
+      ? [{ header: copy.colActions, accessor: (member: MembershipResponse) => renderRosterActions(member) }]
+      : []),
   ];
 
   if(viewAs)return <AppShell title={copy.pageTitle}><EmptyState icon={<Shield size={28}/>} title={copy.previewTitle} description={copy.previewBlockedDesc}/></AppShell>;
 
   return (
-    <AppShell title={copy.pageTitle} breadcrumbs={[{ label: t('nav.administration'), href: '/admin' }, { label: t('nav.users') }]}>
+    <AppShell
+      title={copy.pageTitle}
+      breadcrumbs={[
+        { label: t('nav.administration'), href: '/admin' },
+        { label: locale === 'cs' ? 'Lidé a přístupy' : locale === 'de' ? 'Personen & Zugriff' : locale === 'pl' ? 'Ludzie i dostęp' : 'People & access' },
+        { label: t('nav.users') },
+      ]}
+    >
       <div className="roster-page">
-        <header className="access-workspace-header">
-          <div>
-            <h2>{t('workspace.access.heading')}</h2>
-            <p>{t('workspace.access.description')}</p>
-          </div>
-        </header>
         <div className="access-workspace-tabs module-section-nav" role="group" aria-label={t('workspace.access.sections')}>
           <button type="button" aria-pressed={tab==='participants'} data-active={tab==='participants'} onClick={()=>switchTab('participants')}>
             {t('workspace.access.participants')}
@@ -600,25 +648,29 @@ export default function AdminUsersPage() {
           )}
         </div>
         {(tab === 'participants' || tab === 'ldap') && (
-        <div className="roster-toolbar">
-          <label className="roster-event-label">
-            {copy.operationLabel}
-            <select
-              aria-label={copy.selectOpAria}
-              value={currentEvent?.id ?? ''}
-              onChange={(event) => selectEvent(event.target.value)}
-              disabled={loadingEvents || mutationBusy}
-            >
-              <option value="" disabled={tab!=='ldap'}>
-                {tab==='ldap' ? copy.allLdapOption : copy.selectOpOption}
-              </option>
-              {events.map((event) => (
-                <option key={event.id} value={event.id}>
-                  {event.name}
+          <div className="roster-toolbar">
+            <label className="roster-event-label">
+              {copy.operationLabel}
+              <select
+                aria-label={copy.selectOpAria}
+                value={currentEvent?.id ?? ''}
+                onChange={(event) => selectEvent(event.target.value)}
+                disabled={loadingEvents || mutationBusy}
+              >
+                <option value="" disabled={tab!=='ldap'}>
+                  {copy.allLdapOption}
                 </option>
-              ))}
-            </select>
-          </label>
+                {events.map((event) => (
+                  <option key={event.id} value={event.id}>
+                    {event.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        {tab === 'participants' && (
+        <div className="roster-toolbar">
           {tab==='participants' && (
             <>
               <label className="roster-search">
@@ -965,6 +1017,181 @@ export default function AdminUsersPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {detailMember && (
+        <div
+          className="dialog-overlay dialog-overlay-top"
+          role="presentation"
+          onClick={() => setDetailMember(null)}
+          style={{ justifyContent: 'flex-end', padding: 0 }}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={rosterIdentityLabel(detailMember.user, copy.unnamedAccount)}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(620px, 100vw)',
+              height: '100vh',
+              background: 'var(--bg-panel)',
+              borderLeft: '1px solid var(--border-strong)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border-default)' }}>
+              <div>
+                <strong style={{ fontSize: '15px' }}>{rosterIdentityLabel(detailMember.user, copy.unnamedAccount)}</strong>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{detailMember.user?.email}</div>
+              </div>
+              <button type="button" className="btn btn-ghost" aria-label={copy.close} onClick={() => setDetailMember(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="module-section-nav" role="group" style={{ padding: '8px 16px', borderBottom: '1px solid var(--border-subtle)' }}>
+              <button type="button" aria-pressed={detailTab === 'account'} onClick={() => setDetailTab('account')}>
+                {locale === 'cs' ? 'Účet' : locale === 'de' ? 'Konto' : locale === 'pl' ? 'Konto' : 'Account'}
+              </button>
+              <button type="button" aria-pressed={detailTab === 'membership'} onClick={() => setDetailTab('membership')}>
+                {locale === 'cs' ? 'Členství' : locale === 'de' ? 'Mitgliedschaft' : locale === 'pl' ? 'Członkostwo' : 'Membership'}
+              </button>
+              <button type="button" aria-pressed={detailTab === 'access'} onClick={() => setDetailTab('access')}>
+                {locale === 'cs' ? 'Přístupy' : locale === 'de' ? 'Zugriffe' : locale === 'pl' ? 'Uprawnienia' : 'Access'}
+              </button>
+              <button type="button" aria-pressed={detailTab === 'history'} onClick={() => setDetailTab('history')}>
+                {locale === 'cs' ? 'Historie' : locale === 'de' ? 'Verlauf' : locale === 'pl' ? 'Historia' : 'History'}
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'grid', gap: '12px', alignContent: 'start' }}>
+              {detailTab === 'account' && (
+                <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px 12px', fontSize: '13px', margin: 0 }}>
+                  <dt style={{ color: 'var(--text-secondary)' }}>{copy.colStatus}</dt>
+                  <dd style={{ margin: 0 }}>{detailMember.user?.status}</dd>
+                  <dt style={{ color: 'var(--text-secondary)' }}>Email</dt>
+                  <dd style={{ margin: 0 }}>{detailMember.user?.email}</dd>
+                  {effectiveAccess?.authProviders?.length ? (
+                    <>
+                      <dt style={{ color: 'var(--text-secondary)' }}>Identity</dt>
+                      <dd style={{ margin: 0 }}>{effectiveAccess.authProviders.join(', ')}</dd>
+                    </>
+                  ) : null}
+                  {effectiveAccess?.testExpiresAt && (
+                    <>
+                      <dt style={{ color: 'var(--text-secondary)' }}>{locale === 'cs' ? 'Platnost do' : 'Expires'}</dt>
+                      <dd style={{ margin: 0 }}>{formatDate(effectiveAccess.testExpiresAt)}</dd>
+                    </>
+                  )}
+                </dl>
+              )}
+              {detailTab === 'membership' && (
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  <div style={{ fontSize: '13px' }}>
+                    <strong>{currentEvent?.name}</strong> · {detailMember.status}
+                  </div>
+                  {detailMember.units.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-muted)' }}>{copy.noTeam}</p>
+                  ) : (
+                    detailMember.units.map((u) => (
+                      <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: '3px' }}>
+                        <Link href={`/admin/units/${u.id}`} style={{ fontWeight: 600, color: 'var(--text-primary)', textDecoration: 'none' }}>{u.name}</Link>
+                        {isPlatformAdmin && eventId && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: '12px', minHeight: '28px' }}
+                            onClick={() => {
+                              setConfirmError('');
+                              setConfirmDialog({
+                                message: `${locale === 'cs' ? 'Odebrat z týmu' : locale === 'de' ? 'Aus Team entfernen' : locale === 'pl' ? 'Usuń z zespołu' : 'Remove from team'}: ${u.name}?`,
+                                onConfirm: async () => {
+                                  const r = await apiClient.removeUnitMembership(eventId, u.id, detailMember.id);
+                                  if (r.ok) {
+                                    setRevision((v) => v + 1);
+                                    setDetailMember(null);
+                                    return true;
+                                  }
+                                  setConfirmError(r.error || 'Failed');
+                                  return false;
+                                },
+                              });
+                            }}
+                          >
+                            <UserMinus size={12} /> {locale === 'cs' ? 'Odebrat z týmu' : locale === 'de' ? 'Aus Team entfernen' : locale === 'pl' ? 'Usuń z zespołu' : 'Remove from team'}
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+              {detailTab === 'access' && eventId && (
+                <div style={{ display: 'grid', gap: '12px' }}>
+                  {effectiveLoading ? (
+                    <LoadingState />
+                  ) : effectiveError ? (
+                    <ErrorState message={effectiveError} />
+                  ) : effectiveAccess ? (
+                    <>
+                      {effectiveAccess.warnings.length > 0 && (
+                        <div style={{ border: '1px solid var(--status-warning)', borderRadius: '3px', padding: '8px 10px', fontSize: '12px', background: 'rgba(152,85,0,0.08)' }}>
+                          {effectiveAccess.warnings.map((w, i) => (
+                            <div key={i}>
+                              {w.code === 'VISIBLE_AGENDA_WITHOUT_PERMISSION'
+                                ? (locale === 'cs' ? `Viditelná agenda bez oprávnění: ${w.agendaKey}` : `Visible agenda without permission: ${w.agendaKey}`)
+                                : w.code === 'PERMISSION_WITHOUT_VISIBLE_AGENDA'
+                                  ? (locale === 'cs' ? `Oprávnění bez viditelné agendy: ${w.agendaKey} (${w.permissionKey})` : `Permission without visible agenda: ${w.agendaKey}`)
+                                  : (locale === 'cs' ? `Oprávnění vázané na archivovaný tým: ${w.unitName ?? ''}` : `Grant bound to archived team: ${w.unitName ?? ''}`)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div>
+                        <strong style={{ fontSize: '12.5px' }}>{locale === 'cs' ? 'Udělené role a zdroje' : 'Assigned roles & sources'} ({effectiveAccess.assignments.length})</strong>
+                        {effectiveAccess.assignments.length === 0 ? (
+                          <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>{copy.noAssignedRolesPeriod}</p>
+                        ) : (
+                          <ul style={{ margin: '6px 0 0', paddingLeft: '18px', fontSize: '12.5px', display: 'grid', gap: '4px' }}>
+                            {effectiveAccess.assignments.map((a) => (
+                              <li key={a.assignmentId}>
+                                <strong>{a.roleName}</strong> · {a.unitName ? `${a.unitName}${a.unitActive ? '' : ' (archived)'}` : (locale === 'cs' ? 'Celá operace' : 'Whole operation')} · {a.permissions.length}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </>
+                  ) : null}
+                  <AccessCheckerPanel
+                    eventId={eventId}
+                    users={scopedMembers.map((m) => ({
+                      userId: m.userId,
+                      displayName: m.user?.displayName || m.user?.email || m.userId,
+                      email: m.user?.email,
+                    }))}
+                    units={teams.map(([id, name]) => ({ id, name }))}
+                    defaultUserId={detailMember.userId}
+                  />
+                </div>
+              )}
+              {detailTab === 'history' && eventId && (
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                    {locale === 'cs'
+                      ? 'Zobrazit všechny auditní záznamy provedené tímto uživatelem v této operaci.'
+                      : 'View all audit log entries performed by this user in this operation.'}
+                  </p>
+                  <Link
+                    href={`/admin/audit?eventId=${encodeURIComponent(eventId)}&actorUserId=${encodeURIComponent(detailMember.userId)}`}
+                    className="btn btn-primary"
+                    style={{ justifySelf: 'start', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <History size={14} /> {locale === 'cs' ? 'Otevřít audit uživatele' : 'Open user audit log'}
+                  </Link>
+                </div>
+              )}
+            </div>
+          </aside>
         </div>
       )}
       {confirmDialog && (

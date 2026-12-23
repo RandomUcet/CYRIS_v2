@@ -12,9 +12,9 @@ test('stable navigation groups preserve every authorized destination, remove dup
  assert.equal(out.flatMap(g=>g.items).length,7);
  assert.ok(out.some(g=>g.id==='other-two'&&g.items[0]?.href===root+'/custom'));
 });
-test('admin grouping keeps users and roles together without duplicate settings',()=>{
- const source=[{id:'admin',title:'Admin',items:['/admin/settings/identity','/admin/users','/admin/roles','/admin/events','/admin/settings/identity'].map(href=>({href,id:href,label:href}))}];
+test('admin grouping separates overview, operations, people & access, and system & operations without duplicates',()=>{
+ const source=[{id:'admin',title:'Admin',items:['/admin','/admin/settings/identity','/admin/users','/admin/units','/admin/roles','/admin/events','/admin/audit','/admin/settings/identity'].map(href=>({href,id:href,label:href}))}];
  const out=organizeWorkspaceNavigation(source,'/admin',true);
- assert.deepEqual(out.map(g=>g.id),['organized-admin-work','organized-admin-access']);
- assert.equal(out.flatMap(g=>g.items).length,4);
+ assert.deepEqual(out.map(g=>g.id),['organized-admin-overview','organized-admin-operations','organized-admin-access','organized-admin-ops']);
+ assert.equal(out.flatMap(g=>g.items).length,7);
 });

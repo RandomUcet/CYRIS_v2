@@ -27,7 +27,13 @@ export function TeamRoleReview({eventId,onApplied}:{eventId:string;onApplied:()=
    }catch(e){setError(e instanceof Error?e.message:String(e));}
    finally{mutationLock.current=false;setAssigning('');}
  }
- return <section className="card" style={{padding:16,display:'grid',gap:12}}>
+  const sortedRows = [...rows].sort((a, b) => {
+    const aDiff = !a.rolePresent || a.missing.length > 0 || a.additional.length > 0 ? 0 : 1;
+    const bDiff = !b.rolePresent || b.missing.length > 0 || b.additional.length > 0 ? 0 : 1;
+    if (aDiff !== bDiff) return aDiff - bDiff;
+    return a.unitName.localeCompare(b.unitName) || a.roleName.localeCompare(b.roleName);
+  });
+  return <section className="card" style={{padding:16,display:'grid',gap:12}}>
    <div style={{display:'flex',gap:12,justifyContent:'space-between',flexWrap:'wrap',alignItems:'center'}}>
      <h2 style={{fontSize:16}}>{t('roles.review')}</h2>
      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
@@ -40,7 +46,7 @@ export function TeamRoleReview({eventId,onApplied}:{eventId:string;onApplied:()=
    {loading?<p role="status">{t('roles.reviewLoading')}</p>:error?<p role="alert">{error}</p>:!rows.length?<p>{t('roles.noTeam')}</p>:
     <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:660,textAlign:'left',fontSize:13,borderCollapse:'collapse'}}>
      <thead><tr>{[t('roles.teamProfile'),t('roles.template'),t('roles.unitAssignments'),t('roles.differences')].map(t=><th key={t} style={{padding:8}}>{t}</th>)}</tr></thead>
-     <tbody>{rows.map(row=><tr key={row.unitId+':'+row.roleSlug} data-unit-id={row.unitId} data-role-slug={row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
+     <tbody>{sortedRows.map(row=><tr key={row.unitId+':'+row.roleSlug} data-unit-id={row.unitId} data-role-slug={row.roleSlug} style={{borderTop:'1px solid var(--border-default)'}}>
        <td style={{padding:8}}><strong>{row.unitName}</strong><div>{row.roleName}</div></td>
        <td style={{padding:8}}>{row.rolePresent?t('roles.present'):t('roles.missing')}</td>
        <td style={{padding:8}}>{row.unitBoundCount} / {row.memberCount}

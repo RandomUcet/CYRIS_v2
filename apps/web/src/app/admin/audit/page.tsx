@@ -1,431 +1,591 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
-import { DataTable, Column } from '@/components/common/DataTable';
-import { FilterBar } from '@/components/common/FilterBar';
-import { RecordInspector } from '@/components/common/RecordInspector';
-import { RecordIdentifier } from '@/components/common/Badges';
+import { DataTable, type Column } from '@/components/common/DataTable';
 import { LoadingState, EmptyState, ErrorState } from '@/components/common/StateViews';
-import { auditActionLabel,auditOutcomeLabel } from '@/lib/audit-labels';
+import { auditActionLabel, auditOutcomeLabel, auditResourceTypeLabel } from '@/lib/audit-labels';
 import { apiClient } from '@/lib/api-client';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { ShieldAlert, RefreshCw, Layers, FileCode, CheckCircle, AlertOctagon } from 'lucide-react';
-
+import { ArrowLeft, Copy, Filter, RefreshCw, Search, X } from 'lucide-react';
 import type { AuditEventItem as AuditEntry } from '@cyris/contracts';
 
 const AUDIT_PAGE_SIZE = 100;
+type ALocale = 'cs' | 'en' | 'de' | 'pl';
+function pickLocale(locale?: string): ALocale {
+  return locale === 'cs' || locale === 'de' || locale === 'pl' ? locale : 'en';
+}
+
+const COPY = {
+  cs: {
+    bcAdmin: 'Správa', bcOps: 'Systém a provoz', title: 'Auditní záznamy',
+    refresh: 'Obnovit záznamy', searchPlaceholder: 'Hledat akci, osobu, cíl nebo IP…',
+    moreFilters: 'Další filtry', clearFilters: 'Zrušit filtry', backFilter: 'Zpět na předchozí filtr',
+    colWhen: 'Kdy', colWho: 'Kdo', colAction: 'Akce', colTarget: 'Cíl', colOutcome: 'Výsledek',
+    allOutcomes: 'Všechny výsledky', allCategories: 'Všechny kategorie',
+    from: 'Od', to: 'Do', category: 'Kategorie',
+    results: (n: number) => `${n} záznamů`,
+    pagerAria: 'Stránkování auditních záznamů',
+    systemActor: 'Systém', unknownActor: 'Neznámý aktér',
+    prev: 'Předchozí', next: 'Další', page: 'Strana',
+    inspectorTitle: 'Detail záznamu', close: 'Zavřít',
+    beforeAfter: 'Změna (Před / Po)', historicalNote: 'Historický název',
+    filterByActor: 'Filtrovat podle aktéra', filterByTarget: 'Filtrovat podle cíle',
+    techDetails: 'Technické údaje', copyId: 'Kopírovat ID', copied: 'Zkopírováno',
+    empty: 'Žádné auditní záznamy neodpovídají filtrům.',
+    loading: 'Načítám auditní záznamy…',
+    noAccess: 'Pro zobrazení auditu je vyžadováno oprávnění audit.read.',
+    sentence: (who: string, what: string, target: string, outcome: string) =>
+      `${who} — ${what}${target && target !== '—' ? ` (${target})` : ''} · ${outcome}.`,
+    ip: 'IP adresa', timestamp: 'Přesný čas', outcome: 'Výsledek',
+  },
+  en: {
+    bcAdmin: 'Admin', bcOps: 'System & operations', title: 'Audit Log',
+    refresh: 'Refresh logs', searchPlaceholder: 'Search action, actor, target or IP…',
+    moreFilters: 'More filters', clearFilters: 'Clear filters', backFilter: 'Back to previous filter',
+    colWhen: 'When', colWho: 'Who', colAction: 'Action', colTarget: 'Target', colOutcome: 'Outcome',
+    allOutcomes: 'All outcomes', allCategories: 'All categories',
+    from: 'From', to: 'To', category: 'Category',
+    results: (n: number) => `${n} records`,
+    pagerAria: 'Audit pagination',
+    systemActor: 'System', unknownActor: 'Unknown actor',
+    prev: 'Previous', next: 'Next', page: 'Page',
+    inspectorTitle: 'Entry detail', close: 'Close',
+    beforeAfter: 'Change (Before / After)', historicalNote: 'Historical label',
+    filterByActor: 'Filter by actor', filterByTarget: 'Filter by target',
+    techDetails: 'Technical details', copyId: 'Copy ID', copied: 'Copied',
+    empty: 'No audit entries match the current filters.',
+    loading: 'Loading audit entries…',
+    noAccess: 'Permission audit.read is required to view audit records.',
+    sentence: (who: string, what: string, target: string, outcome: string) =>
+      `${who} — ${what}${target && target !== '—' ? ` (${target})` : ''} · ${outcome}.`,
+    ip: 'IP address', timestamp: 'Exact timestamp', outcome: 'Outcome',
+  },
+  de: {
+    bcAdmin: 'Verwaltung', bcOps: 'System & Betrieb', title: 'Prüfprotokoll',
+    refresh: 'Aktualisieren', searchPlaceholder: 'Aktion, Person, Ziel oder IP suchen…',
+    moreFilters: 'Weitere Filter', clearFilters: 'Filter zurücksetzen', backFilter: 'Zum vorherigen Filter',
+    colWhen: 'Wann', colWho: 'Wer', colAction: 'Aktion', colTarget: 'Ziel', colOutcome: 'Ergebnis',
+    allOutcomes: 'Alle Ergebnisse', allCategories: 'Alle Kategorien',
+    from: 'Von', to: 'Bis', category: 'Kategorie',
+    results: (n: number) => `${n} Einträge`,
+    pagerAria: 'Seitennavigation Prüfprotokoll',
+    systemActor: 'System', unknownActor: 'Unbekannter Akteur',
+    prev: 'Zurück', next: 'Weiter', page: 'Seite',
+    inspectorTitle: 'Eintragsdetails', close: 'Schließen',
+    beforeAfter: 'Änderung (Vorher / Nachher)', historicalNote: 'Historische Bezeichnung',
+    filterByActor: 'Nach Akteur filtern', filterByTarget: 'Nach Ziel filtern',
+    techDetails: 'Technische Daten', copyId: 'ID kopieren', copied: 'Kopiert',
+    empty: 'Keine Protokolleinträge entsprechen den Filtern.',
+    loading: 'Lade Prüfprotokoll…',
+    noAccess: 'Berechtigung audit.read ist erforderlich.',
+    sentence: (who: string, what: string, target: string, outcome: string) =>
+      `${who} — ${what}${target && target !== '—' ? ` (${target})` : ''} · ${outcome}.`,
+    ip: 'IP-Adresse', timestamp: 'Genauer Zeitstempel', outcome: 'Ergebnis',
+  },
+  pl: {
+    bcAdmin: 'Administracja', bcOps: 'System i działanie', title: 'Dziennik audytu',
+    refresh: 'Odśwież', searchPlaceholder: 'Szukaj akcji, osoby, celu lub IP…',
+    moreFilters: 'Więcej filtrów', clearFilters: 'Wyczyść filtry', backFilter: 'Wróć do poprzedniego filtra',
+    colWhen: 'Kiedy', colWho: 'Kto', colAction: 'Akcja', colTarget: 'Cel', colOutcome: 'Wynik',
+    allOutcomes: 'Wszystkie wyniki', allCategories: 'Wszystkie kategorie',
+    from: 'Od', to: 'Do', category: 'Kategoria',
+    results: (n: number) => `${n} zapisów`,
+    pagerAria: 'Stronicowanie audytu',
+    systemActor: 'System', unknownActor: 'Nieznany aktor',
+    prev: 'Poprzednia', next: 'Następna', page: 'Strona',
+    inspectorTitle: 'Szczegóły wpisu', close: 'Zamknij',
+    beforeAfter: 'Zmiana (Przed / Po)', historicalNote: 'Nazwa historyczna',
+    filterByActor: 'Filtruj wg aktora', filterByTarget: 'Filtruj wg celu',
+    techDetails: 'Dane techniczne', copyId: 'Kopiuj ID', copied: 'Skopiowano',
+    empty: 'Brak wpisów spełniających kryteria.',
+    loading: 'Ładowanie dziennika audytu…',
+    noAccess: 'Wymagane uprawnienie audit.read.',
+    sentence: (who: string, what: string, target: string, outcome: string) =>
+      `${who} — ${what}${target && target !== '—' ? ` (${target})` : ''} · ${outcome}.`,
+    ip: 'Adres IP', timestamp: 'Dokładny czas', outcome: 'Wynik',
+  },
+} as const;
+
+interface FilterSnapshot {
+  category: string;
+  outcome: string;
+  from: string;
+  to: string;
+  eventId: string;
+  actorUserId: string;
+  resourceType: string;
+  resourceId: string;
+  search: string;
+}
+
+const EMPTY_FILTERS: FilterSnapshot = {
+  category: '', outcome: '', from: '', to: '', eventId: '', actorUserId: '', resourceType: '', resourceId: '', search: '',
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function AdminAuditPage() {
-  const {currentUser,viewAs,loading}=useAuth();
-  if(loading)return <AppShell><LoadingState message="Loading audit workspace…"/></AppShell>;
-  const permissions=currentUser?.platformPermissions??[];
-  if(!currentUser||viewAs||!permissions.some(p=>p==='audit.read'||p==='platform.manage'))return <AppShell><ErrorState message="Audit access required"/></AppShell>;
-  return <AuditWorkspace key={JSON.stringify([currentUser.user.id,permissions])} platformAdmin={permissions.includes('platform.manage')}/>;
+  const { currentUser, viewAs, loading } = useAuth();
+  const { locale } = usePreferences();
+  const c = COPY[pickLocale(locale)];
+  if (loading) return <AppShell><LoadingState message={c.loading} /></AppShell>;
+  const permissions = currentUser?.platformPermissions ?? [];
+  if (!currentUser || viewAs || !permissions.some((p) => p === 'audit.read' || p === 'platform.manage')) {
+    return <AppShell><ErrorState message={c.noAccess} /></AppShell>;
+  }
+  return <AuditWorkspace key={JSON.stringify([currentUser.user.id, permissions])} platformAdmin={permissions.includes('platform.manage')} />;
 }
-function AuditWorkspace({platformAdmin}:{platformAdmin:boolean}){
-  const { formatTime, formatDate, locale } = usePreferences();
-  const cs=locale==='cs';
-  const tr=(cz:string,en:string)=>cs?cz:en;
-  const displayDate=(stamp:string)=>stamp?formatTime(stamp):'—';
-  const actorLabel=(item:AuditEntry)=>item.actorDisplayName||(item.actorUserId?tr('Neznámý účet','Unavailable account'):item.actorType==='SYSTEM'?tr('Systém','System'):item.actorType);
-  const resourceLabel=(item:AuditEntry)=>item.resourceDisplayName||(item.resourceType?item.resourceType.replaceAll('_',' '):'—');
+
+function AuditWorkspace({ platformAdmin }: { platformAdmin: boolean }) {
+  const { formatTime, locale } = usePreferences();
+  const lang = pickLocale(locale);
+  const c = COPY[lang];
+
+  const [ready, setReady] = useState(false);
+  const [filters, setFilters] = useState<FilterSnapshot>(EMPTY_FILTERS);
+  const [filterHistory, setFilterHistory] = useState<FilterSnapshot[]>([]);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const auditRequest = useRef(0);
-  useEffect(()=>()=>{++auditRequest.current;},[]);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<AuditEntry | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
+  const reqSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Filters
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(()=>{
-    const timer=window.setTimeout(()=>setDebouncedSearch(search.trim()),300);
-    return ()=>window.clearTimeout(timer);
-  },[search]);
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [outcomeFilter,setOutcomeFilter]=useState('');
-  const [page, setPage] = useState(1);
-  // null until the browser URL has been read, to avoid fetching an
-  // unscoped audit list before applying a deep-linked account filter.
-  const [resourceFilter, setResourceFilter] = useState<string | null>(null);
-  const [eventFilter,setEventFilter]=useState<string|null>(null);
   useEffect(() => {
-    const params=new URLSearchParams(window.location.search);
-    const valid=(v:string|null)=>v&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)?v:'';
-    setResourceFilter(valid(params.get('resourceId')));
-    setEventFilter(platformAdmin?valid(params.get('eventId')):'');
+    const params = new URLSearchParams(window.location.search);
+    const validUuid = (v: string | null) => (v && UUID_RE.test(v) ? v : '');
+    setFilters({
+      ...EMPTY_FILTERS,
+      eventId: platformAdmin ? validUuid(params.get('eventId')) : '',
+      actorUserId: validUuid(params.get('actorUserId')),
+      resourceType: params.get('resourceType') || '',
+      resourceId: params.get('resourceId') || '',
+    });
+    setReady(true);
   }, [platformAdmin]);
-  const [selectedEntry, setSelectedEntry] = useState<AuditEntry | null>(null);
 
-  const fetchAudit = async () => {
-    if (resourceFilter===null||eventFilter===null) return;
-    const request = ++auditRequest.current;
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(filters.search.trim()), 280);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
+
+  const actorLabel = (item: AuditEntry) => {
+    if (item.actorDisplayName?.trim()) return item.actorDisplayName.trim();
+    if (item.actorType === 'SYSTEM') return c.systemActor;
+    // Never show raw "USER" or "UNKNOWN" as a person's name.
+    return c.unknownActor;
+  };
+
+  const targetLabel = (item: AuditEntry) => {
+    if (item.resourceDisplayName?.trim()) return item.resourceDisplayName.trim();
+    if (item.historicalResourceLabel?.trim()) return item.historicalResourceLabel.trim();
+    if (item.resourceType) return auditResourceTypeLabel(item.resourceType, lang);
+    return '—';
+  };
+
+  const fetchAudit = useCallback(async () => {
+    if (!ready) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++reqSeq.current;
     setLoading(true);
-    setSelectedEntry(null);
     setError(null);
-    let correctingPage = false;
     try {
-      const res = await apiClient.getAudit({
-        limit: AUDIT_PAGE_SIZE,
-        page,
-        resourceId: resourceFilter || undefined,
-        eventId:eventFilter||undefined,
-        q: debouncedSearch || undefined,
-        category: categoryFilter || undefined,
-        outcome:outcomeFilter||undefined,
-      });
-
-      if (request !== auditRequest.current) return;
-      if (res.ok && res.data && Array.isArray(res.data.items) && Number.isSafeInteger(res.data.total) && res.data.total >= 0) {
+      const fromIso = filters.from ? new Date(filters.from).toISOString() : undefined;
+      const toIso = filters.to ? new Date(filters.to).toISOString() : undefined;
+      const res = await apiClient.getAudit(
+        {
+          limit: AUDIT_PAGE_SIZE,
+          page,
+          eventId: filters.eventId || undefined,
+          actorUserId: filters.actorUserId || undefined,
+          category: filters.category || undefined,
+          outcome: filters.outcome || undefined,
+          resourceType: filters.resourceType || undefined,
+          resourceId: filters.resourceId || undefined,
+          from: fromIso,
+          to: toIso,
+          q: debouncedSearch || undefined,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted || seq !== reqSeq.current) return;
+      if (res.ok && res.data && Array.isArray(res.data.items)) {
         const lastPage = Math.max(1, Math.ceil(res.data.total / AUDIT_PAGE_SIZE));
         if (page > lastPage) {
-          // A refresh can shrink the current result set. Do not render the old
-          // page as an empty audit; load the last valid page with the same filters.
-          correctingPage = true;
           setPage(lastPage);
           return;
         }
         setEntries(res.data.items);
         setTotal(res.data.total);
       } else {
-        setEntries([]);setTotal(0);
-        setError(res.error || 'Failed to load institutional audit log');
+        setEntries([]);
+        setTotal(0);
+        setError(res.error || 'Failed to load audit log');
       }
-    } catch (err: unknown) {
-      if (request === auditRequest.current) {
-        setEntries([]);setTotal(0);
+    } catch (err) {
+      if (!controller.signal.aborted && seq === reqSeq.current) {
+        setEntries([]);
+        setTotal(0);
         setError(err instanceof Error ? err.message : 'Network error');
       }
     } finally {
-      if (request === auditRequest.current && !correctingPage) setLoading(false);
+      if (!controller.signal.aborted && seq === reqSeq.current) setLoading(false);
     }
-  };
+  }, [ready, page, filters.eventId, filters.actorUserId, filters.category, filters.outcome, filters.resourceType, filters.resourceId, filters.from, filters.to, debouncedSearch]);
 
   useEffect(() => {
-    if(resourceFilter!==null&&eventFilter!==null) void fetchAudit();
-  }, [categoryFilter,outcomeFilter,page,resourceFilter,eventFilter,debouncedSearch]);
+    void fetchAudit();
+    return () => abortRef.current?.abort();
+  }, [fetchAudit]);
 
-  // Server-side search is applied BEFORE pagination to the full permitted audit history.
-  const filteredEntries = entries;
-  const searchPending=search.trim()!==debouncedSearch;
+  function pivotFilters(patch: Partial<FilterSnapshot>) {
+    setFilterHistory((h) => [...h, filters]);
+    setFilters((f) => ({ ...f, ...patch }));
+    setPage(1);
+    setSelected(null);
+  }
+
+  function restorePreviousFilters() {
+    setFilterHistory((h) => {
+      if (h.length === 0) return h;
+      const prev = h[h.length - 1]!;
+      setFilters(prev);
+      setPage(1);
+      setSelected(null);
+      return h.slice(0, -1);
+    });
+  }
+
+  const activeChips: Array<{ key: keyof FilterSnapshot; label: string }> = [];
+  if (filters.category) activeChips.push({ key: 'category', label: `${c.category}: ${filters.category}` });
+  if (filters.outcome) activeChips.push({ key: 'outcome', label: `${c.outcome}: ${auditOutcomeLabel(filters.outcome, lang)}` });
+  if (filters.actorUserId) activeChips.push({ key: 'actorUserId', label: `${c.colWho}: ${filters.actorUserId.slice(0, 8)}…` });
+  if (filters.resourceType) activeChips.push({ key: 'resourceType', label: `${c.colTarget}: ${auditResourceTypeLabel(filters.resourceType, lang)}` });
+  if (filters.resourceId) activeChips.push({ key: 'resourceId', label: `ID: ${filters.resourceId.slice(0, 8)}…` });
+  if (filters.eventId) activeChips.push({ key: 'eventId', label: `Op: ${filters.eventId.slice(0, 8)}…` });
+  if (filters.from) activeChips.push({ key: 'from', label: `${c.from}: ${filters.from}` });
+  if (filters.to) activeChips.push({ key: 'to', label: `${c.to}: ${filters.to}` });
 
   const columns: Column<AuditEntry>[] = [
     {
-      header: tr('Datum a čas','Date and time'),
+      header: c.colWhen,
       accessor: (item) => (
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>
-          <time dateTime={item.occurredAt} title={item.occurredAt}>{displayDate(item.occurredAt)}</time>
-        </span>
+        <time dateTime={item.occurredAt} title={item.occurredAt} style={{ fontVariantNumeric: 'tabular-nums', fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+          {formatTime(item.occurredAt)}
+        </time>
       ),
-      sortKey: 'occurredAt',
-      width: '200px',
+      width: '150px',
     },
     {
-      header: tr('Kategorie','Category'),
+      header: c.colWho,
+      accessor: (item) => <span style={{ fontSize: '12.5px', fontWeight: item.actorDisplayName ? 500 : 400 }}>{actorLabel(item)}</span>,
+      width: '170px',
+    },
+    {
+      header: c.colAction,
+      accessor: (item) => (
+        <span style={{ fontWeight: 600, fontSize: '12.5px', color: 'var(--text-primary)' }}>
+          {auditActionLabel(item.action, lang)}
+        </span>
+      ),
+    },
+    {
+      header: c.colTarget,
+      accessor: (item) => (
+        <span style={{ fontSize: '12.5px', overflowWrap: 'anywhere' }}>
+          {targetLabel(item)}
+          {item.historicalResourceLabel && item.resourceDisplayName && item.historicalResourceLabel !== item.resourceDisplayName && (
+            <small style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)' }}>
+              ({c.historicalNote}: {item.historicalResourceLabel})
+            </small>
+          )}
+        </span>
+      ),
+    },
+    {
+      header: c.colOutcome,
       accessor: (item) => (
         <span
           style={{
-            fontSize: '10px',
-            fontWeight: 700,
-            textTransform: 'uppercase',
-            padding: '2px 5px',
-            background: 'var(--color-bg-subtle)',
-            border: '1px solid var(--color-border-subtle)',
-            borderRadius: '3px',
-            color: 'var(--color-text-muted)',
+            fontSize: '12px',
+            fontWeight: 600,
+            color:
+              item.outcome === 'SUCCESS'
+                ? 'var(--status-success)'
+                : item.outcome === 'DENIED'
+                  ? 'var(--status-warning)'
+                  : 'var(--status-danger)',
           }}
         >
-          {item.category}
-        </span>
-      ),
-      width: '120px',
-    },
-    {
-      header: tr('Provedená akce','Action Executed'),
-      accessor: (item) => (
-        <span style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: '12px' }}>
-          {auditActionLabel(item.action,cs)}
-        </span>
-      ),
-      sortKey: 'action',
-    },
-    {
-      header: tr('Uživatel / aktér','Actor User'),
-      accessor: (item) => (
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>
-          {actorLabel(item)}
-        </span>
-      ),
-      width: '180px',
-    },
-    {
-      header: tr('Cílový záznam','Target Resource'),
-      accessor: (item) => (
-        item.resourceId ? (
-          <span style={{overflowWrap:'anywhere'}}>{resourceLabel(item)}</span>
-        ) : (
-          <span style={{ color: 'var(--color-text-dim)', fontSize: '11px' }}>—</span>
-        )
-      ),
-      width: '130px',
-    },
-    {
-      header: tr('Výsledek','Outcome'),
-      accessor: (item) => (
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-dim)' }}>
-          {auditOutcomeLabel(item.outcome,cs)}
+          {auditOutcomeLabel(item.outcome, lang)}
         </span>
       ),
       width: '110px',
     },
   ];
 
+  const changeEntries = selected?.changes ? Object.entries(selected.changes) : [];
+  const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
+
   return (
     <AppShell
+      title={c.title}
       breadcrumbs={[
-        { label: 'Administration' },
-        { label: tr('Bezpečnostní audit','Security & System Audit') },
+        { label: c.bcAdmin, href: '/admin' },
+        { label: c.bcOps },
+        { label: c.title },
       ]}
+      actions={
+        <button type="button" className="btn btn-secondary" onClick={() => void fetchAudit()} disabled={loading}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {c.refresh}
+        </button>
+      }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-        {/* Header */}
-        <div
-          style={{
-            padding: '16px 24px',
-            borderBottom: '1px solid var(--color-border-subtle)',
-            background: 'var(--color-bg-surface)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '18px',
-                fontWeight: 700,
-                color: 'var(--color-text-main)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <ShieldAlert size={18} color="var(--color-accent-ops)" />
-              {tr('Bezpečnostní audit a historie změn','Security & audit history')}
-            </h1>
-            <p style={{ margin: '3px 0 0 0', fontSize: '11px', color: 'var(--color-text-dim)' }}>
-              {tr('Neměnné události. Jména a názvy odpovídají aktuálním záznamům; technické identifikátory zůstávají v detailu.','Immutable events. Displayed names reflect current records; technical identifiers remain in the inspector.')}
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              onClick={fetchAudit}
-              className="btn btn-secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', fontSize: '12px' }}
-            >
-              <RefreshCw size={13} className={loading ? 'spin' : ''} />
-              {tr('Obnovit záznamy','Refresh logs')}
-            </button>
-          </div>
-        </div>
-
-        {resourceFilter&&<div role="status" style={{padding:'10px 24px',background:'var(--bg-surface)',
-          borderBottom:'1px solid var(--border-default)',fontSize:'12px',display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}>
-          {tr('Auditní historie účtu: ','Account audit history: ')}
-          <strong>{entries.find(row=>row.resourceId===resourceFilter)?.resourceDisplayName??tr('Vybraný účet','Selected account')}</strong>
-          <button type="button" className="btn btn-secondary"
-            onClick={()=>{setResourceFilter('');setEventFilter('');setPage(1);setSelectedEntry(null);
-              window.history.replaceState(null,'','/admin/audit');}}>
-            {tr('Zobrazit všechny záznamy','Show all audit records')}</button>
-        </div>}
-        {eventFilter&&<div role="status" style={{padding:'10px 24px',borderBottom:'1px solid var(--border-default)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
-          <strong>{entries.find(row=>row.originalEventId===eventFilter)?.exerciseName??tr('Audit vybraného cvičení včetně zachované historie','Selected exercise audit including retained history')}</strong>
-          <button type="button" className="btn btn-secondary" onClick={()=>{setEventFilter('');setResourceFilter('');setPage(1);setSelectedEntry(null);window.history.replaceState(null,'','/admin/audit');}}>{tr('Zobrazit vše','Show all')}</button>
-        </div>}
-        {/* Filter Bar */}
-        <div style={{ padding: '12px 24px', borderBottom: '1px solid var(--color-border-subtle)' }}>
-          <FilterBar
-            searchValue={search}
-            onSearchChange={value=>{setSearch(value);setPage(1);setSelectedEntry(null);}}
-            searchPlaceholder={tr('Hledat akci, uživatele, záznam nebo IP adresu…','Search action, user, resource or IP address…')}
-            filters={[
-              {
-                label: tr('Kategorie','Category'),
-                value: categoryFilter,
-                options: [
-                  { label: tr('Všechny kategorie','All Categories'), value: '' },
-                  { label: tr('Identity a účty','Identity and accounts'), value: 'identity' },
-                  { label: tr('Oprávnění','Authorization'), value: 'authorization' },
-                  { label: tr('Poskytovatelé přihlášení','Login providers'), value: 'integrations' },
-                  { label: tr('Členství ve cvičení','Exercise memberships'), value: 'membership' },
-                  { label: tr('Scénáře a EXCON','Scenario and EXCON'), value: 'scenario' },
-                  { label: tr('Zdravotnická agenda','Medical'), value: 'medical' },
-                  { label: tr('Podpora účastníků','Support'), value: 'support' },
-                  { label: tr('Provoz systému','System operations'),value:'system' },
-                ],
-                onChange: value => {setCategoryFilter(value);setPage(1);setSelectedEntry(null);},
-              },
-              {label:tr('Výsledek','Outcome'),value:outcomeFilter,options:[{label:tr('Všechny výsledky','All outcomes'),value:''},...['SUCCESS','DENIED','FAILURE'].map(value=>({value,label:auditOutcomeLabel(value,cs)}))],onChange:value=>{setOutcomeFilter(value);setPage(1);setSelectedEntry(null);}},
-            ]}
-            onReset={() => {
-              setSearch('');setDebouncedSearch('');setSelectedEntry(null);
-              setCategoryFilter('');setOutcomeFilter('');
-              setPage(1);
-              if(resourceFilter||eventFilter){setResourceFilter('');setEventFilter('');window.history.replaceState(null,'','/admin/audit');}
-            }}
-            totalResults={!loading && !error && !searchPending ? total : undefined}
+      <div style={{ padding: '12px 22px', display: 'grid', gap: '10px' }}>
+        {/* Compact Filter Strip */}
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-panel)', minWidth: 'min(280px, 100%)', flex: '1 1 240px' }}>
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              value={filters.search}
+              onChange={(e) => { setFilters((f) => ({ ...f, search: e.target.value })); setPage(1); }}
+              placeholder={c.searchPlaceholder}
+              aria-label={c.searchPlaceholder}
+              style={{ border: 0, background: 'transparent', width: '100%', fontSize: '12.5px', outline: 'none' }}
+            />
+          </label>
+          <input
+            type="datetime-local"
+            aria-label={c.from}
+            value={filters.from}
+            onChange={(e) => { setFilters((f) => ({ ...f, from: e.target.value })); setPage(1); }}
+            style={{ fontSize: '12px' }}
           />
+          <input
+            type="datetime-local"
+            aria-label={c.to}
+            value={filters.to}
+            onChange={(e) => { setFilters((f) => ({ ...f, to: e.target.value })); setPage(1); }}
+            style={{ fontSize: '12px' }}
+          />
+          <select
+            aria-label={c.outcome}
+            value={filters.outcome}
+            onChange={(e) => { setFilters((f) => ({ ...f, outcome: e.target.value })); setPage(1); }}
+          >
+            <option value="">{c.allOutcomes}</option>
+            <option value="SUCCESS">{auditOutcomeLabel('SUCCESS', lang)}</option>
+            <option value="DENIED">{auditOutcomeLabel('DENIED', lang)}</option>
+            <option value="FAILURE">{auditOutcomeLabel('FAILURE', lang)}</option>
+          </select>
+          <button type="button" className="btn btn-secondary" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
+            <Filter size={13} /> {c.moreFilters}
+          </button>
+          {!loading && !error && (
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', marginInlineStart: 'auto' }}>
+              {c.results(total)}
+            </span>
+          )}
         </div>
 
-        {/* Workspace Canvas with Table & Inspector */}
-        <div style={{ flex: 1, display: 'flex', position: 'relative', overflow: 'hidden' }}>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
-            {loading||searchPending ? (
-              <div style={{ padding: '40px' }}>
-                <LoadingState message={searchPending?tr('Vyhledávám v auditní historii…','Searching full audit history…')
-                  :tr('Načítám auditní záznamy…','Loading audit records…')} />
-              </div>
+        {moreOpen && (
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', border: '1px solid var(--border-default)', borderRadius: '3px', background: 'var(--bg-surface)' }}>
+            <select aria-label={c.category} value={filters.category} onChange={(e) => { setFilters((f) => ({ ...f, category: e.target.value })); setPage(1); }}>
+              <option value="">{c.allCategories}</option>
+              {['auth', 'authorization', 'identity', 'integrations', 'membership', 'unit', 'role', 'event', 'registry', 'briefing', 'command', 'evidence', 'task', 'scenario', 'medical', 'support', 'system'].map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+            <select aria-label={c.colTarget} value={filters.resourceType} onChange={(e) => { setFilters((f) => ({ ...f, resourceType: e.target.value })); setPage(1); }}>
+              <option value="">{c.colTarget}: —</option>
+              {['user', 'unit', 'role', 'membership', 'event', 'vehicle', 'briefing', 'evidence', 'operational_task', 'session'].map((rt) => (
+                <option key={rt} value={rt}>{auditResourceTypeLabel(rt, lang)}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {(activeChips.length > 0 || filterHistory.length > 0) && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            {filterHistory.length > 0 && (
+              <button type="button" className="btn btn-secondary" style={{ minHeight: '26px', fontSize: '11.5px', padding: '2px 8px' }} onClick={restorePreviousFilters}>
+                <ArrowLeft size={12} /> {c.backFilter}
+              </button>
+            )}
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => { setFilters((f) => ({ ...f, [chip.key]: '' })); setPage(1); }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '11.5px',
+                  padding: '2px 8px',
+                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-surface)',
+                  borderRadius: '3px',
+                  cursor: 'pointer',
+                }}
+              >
+                {chip.label} <X size={11} />
+              </button>
+            ))}
+            {activeChips.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: '11.5px', minHeight: '26px', padding: '2px 8px' }}
+                onClick={() => { setFilters(EMPTY_FILTERS); setFilterHistory([]); setPage(1); window.history.replaceState(null, '', '/admin/audit'); }}
+              >
+                {c.clearFilters}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Table + Side Detail Panel */}
+        <div style={{ display: 'grid', gridTemplateColumns: selected ? 'minmax(0, 1fr) 380px' : 'minmax(0, 1fr)', gap: '12px', alignItems: 'start' }}>
+          <div>
+            {loading ? (
+              <LoadingState message={c.loading} />
             ) : error ? (
-              <div style={{ padding: '40px' }}>
-                <ErrorState message={error} onRetry={fetchAudit} />
-              </div>
+              <ErrorState message={error} onRetry={() => void fetchAudit()} />
             ) : entries.length === 0 ? (
-              <EmptyState title={tr('Žádné auditní záznamy','Audit register is empty')} description={tr('Zatím nebyla nalezena žádná zaznamenaná událost.','No audit records found.')} />
+              <EmptyState title={c.empty} />
             ) : (
               <DataTable
                 columns={columns}
-                data={filteredEntries}
+                data={entries}
                 keyExtractor={(item) => item.id}
-                onRowClick={(item) => setSelectedEntry(item)}
+                onRowClick={(item) => { setSelected(item); setCopiedId(false); }}
               />
             )}
-            {!loading&&!error&&!searchPending&&total>AUDIT_PAGE_SIZE&&<nav aria-label={tr('Stránkování auditních záznamů','Audit pagination')}
-              style={{display:'flex',gap:12,alignItems:'center',justifyContent:'center',
-                padding:'14px 20px',borderTop:'1px solid var(--border-default)',flexWrap:'wrap'}}>
-              <button type="button" className="btn btn-secondary" disabled={page<=1}
-                onClick={()=>{setSelectedEntry(null);setPage(value=>Math.max(1,value-1));}}>
-                {tr('Předchozí','Previous')}</button>
-              <span style={{fontSize:'12px',color:'var(--text-secondary)'}}>
-                {tr('Strana','Page')} {page} / {Math.max(1,Math.ceil(total/AUDIT_PAGE_SIZE))}
-              </span>
-              <button type="button" className="btn btn-secondary" disabled={page>=Math.ceil(total/AUDIT_PAGE_SIZE)}
-                onClick={()=>{setSelectedEntry(null);setPage(value=>value+1);}}>
-                {tr('Další','Next')}</button>
-            </nav>}
+            {!loading && !error && total > AUDIT_PAGE_SIZE && (
+              <nav aria-label={c.pagerAria} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', padding: '12px 0' }}>
+                <button type="button" className="btn btn-secondary" disabled={page <= 1} onClick={() => { setSelected(null); setPage((p) => Math.max(1, p - 1)); }}>{c.prev}</button>
+                <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{c.page} {page} / {totalPages}</span>
+                <button type="button" className="btn btn-secondary" disabled={page >= totalPages} onClick={() => { setSelected(null); setPage((p) => p + 1); }}>{c.next}</button>
+              </nav>
+            )}
           </div>
 
-          {/* Right Inspector: Audit Event Payload Inspector */}
-          {selectedEntry && (
-            <div
+          {selected && (
+            <aside
+              aria-label={c.inspectorTitle}
               style={{
-                width: '380px',
-                background: 'var(--color-bg-surface)',
-                borderLeft: '1px solid var(--color-border-subtle)',
-                display: 'flex',
-                flexDirection: 'column',
-                boxShadow: 'var(--shadow-md)',
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-panel)',
+                borderRadius: '4px',
+                padding: '14px',
+                display: 'grid',
+                gap: '12px',
+                position: 'sticky',
+                top: '12px',
               }}
             >
-              <div
-                style={{
-                  padding: '12px 16px',
-                  background: 'var(--color-bg-panel)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <FileCode size={14} color="var(--color-accent-ops)" />
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-text-main)' }}>
-                    {tr('Detail auditní události','Audit record inspector')}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setSelectedEntry(null)}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer', fontSize: '11px' }}
-                >
-                  {tr('Zavřít','Close')}
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '13.5px' }}>{c.inspectorTitle}</strong>
+                <button type="button" className="btn btn-ghost" aria-label={c.close} onClick={() => setSelected(null)}><X size={15} /></button>
+              </div>
+              <p style={{ margin: 0, fontSize: '13px', fontWeight: 500, lineHeight: 1.4 }}>
+                {c.sentence(actorLabel(selected), auditActionLabel(selected.action, lang), targetLabel(selected), auditOutcomeLabel(selected.outcome, lang))}
+              </p>
+              <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 10px', fontSize: '12px' }}>
+                <dt style={{ color: 'var(--text-secondary)' }}>{c.timestamp}</dt>
+                <dd style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>{formatTime(selected.occurredAt)}</dd>
+                <dt style={{ color: 'var(--text-secondary)' }}>{c.colWho}</dt>
+                <dd style={{ margin: 0 }}>{actorLabel(selected)}</dd>
+                <dt style={{ color: 'var(--text-secondary)' }}>{c.colTarget}</dt>
+                <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{targetLabel(selected)}</dd>
+                <dt style={{ color: 'var(--text-secondary)' }}>{c.outcome}</dt>
+                <dd style={{ margin: 0 }}>{auditOutcomeLabel(selected.outcome, lang)}</dd>
+                {selected.ipAddress && (
+                  <>
+                    <dt style={{ color: 'var(--text-secondary)' }}>{c.ip}</dt>
+                    <dd style={{ margin: 0, fontFamily: 'var(--font-mono)' }}>{selected.ipAddress}</dd>
+                  </>
+                )}
+              </dl>
+
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {selected.actorUserId && (
+                  <button type="button" className="btn btn-secondary" style={{ fontSize: '11.5px', minHeight: '28px' }} onClick={() => pivotFilters({ actorUserId: selected.actorUserId! })}>
+                    {c.filterByActor}
+                  </button>
+                )}
+                {selected.resourceId && (
+                  <button type="button" className="btn btn-secondary" style={{ fontSize: '11.5px', minHeight: '28px' }} onClick={() => pivotFilters({ resourceId: selected.resourceId!, resourceType: selected.resourceType ?? '' })}>
+                    {c.filterByTarget}
+                  </button>
+                )}
               </div>
 
-              <div style={{ padding: '16px', flex: 1, overflowY: 'auto' }}>
-                <div style={{ marginBottom: '14px' }}>
-                  <span
-                    style={{
-                      fontSize: '10px',
-                      fontWeight: 700,
-                      padding: '2px 6px',
-                      background: 'rgba(2, 132, 199, 0.15)',
-                      color: 'var(--color-accent-ops)',
-                      borderRadius: '3px',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {selectedEntry.category}
-                  </span>
-                  <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-main)', marginTop: '6px' }}>
-                    {auditActionLabel(selectedEntry.action,cs)}
-                  </div>
+              {changeEntries.length > 0 && (
+                <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '10px', display: 'grid', gap: '6px' }}>
+                  <strong style={{ fontSize: '12px' }}>{c.beforeAfter}</strong>
+                  {changeEntries.map(([key, val]) => {
+                    const diff = val && typeof val === 'object' && ('from' in val || 'to' in val)
+                      ? (val as { from?: unknown; to?: unknown })
+                      : null;
+                    return (
+                      <div key={key} style={{ fontSize: '12px', background: 'var(--bg-surface)', padding: '6px 8px', borderRadius: '3px' }}>
+                        <strong>{key}</strong>
+                        {diff ? (
+                          <div style={{ display: 'grid', gap: '2px', fontFamily: 'var(--font-mono)', fontSize: '11px', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                            <span style={{ color: 'var(--text-muted)' }}>− {JSON.stringify(diff.from ?? null)}</span>
+                            <span style={{ color: 'var(--text-primary)' }}>+ {JSON.stringify(diff.to ?? null)}</span>
+                          </div>
+                        ) : (
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>{JSON.stringify(val)}</div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', marginBottom: '16px' }}>
-                  <div>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('Výsledek','Outcome')}: </span>
-                    <strong>{auditOutcomeLabel(selectedEntry.outcome,cs)}</strong>
-                  </div>
-                  <div>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('Datum a čas','Timestamp')}: </span>
-                    <span>{displayDate(selectedEntry.occurredAt)}</span>
-                  </div>
-                  <div>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('Aktér','Actor')}: </span>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{actorLabel(selectedEntry)}</span>
-                  </div>
-                  <div>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('Cílový záznam','Target resource')}: </span>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{resourceLabel(selectedEntry)}</span>
-                  </div>
-                  <div>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('IP klienta','Client IP')}: </span>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{selectedEntry.ipAddress || '—'}</span>
+              <details style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '8px', fontSize: '11.5px', overflowWrap: 'anywhere' }}>
+                <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)' }}>{c.techDetails}</summary>
+                <div style={{ marginTop: '6px', display: 'grid', gap: '4px' }}>
+                  <div><code>{selected.action}</code></div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <code>{selected.id}</code>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: '1px 6px', fontSize: '11px', minHeight: '22px' }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(selected.id);
+                        setCopiedId(true);
+                      }}
+                    >
+                      <Copy size={11} /> {copiedId ? c.copied : c.copyId}
+                    </button>
                   </div>
                 </div>
-
-                {platformAdmin&&selectedEntry.originalEventId&&<div style={{marginBottom:12}}>
-                  {!selectedEntry.eventId&&<p>{tr('Cvičení již bylo odstraněno; audit zůstává zachován.','Exercise removed; audit history retained.')}</p>}
-                  <button type="button" className="btn btn-secondary" onClick={()=>{const id=selectedEntry.originalEventId!;setEventFilter(id);setResourceFilter('');setPage(1);setSelectedEntry(null);window.history.replaceState(null,'','/admin/audit?eventId='+encodeURIComponent(id));}}>{tr('Celý audit tohoto cvičení','All audit for this exercise')}</button>
-                </div>}
-                <details style={{marginBottom:12,overflowWrap:'anywhere'}}><summary>{tr('Technické identifikátory','Technical identifiers')}</summary><p>{tr('Akce','Action')}: <code>{selectedEntry.action}</code></p><p>{tr('Záznam','Record')}: <code>{selectedEntry.id}</code></p><p>{tr('Aktér','Actor')}: <code>{selectedEntry.actorUserId??'—'}</code></p><p>{tr('Cíl','Target')}: <code>{selectedEntry.resourceId??'—'}</code></p><p>{tr('Požadavek','Request')}: <code>{selectedEntry.requestId??'—'}</code></p></details>
-                <div style={{ borderTop: '1px solid var(--color-border-subtle)', paddingTop: '12px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-dim)', marginBottom: '8px' }}>
-                    {tr('Metainformace události','Audit payload and diff')}
-                  </div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: '10px',
-                      background: 'var(--color-bg-panel)',
-                      border: '1px solid var(--color-border-subtle)',
-                      borderRadius: 'var(--radius-sm)',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '11px',
-                      color: 'var(--color-text-muted)',
-                      maxHeight: '300px',
-                      overflow: 'auto',
-                    }}
-                  >
-                    {JSON.stringify({metadata:selectedEntry.metadata||{},changes:selectedEntry.changes??null}, null, 2)}
-                  </pre>
-                </div>
-              </div>
-            </div>
+              </details>
+            </aside>
           )}
         </div>
       </div>

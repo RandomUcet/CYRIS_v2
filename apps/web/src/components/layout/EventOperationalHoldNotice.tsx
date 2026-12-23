@@ -69,8 +69,9 @@ function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord
  const Icon=state==='active'?CirclePause:state==='unknown'?AlertTriangle:state==='clear'?CheckCircle2:Clock;
  const moduleLabel=(module:CurrentOperationalHolds['holds'][number]['module'])=>module==='ALL'?c.all:lang==='de'?translatedModules[module][0]:lang==='pl'?translatedModules[module][1]:serviceModuleLabels[module][lang];
  const admin=isPlatformAdmin&&!viewAs;
- // Standalone displays without AppShell keep an out-of-flow warning, not a second toolbar.
- if(!inline&&state!=='active'&&state!=='unknown')return null;
+ // Hide the indicator completely during normal operation ("Bez pauzy" / checking).
+ // Only surface active operational pauses or unverified hold status.
+ if (state !== 'active' && state !== 'unknown') return null;
  return <div ref={host} className={inline?styles.inline:styles.floating} data-hold-state={state}>
    <span role="status" aria-live="polite" className={styles.srOnly}>{label}</span>
    <button ref={button} type="button" className={styles.trigger} aria-label={label} title={label}
@@ -79,7 +80,7 @@ function HoldIndicator({eventId,record,inline}:{eventId:string;record:HoldRecord
    </button>
    {open&&<section id={panelId} className={styles.panel} aria-label={c.detail}>
      <h2>{c.detail}</h2>
-     <p>{state==='unknown'?c.unknownText:state==='checking'?c.checkingText:state==='clear'?c.clearText:admin?c.admin:c.participant}</p>
+     <p>{state==='unknown'?c.unknownText:admin?c.admin:c.participant}</p>
      {holds.length>0&&<>{state==='unknown'&&<strong>{c.lastKnown}</strong>}
        <ul>{holds.map(hold=><li key={hold.id}>
          <strong>{moduleLabel(hold.module)}</strong><p>{hold.reason}</p>

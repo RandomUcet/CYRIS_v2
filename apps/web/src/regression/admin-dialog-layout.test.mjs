@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 test('administration forms are viewport-bounded and keyboard accessible', () => {
   const expected = [
     ['../app/admin/events/page.tsx', 5],
-    ['../app/admin/units/page.tsx', 2],
     ['../app/admin/settings/identity/page.tsx', 1],
   ];
   for (const [path, count] of expected) {
@@ -15,6 +14,10 @@ test('administration forms are viewport-bounded and keyboard accessible', () => 
     assert.equal(surfaces, count, 'Missing accessible dialog surfaces: ' + path);
     assert.equal((src.match(/className="dialog-overlay dialog-overlay-top"/g) ?? []).length, count);
   }
+  // In 2.7.4 unit creation & editing moved from modals to dedicated pages (/admin/units/new & /admin/units/[unitId]).
+  const unitsList = readFileSync(new URL('../app/admin/units/page.tsx', import.meta.url), 'utf8');
+  assert.ok(unitsList.includes('href="/admin/units/new"'));
+  assert.ok(unitsList.includes('href={`/admin/units/${u.id}`}'));
 });
 
 test('operation archive has named modal, cancel, busy guard and explicit confirmation', () => {

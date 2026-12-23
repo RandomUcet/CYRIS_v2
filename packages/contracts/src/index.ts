@@ -4,6 +4,7 @@ export * from './events.js';
 export * from './event-report.js';
 export * from './units.js';
 export * from './roles.js';
+export * from './permission-enforcement.js';
 export * from './audit.js';
 export * from './resources.js';
 export * from './registry.js';

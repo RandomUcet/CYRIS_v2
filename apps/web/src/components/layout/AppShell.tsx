@@ -42,7 +42,11 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
   const module = serviceModuleForPath(pathname);
   const readOnly = services?.items.some(item => item.service === module && item.impact === 'READ_ONLY');
   const paddedRoute = /\/(tasks|medical|documents|forensics|court)(\/[^/]+)?$/.test(pathname);
-  const localBreadcrumbs = breadcrumbs?.map(item => ({...item, label: workspaceLabel(locale, item.label)}));
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const localBreadcrumbs = breadcrumbs
+    ?.map((item) => ({ ...item, label: workspaceLabel(locale, item.label) }))
+    .filter((item) => !uuidRegex.test(item.label.trim()));
+  const parentCrumb = localBreadcrumbs && localBreadcrumbs.length > 1 ? localBreadcrumbs[localBreadcrumbs.length - 2] : undefined;
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -198,7 +202,56 @@ export function AppShell({ children, breadcrumbs, title, actions }: AppShellProp
             <Link href={`/events/${services.eventId}/service-status`}>{t('serviceStatus.title')}</Link>
           </div>}
           <OperationControlNav />
-          {(title || actions) && <div className="workspace-page-header"><div className="workspace-page-title">{title && <h1>{typeof title === 'string' ? workspaceLabel(locale, title) : title}</h1>}</div>{actions && <div className="workspace-page-actions">{actions}</div>}</div>}
+          {(title || actions || (localBreadcrumbs && localBreadcrumbs.length > 0)) && (
+            <div className="workspace-page-header">
+              <div className="workspace-page-title">
+                {localBreadcrumbs && localBreadcrumbs.length > 0 && (
+                  <>
+                    <nav
+                      className="workspace-inline-breadcrumbs"
+                      aria-label={trShell('Drobečková navigace', 'Breadcrumb', 'Pfad', 'Ścieżka')}
+                    >
+                      {localBreadcrumbs.map((b, i) => (
+                        <React.Fragment key={`${b.label}-${i}`}>
+                          {i > 0 && <span className="workspace-crumb-sep" aria-hidden="true">/</span>}
+                          {b.href && i < localBreadcrumbs.length - 1 ? (
+                            <Link href={b.href} className="workspace-crumb-link">{b.label}</Link>
+                          ) : (
+                            <span className="workspace-crumb-current">{b.label}</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </nav>
+                    {parentCrumb && (
+                      <div className="workspace-mobile-breadcrumbs">
+                        {parentCrumb.href ? (
+                          <Link href={parentCrumb.href} className="workspace-crumb-back">← {parentCrumb.label}</Link>
+                        ) : (
+                          <span className="workspace-crumb-back">← {parentCrumb.label}</span>
+                        )}
+                        <details className="workspace-crumb-trail-menu">
+                          <summary>{trShell('Cesta', 'Path', 'Pfad', 'Ścieżka')}</summary>
+                          <ol>
+                            {localBreadcrumbs.map((b, i) => (
+                              <li key={`${b.label}-${i}`}>
+                                {b.href && i < localBreadcrumbs.length - 1 ? (
+                                  <Link href={b.href}>{b.label}</Link>
+                                ) : (
+                                  <span>{b.label}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+                      </div>
+                    )}
+                  </>
+                )}
+                {title && <h1>{typeof title === 'string' ? workspaceLabel(locale, title) : title}</h1>}
+              </div>
+              {actions && <div className="workspace-page-actions">{actions}</div>}
+            </div>
+          )}
           <div className={paddedRoute ? 'workspace-content workspace-content-padded' : 'workspace-content'}>{children}</div>
         </main>
       </div>

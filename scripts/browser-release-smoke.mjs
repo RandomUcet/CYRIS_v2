@@ -240,7 +240,11 @@ try{
     const setHoldMode=async mode=>{
       holdMode=mode;
       await page.evaluate(()=>window.dispatchEvent(new Event('cyris:operational-hold-updated')));
-      await page.locator('[data-hold-state="'+mode+'"]').waitFor({state:'visible'});
+      if(mode==='clear'){
+        await page.locator('[data-hold-state="active"], [data-hold-state="unknown"]').waitFor({state:'hidden'});
+      }else{
+        await page.locator('[data-hold-state="'+mode+'"]').waitFor({state:'visible'});
+      }
     };
     const position=()=>page.locator('#workspace-main').evaluate(el=>({top:el.getBoundingClientRect().top,left:el.getBoundingClientRect().left}));
     const samePosition=(a,b)=>{assert.ok(Math.abs(a.top-b.top)<=1,'operational hold must not shift workspace vertically');assert.ok(Math.abs(a.left-b.left)<=1,'operational hold must not shift workspace horizontally');};
@@ -538,10 +542,8 @@ try{
   // Accept the shipped administrator role review with a real, explicitly
   // selected synthetic member who initially has no operator profile.
   await page.setViewportSize({width:1440,height:1000});
+  await page.goto(base+'/events/'+fixture.event+'/my-work');
   await page.goto(base+'/admin/roles');
-  const selector=page.locator('#admin-role-exercise');
-  await selector.waitFor({state:'visible'});
-  await selector.selectOption(fixture.event);
   await page.getByRole('button',{name:'Team role profile review',exact:true}).click();
   await page.getByRole('heading',{name:'Team role profile review',exact:true}).waitFor();
   const readRoleReview=async()=>{const r=await admin.request.get(reviewEndpoint);assert.equal(r.status(),200);const payload=await r.json();return payload.data??payload;};
@@ -578,9 +580,8 @@ try{
   assert.equal(await sections.getByRole('button',{name:'Administrators & preview',exact:true}).getAttribute('aria-pressed'),'true');
   await page.screenshot({path:join(output,'admin-section-navigation.png'),fullPage:true});
   // Account identity is visible before a privileged preview, with no preview submitted.
+  await page.goto(base+'/events/'+fixture.event+'/my-work');
   await page.goto(base+'/admin/users');
-  const operationPicker=page.getByRole('combobox',{name:'Select operation',exact:true});
-  await operationPicker.selectOption(fixture.event);
   await page.getByRole('textbox',{name:'Search participant, team or role',exact:true}).fill(fixture.participantEmail);
   const accountRow=page.getByRole('row').filter({hasText:fixture.participantEmail});
   const accountActions=accountRow.locator('summary').filter({hasText:'Actions'});
@@ -838,9 +839,9 @@ try{
       ['pl','Szukaj ról','Realizuje prace laboratoryjne'],
     ]) {
       assert.ok((await admin.request.patch(pref,{data:{locale}})).ok());
+      await page.goto(base+'/events/'+fixture.event+'/my-work');
       await page.goto(base+'/admin/roles');
       await page.waitForFunction(expected=>document.documentElement.lang===expected,locale);
-      await page.locator('#admin-role-exercise').selectOption(fixture.event);
       const stock=page.getByRole('row').filter({has:page.getByText('laboratory-worker',{exact:true})});
       const custom=page.getByRole('row').filter({has:page.getByText('Browser participant',{exact:true})});
       await stock.getByText(phrase,{exact:false}).waitFor();
@@ -1079,7 +1080,7 @@ try{
     await page.setViewportSize({width:1440,height:1000});
     const endpoint=base+'/api/admin/legal-corpus';
     const initial=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==='GET');
-    await page.goto(base+'/admin/settings/integrations/ai');
+    await page.goto(base+'/admin/settings/integrations/legal');
     assert.equal((await initial).status(),200);
     const panel=page.getByRole('region',{name:'Czech legislation',exact:true});
     await panel.getByText('Checked:',{exact:false}).waitFor();

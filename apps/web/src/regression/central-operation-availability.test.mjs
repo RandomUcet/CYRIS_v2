@@ -7,9 +7,12 @@ test('canonical availability requires platform admin and excludes participant pr
  assert.match(s,/viewAs\|\|!isPlatformAdmin\|\|!hasPermission\('scenario.manage',eventId\)/);
  assert.match(s,/<OperationalHoldsPanel eventId=\{eventId\}/);
  assert.match(s,/<ModuleAvailabilityPanel eventId=\{eventId\}/);
- const legacy=read('app/admin/settings/modules/page.tsx');
- assert.match(legacy,/\/excon\/availability/);
- assert.doesNotMatch(legacy,/<OperationalHoldsPanel|<ModuleAvailabilityPanel/);
+ // In 2.7.4 /admin/settings/modules renders the same guarded controls directly without an empty intermediary page.
+ const adminModules=read('app/admin/settings/modules/page.tsx');
+ assert.match(adminModules,/!isPlatformAdmin \|\| viewAs/);
+ assert.match(adminModules,/hasPermission\('scenario\.manage', currentEvent\.id\)/);
+ assert.match(adminModules,/<OperationalHoldsPanel eventId=\{currentEvent\.id\}/);
+ assert.match(adminModules,/<ModuleAvailabilityPanel eventId=\{currentEvent\.id\}/);
  assert.doesNotMatch(read('app/events/[eventId]/service-status/page.tsx'),/OperationalHoldsPanel|ModuleAvailabilityPanel/);
 });
 test('clock mutations use scoped existing endpoint, confirmation and freshness guard',()=>{

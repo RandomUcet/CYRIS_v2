@@ -10,9 +10,10 @@ const groups=[
  {id:'support',title:'Support',routes:['service-status','support']},
 ] as const;
 const adminGroups=[
- {id:'admin-work',title:'Exercise administration',routes:['','events','units']},
- {id:'admin-access',title:'Identity & access',routes:['users','roles','settings/identity']},
- {id:'admin-ops',title:'System & operations',routes:['health','audit','settings/modules','settings/integrations']},
+ {id:'admin-overview',title:'Overview',routes:['']},
+ {id:'admin-operations',title:'Operations',routes:['events']},
+ {id:'admin-access',title:'People & access',routes:['users','units','roles','settings/identity']},
+ {id:'admin-ops',title:'System & operations',routes:['health','audit','settings/modules','settings/integrations/ai','settings/integrations/legal','settings/integrations']},
 ] as const;
 export function organizeWorkspaceNavigation(sections:readonly WorkspaceNavSection[],root:string,admin:boolean):WorkspaceNavSection[]{
  const definitions=admin?adminGroups:groups;

@@ -345,11 +345,15 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                 )}
               </section>
 
+              {(() => {
+                const openTasks = data.priorityTasks.filter((t) => !['COMPLETED', 'CANCELLED'].includes(t.status));
+                const closedTasks = data.priorityTasks.filter((t) => ['COMPLETED', 'CANCELLED'].includes(t.status));
+                return (
               <section className={styles.card}>
                 <div className={styles.cardHeader}>
                   <h2 className={styles.cardTitle}>
                     <CheckSquare size={14} aria-hidden="true" />
-                    {copy.tasksHeading} ({data.priorityTasks.length})
+                    {copy.tasksHeading} ({openTasks.length})
                   </h2>
                   <button
                     type="button"
@@ -360,7 +364,7 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                   </button>
                 </div>
 
-                {data.priorityTasks.length === 0 ? (
+                {openTasks.length === 0 ? (
                   <div className={styles.emptyCell}>{copy.noTasks}</div>
                 ) : (
                   <>
@@ -377,8 +381,8 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                         </thead>
                         <tbody>
                           {(showAllTasks
-                            ? data.priorityTasks
-                            : data.priorityTasks.slice(0, COMMAND_LIST_LIMIT)
+                            ? openTasks
+                            : openTasks.slice(0, COMMAND_LIST_LIMIT)
                           ).map((task) => {
                             const taskHref = `/events/${eventId}/tasks/${task.id}`;
                             return (
@@ -417,7 +421,7 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                         </tbody>
                       </table>
                     </div>
-                    {data.priorityTasks.length > COMMAND_LIST_LIMIT && (
+                    {openTasks.length > COMMAND_LIST_LIMIT && (
                       <div className={styles.cardFooter}>
                         <button
                           type="button"
@@ -426,13 +430,31 @@ function CommandWorkspace({ eventId }: { eventId: string }) {
                         >
                           {showAllTasks
                             ? copy.showLess
-                            : copy.showMore(COMMAND_LIST_LIMIT, data.priorityTasks.length)}
+                            : copy.showMore(COMMAND_LIST_LIMIT, openTasks.length)}
                         </button>
                       </div>
                     )}
                   </>
                 )}
+                {closedTasks.length > 0 && (
+                  <details style={{ marginTop: '8px', padding: '0 12px 10px', fontSize: '12px' }}>
+                    <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                      {locale === 'cs' ? 'Dokončené / zrušené v historii' : locale === 'de' ? 'Abgeschlossene im Verlauf' : locale === 'pl' ? 'Zakończone w historii' : 'Completed / cancelled history'} ({closedTasks.length})
+                    </summary>
+                    <ul style={{ listStyle: 'none', padding: '6px 0 0', margin: 0, display: 'grid', gap: '4px' }}>
+                      {closedTasks.map((task) => (
+                        <li key={task.id} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                          <RecordIdentifier code={task.taskNumber} />
+                          <Link href={`/events/${eventId}/tasks/${task.id}`} className={styles.rowLink}>{task.title}</Link>
+                          <StatusBadge status={task.status} />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </section>
+                );
+              })()}
             </div>
 
             <section className={styles.card}>

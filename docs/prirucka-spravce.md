@@ -180,6 +180,18 @@ Zkoušku obnovy proveďte na samostatném serveru s odpovídající verzí. Po p
 
 Podrobný postup pro místní prostředí obsahuje [Spuštění CYRIS](STARTUP.md). Rozložení a příkazy serverové instalace uvádí [Provozní dokumentace](../deploy/README.md).
 
+## Jak vytvořit tým a ověřit přístup
+
+Od verze **2.7.4** lze založit vlastní tým s novým kódem, přidat členy, nastavit jim přesné pravomoci a před uložením ověřit skutečný dopad z jednoho místa:
+
+1. V horní liště zvolte operaci a v levém menu otevřete **Správa platformy → Lidé a přístupy → Týmy**.
+2. Klikněte na **Nový tým** (`/admin/units/new`).
+3. **Krok 1 — Tým:** Zadejte název (kód týmu se navrhne automaticky, můžete ho upravit). Zvolte **Prázdný tým** nebo **Použít vzor agend** (vzor vybere pouze moduly v menu, nikdy nekopíruje členy ani oprávnění).
+4. **Krok 2 — Členové:** Vyhledejte osoby podle jména nebo e-mailu. U každé osoby zvolte existující roli, novou roli vytvořenou v kroku 3, nebo **Bez role (pouze člen)**. U adresářových (LDAP) účtů věnujte pozornost upozornění na synchronizaci.
+5. **Krok 3 — Pravomoci:** Vytvořte pojmenovanou roli od nuly nebo jako kopii existující role. Akce jsou seskupené podle agend s lidsky čitelnými rozsahy (`Celá operace`, `Tento tým`, `Vlastní záznamy`, `Přidělené záznamy`). Výchozí stav nové role je bez oprávnění.
+6. **Krok 4 — Kontrola:** Zkontrolujte změny **Před → Po** pro každého člena a případná upozornění na skrytou nebo nechráněnou agendu. Kliknutím na **Vytvořit tým a uložit** se vše uloží atomicky v jedné transakci.
+7. Po uložení se otevře detail týmu. Na záložce **Ověřit přístup** (dostupné i v detailu uživatele a v **Role a oprávnění**) vyberte osobu, akci a volitelně konkrétní záznam. Panel používá stejnou serverovou autorizační logiku jako ostré API a ukáže zdroj rozhodnutí (`Povoleno`, `Nepovoleno` nebo `Vyberte záznam pro ověření`). Změny práv dohledáte přes odkaz **Zobrazit v auditu**.
+
 ## Generátor registru pro cvičení
 
 Ve vybraném cvičení otevřete **Scenario data → Dataset**. Režim **Local generator**
