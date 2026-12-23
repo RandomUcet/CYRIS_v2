@@ -195,3 +195,52 @@ Initial evidence count **4/10**, 6 remaining. R6 is not complete solely on fresh
 ## Checkpoint 30 November 2026 — release train and preservation
 
 Published v2.5.4; #112 exact ec82421 CI 46468133237 all three jobs passed, #113 exact 724583d medical preservation candidate CI 46472247600 running. Benchmark 46468186343 ran all stages: 0% errors at 20/50/100 users, 33.14% HTTP 503 at 200 warm, no 500/timeouts. No production changes. Proposed [release train to 3.0.0](release-train-3.0.md) preserves all 22 tracks; no closure inferred. Next milestone branch adds benchmark response classification without altering application/runtime behavior, admission settings, or strict failure accounting. R2 remains operator-deferred; do not enable full destructive cleanup.
+
+
+## Current completion reconciliation — 14 December 2026
+
+Baseline: published v2.7.0, main `1981afa8`. This is a reconciliation of the canonical roadmap IDs, historical issue requirements and recorded evidence, not a second roadmap. Older checkpoints above remain historical. The owner-facing installed acceptance issue #249 remains open. "Partial" means some implementation/evidence exists but the full requirement is not proven. "Draft verified" means CI succeeded on that draft's exact revision, not on a combined beta. Never mark a track accepted merely because its code or a graph node exists.
+
+### Immediate public-beta coordination
+
+| Requirement | Evidence/state | Remaining action |
+| --- | --- | --- |
+| #366 dual-origin login | Draft verified: #367 `204658b`, CI [49252439870](https://github.com/RandomUcet/CYRIS_v2/actions/runs/49252439870); stacked #376 `2f928f2a`, CI [49320130367](https://github.com/RandomUcet/CYRIS_v2/actions/runs/49320130367). AG reports isolated Chromium and deployment-tool tests. | Combine with #373; preserve canonical origin and upgrade settings. Operator/staging HTTPS trust and actual local/LDAP flows on both approved origins remain unverified. |
+| #373 permanent accounts | Missing requested complete lifecycle on published baseline; AG architecture review exists. | Backend and UI owners coordinate persistence, pagination without arbitrary total cap, explicit permanence, revocation, audit and role boundaries; independent acceptance on combined candidate. |
+| #374 security foundation | Draft verified #375 `131a616` CI 49317507683 and stacked #377 `7c57c1e` CI 49320371515. Documentation/control evidence, not certification or completed hardening. | Review 41 historical findings #86 individually against current revision; record applicable controls, owner and evidence, remediate public-exposure blockers. |
+| Maintenance #256 | Draft verified `9b2803c` CI [48149088898](https://github.com/RandomUcet/CYRIS_v2/actions/runs/48149088898). Consolidates #251–255 and scoped legal-note fix. | Reconcile shared cyrisctl paths with #376; do not apply duplicate slices. |
+| CYLAB design #378 | Draft verified `dc8fa4b8` CI [49321463309](https://github.com/RandomUcet/CYRIS_v2/actions/runs/49321463309). Reference design only. | AG owns design integration; confirm account UI overlap and populated role journeys. |
+| Integration roadmap #379 | Exact `8c0dcec6` CI [49321623934](https://github.com/RandomUcet/CYRIS_v2/actions/runs/49321623934) failed browser release smoke; upgrade-images passed, independent recovery skipped. | Investigate lab queue visibility timeout at script line 1115; no weakened assertion, no assumption of flake. Reproduce isolated test and record exact evidence. |
+
+### Canonical roadmap track reconciliation
+
+| Track | State / recorded evidence | Remaining functional or acceptance gap |
+| --- | --- | --- |
+| REL-01 | Published 2.7.0; merged #226 final candidate `4154c768` CI 47948562638 passed. | Combined next exact revision, target upgrade/rollback and off-host recovery; #35 performance. |
+| SEC-01 | Partial, prior isolated role/identity controls and #19/#86 reviews; #374 drafts above. | Full defensive control evidence, cross-role workflows, session lifecycle, target identity/TLS. |
+| UX-01 | Partial; four locales and shell exist, #378 design candidate. | Navigation, active state, themes, actual narrow and populated screens. |
+| UX-02 | Partial; readable identifiers and record selectors exist. | Verify each registry, medical, legal, evidence, specialist and admin picker; no raw UUID in routine work. |
+| UX-03 | Partial; EXCON, notifications, status and role workspaces implemented. | Consistent forms, briefings, command presentation, real user journeys. |
+| UX-04 | Partial; #226 includes communications draft/thread isolation; graph/timeline and inspectors exist. | Cross-record multitasking, Relations filtering, context preservation across modules. |
+| UX-05 | Partial; recovery ledger documents improvements and prior browser checks. | Reconcile operator screenshots and re-run all #202/#249 workflows in four locales. |
+| AI-01 | Partial; #219 bounded generation/resume on controlled provider. | Physical DGX Spark throughput, sustained jobs, cancellation and minimum generation. |
+| AI-02 | Partial; scenario preparation, phased injects and draft-media structures exist. | Coherent generated world, draft images, manual/queued batch and actual publish/retry journey. |
+| AI-03 | Partial; advice/assistant structures in historical migrations and roadmap. | Role-aware hints/observer usability, correct context and privacy; no automatic unauthorized disclosure. |
+| AI-04 | Partial; #203/#207/#208/#213/#218 isolated official corpus evidence. | Actual installed bootstrap, broader coverage, refresh, dated citations/case context and physical inference. |
+| OPS-01 | Partial; CLI and health/status capabilities, historical acceptance. | Scheduled collector, history, alerts, intended-host evidence. |
+| OPS-02 | Partial; dependency monitoring and in-app notices. | Independent outage collector and observed recovery, no fake real-time health. |
+| OPS-03 | Partial; CLI backup/maintenance and isolated restore. | Bounded admin backup UI, host privilege separation, off-host recovery and operator acceptance. |
+| DOM-01 | Partial; registry and licence structures exist. | Holder/issuer, date validity, history, attachments, search and print in a complete workflow. |
+| DOM-02 | Partial; #56 and recovery ledger show lab/forensics return and custody increments; #209 isolated evidence. | Verify full receipt/return and restricted disclosure; instructor-configurable versioned team checklists; investigate current browser timeout. |
+| DOM-03 | Partial; prior isolated medical transfer/print and confidentiality evidence. | Recipient acceptance, reports and formal requests, populated printing and installed role journey. |
+| DOM-04 | Partial; prior prosecutor/judge and controlled disclosure evidence. | Defence and specialist collaboration, requests, hearings/filings, print and installed workflow. |
+| EX-01 | Partial; DEFCON transition code fix historically recorded #18; scenario clock #216. | Wallboard/cross-tab audio and real-time acceptance; external hardware separately. |
+| EX-02 | Partial; scoped holds, worker and notices have isolated evidence. | Full event/team/person/module pause, in-flight/queued reconciliation and restore, support/escalation. |
+| EX-03 | Partial; #206/#215 evidence selector/denominators/print. | Complete rubrics, weighting, reviewer publication, export/retention. |
+| ADM-01 | Partial; admin data inventory and bounded cleanup/restore components exist. | #373 accounts; #21 full/partial cleanup remains gated, queue/object reconciliation and real recovery; no destructive enablement based on partial evidence. |
+| INT-01 | Partial; #214 simulated JSOC source pivot. | Authorized actual read-only Polygon telemetry and explicit separation from scenario events. |
+| QA-01 | Partial; #226 exact candidate CI and prior #242 sustained 100-user result on `403bf43`. | New combined candidate, full operator walkthrough #249, real external integrations and sustained capacity at target. |
+
+Additional open owner requirements: 24/7 redundancy/failover (define RPO/RTO and test planned failover before claiming high availability); engineering knowledge #380 (local pilot only; cloud sharing/agent effectiveness pending); #35 CI build throughput (cache already exists, measure and improve before claiming speedup). These remain tied to the relevant canonical OPS/REL/QA tracks. No acceptance percentage is inferred from this reconciliation.
+
+Sources: [#18](https://github.com/RandomUcet/CYRIS_v2/issues/18), [#21](https://github.com/RandomUcet/CYRIS_v2/issues/21), [#56](https://github.com/RandomUcet/CYRIS_v2/issues/56), [#86](https://github.com/RandomUcet/CYRIS_v2/issues/86), [#202](https://github.com/RandomUcet/CYRIS_v2/issues/202), [#249](https://github.com/RandomUcet/CYRIS_v2/issues/249), [product recovery ledger](product-recovery-ledger.md), [roadmap](roadmap-2027.md), and live PR/CI metadata checked 14 December. This pass reconciles recorded evidence, not a fresh line-by-line audit or new live test.

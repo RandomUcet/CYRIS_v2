@@ -44,3 +44,6 @@ Thumbs.db
 
 # Local team preview credentials
 .cyris-preview/
+
+# Generated local code-navigation index
+/graphify-out/
