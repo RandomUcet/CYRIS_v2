@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { eq, and, desc, count, inArray, notInArray, sql, isNull, isNotNull, or, gt } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
@@ -52,6 +53,7 @@ import { AuthorizationService } from '../authorization/authorization.service.js'
 import { isActionableMyWorkItem, isMyWorkItemOverdue, isMyWorkViewAllowed, sortAndPaginateMyWork } from './my-work.js';
 import { DisruptionsService } from '../disruptions/disruptions.service.js';
 import { listCourtWork } from '../court/court-work.js';
+import { AnalysisReportRevisionsService } from '../laboratory/analysis-report-revisions.service.js';
 
 @Injectable()
 export class TasksService {
@@ -65,7 +67,8 @@ export class TasksService {
     private readonly searchIndexer: SearchIndexerService,
     private readonly notificationsService: NotificationsService,
     private readonly authorizationService: AuthorizationService,
-    private readonly disruptionsService: DisruptionsService
+    private readonly disruptionsService: DisruptionsService,
+    @Optional() private readonly reportRevisions?: AnalysisReportRevisionsService
   ) {}
 
   private get db() {
@@ -1087,6 +1090,7 @@ export class TasksService {
           assignedToUserId: r.assignedToUserId,
           assignedUnitId: r.assignedUnitId,
           reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
+          approvedAt: r.approvedAt?.toISOString() ?? null,
           updatedAt: r.updatedAt.toISOString(),
           href: `/events/${eventId}/lab/${r.id}`,
         })
@@ -1105,6 +1109,7 @@ export class TasksService {
           assignedToUserId: r.assignedToUserId,
           assignedUnitId: r.assignedUnitId,
           reportAvailable: r.status === 'APPROVED' && !!r.approvedAt,
+          approvedAt: r.approvedAt?.toISOString() ?? null,
           updatedAt: r.updatedAt.toISOString(),
           href: `/events/${eventId}/forensics/${r.id}`,
         })
@@ -1191,15 +1196,68 @@ export class TasksService {
       if (!readableTaskIds.has(item.id)) continue;
       items.push({ ...item, assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined });
     }
+    const visibleLabIds = labCandidates.filter((i) => readableLabIds.has(i.id)).map((i) => i.id);
+    const visibleForensicIds = forensicCandidates.filter((i) => readableForensicIds.has(i.id)).map((i) => i.id);
+    const [labRevMap, forensicRevMap, labCaseMap, forensicCaseMap] = await Promise.all([
+      this.reportRevisions && visibleLabIds.length
+        ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'lab_analysis', visibleLabIds)
+        : Promise.resolve(new Map()),
+      this.reportRevisions && visibleForensicIds.length
+        ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'forensic_analysis', visibleForensicIds)
+        : Promise.resolve(new Map()),
+      this.reportRevisions && visibleLabIds.length
+        ? this.reportRevisions.getSourceCasesForAnalysesBatch(eventId, 'lab_analysis', visibleLabIds, user)
+        : Promise.resolve(new Map()),
+      this.reportRevisions && visibleForensicIds.length
+        ? this.reportRevisions.getSourceCasesForAnalysesBatch(eventId, 'forensic_analysis', visibleForensicIds, user)
+        : Promise.resolve(new Map()),
+    ]);
+
     for (const item of labCandidates) {
       if (!readableLabIds.has(item.id)) continue;
       if (query.view === 'approval' && (item.status !== 'COMPLETED' || !approvableLabIds.has(item.id))) continue;
-      items.push({ ...item, assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined });
+      const rev = labRevMap.get(item.id);
+      const srcCase = labCaseMap.get(item.id);
+      items.push({
+        ...item,
+        assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined,
+        ...(rev ? {
+          latestRevisionId: rev.revisionId,
+          latestRevisionNumber: rev.revisionNumber,
+          receiptStatus: rev.receiptStatus,
+          acknowledgedAt: rev.acknowledgedAt,
+          acknowledgedByName: rev.acknowledgedByName,
+          href: `/events/${eventId}/lab/${item.id}?revision=${rev.revisionId}`,
+        } : {}),
+        ...(srcCase ? {
+          sourceCaseId: srcCase.id,
+          sourceCaseNumber: srcCase.caseNumber,
+          sourceCaseTitle: srcCase.title,
+        } : {}),
+      });
     }
     for (const item of forensicCandidates) {
       if (!readableForensicIds.has(item.id)) continue;
       if (query.view === 'approval' && (item.status !== 'COMPLETED' || !approvableForensicIds.has(item.id))) continue;
-      items.push({ ...item, assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined });
+      const rev = forensicRevMap.get(item.id);
+      const srcCase = forensicCaseMap.get(item.id);
+      items.push({
+        ...item,
+        assignedUnitName: item.assignedUnitId ? names.get(item.assignedUnitId) : undefined,
+        ...(rev ? {
+          latestRevisionId: rev.revisionId,
+          latestRevisionNumber: rev.revisionNumber,
+          receiptStatus: rev.receiptStatus,
+          acknowledgedAt: rev.acknowledgedAt,
+          acknowledgedByName: rev.acknowledgedByName,
+          href: `/events/${eventId}/forensics/${item.id}?revision=${rev.revisionId}`,
+        } : {}),
+        ...(srcCase ? {
+          sourceCaseId: srcCase.id,
+          sourceCaseNumber: srcCase.caseNumber,
+          sourceCaseTitle: srcCase.title,
+        } : {}),
+      });
     }
     if (legalItems.length > 0) {
       items.push(
@@ -1210,14 +1268,46 @@ export class TasksService {
       );
     }
 
+    // Exact authorized awaiting-receipt count for THIS requester, computed BEFORE pagination.
+    let awaitingReceiptCount = 0;
+    if (this.reportRevisions) {
+      const [reqLabRows, reqForensicRows] = await Promise.all([
+        this.db
+          .select({ id: labAnalyses.id })
+          .from(labAnalyses)
+          .innerJoin(resources, eq(resources.id, labAnalyses.id))
+          .where(and(eq(resources.eventId, eventId), eq(labAnalyses.requestedByUserId, user.id), eq(labAnalyses.status, 'APPROVED'))),
+        this.db
+          .select({ id: forensicAnalyses.id })
+          .from(forensicAnalyses)
+          .innerJoin(resources, eq(resources.id, forensicAnalyses.id))
+          .where(and(eq(forensicAnalyses.eventId, eventId), eq(forensicAnalyses.requestedByUserId, user.id), eq(forensicAnalyses.status, 'APPROVED'))),
+      ]);
+      const [reqLabAllowed, reqForensicAllowed] = await Promise.all([
+        reqLabRows.length
+          ? this.resourceAccessService.filterAccessibleResourceIds(user, eventId, reqLabRows.map((r) => r.id), Permissions.LAB_READ)
+          : Promise.resolve(new Set<string>()),
+        reqForensicRows.length
+          ? this.resourceAccessService.filterAccessibleResourceIds(user, eventId, reqForensicRows.map((r) => r.id), Permissions.FORENSICS_READ)
+          : Promise.resolve(new Set<string>()),
+      ]);
+      const [reqLabRevs, reqForensicRevs] = await Promise.all([
+        reqLabAllowed.size ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'lab_analysis', [...reqLabAllowed]) : Promise.resolve(new Map()),
+        reqForensicAllowed.size ? this.reportRevisions.getLatestRevisionsBatch(eventId, 'forensic_analysis', [...reqForensicAllowed]) : Promise.resolve(new Map()),
+      ]);
+      for (const rev of reqLabRevs.values()) if (rev.receiptStatus === 'AWAITING_RECEIPT') awaitingReceiptCount++;
+      for (const rev of reqForensicRevs.values()) if (rev.receiptStatus === 'AWAITING_RECEIPT') awaitingReceiptCount++;
+    }
+
     const nowMs = Date.now();
     const overdueCount = items.filter((item) => isMyWorkItemOverdue(item, nowMs)).length;
     const urgentCount = items.filter((item) => item.status === 'BLOCKED' || item.priority === 'URGENT' || isMyWorkItemOverdue(item, nowMs)).length;
     const needle = query.q ? normalizeSearchText(query.q.trim()) : '';
     const filteredItems = items.filter((item) => {
       if (query.overdueOnly && !isMyWorkItemOverdue(item, nowMs)) return false;
+      if (query.awaitingReceiptOnly && query.view === 'requested' && item.receiptStatus !== 'AWAITING_RECEIPT') return false;
       if (!needle) return true;
-      return normalizeSearchText(`${item.identifier} ${item.title} ${item.assignedUnitName ?? ''} ${item.kind}`).includes(needle);
+      return normalizeSearchText(`${item.identifier} ${item.title} ${item.assignedUnitName ?? ''} ${item.sourceCaseNumber ?? ''} ${item.sourceCaseTitle ?? ''} ${item.kind}`).includes(needle);
     });
 
     const paged = sortAndPaginateMyWork(filteredItems, query.page, query.limit, query.sort ?? 'updated', nowMs);
@@ -1264,6 +1354,7 @@ export class TasksService {
         pendingBriefingsCount: Number(globalSummaryRows[0]?.pendingBriefings ?? 0),
         unreadMessagesCount: Number(globalSummaryRows[0]?.unreadMessages ?? 0),
         resultsReadyCount: Number(globalSummaryRows[0]?.resultsReady ?? 0),
+        awaitingReceiptCount,
       },
     };
   }

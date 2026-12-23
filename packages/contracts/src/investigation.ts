@@ -136,6 +136,8 @@ export const CaseWorkspaceResponseSchema = z.object({
     evidence: z.array(z.record(z.unknown())),
     entities: z.array(z.record(z.unknown())),
     tasks: z.array(z.record(z.unknown())),
+    labAnalyses: z.array(z.record(z.unknown())).optional(),
+    forensicAnalyses: z.array(z.record(z.unknown())).optional(),
   }),
   relationshipGraph: z.array(CaseWorkspaceLinkSchema).optional(),
   counts: z.record(z.number()),

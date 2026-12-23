@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import type { LabAnalysisDetail } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
@@ -34,16 +34,17 @@ export default function PrintableLabReport() {
 
 function Report({ eventId, id }: { eventId: string; id: string }) {
   const { locale, formatTime, t } = usePreferences();
+  const revisionParam = useSearchParams().get('revision') || undefined;
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
-  type ReportState = { kind: 'loading' | 'unavailable' | 'pending' | 'failed' } | { kind: 'ready'; data: LabAnalysisDetail };
+  type ReportState = { kind: 'loading' | 'unavailable' | 'pending' | 'failed' | 'revoked' } | { kind: 'ready'; data: LabAnalysisDetail };
   const [result, setResult] = useState<ReportState>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiClient.getLabAnalysis(eventId, id, controller.signal).then((res) => {
+    void apiClient.getLabAnalysis(eventId, id, controller.signal, revisionParam).then((res) => {
       if (controller.signal.aborted) return;
       if (!res.ok) {
         setResult({ kind: [401, 403, 404].includes(res.status ?? 0) ? 'unavailable' : 'failed' });
@@ -53,12 +54,16 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
         setResult({ kind: 'unavailable' });
         return;
       }
-      setResult(res.data.reportAvailable ? { kind: 'ready', data: res.data } : { kind: 'pending' });
+      if (res.data.selectedRevision?.status === 'REVOKED') {
+        setResult({ kind: 'revoked' });
+        return;
+      }
+      setResult(res.data.reportAvailable || res.data.selectedRevision ? { kind: 'ready', data: res.data } : { kind: 'pending' });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ kind: 'failed' });
     });
     return () => controller.abort();
-  }, [eventId, id, attempt]);
+  }, [eventId, id, revisionParam, attempt]);
 
   if (result.kind === 'loading') {
     return <p role="status">{tr('Načítám laboratorní zprávu…', 'Loading laboratory report…', 'Laborbericht wird geladen…', 'Wczytywanie raportu laboratoryjnego…')}</p>;
@@ -66,9 +71,11 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
   if (result.kind !== 'ready') {
     const message = result.kind === 'pending'
       ? tr('Protokol zatím nebyl schválen.', 'Report not approved yet.', 'Der Bericht wurde noch nicht freigegeben.', 'Raport nie został jeszcze zatwierdzony.')
-      : result.kind === 'unavailable'
-        ? tr('Laboratorní protokol není dostupný.', 'The laboratory report is unavailable.', 'Der Laborbericht ist nicht verfügbar.', 'Raport laboratoryjny jest niedostępny.')
-        : tr('Laboratorní protokol se nepodařilo načíst. Zkuste to znovu.', 'Unable to load the laboratory report. Try again.', 'Der Laborbericht konnte nicht geladen werden. Versuchen Sie es erneut.', 'Nie udało się wczytać raportu laboratoryjnego. Spróbuj ponownie.');
+      : result.kind === 'revoked'
+        ? tr('Schválení této revize bylo odvoláno; protokol nelze tisknout jako platný výstup.', 'Approval for this revision was revoked; it cannot be printed as an active report.', 'Die Freigabe dieser Revision wurde widerrufen.', 'Zatwierdzenie tej rewizji zostało cofnięte.')
+        : result.kind === 'unavailable'
+          ? tr('Laboratorní protokol není dostupný.', 'The laboratory report is unavailable.', 'Der Laborbericht ist nicht verfügbar.', 'Raport laboratoryjny jest niedostępny.')
+          : tr('Laboratorní protokol se nepodařilo načíst. Zkuste to znovu.', 'Unable to load the laboratory report. Try again.', 'Der Laborbericht konnte nicht geladen werden. Versuchen Sie es erneut.', 'Nie udało się wczytać raportu laboratoryjnego. Spróbuj ponownie.');
     return (
       <main style={{ padding: 24 }}>
         <p role={result.kind === 'pending' ? 'status' : 'alert'}>{message}</p>
@@ -103,7 +110,9 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
         { label: tr('Zadávající žadatel', 'Requester', 'Antragsteller', 'Zleceniodawca'), value: data.requesterName || '—' },
         { label: tr('Zpracovatel / analytik', 'Analyst', 'Analytiker', 'Analityk'), value: data.analystName || '—' },
         { label: tr('Požadováno', 'Requested at', 'Angefordert am', 'Zlecono'), value: at(data.requestedAt) },
-        { label: tr('Schváleno', 'Approved at', 'Freigegeben am', 'Zatwierdzono'), value: at(data.approvedAt) },
+        { label: tr('Schváleno', 'Approved at', 'Freigegeben am', 'Zatwierdzono'), value: at(data.selectedRevision?.approvedAt ?? data.approvedAt) },
+        ...(data.selectedRevision ? [{ label: tr('Revize', 'Revision', 'Revision', 'Rewizja'), value: `v${data.selectedRevision.revisionNumber} (${data.selectedRevision.status})` }] : []),
+        ...(data.receiptState ? [{ label: tr('Převzetí', 'Receipt', 'Übernahme', 'Odbiór'), value: data.receiptState === 'ACKNOWLEDGED' ? `${tr('Převzato', 'Acknowledged', 'Übernommen', 'Odebrano')} · ${data.currentRevision?.receipt?.acknowledgedByName ?? '—'}` : data.receiptState === 'LEGACY_UNTRACKED' ? tr('Převzetí neevidováno', 'Not recorded', 'Nicht erfasst', 'Niezaewidencjonowano') : tr('Čeká na převzetí', 'Awaiting receipt', 'Wartet auf Übernahme', 'Oczekuje na odbiór') }] : []),
       ]}
     >
       <PrintSection title={tr('Identifikace a závěry analýzy', 'Identification & Analysis Findings', 'Identifikation & Analyseergebnisse', 'Identyfikacja i wyniki analizy')}>

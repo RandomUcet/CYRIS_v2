@@ -18,14 +18,26 @@ import {
 } from '@/app/events/[eventId]/court/court-workspace-model';
 import styles from './CourtRequestsPanel.module.css';
 
+interface LinkedResourceMeta {
+  id: string;
+  type: string;
+  identifier: string;
+  title: string;
+  href: string;
+  linkedRevisionNumber?: number | null;
+  linkedRevisionStatus?: 'ACTIVE' | 'SUPERSEDED' | 'REVOKED' | null;
+  currentActiveRevisionNumber?: number | null;
+  currentHref?: string | null;
+}
+
 interface EnrichedCourtRequest extends CourtRequestItem {
-  linkedResource?: { id: string; type: string; identifier: string; title: string; href: string } | null;
+  linkedResource?: LinkedResourceMeta | null;
   requestedFromUnitName?: string | null;
   requestedByDisplayName?: string | null;
   respondedByDisplayName?: string | null;
   history: Array<
     CourtRequestItem['history'][number] & {
-      linkedResource?: { id: string; type: string; identifier: string; title: string; href: string } | null;
+      linkedResource?: LinkedResourceMeta | null;
       actorDisplayName?: string | null;
     }
   >;
@@ -176,13 +188,18 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
   }
 
   const renderLinkedBadge = (
-    linkedResource: { id: string; type: string; identifier: string; title: string; href: string } | null | undefined,
+    linkedResource: LinkedResourceMeta | null | undefined,
     fallbackId: string | null | undefined
   ) => {
     if (!linkedResource && !fallbackId) return null;
     if (linkedResource) {
       const targetHref = linkedResource.href || buildCourtResourceHref(eventId, linkedResource.type, linkedResource.id);
       const isReport = linkedResource.type === 'lab_analysis' || linkedResource.type === 'forensic_analysis';
+      const [basePath, queryStr = ''] = targetHref.split('?');
+      const printHref = `${basePath}/print${queryStr ? `?${queryStr}` : ''}`;
+      const revTag = linkedResource.linkedRevisionNumber ? ` (v${linkedResource.linkedRevisionNumber})` : '';
+      const revokedLabel = locale === 'cs' ? 'Schválení odvoláno' : locale === 'de' ? 'Freigabe widerrufen' : locale === 'pl' ? 'Zatwierdzenie cofnięte' : 'Approval revoked';
+      const newerLabel = locale === 'cs' ? 'Novější verze' : locale === 'de' ? 'Neuere Version' : locale === 'pl' ? 'Nowsza wersja' : 'Newer version';
       return (
         <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <Link
@@ -191,11 +208,14 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <ExternalLink size={12} aria-hidden />
-            {tr('requests.linkedRecord')}: {formatHumanLabel(linkedResource.identifier, linkedResource.title, linkedResource.type)}
+            {tr('requests.linkedRecord')}: {formatHumanLabel(linkedResource.identifier, linkedResource.title, linkedResource.type)}{revTag}
           </Link>
-          {isReport && (
+          {linkedResource.linkedRevisionStatus === 'REVOKED' && (
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-danger)' }}>{revokedLabel}</span>
+          )}
+          {isReport && linkedResource.linkedRevisionStatus !== 'REVOKED' && (
             <Link
-              href={`${targetHref}/print`}
+              href={printHref}
               target={viewAs ? undefined : '_blank'}
               rel={viewAs ? undefined : 'noopener noreferrer'}
               className="btn btn-secondary btn-sm"
@@ -205,6 +225,13 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
               {tr('requests.printReport')}
             </Link>
           )}
+          {(linkedResource.linkedRevisionStatus === 'SUPERSEDED' || linkedResource.linkedRevisionStatus === 'REVOKED') &&
+            linkedResource.currentHref &&
+            linkedResource.currentActiveRevisionNumber && (
+              <Link href={linkedResource.currentHref} className="btn btn-secondary btn-sm">
+                {newerLabel} (v{linkedResource.currentActiveRevisionNumber})
+              </Link>
+            )}
         </div>
       );
     }
@@ -450,6 +477,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
                       value={linkedId}
                       onChange={setLinkedId}
                       label={tr('requests.linkedRecord')}
+                      courtRequestKind={legalAttachmentType(req.kind) ? req.kind : undefined}
                       types={linkedType}
                       disabled={busy||loading}
                     />

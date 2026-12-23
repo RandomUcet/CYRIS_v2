@@ -10,6 +10,7 @@ export interface MyWorkLocation {
   sort: MyWorkSort;
   q: string;
   overdueOnly: boolean;
+  awaitingReceiptOnly?: boolean;
 }
 
 export function readMyWorkLocation(search: SearchParams): MyWorkLocation {
@@ -20,6 +21,7 @@ export function readMyWorkLocation(search: SearchParams): MyWorkLocation {
   const page = Number(search.get('page'));
   const q = (search.get('q') ?? '').trim().slice(0, 120);
   const rawOverdue = search.get('overdue');
+  const rawAwaiting = search.get('awaitingReceipt');
 
   return {
     view: view.data ?? 'personal',
@@ -29,6 +31,7 @@ export function readMyWorkLocation(search: SearchParams): MyWorkLocation {
     sort: sort.data ?? 'urgency',
     q,
     overdueOnly: rawOverdue === '1' || rawOverdue === 'true',
+    awaitingReceiptOnly: rawAwaiting === '1' || rawAwaiting === 'true',
   };
 }
 
@@ -74,7 +77,7 @@ export const myWorkReturnLabel = {
   pl: 'Wróć do Mojej pracy',
 } as const;
 
-function locationParams({ view, unitId, page, kind, sort, q, overdueOnly }: MyWorkLocation): URLSearchParams {
+function locationParams({ view, unitId, page, kind, sort, q, overdueOnly, awaitingReceiptOnly }: MyWorkLocation): URLSearchParams {
   const query = new URLSearchParams();
   if (view !== 'personal') query.set('view', view);
   if (view === 'unit' && unitId) query.set('unitId', unitId);
@@ -82,6 +85,7 @@ function locationParams({ view, unitId, page, kind, sort, q, overdueOnly }: MyWo
   if (sort !== 'urgency') query.set('sort', sort);
   if (q.trim()) query.set('q', q.trim().slice(0, 120));
   if (overdueOnly) query.set('overdue', '1');
+  if (awaitingReceiptOnly && view === 'requested') query.set('awaitingReceipt', '1');
   if (page > 1) query.set('page', String(page));
   return query;
 }

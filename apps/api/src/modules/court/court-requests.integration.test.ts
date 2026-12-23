@@ -5,7 +5,8 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { getDbClient, closeDatabaseConnection, events, eventMemberships,
   organizationalUnits, membershipUnitAssignments, users, resources, courtCases,
-  courtRequests, roles, roleAssignments, rolePermissions, notifications, forensicAnalyses } from '@cyris/db';
+  courtRequests, roles, roleAssignments, rolePermissions, notifications, forensicAnalyses,
+  analysisReportRevisions } from '@cyris/db';
 import { generateId, Permissions, PermissionScopes } from '@cyris/shared';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -211,13 +212,38 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,{...deliver,linkedResourceId:documentId},responder),BadRequestException);
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,deliver,responder),BadRequestException);
     await db.update(forensicAnalyses).set({status:'APPROVED',approvedAt:new Date()}).where(eq(forensicAnalyses.id,reportId));
+    const [rev1]=await db.insert(analysisReportRevisions).values({
+      id:generateId(),eventId:eventA,analysisType:'forensic_analysis',analysisId:reportId,
+      revisionNumber:1,status:'ACTIVE',approvedAt:new Date(),
+      snapshot:{analysisNumber:'FOR-001',conclusion:'Fixture conclusion v1'},legacyUntracked:false,
+    }).returning();
     await assert.rejects(()=>service.reply(eventA,caseA,created.id,deliver,responder),ForbiddenException);
     requesterReportAccess=true;
+    // Authorized picker returns the approved report with its active revision without raw UUID entry
+    const pickable=await service.listLinkableResources(eventA,responder,'FORENSIC_REPORT','FOR-001');
+    assert.equal(pickable.length,1);
+    assert.equal(pickable[0]?.id,reportId);
+    assert.equal(pickable[0]?.revisionId,rev1!.id);
+    assert.equal(pickable[0]?.revisionNumber,1);
     responderCaseAccess=false;
     const returned=await service.replyAssigned(eventA,created.id,{
       expectedRevision:2,status:'FULFILLED',response:'Signed simulated expert opinion.',linkedResourceId:reportId,
     },responder);
     assert.equal(returned.revision,3);
+    assert.equal(returned.linkedRevisionId,rev1!.id);
+    // Later supersede/re-approval as v2 MUST preserve pinned v1 on the submitted legal request
+    await db.update(analysisReportRevisions).set({status:'SUPERSEDED'}).where(eq(analysisReportRevisions.id,rev1!.id));
+    const [rev2]=await db.insert(analysisReportRevisions).values({
+      id:generateId(),eventId:eventA,analysisType:'forensic_analysis',analysisId:reportId,
+      revisionNumber:2,status:'ACTIVE',approvedAt:new Date(),
+      snapshot:{analysisNumber:'FOR-001',conclusion:'Fixture conclusion v2'},legacyUntracked:false,
+    }).returning();
+    const afterUpdate=(await service.list(eventA,caseA,requester))[0]!;
+    assert.equal(afterUpdate.linkedRevisionId,rev1!.id);
+    assert.equal(afterUpdate.linkedResource?.linkedRevisionNumber,1);
+    assert.equal(afterUpdate.linkedResource?.linkedRevisionStatus,'SUPERSEDED');
+    assert.equal(afterUpdate.linkedResource?.currentActiveRevisionId,rev2!.id);
+    assert.equal(afterUpdate.linkedResource?.currentActiveRevisionNumber,2);
     responderCaseAccess=true;
     assert.equal((await work(responder,'personal')).length,0);
     assert.deepEqual((await work(requester,'requested')).map(x=>[x.id,x.status,x.href]),[[created.id,'FULFILLED',`/events/${eventA}/court/${caseA}?tab=requests&request=${created.id}`]]);
@@ -227,7 +253,7 @@ test('formal prosecution/tribunal requests reject cross-event unit links and sta
     assert.equal((await service.list(eventA,caseA,requester))[0]?.linkedResourceId,reportId);
     requesterReportAccess=false;
     const redacted=(await service.list(eventA,caseA,requester))[0]!;
-    assert.equal(redacted.linkedResourceId,null);assert.equal(redacted.history.at(-1)?.linkedResourceId,null);
+    assert.equal(redacted.linkedResourceId,null);assert.equal(redacted.linkedRevisionId,null);assert.equal(redacted.history.at(-1)?.linkedResourceId,null);
     const replyAlerts=await db.select().from(notifications).where(eq(notifications.eventId,eventA));
     const respondedAlerts=replyAlerts.filter(row=>row.type==='COURT_REQUEST_RESPONDED');
     assert.equal(respondedAlerts.length,2);

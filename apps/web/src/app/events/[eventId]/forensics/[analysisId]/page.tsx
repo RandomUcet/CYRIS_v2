@@ -11,6 +11,7 @@ import { useDialogAccessibility } from '@/hooks/useDialogAccessibility';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { buildForensicReportPatch, blocksForensicChildMutation } from './forensic-draft';
 import { RecordHeader } from '@/components/common/RecordHeader';
+import { AnalysisReceiptBar } from '@/components/analysis/AnalysisReceiptBar';
 import {ActionFeedback,type ActionMessage} from '@/components/common/ActionFeedback';
 import { RecordTabs, TabItem } from '@/components/common/RecordTabs';
 import { RecordInspector } from '@/components/common/RecordInspector';
@@ -62,7 +63,9 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
   const router=useRouter();
   const {viewAs,hasPermission}=useAuth();
   const { formatTime, locale, t } = usePreferences();
-  const workReturnHref = myWorkDetailReturnHref(eventId, useSearchParams());
+  const detailSearchParams = useSearchParams();
+  const revisionId = detailSearchParams.get('revision') || undefined;
+  const workReturnHref = myWorkDetailReturnHref(eventId, detailSearchParams);
   const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const cs=locale==='cs';
   const tr=(cz:string,en:string,de=en,pl=en)=>cs?cz:locale==='de'?de:locale==='pl'?pl:en;
@@ -188,11 +191,14 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     finally{setHandoffSaving(false);}
   }
 
+  const fetchReqSeq = useRef(0);
   const fetchAnalysisDetails = async () => {
+    const seq = ++fetchReqSeq.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getForensicAnalysis(eventId, analysisId);
+      const res = await apiClient.getForensicAnalysis(eventId, analysisId, revisionId);
+      if (seq !== fetchReqSeq.current) return;
       if (res.ok && res.data) {
         setAnalysis(res.data);
         setMethodology(res.data.methodology || '');
@@ -202,9 +208,9 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
         setError(res.error || 'Failed to load forensic analysis');
       }
     } catch (err: any) {
-      setError(err.message || 'Network error');
+      if (seq === fetchReqSeq.current) setError(err.message || 'Network error');
     } finally {
-      setLoading(false);
+      if (seq === fetchReqSeq.current) setLoading(false);
     }
   };
 
@@ -237,7 +243,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
     if (eventId && analysisId) {
       fetchAnalysisDetails();
     }
-  }, [eventId, analysisId]);
+  }, [eventId, analysisId, revisionId]);
 
   useEffect(() => {
     if (
@@ -563,8 +569,16 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                 ? <a className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</a>
                 : <Link className="btn btn-secondary" href={workReturnHref}>{workReturnLabel}</Link>
               )}
-              {analysis.reportAvailable&&<Link className="btn btn-secondary" href={'/events/'+eventId+'/forensics/'+analysisId+'/print'}
-                target="_blank" rel="noopener noreferrer">{tr('Vytisknout forenzní zprávu','Print forensic report','Forensikbericht drucken','Drukuj raport kryminalistyczny')}</Link>}
+              {analysis.reportAvailable && analysis.selectedRevision?.status !== 'REVOKED' && (
+                <Link
+                  className="btn btn-secondary"
+                  href={`/events/${eventId}/forensics/${analysisId}/print${analysis.selectedRevision ? `?revision=${analysis.selectedRevision.id}` : ''}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {tr('Vytisknout forenzní zprávu','Print forensic report','Forensikbericht drucken','Drukuj raport kryminalistyczny')}
+                </Link>
+              )}
               {analysis.status === 'REQUESTED' && canAccept && (
                 <>
                   <button
@@ -660,6 +674,29 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
             </div>
           }
         />
+
+        <div style={{ margin: '10px 0' }}>
+          <AnalysisReceiptBar
+            eventId={eventId}
+            basePath={`/events/${eventId}/forensics/${analysisId}`}
+            receiptState={analysis.receiptState}
+            currentRevision={analysis.currentRevision}
+            selectedRevision={analysis.selectedRevision}
+            revisions={analysis.revisions}
+            canAcknowledgeReceipt={analysis.canAcknowledgeReceipt}
+            canRevokeApproval={analysis.canRevokeApproval}
+            requesterUnavailable={analysis.requesterUnavailable}
+            sourceCases={analysis.sourceCases}
+            readOnly={Boolean(viewAs)}
+            onAcknowledge={(expectedRevisionId) =>
+              apiClient.acknowledgeForensicReceipt(eventId, analysisId, expectedRevisionId)
+            }
+            onRevokeApproval={(reason) =>
+              apiClient.revokeForensicApproval(eventId, analysisId, reason)
+            }
+            onReloadCurrent={() => void fetchAnalysisDetails()}
+          />
+        </div>
 
         {showRejectBox && analysis.status === 'REQUESTED' && canAccept && (
           <section className="card" style={{ padding: 14, marginBottom: 14, display: 'grid', gap: 8 }}>

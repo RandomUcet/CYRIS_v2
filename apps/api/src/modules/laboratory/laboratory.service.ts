@@ -10,6 +10,7 @@ import { SearchIndexerService } from '../search/search-indexer.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { AuthorizationService } from '../authorization/authorization.service.js';
 import { ChecklistsService } from '../checklists/checklists.service.js';
+import { AnalysisReportRevisionsService } from './analysis-report-revisions.service.js';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import {
   evidence,evidenceCustodyTransfers,evidenceCustodyDispatches,events,
@@ -36,6 +37,8 @@ import type {
   LabAnalysisDetail,
   ReassignLabAnalysisRequest,
   CorrectLabAnalysisRequest,ConfirmLabSampleReceipt,
+  AcknowledgeAnalysisReceiptRequest,
+  RevokeAnalysisApprovalRequest,
 } from '@cyris/contracts';
 import {ConfirmLabSampleReceiptSchema,LabSampleReceiptSchema,createLabIntakeChecklistSnapshot} from '@cyris/contracts';
 import { selectLowestWorkloadCandidate } from './laboratory-assignment.js';
@@ -64,7 +67,8 @@ export class LaboratoryService {
     private readonly searchIndexerService: SearchIndexerService,
     private readonly notificationsService: NotificationsService,
     private readonly authorizationService: AuthorizationService,
-    @Optional() private readonly checklistsService?: ChecklistsService
+    @Optional() private readonly checklistsService?: ChecklistsService,
+    @Optional() private readonly reportRevisions?: AnalysisReportRevisionsService
   ) {}
 
   private get db() {
@@ -533,9 +537,20 @@ export class LaboratoryService {
     ).onConflictDoNothing();
   }
 
-  private async notifyRequester(tx:any,eventId:string,row:typeof labAnalyses.$inferSelect,actorUserId?:string){
+  private async notifyRequester(
+    tx:any,
+    eventId:string,
+    row:typeof labAnalyses.$inferSelect,
+    actorUserId?:string,
+    revision?:{id:string;revisionNumber:number}|null,
+  ){
     // Mandatory, transactionally persisted in-app lifecycle receipt. No draft content or findings.
-    const sourceEventId = `lab-status-${row.id}-${row.updatedAt.getTime()}`;
+    const sourceEventId = row.status === 'APPROVED' && revision
+      ? `lab-approved-rev-${revision.id}`
+      : `lab-status-${row.id}-${row.updatedAt.getTime()}`;
+    const actionUrl = row.status === 'APPROVED' && revision
+      ? `/events/${eventId}/lab/${row.id}?revision=${revision.id}`
+      : `/events/${eventId}/lab/${row.id}`;
     const severity = row.status==='APPROVED'||row.status==='REJECTED'||row.status==='CANCELLED'?'ACTION':'INFO';
     const recipientIds = new Set<string>([row.requestedByUserId]);
     if ((row.status === 'APPROVED' || row.status === 'REJECTED') && row.requestedFromUnitId) {
@@ -552,15 +567,24 @@ export class LaboratoryService {
         type: 'LAB_STATUS',
         severity,
         templateKey: 'lab.request.status',
-        templateParams: { analysisNumber: row.analysisNumber, status: row.status },
+        templateParams: {
+          analysisNumber: row.analysisNumber,
+          status: row.status,
+          ...(revision ? { revisionNumber: revision.revisionNumber } : {}),
+        },
         resourceId: row.id,
-        actionUrl: `/events/${eventId}/lab/${row.id}`,
+        actionUrl,
         sourceEventId,
       }))
     ).onConflictDoNothing();
   }
 
-  async getAnalysisDetail(eventId: string, analysisId: string, user: AuthenticatedUser): Promise<LabAnalysisDetail> {
+  async getAnalysisDetail(
+    eventId: string,
+    analysisId: string,
+    user: AuthenticatedUser,
+    requestedRevisionId?: string,
+  ): Promise<LabAnalysisDetail> {
     const record = await this.getAnalysis(eventId, analysisId, user);
     const [accept, work, complete, approve] = await Promise.all([
       Permissions.LAB_ACCEPT, Permissions.LAB_WORK, Permissions.LAB_COMPLETE, Permissions.LAB_APPROVE,
@@ -632,9 +656,70 @@ export class LaboratoryService {
       const reason=(receipt?.metadata as {rejectionReason?:unknown}|undefined)?.rejectionReason;
       if(receipt?.action==='lab.rejected'&&typeof reason==='string')rejectionReason=reason;
     }
-    return { ...record, rejectionReason, evidenceIds: items.map(item => item.id), evidenceItems: manifest,
-      analystName: analysts[0]?.name ?? null, unitName: units[0]?.name ?? null,
-      actions: { accept: !!accept, work: !!work, complete: !!complete, approve: !!approve } };
+    const revisionPayload = this.reportRevisions
+      ? await this.reportRevisions.getRevisionPayload({
+          eventId,
+          analysisType: 'lab_analysis',
+          analysisId,
+          requestedByUserId: record.requestedByUserId,
+          status: record.status,
+          user,
+          canSeeSpecialistDraft: Boolean(work || complete || approve),
+          canApprove: Boolean(approve),
+          evidenceIds: items.map((item) => item.id),
+          requestedRevisionId,
+        })
+      : null;
+
+    // Never serve a REVOKED revision's content as current/active to non-specialists.
+    const hideRevokedBody = Boolean(
+      revisionPayload?.selectedRevision?.status === 'REVOKED' &&
+      !(work || complete || approve),
+    );
+    const snapshot = revisionPayload?.selectedRevision && !revisionPayload.selectedRevision.snapshotRedacted
+      ? revisionPayload.selectedRevision.snapshot
+      : null;
+    const viewedAsHistorical = Boolean(
+      requestedRevisionId &&
+      revisionPayload?.selectedRevision &&
+      revisionPayload.selectedRevision.id !== revisionPayload.currentRevision?.id,
+    );
+
+    return {
+      ...record,
+      ...(hideRevokedBody
+        ? { method: null, findings: null, conclusion: null }
+        : viewedAsHistorical && snapshot
+          ? {
+              method: (snapshot.method as string | null | undefined) ?? record.method,
+              findings: (snapshot.findings as string | null | undefined) ?? record.findings,
+              conclusion: (snapshot.conclusion as string | null | undefined) ?? record.conclusion,
+            }
+          : {}),
+      rejectionReason,
+      evidenceIds: items.map(item => item.id),
+      evidenceItems: manifest,
+      analystName: analysts[0]?.name ?? null,
+      unitName: units[0]?.name ?? null,
+      actions: {
+        accept: !!accept,
+        work: !!work,
+        complete: !!complete,
+        approve: !!approve,
+        acknowledgeReceipt: revisionPayload?.canAcknowledgeReceipt ?? false,
+        revokeApproval: revisionPayload?.canRevokeApproval ?? false,
+      },
+      ...(revisionPayload ? {
+        receiptState: revisionPayload.receiptState,
+        currentRevision: revisionPayload.currentRevision,
+        selectedRevision: revisionPayload.selectedRevision,
+        revisions: revisionPayload.revisions,
+        canAcknowledgeReceipt: revisionPayload.canAcknowledgeReceipt,
+        canRevokeApproval: revisionPayload.canRevokeApproval,
+        requesterUnavailable: revisionPayload.requesterUnavailable,
+        sourceCases: revisionPayload.sourceCases,
+      } : {}),
+    };
   }
 
   /** Physical receipt is independent of request acceptance. The exact dispatch
@@ -850,11 +935,19 @@ export class LaboratoryService {
         });
       }
 
-      // 5. Link evidence items
+      // 5. Link evidence items and record canonical relationship for case/graph traceability
       for (const evId of data.evidenceIds) {
         await tx.insert(labAnalysisEvidence).values({
           analysisId,
           evidenceId: evId,
+        });
+        await this.resourceService.createRelationship({
+          eventId,
+          sourceResourceId: analysisId,
+          targetResourceId: evId,
+          relationshipType: 'ANALYZES_EVIDENCE',
+          createdByUserId: user.id,
+          txClient: tx,
         });
       }
 
@@ -896,6 +989,9 @@ export class LaboratoryService {
       await this.notifyRequester(tx,eventId,created!,user.id);
       if (!assignedToUserId) {
         await this.notifyUnitPool(tx, eventId, created!, resolved.unitId!, Permissions.LAB_WORK, `lab-pool-${analysisId}`);
+        // Also alert unit leads/approvers when 0 eligible analysts exist so unassigned work can be claimed/assigned.
+        await this.notifyUnitPool(tx, eventId, created!, resolved.unitId!, Permissions.LAB_REASSIGN, `lab-unassigned-lead-${analysisId}`);
+        await this.notifyUnitPool(tx, eventId, created!, resolved.unitId!, Permissions.LAB_APPROVE, `lab-unassigned-approver-${analysisId}`);
       }
       await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
 
@@ -1120,8 +1216,31 @@ export class LaboratoryService {
         }, tx);
       }
 
+      let approvedRevision: { id: string; revisionNumber: number } | null = null;
+      if (data.status === 'APPROVED' && currentStatus !== 'APPROVED' && this.reportRevisions) {
+        const rev = await this.reportRevisions.createApprovedRevision(tx, {
+          eventId,
+          analysisType: 'lab_analysis',
+          analysisId,
+          approvedByUserId: user.id,
+          approvedAt: row.approvedAt ?? updatePayload.updatedAt as Date,
+          snapshot: {
+            analysisType: 'lab_analysis',
+            analysisNumber: row.analysisNumber,
+            kind: row.analysisType,
+            method: row.method,
+            findings: row.findings,
+            conclusion: row.conclusion,
+            evidenceIds: existing.evidenceIds ?? [],
+            approvedAt: (row.approvedAt ?? (updatePayload.updatedAt as Date)).toISOString(),
+            approvedByUserId: user.id,
+          },
+        });
+        approvedRevision = { id: rev.id, revisionNumber: rev.revisionNumber };
+      }
+
       if(data.status&&data.status!==currentStatus){
-        await this.notifyRequester(tx,eventId,row,user.id);
+        await this.notifyRequester(tx,eventId,row,user.id,approvedRevision);
         if(data.status==='COMPLETED'){
           await this.notifyUnitPool(tx,eventId,row,row.assignedUnitId,Permissions.LAB_APPROVE,`lab-approval-${row.id}-${row.updatedAt.getTime()}`,[user.id]);
         }
@@ -1290,7 +1409,40 @@ export class LaboratoryService {
       if(data.status==='APPROVED')updates.approvedAt=committedAt;
       const [row]=await tx.update(labAnalyses).set(updates).where(and(eq(labAnalyses.id, analysisId),eq(labAnalyses.status,existing.status))).returning();
       if(!row)throw new ConflictException('Laboratory analysis changed');
-      if(data.status&&data.status!==existing.status)await this.notifyRequester(tx,eventId,row,user.id);
+      let correctedRevision: { id: string; revisionNumber: number } | null = null;
+      if (this.reportRevisions && data.status && data.status !== existing.status) {
+        if (existing.status === 'APPROVED' && data.status !== 'APPROVED') {
+          await this.reportRevisions.revokeActiveRevision(tx, {
+            eventId,
+            analysisType: 'lab_analysis',
+            analysisId,
+            revokedByUserId: user.id,
+            revokedAt: committedAt,
+            reason: data.reason,
+          });
+        } else if (data.status === 'APPROVED') {
+          const rev = await this.reportRevisions.createApprovedRevision(tx, {
+            eventId,
+            analysisType: 'lab_analysis',
+            analysisId,
+            approvedByUserId: user.id,
+            approvedAt: committedAt,
+            snapshot: {
+              analysisType: 'lab_analysis',
+              analysisNumber: row.analysisNumber,
+              kind: row.analysisType,
+              method: row.method,
+              findings: row.findings,
+              conclusion: row.conclusion,
+              evidenceIds: existing.evidenceIds ?? [],
+              approvedAt: committedAt.toISOString(),
+              approvedByUserId: user.id,
+            },
+          });
+          correctedRevision = { id: rev.id, revisionNumber: rev.revisionNumber };
+        }
+      }
+      if(data.status&&data.status!==existing.status)await this.notifyRequester(tx,eventId,row,user.id,correctedRevision);
       if(effectiveUserId&&effectiveUserId!==locked.assignedToUserId){
         await tx.insert(notifications).values({
           id:generateId(),userId:effectiveUserId,eventId,type:'LAB_ASSIGNED',severity:'ACTION',
@@ -1337,5 +1489,97 @@ export class LaboratoryService {
       await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
     });
     return this.getAnalysis(eventId, analysisId, user);
+  }
+
+  async acknowledgeReceipt(
+    eventId: string,
+    analysisId: string,
+    input: AcknowledgeAnalysisReceiptRequest,
+    user: AuthenticatedUser,
+  ) {
+    if (!this.reportRevisions) {
+      throw new BadRequestException('Revision service unavailable');
+    }
+    return this.reportRevisions.acknowledgeReceipt(eventId, 'lab_analysis', analysisId, input, user);
+  }
+
+  async revokeApproval(
+    eventId: string,
+    analysisId: string,
+    input: RevokeAnalysisApprovalRequest,
+    user: AuthenticatedUser,
+  ): Promise<LabAnalysisDetail> {
+    if (!this.reportRevisions) {
+      throw new BadRequestException('Revision service unavailable');
+    }
+    const existing = await this.getAnalysis(eventId, analysisId, user);
+    await this.resourceAccessService.assertCanAccessResource(user, analysisId, Permissions.LAB_APPROVE);
+    if (existing.status !== 'APPROVED') {
+      throw new BadRequestException('Only an approved laboratory analysis can have its approval revoked');
+    }
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${eventId}:${analysisId}`}))`);
+      const [ev] = await tx.select({ status: events.status }).from(events).where(eq(events.id, eventId)).for('update').limit(1);
+      if (!ev || ['CLOSED', 'ARCHIVED'].includes(ev.status)) {
+        throw new ConflictException('Operation is read-only');
+      }
+      const impacts = await this.resourceAccessService.getModuleImpacts(eventId, user);
+      assertServiceOperation(impacts.get('lab'), 'write');
+
+      const [locked] = await tx.select().from(labAnalyses).where(eq(labAnalyses.id, analysisId)).for('update').limit(1);
+      if (!locked || locked.status !== 'APPROVED') {
+        throw new ConflictException('Laboratory analysis status changed; reload before revoking approval');
+      }
+      await this.resourceAccessService.assertCanAccessResource(user, analysisId, Permissions.LAB_APPROVE, tx);
+      const now = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
+
+      const revoked = await this.reportRevisions!.revokeActiveRevision(tx, {
+        eventId,
+        analysisType: 'lab_analysis',
+        analysisId,
+        revokedByUserId: user.id,
+        revokedAt: now,
+        reason: input.reason,
+      });
+
+      const [row] = await tx
+        .update(labAnalyses)
+        .set({ status: 'IN_PROGRESS', approvedAt: null, completedAt: null, updatedAt: now })
+        .where(eq(labAnalyses.id, analysisId))
+        .returning();
+
+      await this.auditService.record({
+        action: 'lab.approval.revoked',
+        category: 'laboratory',
+        eventId,
+        resourceType: 'lab_analysis',
+        resourceId: analysisId,
+        actorUserId: user.id,
+        metadata: {
+          analysisNumber: locked.analysisNumber,
+          previousStatus: 'APPROVED',
+          newStatus: 'IN_PROGRESS',
+          revokedRevisionId: revoked?.id ?? null,
+          revokedRevisionNumber: revoked?.revisionNumber ?? null,
+          reason: input.reason,
+        },
+        txClient: tx,
+      });
+
+      await this.activityService.recordActivity({
+        eventId,
+        resourceId: analysisId,
+        activityType: 'lab.approval_revoked',
+        actorUserId: user.id,
+        title: `Lab analysis ${locked.analysisNumber} approval revoked`,
+        visibility: existing.visibility as ResourceVisibilityValue,
+        relatedResourceIds: existing.evidenceIds,
+        metadata: { revokedRevisionId: revoked?.id ?? null, reason: input.reason },
+      }, tx);
+
+      await this.notifyRequester(tx, eventId, row!, user.id);
+      await this.searchIndexerService.emitSearchUpsert('lab_analysis', analysisId, tx);
+    });
+    return this.getAnalysisDetail(eventId, analysisId, user);
   }
 }

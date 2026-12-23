@@ -8,7 +8,18 @@ import { ct } from '@/app/events/[eventId]/court/court-i18n';
 import { buildCourtResourceHref, formatHumanLabel } from '@/app/events/[eventId]/court/court-workspace-model';
 import { legalRequestLabel } from '@/lib/legal-request-labels';
 
-type DeliveredResource = { id: string; type: string; identifier: string; title: string };
+type DeliveredResource = {
+  id: string;
+  type: string;
+  identifier: string;
+  title: string;
+  href?: string;
+  linkedRevisionId?: string | null;
+  linkedRevisionNumber?: number | null;
+  linkedRevisionStatus?: 'ACTIVE' | 'SUPERSEDED' | 'REVOKED' | null;
+  currentActiveRevisionNumber?: number | null;
+  currentHref?: string | null;
+};
 export type InboxRequest = Omit<CourtRequestItem, 'history'> & {
   linkedResource?: DeliveredResource | null;
   requestedFromUnitName?: string | null;
@@ -24,15 +35,34 @@ function DeliveredRecord({eventId, record}: {eventId: string; record?: Delivered
   const {locale} = usePreferences();
   const {viewAs} = useAuth();
   const newTab = locale === 'cs' ? 'Nová karta' : locale === 'de' ? 'Neuer Tab' : locale === 'pl' ? 'Nowa karta' : 'New tab';
+  const revokedLabel = locale === 'cs' ? 'Schválení odvoláno' : locale === 'de' ? 'Freigabe widerrufen' : locale === 'pl' ? 'Zatwierdzenie cofnięte' : 'Approval revoked';
+  const supersededLabel = locale === 'cs' ? 'Novější verze' : locale === 'de' ? 'Neuere Version' : locale === 'pl' ? 'Nowsza wersja' : 'Newer version';
   if (!record || !['document','evidence','lab_analysis','forensic_analysis','medical_encounter'].includes(record.type)) return null;
+  const href = record.href || buildCourtResourceHref(eventId, record.type, record.id);
+  const revTag = record.linkedRevisionNumber ? ` (v${record.linkedRevisionNumber})` : '';
   return (
-    <Link className="btn btn-secondary btn-sm"
-      style={{justifySelf: 'start', maxWidth: '100%', whiteSpace: 'normal'}}
-      target={viewAs ? undefined : '_blank'} rel="noopener noreferrer" title={viewAs ? undefined : newTab}
-      href={buildCourtResourceHref(eventId, record.type, record.id)}>
-      {ct(locale, 'requests.linkedRecord')}: {formatHumanLabel(record.identifier, record.title, record.type)}
-      {!viewAs && <ArrowUpRight size={14} aria-hidden="true"/>}
-    </Link>
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      <Link className="btn btn-secondary btn-sm"
+        style={{justifySelf: 'start', maxWidth: '100%', whiteSpace: 'normal'}}
+        target={viewAs ? undefined : '_blank'} rel="noopener noreferrer" title={viewAs ? undefined : newTab}
+        href={href}>
+        {ct(locale, 'requests.linkedRecord')}: {formatHumanLabel(record.identifier, record.title, record.type)}{revTag}
+        {!viewAs && <ArrowUpRight size={14} aria-hidden="true"/>}
+      </Link>
+      {record.linkedRevisionStatus === 'REVOKED' && (
+        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--status-danger)' }}>{revokedLabel}</span>
+      )}
+      {record.linkedRevisionStatus === 'SUPERSEDED' && record.currentHref && record.currentActiveRevisionNumber && (
+        <Link className="btn btn-secondary btn-sm" href={record.currentHref}>
+          {supersededLabel} (v{record.currentActiveRevisionNumber})
+        </Link>
+      )}
+      {record.linkedRevisionStatus === 'REVOKED' && record.currentHref && record.currentActiveRevisionNumber && (
+        <Link className="btn btn-secondary btn-sm" href={record.currentHref}>
+          {supersededLabel} (v{record.currentActiveRevisionNumber})
+        </Link>
+      )}
+    </div>
   );
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import type { ForensicAnalysisDetail } from '@cyris/contracts';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePreferences } from '@/contexts/PreferencesContext';
@@ -33,6 +33,7 @@ export default function PrintableForensicReport() {
 
 function Report({ eventId, id }: { eventId: string; id: string }) {
   const { locale, formatTime, t } = usePreferences();
+  const revisionParam = useSearchParams().get('revision') || undefined;
   const tr = (c: string, e: string, d: string, p: string) =>
     locale === 'cs' ? c : locale === 'de' ? d : locale === 'pl' ? p : e;
 
@@ -41,12 +42,22 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
 
   useEffect(() => {
     let active = true;
-    void apiClient.getForensicAnalysis(eventId, id).then((res) => {
+    void apiClient.getForensicAnalysis(eventId, id, revisionParam).then((res) => {
       if (!active) return;
       if (!res.ok || !res.data) {
         throw new Error(res.error || tr('Přístup odepřen', 'Access denied', 'Zugriff verweigert', 'Brak dostępu'));
       }
-      if (!res.data.reportAvailable) {
+      if (res.data.selectedRevision?.status === 'REVOKED') {
+        throw new Error(
+          tr(
+            'Schválení této revize bylo odvoláno; protokol nelze tisknout jako platný výstup.',
+            'Approval for this revision was revoked; it cannot be printed as an active report.',
+            'Die Freigabe dieser Revision wurde widerrufen.',
+            'Zatwierdzenie tej rewizji zostało cofnięte.',
+          )
+        );
+      }
+      if (!res.data.reportAvailable && !res.data.selectedRevision) {
         throw new Error(
           tr(
             'Protokol dosud není schválen',
@@ -63,7 +74,7 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
     return () => {
       active = false;
     };
-  }, [eventId, id]);
+  }, [eventId, id, revisionParam]);
 
   if (error) return <p role="alert">{error}</p>;
   if (!data) {
@@ -97,7 +108,9 @@ function Report({ eventId, id }: { eventId: string; id: string }) {
         { label: tr('Typ analýzy', 'Analysis type', 'Analyseart', 'Rodzaj analizy'), value: data.analysisType },
         { label: tr('Priorita', 'Priority', 'Priorität', 'Priorytet'), value: priorityLabel(data.priority) },
         { label: tr('Požadováno', 'Requested at', 'Angefordert am', 'Zlecono'), value: at(data.requestedAt) },
-        { label: tr('Schváleno', 'Approved at', 'Freigegeben am', 'Zatwierdzono'), value: at(data.approvedAt) },
+        { label: tr('Schváleno', 'Approved at', 'Freigegeben am', 'Zatwierdzono'), value: at(data.selectedRevision?.approvedAt ?? data.approvedAt) },
+        ...(data.selectedRevision ? [{ label: tr('Revize', 'Revision', 'Revision', 'Rewizja'), value: `v${data.selectedRevision.revisionNumber} (${data.selectedRevision.status})` }] : []),
+        ...(data.receiptState ? [{ label: tr('Převzetí', 'Receipt', 'Übernahme', 'Odbiór'), value: data.receiptState === 'ACKNOWLEDGED' ? `${tr('Převzato', 'Acknowledged', 'Übernommen', 'Odebrano')} · ${data.currentRevision?.receipt?.acknowledgedByName ?? '—'}` : data.receiptState === 'LEGACY_UNTRACKED' ? tr('Převzetí neevidováno', 'Not recorded', 'Nicht erfasst', 'Niezaewidencjonowano') : tr('Čeká na převzetí', 'Awaiting receipt', 'Wartet auf Übernahme', 'Oczekuje na odbiór') }] : []),
       ]}
     >
       <PrintSection title={tr('Přehled a závěr zkoumání', 'Overview & Conclusion', 'Überblick & Fazit', 'Przegląd i wnioski')}>

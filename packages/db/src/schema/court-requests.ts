@@ -3,6 +3,7 @@ import { events, organizationalUnits } from './events.js';
 import { users } from './users.js';
 import { courtCases } from './court.js';
 import { resources } from './resources.js';
+import { analysisReportRevisions } from './analysis-reports.js';
 
 export const courtRequests = pgTable('court_requests', {
   id: uuid('id').primaryKey(),
@@ -18,6 +19,7 @@ export const courtRequests = pgTable('court_requests', {
   dueAt: timestamp('due_at', { withTimezone: true }),
   response: text('response'),
   linkedResourceId: uuid('linked_resource_id').references(() => resources.id, { onDelete: 'set null' }),
+  linkedRevisionId: uuid('linked_revision_id').references(() => analysisReportRevisions.id, { onDelete: 'set null' }),
   respondedByUserId: uuid('responded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   respondedAt: timestamp('responded_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -36,6 +38,7 @@ export const courtRequestUpdates = pgTable('court_request_updates', {
   status: varchar('status', { length: 32 }).notNull(),
   response: text('response').notNull(),
   linkedResourceId: uuid('linked_resource_id').references(() => resources.id, { onDelete: 'set null' }),
+  linkedRevisionId: uuid('linked_revision_id').references(() => analysisReportRevisions.id, { onDelete: 'set null' }),
   actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => ({

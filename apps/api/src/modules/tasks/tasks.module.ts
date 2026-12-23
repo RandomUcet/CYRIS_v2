@@ -8,6 +8,7 @@ import { SearchModule } from '../search/search.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { AuthorizationModule } from '../authorization/authorization.module.js';
 import { DisruptionsModule } from '../disruptions/disruptions.module.js';
+import { LaboratoryModule } from '../laboratory/laboratory.module.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { DisruptionsModule } from '../disruptions/disruptions.module.js';
     AuthModule,
     AuthorizationModule,
     DisruptionsModule,
+    LaboratoryModule,
   ],
   controllers: [TasksController],
   providers: [TasksService],

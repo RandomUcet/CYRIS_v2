@@ -46,6 +46,16 @@ export class CourtRequestInboxController {
     @Query('request', new ParseUUIDPipe({ optional: true })) requestId?: string) {
     return this.requests.listEvent(eventId, user, requestId?.toLowerCase());
   }
+  @Get('linkable-resources')
+  @Header('Cache-Control', 'private, no-store')
+  listLinkable(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query('kind') kind: string | undefined,
+    @Query('q') q: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.requests.listLinkableResources(eventId, user, kind, q);
+  }
   @Post(':requestId/reply')
   reply(@Param('eventId',ParseUUIDPipe) eventId:string,@Param('requestId',ParseUUIDPipe) requestId:string,@Body() body:unknown,@CurrentUser() user:AuthenticatedUser){
     const input=ReplyCourtRequestSchema.safeParse(body);

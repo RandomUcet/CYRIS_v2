@@ -579,8 +579,18 @@ export class CyrisApiClient {
       `/events/${eventId}/lab/units/${unitId}/workers`
     );
   }
-  async getLabAnalysis(eventId: string, analysisId: string, signal?: AbortSignal) {
-    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}`, signal);
+  async getLabAnalysis(eventId: string, analysisId: string, signal?: AbortSignal, revisionId?: string) {
+    const qs = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : '';
+    return this.fetchJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}${qs}`, signal);
+  }
+  async acknowledgeLabReceipt(eventId: string, analysisId: string, expectedRevisionId: string, note?: string) {
+    return this.postJson<import('@cyris/contracts').AcknowledgeAnalysisReceiptResponse>(
+      `/events/${eventId}/lab/${analysisId}/acknowledge-receipt`,
+      { expectedRevisionId, ...(note ? { note } : {}) },
+    );
+  }
+  async revokeLabApproval(eventId: string, analysisId: string, reason: string) {
+    return this.postJson<LabAnalysisDetail>(`/events/${eventId}/lab/${analysisId}/revoke-approval`, { reason });
   }
   async createLabAnalysis(eventId: string, data: any) {
     return this.postJson<any>(`/events/${eventId}/lab`, data);
@@ -1157,8 +1167,25 @@ export class CyrisApiClient {
   getForensicUnits(eventId:string){return this.fetchJson<Array<{id:string;name:string}>>(`/events/${eventId}/forensics/units`);}
   listForensicReassignmentCandidates(eventId:string,analysisId:string){return this.fetchJson<Array<{id:string;displayName:string}>>(`/events/${eventId}/forensics/${analysisId}/reassignment-candidates`);}
   reassignForensicAnalysis(eventId:string,analysisId:string,payload:{assignedToUserId:string;expectedUpdatedAt:string;reason:string}){return this.patchJson<ForensicAnalysisDetail>(`/events/${eventId}/forensics/${analysisId}/assignment`,payload);}
-  async getForensicAnalysis(eventId: string, analysisId: string): Promise<{ ok: boolean; data?: ForensicAnalysisDetail; error?: string }> {
-    return this.fetchJson<ForensicAnalysisDetail>(`/events/${eventId}/forensics/${analysisId}`);
+  async getForensicAnalysis(eventId: string, analysisId: string, revisionId?: string): Promise<{ ok: boolean; data?: ForensicAnalysisDetail; error?: string }> {
+    const qs = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : '';
+    return this.fetchJson<ForensicAnalysisDetail>(`/events/${eventId}/forensics/${analysisId}${qs}`);
+  }
+  async acknowledgeForensicReceipt(eventId: string, analysisId: string, expectedRevisionId: string, note?: string) {
+    return this.postJson<import('@cyris/contracts').AcknowledgeAnalysisReceiptResponse>(
+      `/events/${eventId}/forensics/${analysisId}/acknowledge-receipt`,
+      { expectedRevisionId, ...(note ? { note } : {}) },
+    );
+  }
+  async revokeForensicApproval(eventId: string, analysisId: string, reason: string) {
+    return this.postJson<ForensicAnalysisDetail>(`/events/${eventId}/forensics/${analysisId}/revoke-approval`, { reason });
+  }
+  async listLinkableCourtResources(eventId: string, kind?: string, q?: string, signal?: AbortSignal) {
+    const params = new URLSearchParams();
+    if (kind) params.set('kind', kind);
+    if (q?.trim()) params.set('q', q.trim());
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return this.fetchJson<import('@cyris/contracts').LinkableCourtResource[]>(`/events/${eventId}/legal-requests/linkable-resources${qs}`, signal);
   }
 
   async createForensicAnalysis(
@@ -1457,6 +1484,7 @@ export class CyrisApiClient {
       sort?: 'updated' | 'urgency';
       q?: string;
       overdueOnly?: boolean;
+      awaitingReceiptOnly?: boolean;
       page?: number;
       limit?: number;
     }
@@ -1468,6 +1496,7 @@ export class CyrisApiClient {
     if (query?.sort) params.set('sort', query.sort);
     if (query?.q) params.set('q', query.q);
     if (query?.overdueOnly) params.set('overdueOnly', 'true');
+    if (query?.awaitingReceiptOnly) params.set('awaitingReceiptOnly', 'true');
     if (query?.page) params.set('page', String(query.page));
     if (query?.limit) params.set('limit', String(query.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';

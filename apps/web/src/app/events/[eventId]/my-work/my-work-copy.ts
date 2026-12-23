@@ -52,6 +52,13 @@ export interface MyWorkCopy {
   briefingsPendingBtn: string;
   unreadMessagesBtn: string;
   resultsReadyBtn: string;
+  awaitingReceiptFilterBtn: string;
+  awaitingReceiptBadge: string;
+  acknowledgedBadge: string;
+  legacyReceiptBadge: string;
+  nextStepAcknowledge: string;
+  sourceCasePrefix: string;
+  approvedAtPrefix: string;
   messagesLink: string;
   serviceNormalCompact: string;
   kindLabels: Record<MyWorkKind, string>;
@@ -104,6 +111,13 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     briefingsPendingBtn: 'Briefingy k potvrzení',
     unreadMessagesBtn: 'Nepřečtené zprávy',
     resultsReadyBtn: 'Schválené výsledky',
+    awaitingReceiptFilterBtn: 'K převzetí',
+    awaitingReceiptBadge: 'Čeká na převzetí',
+    acknowledgedBadge: 'Převzato',
+    legacyReceiptBadge: 'Převzetí neevidováno',
+    nextStepAcknowledge: 'Potvrdit převzetí',
+    sourceCasePrefix: 'Spis',
+    approvedAtPrefix: 'Schváleno',
     messagesLink: 'Zprávy',
     serviceNormalCompact: 'Služby v provozu',
     kindLabels: {
@@ -166,6 +180,13 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     briefingsPendingBtn: 'Briefings to ack',
     unreadMessagesBtn: 'Unread messages',
     resultsReadyBtn: 'Results ready',
+    awaitingReceiptFilterBtn: 'Awaiting receipt',
+    awaitingReceiptBadge: 'Awaiting receipt',
+    acknowledgedBadge: 'Acknowledged',
+    legacyReceiptBadge: 'Receipt not recorded',
+    nextStepAcknowledge: 'Confirm receipt',
+    sourceCasePrefix: 'Case',
+    approvedAtPrefix: 'Approved',
     messagesLink: 'Messages',
     serviceNormalCompact: 'Services operational',
     kindLabels: {
@@ -228,6 +249,13 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     briefingsPendingBtn: 'Offene Briefings',
     unreadMessagesBtn: 'Ungelesene Nachrichten',
     resultsReadyBtn: 'Ergebnisse bereit',
+    awaitingReceiptFilterBtn: 'Zur Übernahme',
+    awaitingReceiptBadge: 'Wartet auf Übernahme',
+    acknowledgedBadge: 'Übernommen',
+    legacyReceiptBadge: 'Übernahme nicht erfasst',
+    nextStepAcknowledge: 'Übernahme bestätigen',
+    sourceCasePrefix: 'Fall',
+    approvedAtPrefix: 'Freigegeben',
     messagesLink: 'Nachrichten',
     serviceNormalCompact: 'Dienste betriebsbereit',
     kindLabels: {
@@ -290,6 +318,13 @@ const COPY: Record<ParticipantLocale, MyWorkCopy> = {
     briefingsPendingBtn: 'Odprawy do potw.',
     unreadMessagesBtn: 'Nieprzeczytane wiadomości',
     resultsReadyBtn: 'Gotowe wyniki',
+    awaitingReceiptFilterBtn: 'Do odbioru',
+    awaitingReceiptBadge: 'Oczekuje na odbiór',
+    acknowledgedBadge: 'Odebrano',
+    legacyReceiptBadge: 'Odbiór niezaewidencjonowany',
+    nextStepAcknowledge: 'Potwierdź odbiór',
+    sourceCasePrefix: 'Sprawa',
+    approvedAtPrefix: 'Zatwierdzono',
     messagesLink: 'Wiadomości',
     serviceNormalCompact: 'Usługi sprawne',
     kindLabels: {
