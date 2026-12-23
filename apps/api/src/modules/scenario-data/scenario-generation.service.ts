@@ -6,9 +6,11 @@ import {generateId,Permissions} from '@cyris/shared';
 import {DatabaseService} from '../database/database.service.js';
 import {AuthorizationService} from '../authorization/authorization.service.js';
 import type {AuthenticatedUser} from '../auth/session.service.js';
-import {ScenarioDataService} from './scenario-data.service.js';
-import {queuedGeneration,finishGenerationPage,failGenerationPage,expireGeneration,isLive,type GenerationJob} from './scenario-generation-state.js';
+import {ScenarioDataService,type ScenarioRunCache} from './scenario-data.service.js';
+import {queuedGeneration,finishGenerationPage,failGenerationPage,expireGeneration,isLive,type GenerationJob,type GenerationPhase} from './scenario-generation-state.js';
 import {mergeMetrics,readScenarioTuning,type ScenarioGenerationMetrics} from './scenario-generation-planner.js';
+const LEASE_MS=180_000;
+const HEARTBEAT_MS=30_000;
 type Tx=Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
 type Row=typeof scenarioDataBatches.$inferSelect;
 type Config={brief?:string;prepared?:number;persons:number;organisations:number;locations:number;vehicles:number;devices:number;weapons:number;generationJob?:GenerationJob};
@@ -94,55 +96,131 @@ export class ScenarioGenerationService implements OnModuleInit,OnModuleDestroy{
    if(!row)return null;
    const previous=config(row).generationJob!;
    const queueWaitMs=Math.max(0,now-(previous.availableAt||previous.updatedAt||now));
-   const job:GenerationJob={...previous,state:'RUNNING',attempts:previous.attempts+1,token:generateId(),leaseUntil:now+180000,updatedAt:now,pauseRequested:false};
+   const job:GenerationJob={...previous,state:'RUNNING',attempts:previous.attempts+1,token:generateId(),leaseUntil:now+LEASE_MS,updatedAt:now,pauseRequested:false};
    await this.write(tx,row,job);return {row,job,queueWaitMs};
   });
  }
+ async renewLease(batchId:string,token:string,now=Date.now()):Promise<boolean>{
+  const rows=await this.db.client.update(scenarioDataBatches).set({
+   configuration:sql`jsonb_set(jsonb_set(${scenarioDataBatches.configuration},'{generationJob,leaseUntil}',${String(now+LEASE_MS)}::jsonb,true),'{generationJob,updatedAt}',${String(now)}::jsonb,true)`,
+  }).where(and(
+   eq(scenarioDataBatches.id,batchId),
+   draft,
+   sql`${state}='RUNNING'`,
+   sql`(${scenarioDataBatches.configuration}->'generationJob'->>'token') = ${token}`,
+   sql`${lease} > ${now}`,
+  )).returning({id:scenarioDataBatches.id});
+  return rows.length>0;
+ }
+ private async validateActorAndEvent(eventId:string,actorId:string){
+  const [actor]=await this.db.client.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt,preview:previewTeamAccounts.userId}).from(users).leftJoin(previewTeamAccounts,eq(users.id,previewTeamAccounts.userId)).where(eq(users.id,actorId)).limit(1);
+  if(!actor||actor.status!=='ACTIVE'||actor.preview||(actor.testExpiresAt!=null&&actor.testExpiresAt.getTime()<=Date.now()))throw new ForbiddenException();
+  await this.authorize(eventId,actor);
+  const [event]=await this.db.client.select({status:events.status}).from(events).where(eq(events.id,eventId)).limit(1);
+  if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new ConflictException('Exercise is read-only');
+  return actor;
+ }
  async tick(options?:{autoContinue?:boolean}){
   if(this.running||this.stopping)return;this.running=true;
+  const allowLoop=options?.autoContinue??true;
   let shouldContinue=false;
+  let heartbeat:NodeJS.Timeout|null=null;
   try{
    const claim=await this.claim();if(!claim)return;
-   const {row,job,queueWaitMs}=claim;let error:string|undefined;
-   let waveMetrics:Partial<ScenarioGenerationMetrics>={queueWaitMs};
+   const {row,job,queueWaitMs}=claim;
+   heartbeat=setInterval(()=>{void this.renewLease(row.id,job.token!).catch(()=>{});},HEARTBEAT_MS);
+   heartbeat.unref();
+
+   const runCache:ScenarioRunCache={};
+   let currentPrepared=config(row).prepared??0;
+   const targetTotal=total(config(row));
    let nextAdaptivePageSize:number|undefined=job.adaptivePageSize;
-   try{
-    const [actor]=await this.db.client.select({id:users.id,email:users.email,displayName:users.displayName,status:users.status,testExpiresAt:users.testExpiresAt,preview:previewTeamAccounts.userId}).from(users).leftJoin(previewTeamAccounts,eq(users.id,previewTeamAccounts.userId)).where(eq(users.id,job.actorId)).limit(1);
-    if(!actor||actor.status!=='ACTIVE'||actor.preview||(actor.testExpiresAt!=null&&actor.testExpiresAt.getTime()<=Date.now()))throw new ForbiddenException();
-    await this.authorize(row.eventId,actor);
-    const [event]=await this.db.client.select({status:events.status}).from(events).where(eq(events.id,row.eventId)).limit(1);
-    if(!event||['CLOSED','ARCHIVED'].includes(event.status))throw new ConflictException('Exercise is read-only');
-    if(typeof this.data.advanceWave==='function'){
-     const wave=await this.data.advanceWave(row.eventId,row.id,config(row).prepared??0,actor,job.token!,{adaptivePageSize:job.adaptivePageSize});
-     waveMetrics={...wave.metrics,queueWaitMs};
-     nextAdaptivePageSize=wave.adaptivePageSize;
-     if(wave.error)throw wave.error;
-    }else{
-     await this.data.advance(row.eventId,row.id,config(row).prepared??0,actor,job.token);
+   let currentPhase:GenerationPhase|undefined=job.phase;
+   let lastProgressAt:number|undefined=job.lastProgressAt;
+   let firstWave=true;
+
+   while(!this.stopping){
+    let error:string|undefined;
+    let waveMetrics:Partial<ScenarioGenerationMetrics>=firstWave?{queueWaitMs}:{};
+    firstWave=false;
+    const prevPrepared=currentPrepared;
+
+    try{
+     const actor=await this.validateActorAndEvent(row.eventId,job.actorId);
+     if(typeof this.data.advanceWave==='function'){
+      const wave=await this.data.advanceWave(row.eventId,row.id,currentPrepared,actor,job.token!,{adaptivePageSize:nextAdaptivePageSize,runCache});
+      waveMetrics={...wave.metrics,...(waveMetrics.queueWaitMs!==undefined?{queueWaitMs:waveMetrics.queueWaitMs}:{})};
+      nextAdaptivePageSize=wave.adaptivePageSize;
+      if(wave.phase)currentPhase=wave.phase;
+      if(wave.error)throw wave.error;
+      if(typeof wave.batch.prepared==='number')currentPrepared=wave.batch.prepared;
+     }else{
+      const advanced=await this.data.advance(row.eventId,row.id,currentPrepared,actor,job.token);
+      if(typeof advanced.prepared==='number')currentPrepared=advanced.prepared;
+     }
+    }catch(e){
+     const code=e instanceof HttpException?e.getStatus():0;
+     error=e instanceof InferenceError?e.category:code===429?'CAPACITY':code===401||code===403?'ACCESS_REVOKED':code===409?'CONTEXT_CHANGED':code===502?'INVALID_OUTPUT':code===503?'SPARK_UNAVAILABLE':'GENERATION_FAILED';
     }
-   }catch(e){
-    const code=e instanceof HttpException?e.getStatus():0;
-    error=e instanceof InferenceError?e.category:code===429?'CAPACITY':code===401||code===403?'ACCESS_REVOKED':code===409?'CONTEXT_CHANGED':code===502?'INVALID_OUTPUT':code===503?'SPARK_UNAVAILABLE':'GENERATION_FAILED';
+
+    if(!error&&currentPrepared>prevPrepared)lastProgressAt=Date.now();
+    if(!error&&currentPrepared<=prevPrepared&&currentPrepared!==targetTotal)error='NO_PROGRESS';
+
+    const outcome=await this.db.client.transaction(async tx=>{
+     const [current]=await tx.select({
+      id:scenarioDataBatches.id,
+      prepared:sql<number>`(${scenarioDataBatches.configuration}->>'prepared')::int`,
+      job:sql<GenerationJob|null>`${scenarioDataBatches.configuration}->'generationJob'`,
+     }).from(scenarioDataBatches).where(and(eq(scenarioDataBatches.id,row.id),draft)).for('update').limit(1);
+     if(!current?.job)return {action:'stop' as const};
+     const live=current.job;
+     if(live.state!=='RUNNING'||live.token!==job.token)return {action:'stop' as const};
+     const now=Date.now();
+     const enrichedLive:GenerationJob={
+      ...live,
+      ...(nextAdaptivePageSize!==undefined&&{adaptivePageSize:nextAdaptivePageSize}),
+      ...(currentPhase&&{phase:currentPhase}),
+      ...(lastProgressAt!==undefined&&{lastProgressAt}),
+      metrics:mergeMetrics(live.metrics,waveMetrics),
+     };
+     if((live.leaseUntil??0)<=now){await this.write(tx,row,expireGeneration(enrichedLive,now));return {action:'stop' as const};}
+     const serverPrepared=current.prepared??currentPrepared;
+     if(serverPrepared>prevPrepared)enrichedLive.lastProgressAt=now;
+     const isDone=serverPrepared>=targetTotal;
+     if(error){
+      const nextJob=failGenerationPage(enrichedLive,error,now);
+      await this.write(tx,row,nextJob);
+      return {action:'stop' as const,requeue:nextJob.state==='QUEUED'&&nextJob.availableAt<=now};
+     }
+     if(isDone||enrichedLive.pauseRequested){
+      const nextJob=finishGenerationPage(enrichedLive,isDone,now);
+      await this.write(tx,row,nextJob);
+      return {action:'stop' as const};
+     }
+     // Yield cleanly if a higher-priority EXCON exercise job is running
+     const [advice]=await tx.select({id:exerciseJobs.id}).from(exerciseJobs).where(eq(exerciseJobs.status,'RUNNING')).limit(1);
+     if(advice||!allowLoop||this.stopping){
+      const nextJob=finishGenerationPage(enrichedLive,false,now);
+      await this.write(tx,row,nextJob);
+      return {action:'stop' as const,requeue:nextJob.state==='QUEUED'&&nextJob.availableAt<=now};
+     }
+     // Keep the active lease alive and continue directly into the next wave
+     const continued:GenerationJob={...enrichedLive,leaseUntil:now+LEASE_MS,updatedAt:now};
+     await this.write(tx,row,continued);
+     return {action:'continue' as const,prepared:serverPrepared};
+    });
+
+    if(outcome.action==='continue'){
+     currentPrepared=outcome.prepared;
+     continue;
+    }
+    shouldContinue=Boolean(outcome.requeue);
+    break;
    }
-   await this.db.client.transaction(async tx=>{
-    const [current]=await tx.select().from(scenarioDataBatches).where(and(eq(scenarioDataBatches.id,row.id),draft)).for('update').limit(1);
-    if(!current)return;const c=config(current),live=c.generationJob;
-    if(live?.state!=='RUNNING'||live.token!==job.token)return;
-    const now=Date.now();
-    const enrichedLive:GenerationJob={
-     ...live,
-     ...(nextAdaptivePageSize!==undefined&&{adaptivePageSize:nextAdaptivePageSize}),
-     metrics:mergeMetrics(live.metrics,waveMetrics),
-    };
-    if((live.leaseUntil??0)<=now){await this.write(tx,current,expireGeneration(enrichedLive,now));return;}
-    if(!error&&(c.prepared??0)<=(config(row).prepared??0)&&c.prepared!==total(c))error='NO_PROGRESS';
-    const nextJob=error?failGenerationPage(enrichedLive,error,now):finishGenerationPage(enrichedLive,c.prepared===total(c),now);
-    await this.write(tx,current,nextJob);
-    if(nextJob.state==='QUEUED'&&nextJob.availableAt<=now){shouldContinue=true;}
-   });
   }catch{this.logger.warn('Dataset dispatch unavailable; persisted claims recover after expiration');}finally{
+   if(heartbeat){clearInterval(heartbeat);heartbeat=null;}
    this.running=false;
-   if(shouldContinue&&!this.stopping&&(options?.autoContinue??true)){
+   if(shouldContinue&&!this.stopping&&allowLoop){
     this.scheduleImmediateTick();
    }
   }

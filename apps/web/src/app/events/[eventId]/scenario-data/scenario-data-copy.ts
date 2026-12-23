@@ -70,6 +70,10 @@ type CopyTable = {
   imagesUnit: string;
   attemptsLabel: string;
   updatedLabel: string;
+  phaseLabel: string;
+  lastProgressLabel: string;
+  etaLabel: string;
+  metricsDetailsSummary: string;
   measuredWork: string;
   generationWaves: string;
   generationCalls: string;
@@ -168,8 +172,10 @@ type CopyTable = {
   presets: Record<ScenarioDataRequest['preset'], string>;
   batchStatus: Record<string, string>;
   jobState: Record<string, string>;
+  phases: Record<string, string>;
   checkStatus: Record<string, string>;
   generationErrors: Record<string, string>;
+  errorHints: Record<string, string>;
 };
 
 const COPY: Record<SupportedLocale, CopyTable> = {
@@ -235,6 +241,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'obrázků',
     attemptsLabel: 'Pokus',
     updatedLabel: 'Aktualizace',
+    phaseLabel: 'Fáze',
+    lastProgressLabel: 'Poslední postup',
+    etaLabel: 'Orientační zbývající čas',
+    metricsDetailsSummary: 'Technické metriky běhu',
     measuredWork: 'Naměřené časy (součet operací)',
     generationWaves: 'Vlny',
     generationCalls: 'Volání modelu',
@@ -332,6 +342,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     presets: { SMALL: 'Malá', STANDARD: 'Standardní', LARGE: 'Velká', CUSTOM: 'Vlastní' },
     batchStatus: { DRAFT: 'Koncept', GENERATING: 'Generování', COMPLETED: 'Publikováno', FAILED: 'Chyba', CLEANED: 'Odstraněno' },
     jobState: { QUEUED: 'Ve frontě', RUNNING: 'Generuje se', PAUSED: 'Pozastaveno', FAILED: 'Chyba', INTERRUPTED: 'Přerušeno', COMPLETED: 'Připraveno' },
+    phases: {
+      BLUEPRINT: 'Návrh scénáře', LOCATIONS: 'Místa', ENTITIES: 'Organizace, vozidla a zařízení',
+      PERSONS: 'Osoby', WEAPONS: 'Rekvizity', FINALIZING: 'Dokončování',
+    },
     checkStatus: { PASS: 'OK', WARN: 'Upozornění', FAIL: 'Chyba' },
     generationErrors: {
       CAPACITY: 'Spark je vytížený', TIMEOUT: 'Časový limit inference', TRUNCATED: 'Překročen limit tokenů',
@@ -339,6 +353,18 @@ const COPY: Record<SupportedLocale, CopyTable> = {
       AUTH_FAILED: 'Chyba autentizace', SPARK_UNAVAILABLE: 'Spark nedostupný', LEASE_EXPIRED: 'Zpracování přerušeno',
       ACCESS_REVOKED: 'Oprávnění odebráno', CONTEXT_CHANGED: 'Kontext se změnil', NO_PROGRESS: 'Dávka nepostoupila',
       PROVIDER_ERROR: 'Chyba poskytovatele', GENERATION_FAILED: 'Generování selhalo',
+    },
+    errorHints: {
+      CAPACITY: 'Systém automaticky zkusí pokračovat po krátkém odkladu, nebo zkuste později.',
+      TIMEOUT: 'Dosavadní vlny jsou uloženy. Klikněte na Pokračovat — velikost dávky se automaticky zmenší.',
+      TRUNCATED: 'Dosavadní záznamy jsou uloženy. Klikněte na Pokračovat pro menší velikost stránky.',
+      LEASE_EXPIRED: 'Serverový běh byl přerušen. Uložený postup je zachován; klikněte na Pokračovat.',
+      ACCESS_REVOKED: 'Zkontrolujte oprávnění správy scénáře u svého účtu.',
+      CONTEXT_CHANGED: 'Cvičení bylo změněno nebo uzavřeno. Obnovte stránku.',
+      SPARK_UNAVAILABLE: 'Ověřte dostupnost DGX Spark v administraci integrací nebo použijte Lokální generátor.',
+      UNREACHABLE: 'Ověřte síťové spojení ke Sparku v administraci integrací.',
+      AUTH_FAILED: 'Zkontrolujte přihlašovací token integrace DGX Spark.',
+      INVALID_OUTPUT: 'Model vrátil neplatný JSON. Klikněte na Pokračovat pro opakování vlny.',
     },
   },
   en: {
@@ -403,6 +429,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'images',
     attemptsLabel: 'Attempt',
     updatedLabel: 'Updated',
+    phaseLabel: 'Phase',
+    lastProgressLabel: 'Last progress',
+    etaLabel: 'Estimated remaining',
+    metricsDetailsSummary: 'Technical run metrics',
     measuredWork: 'Measured time (sum of operations)',
     generationWaves: 'Waves',
     generationCalls: 'Model calls',
@@ -500,6 +530,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     presets: { SMALL: 'Small', STANDARD: 'Standard', LARGE: 'Large', CUSTOM: 'Custom' },
     batchStatus: { DRAFT: 'Draft', GENERATING: 'Generating', COMPLETED: 'Published', FAILED: 'Failed', CLEANED: 'Removed' },
     jobState: { QUEUED: 'Queued', RUNNING: 'Running', PAUSED: 'Paused', FAILED: 'Failed', INTERRUPTED: 'Interrupted', COMPLETED: 'Ready' },
+    phases: {
+      BLUEPRINT: 'Scenario blueprint', LOCATIONS: 'Locations', ENTITIES: 'Organisations, vehicles & devices',
+      PERSONS: 'Persons', WEAPONS: 'Props', FINALIZING: 'Finalizing',
+    },
     checkStatus: { PASS: 'Pass', WARN: 'Warning', FAIL: 'Fail' },
     generationErrors: {
       CAPACITY: 'Spark is busy', TIMEOUT: 'Inference timeout', TRUNCATED: 'Token limit exceeded',
@@ -507,6 +541,18 @@ const COPY: Record<SupportedLocale, CopyTable> = {
       AUTH_FAILED: 'Authentication failed', SPARK_UNAVAILABLE: 'Spark unavailable', LEASE_EXPIRED: 'Processing interrupted',
       ACCESS_REVOKED: 'Access revoked', CONTEXT_CHANGED: 'Context changed', NO_PROGRESS: 'No progress',
       PROVIDER_ERROR: 'Provider error', GENERATION_FAILED: 'Generation failed',
+    },
+    errorHints: {
+      CAPACITY: 'The job will retry automatically after a short backoff, or resume later.',
+      TIMEOUT: 'Completed waves are saved. Click Resume to retry with a smaller adaptive page size.',
+      TRUNCATED: 'Saved records are intact. Click Resume to retry with a smaller page size.',
+      LEASE_EXPIRED: 'The server worker was interrupted. Saved progress is intact; click Resume.',
+      ACCESS_REVOKED: 'Verify that your account still holds scenario management permissions.',
+      CONTEXT_CHANGED: 'The exercise changed or became read-only. Refresh the page.',
+      SPARK_UNAVAILABLE: 'Check DGX Spark availability in Admin Integrations or switch to Local generator.',
+      UNREACHABLE: 'Check network reachability to Spark in Admin Integrations.',
+      AUTH_FAILED: 'Check the configured DGX Spark integration credentials.',
+      INVALID_OUTPUT: 'The model returned malformed JSON. Click Resume to retry this wave.',
     },
   },
   de: {
@@ -571,6 +617,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'Bilder',
     attemptsLabel: 'Versuch',
     updatedLabel: 'Stand',
+    phaseLabel: 'Phase',
+    lastProgressLabel: 'Letzter Fortschritt',
+    etaLabel: 'Geschätzte Restzeit',
+    metricsDetailsSummary: 'Technische Laufmetriken',
     measuredWork: 'Gemessene Zeiten (Summe der Vorgänge)',
     generationWaves: 'Wellen',
     generationCalls: 'Modellaufrufe',
@@ -668,6 +718,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     presets: { SMALL: 'Klein', STANDARD: 'Standard', LARGE: 'Groß', CUSTOM: 'Benutzerdefiniert' },
     batchStatus: { DRAFT: 'Entwurf', GENERATING: 'Erzeugung', COMPLETED: 'Veröffentlicht', FAILED: 'Fehler', CLEANED: 'Entfernt' },
     jobState: { QUEUED: 'Warteschlange', RUNNING: 'Läuft', PAUSED: 'Pausiert', FAILED: 'Fehler', INTERRUPTED: 'Unterbrochen', COMPLETED: 'Bereit' },
+    phases: {
+      BLUEPRINT: 'Szenarioentwurf', LOCATIONS: 'Orte', ENTITIES: 'Organisationen, Fahrzeuge & Geräte',
+      PERSONS: 'Personen', WEAPONS: 'Requisiten', FINALIZING: 'Abschluss',
+    },
     checkStatus: { PASS: 'OK', WARN: 'Hinweis', FAIL: 'Fehler' },
     generationErrors: {
       CAPACITY: 'Spark ausgelastet', TIMEOUT: 'Inferenz-Zeitlimit', TRUNCATED: 'Token-Limit erreicht',
@@ -675,6 +729,18 @@ const COPY: Record<SupportedLocale, CopyTable> = {
       AUTH_FAILED: 'Authentifizierung fehlgeschlagen', SPARK_UNAVAILABLE: 'Spark nicht verfügbar', LEASE_EXPIRED: 'Verarbeitung unterbrochen',
       ACCESS_REVOKED: 'Zugriff entzogen', CONTEXT_CHANGED: 'Kontext geändert', NO_PROGRESS: 'Kein Fortschritt',
       PROVIDER_ERROR: 'Anbieterfehler', GENERATION_FAILED: 'Erzeugung fehlgeschlagen',
+    },
+    errorHints: {
+      CAPACITY: 'Der Auftrag wird nach kurzer Pause automatisch fortgesetzt.',
+      TIMEOUT: 'Abgeschlossene Wellen sind gespeichert. Klicken Sie auf Fortsetzen (kleinere Seitengröße).',
+      TRUNCATED: 'Gespeicherte Einträge bleiben erhalten. Klicken Sie auf Fortsetzen.',
+      LEASE_EXPIRED: 'Der Serverlauf wurde unterbrochen. Fortschritt gespeichert; klicken Sie auf Fortsetzen.',
+      ACCESS_REVOKED: 'Prüfen Sie Ihre Berechtigung zur Szenarioverwaltung.',
+      CONTEXT_CHANGED: 'Die Übung wurde geändert oder geschlossen. Seite neu laden.',
+      SPARK_UNAVAILABLE: 'Prüfen Sie DGX Spark in den Integrationen oder nutzen Sie den lokalen Generator.',
+      UNREACHABLE: 'Prüfen Sie die Netzwerkverbindung zu Spark.',
+      AUTH_FAILED: 'Prüfen Sie die Zugangsdaten der DGX-Spark-Integration.',
+      INVALID_OUTPUT: 'Ungültiges JSON erhalten. Klicken Sie auf Fortsetzen, um die Welle zu wiederholen.',
     },
   },
   pl: {
@@ -739,6 +805,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     imagesUnit: 'obrazów',
     attemptsLabel: 'Próba',
     updatedLabel: 'Aktualizacja',
+    phaseLabel: 'Faza',
+    lastProgressLabel: 'Ostatni postęp',
+    etaLabel: 'Szacowany pozostały czas',
+    metricsDetailsSummary: 'Metryki techniczne przebiegu',
     measuredWork: 'Zmierzony czas (suma operacji)',
     generationWaves: 'Fale',
     generationCalls: 'Wywołania modelu',
@@ -836,6 +906,10 @@ const COPY: Record<SupportedLocale, CopyTable> = {
     presets: { SMALL: 'Mały', STANDARD: 'Standardowy', LARGE: 'Duży', CUSTOM: 'Własny' },
     batchStatus: { DRAFT: 'Szkic', GENERATING: 'Generowanie', COMPLETED: 'Opublikowano', FAILED: 'Błąd', CLEANED: 'Usunięto' },
     jobState: { QUEUED: 'W kolejce', RUNNING: 'W trakcie', PAUSED: 'Wstrzymano', FAILED: 'Błąd', INTERRUPTED: 'Przerwano', COMPLETED: 'Gotowe' },
+    phases: {
+      BLUEPRINT: 'Szkic scenariusza', LOCATIONS: 'Lokalizacje', ENTITIES: 'Organizacje, pojazdy i urządzenia',
+      PERSONS: 'Osoby', WEAPONS: 'Rekwizyty', FINALIZING: 'Finalizacja',
+    },
     checkStatus: { PASS: 'OK', WARN: 'Ostrzeżenie', FAIL: 'Błąd' },
     generationErrors: {
       CAPACITY: 'Spark jest obciążony', TIMEOUT: 'Przekroczono limit czasu inferencji', TRUNCATED: 'Przekroczono limit tokenów',
@@ -843,6 +917,18 @@ const COPY: Record<SupportedLocale, CopyTable> = {
       AUTH_FAILED: 'Błąd uwierzytelniania', SPARK_UNAVAILABLE: 'Spark niedostępny', LEASE_EXPIRED: 'Przetwarzanie przerwane',
       ACCESS_REVOKED: 'Odebrano uprawnienia', CONTEXT_CHANGED: 'Zmieniono kontekst', NO_PROGRESS: 'Brak postępu',
       PROVIDER_ERROR: 'Błąd dostawcy', GENERATION_FAILED: 'Generowanie nie powiodło się',
+    },
+    errorHints: {
+      CAPACITY: 'Zadanie zostanie automatycznie ponowione po krótkiej przerwie.',
+      TIMEOUT: 'Ukończone fale są zapisane. Kliknij Wznów, aby spróbować z mniejszym rozmiarem strony.',
+      TRUNCATED: 'Zapisane rekordy są bezpieczne. Kliknij Wznów.',
+      LEASE_EXPIRED: 'Przebieg na serwerze został przerwany. Postęp jest zachowany; kliknij Wznów.',
+      ACCESS_REVOKED: 'Sprawdź uprawnienia zarządzania scenariuszem na swoim koncie.',
+      CONTEXT_CHANGED: 'Ćwiczenie zostało zmienione lub zamknięte. Odśwież stronę.',
+      SPARK_UNAVAILABLE: 'Sprawdź dostępność DGX Spark w integracjach lub użyj generatora lokalnego.',
+      UNREACHABLE: 'Sprawdź połączenie sieciowe ze Sparkiem.',
+      AUTH_FAILED: 'Sprawdź dane uwierzytelniające integracji DGX Spark.',
+      INVALID_OUTPUT: 'Model zwrócił nieprawidłowy JSON. Kliknij Wznów, aby ponowić falę.',
     },
   },
 };
