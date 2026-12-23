@@ -804,8 +804,9 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                       )}
                     </div>
                   )}
+                  {(['REQUESTED', 'ASSIGNED'].includes(analysis.status) && !analysis.intakeChecklistSnapshot) ? null : (
                   <form onSubmit={handleSaveOverview}>
-                    {!canWork&&<p role="status" style={{fontSize:13,color:'var(--color-text-dim)',marginBottom:14}}>{analysis.status==='REQUESTED'?tr('Žádanka čeká na převzetí. Odborný report lze upravit až po převzetí a s příslušným oprávněním.','Request awaits acceptance. Report editing requires acceptance and the appropriate permission.','Die Anfrage wartet auf Übernahme. Der Bericht kann erst nach Übernahme mit der nötigen Berechtigung bearbeitet werden.','Zlecenie oczekuje na przyjęcie. Edycja raportu wymaga przyjęcia zlecenia i odpowiednich uprawnień.'):tr('Report je v tomto stavu nebo pro vaši roli pouze ke čtení.','Report is read-only in this state or for your role.','Der Bericht ist in diesem Status oder für Ihre Rolle schreibgeschützt.','W tym stanie lub dla Twojej roli raport jest dostępny tylko do odczytu.')}</p>}
+                    {!canWork&&<p role="status" style={{fontSize:13,color:'var(--color-text-dim)',marginBottom:14}}>{tr('Report je v tomto stavu nebo pro vaši roli pouze ke čtení.','Report is read-only in this state or for your role.','Der Bericht ist in diesem Status oder für Ihre Rolle schreibgeschützt.','W tym stanie lub dla Twojej roli raport jest dostępny tylko do odczytu.')}</p>}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                       <div>
                         <label className="forensic-report-label" htmlFor="forensic-methodology">{tr('Metodika a nástroje','Methodology & Toolchain','Methodik und Werkzeuge','Metodologia i narzędzia')}</label>
@@ -852,6 +853,7 @@ function ForensicWorkspace({eventId,analysisId}:{eventId:string;analysisId:strin
                       )}
                     </div>
                   </form>
+                  )}
                 </div>
 
                 {analysis.intakeChecklistSnapshot ? (

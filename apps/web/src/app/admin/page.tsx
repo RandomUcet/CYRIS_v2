@@ -49,7 +49,7 @@ const adminLinks = [
   { href: '/admin/roles', icon: KeyRound, titleKey: 'nav.roles', descriptionKey: 'admin.overview.roles' },
   { href: '/admin/settings/modules', icon: Activity, titleKey: 'nav.modules', descriptionKey: 'admin.overview.modules' },
   { href: '/admin/settings/identity', icon: KeyRound, titleKey: 'nav.identity', descriptionKey: 'workspace.admin.identity' },
-  { href: '/admin/settings/integrations', icon: Cpu, titleKey: 'nav.integrations', descriptionKey: 'workspace.admin.integrations' },
+  { href: '/admin/settings/integrations/ai', icon: Cpu, titleKey: 'nav.integrations', descriptionKey: 'workspace.admin.integrations' },
   { href: '/admin/audit', icon: ClipboardCheck, titleKey: 'nav.audit', descriptionKey: 'admin.overview.audit' },
 ];
 
@@ -228,9 +228,8 @@ export default function AdminOverviewPage() {
           </div>
         )}
 
-        {/* Main 2-column Operations & Administration Grid */}
-        <div className={styles.workspaceGrid}>
-          <section className={styles.card} aria-labelledby="admin-operations">
+        {/* Full-width active operations table + compact single-row quick access strip */}
+        <section className={styles.card} aria-labelledby="admin-operations">
             <div className={styles.sectionHeading}>
               <div className={styles.sectionTitleWrap}>
                 <h2 id="admin-operations">{t('admin.overview.eventsTitle')}</h2>
@@ -336,34 +335,25 @@ export default function AdminOverviewPage() {
             )}
           </section>
 
-          <section className={styles.card} aria-labelledby="admin-tools">
-            <div className={styles.sectionHeading}>
-              <h2 id="admin-tools">{t('admin.overview.administrationTitle')}</h2>
-            </div>
-            <div className={styles.toolGrid}>
-              {links.map(({ href, icon: Icon, titleKey, descriptionKey }) => (
-                <Link className={styles.toolTile} href={href} key={href}>
-                  <Icon size={17} aria-hidden="true" />
-                  <span>
-                    <strong>{t(titleKey)}</strong>
-                    <small>{t(descriptionKey)}</small>
-                  </span>
-                  <ArrowRight size={14} aria-hidden="true" />
+          <section className={styles.card} aria-labelledby="admin-tools" style={{ padding: '8px 12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <h2 id="admin-tools" style={{ fontSize: '12px', fontWeight: 700, margin: 0, color: 'var(--text-secondary)', marginInlineEnd: '4px' }}>
+                {t('admin.overview.administrationTitle')}
+              </h2>
+              {links.map(({ href, icon: Icon, titleKey }) => (
+                <Link className={styles.actionSecondary} href={href} key={href} style={{ minHeight: '28px', padding: '2px 9px', fontSize: '12px' }}>
+                  <Icon size={13} aria-hidden="true" />
+                  <span>{t(titleKey)}</span>
                 </Link>
               ))}
               {canViewHealth && (
-                <Link className={styles.toolTile} href="/admin/health">
-                  <Activity size={17} aria-hidden="true" />
-                  <span>
-                    <strong>{t('workspace.admin.health')}</strong>
-                    <small>{t('workspace.admin.healthDescription')}</small>
-                  </span>
-                  <ArrowRight size={14} aria-hidden="true" />
+                <Link className={styles.actionSecondary} href="/admin/health" style={{ minHeight: '28px', padding: '2px 9px', fontSize: '12px' }}>
+                  <Activity size={13} aria-hidden="true" />
+                  <span>{t('workspace.admin.health')}</span>
                 </Link>
               )}
             </div>
           </section>
-        </div>
 
         {/* Separated Infrastructure, Integrations & Background Sync Telemetry */}
         {hasTelemetryStrip && (
@@ -504,7 +494,7 @@ export default function AdminOverviewPage() {
                       <BookOpen size={14} aria-hidden="true" />
                       {copy.corpusCardTitle}
                     </h2>
-                    <Link href="/admin/settings/integrations/ai" className={styles.cardLink}>
+                    <Link href="/admin/settings/integrations/legal" className={styles.cardLink}>
                       {copy.corpusOpenSettings}
                       <ArrowRight size={12} aria-hidden="true" />
                     </Link>

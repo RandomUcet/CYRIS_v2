@@ -152,6 +152,7 @@ export function DefconPanel({ eventId }: { eventId: string }) {
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [lastConfirmedAt, setLastConfirmedAt] = useState<string | null>(null);
@@ -270,74 +271,150 @@ export function DefconPanel({ eventId }: { eventId: string }) {
   };
 
   return (
-    <section className="command-defcon-panel">
-      <div className="command-defcon-header">
-        <div className="command-defcon-title">
-          <Shield size={17} className="command-defcon-icon" />
-          <h3 className="command-defcon-heading">{copy.heading} / DEFCON</h3>
-        </div>
-        <button onClick={() => void load()} disabled={loading} className="command-defcon-refresh" aria-label={copy.refresh}>
-          <RefreshCw size={14} className={loading ? 'command-defcon-spin' : ''} />
-        </button>
+    <section
+      aria-label={copy.heading}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        flexWrap: 'wrap',
+        padding: '8px 14px',
+        border: '1px solid var(--border-default)',
+        borderLeft: `4px solid ${snapshot?.level ? levels[snapshot.level].color : 'var(--border-strong)'}`,
+        borderRadius: '4px',
+        background: 'var(--bg-panel)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '14px' }}>
+          <Shield size={16} aria-hidden="true" style={{ color: snapshot?.level ? levels[snapshot.level].color : 'var(--text-secondary)' }} />
+          {snapshot?.level ? `DEFCON ${snapshot.level}` : copy.notSet}
+        </span>
+        {snapshot?.level && (
+          <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+            {levelLabel(snapshot.level, loc)}
+          </span>
+        )}
+        {snapshot?.publicMessage && (
+          <span style={{ fontSize: '12.5px', color: 'var(--text-primary)' }}>· {snapshot.publicMessage}</span>
+        )}
+        {stale && (
+          <span style={{ fontSize: '11.5px', color: 'var(--status-warning)' }} role="status">{copy.stale}</span>
+        )}
+        {error && (
+          <span style={{ fontSize: '11.5px', color: 'var(--status-danger)' }} role="alert">{error}</span>
+        )}
       </div>
-      {error && <div className="command-defcon-error" role="alert"><AlertTriangle size={14} />{error}</div>}
-      {loading ? <p className="command-defcon-loading">{copy.loading}</p> : snapshot ? (
-        <div className="command-defcon-content">
-          <section className={styles.signal} aria-label={copy.current}>
-            <div className={styles.liveNumber} style={{ color: snapshot.level ? levels[snapshot.level].color : undefined }}>{snapshot.level ?? '—'}</div>
-            <div className={styles.signalText}>
-              <span>{copy.current}</span>
-              <strong>{snapshot.level ? levelLabel(snapshot.level, loc) : copy.notSet}</strong>
-              {snapshot.publicMessage && <p>{snapshot.publicMessage}</p>}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        {lastConfirmedAt && (
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+            {formatTime(lastConfirmedAt)}
+          </span>
+        )}
+        <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-ghost" style={{ minHeight: '28px', padding: '2px 6px' }} aria-label={copy.refresh}>
+          <RefreshCw size={13} className={loading ? 'command-defcon-spin' : ''} />
+        </button>
+        {(canChange || (snapshot?.history.length ?? 0) > 0) && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ minHeight: '28px', padding: '2px 10px', fontSize: '12px' }}
+            onClick={() => setDrawerOpen(true)}
+          >
+            {canChange ? copy.publish : copy.history}
+          </button>
+        )}
+      </div>
+
+      {drawerOpen && snapshot && (
+        <div
+          className="dialog-overlay dialog-overlay-top"
+          role="presentation"
+          onClick={() => { if (!saving) setDrawerOpen(false); }}
+          style={{ justifyContent: 'flex-end', padding: 0 }}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={copy.heading}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(500px, 100vw)',
+              height: '100vh',
+              background: 'var(--bg-panel)',
+              borderLeft: '1px solid var(--border-strong)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border-default)' }}>
+              <strong>{copy.heading} / DEFCON</strong>
+              <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => setDrawerOpen(false)}>×</button>
             </div>
-            <div className={styles.scale} aria-hidden>{descendingLevels.map(n => <i key={n} style={{ borderColor: levels[n].color }} data-active={snapshot.level === n}>{n}</i>)}</div>
-          </section>
-          <div className="command-defcon-meta">
-            {stale && <span className="command-defcon-stale" role="status">{copy.stale}</span>}
-            {lastConfirmedAt && <span>{copy.lastChecked} {formatTime(lastConfirmedAt)}</span>}
-          </div>
-          {canChange && <div role="group" aria-label={copy.levelToPublish} className={styles.picker}>
-            {descendingLevels.map(n => <button type="button" key={n} disabled={saving || loading || stale}
-              aria-pressed={level === n} onClick={() => { setLevel(n); draftDirtyRef.current = true; }}>
-              <i style={{ background: levels[n].color }} aria-hidden/>{n} · {levelLabel(n, loc)}
-            </button>)}
-          </div>}
-          {canChange && ((snapshot.initialized && !stale) || !snapshot.initialized) && <div className="command-defcon-mutation">
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 240px', fontSize: 12 }}>
-              <span>{copy.messageLabel}</span>
-              <input className="command-defcon-reason" maxLength={400} value={message}
-                onChange={e => { draftDirtyRef.current = true; setMessage(e.target.value); }} placeholder={copy.messagePlaceholder} />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 220px', fontSize: 12 }}>
-              <span>{copy.reasonLabel}</span>
-              <input aria-label={copy.reasonLabel} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={copy.reasonPlaceholder}
-                className="command-defcon-reason" />
-            </label>
-            <button onClick={() => void submit()} disabled={saving || loading || stale || level === null || reason.trim().length < 3}
-              className="command-defcon-submit" style={{ alignSelf: 'flex-end' }}>
-              {saving ? copy.saving : copy.publish}
-            </button>
-          </div>}
-          {snapshot.history.length > 0 && (
-            <details className="command-defcon-history">
-              <summary>
-                {copy.history} ({snapshot.history.length})
-              </summary>
-              <div className="command-defcon-history-list">
-                {snapshot.history.map((entry) => (
-                  <div key={entry.id} className="command-defcon-history-row">
-                    <span className="command-defcon-history-level">DEFCON {entry.level}</span>
-                    <span className="command-defcon-history-reason">{entry.reason}</span>
-                    <time dateTime={entry.occurredAt}>
-                      {formatTime(entry.occurredAt)}
-                    </time>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'grid', gap: '14px', alignContent: 'start' }}>
+              {error && <div className="command-defcon-error" role="alert"><AlertTriangle size={14} />{error}</div>}
+              {canChange && (
+                <>
+                  <div role="group" aria-label={copy.levelToPublish} className={styles.picker}>
+                    {descendingLevels.map((n) => (
+                      <button
+                        type="button"
+                        key={n}
+                        disabled={saving || loading || stale}
+                        aria-pressed={level === n}
+                        onClick={() => { setLevel(n); draftDirtyRef.current = true; }}
+                      >
+                        <i style={{ background: levels[n].color }} aria-hidden />{n} · {levelLabel(n, loc)}
+                      </button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </details>
-          )}
+                  <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+                    <span>{copy.messageLabel}</span>
+                    <input
+                      className="command-defcon-reason"
+                      maxLength={400}
+                      value={message}
+                      onChange={(e) => { draftDirtyRef.current = true; setMessage(e.target.value); }}
+                      placeholder={copy.messagePlaceholder}
+                    />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+                    <span>{copy.reasonLabel}</span>
+                    <input
+                      aria-label={copy.reasonLabel}
+                      value={reason}
+                      onChange={(event) => setReason(event.target.value)}
+                      placeholder={copy.reasonPlaceholder}
+                      className="command-defcon-reason"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void submit()}
+                    disabled={saving || loading || stale || level === null || reason.trim().length < 3}
+                    className="btn btn-primary"
+                  >
+                    {saving ? copy.saving : copy.publish}
+                  </button>
+                </>
+              )}
+              {snapshot.history.length > 0 && (
+                <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '12px', display: 'grid', gap: '6px' }}>
+                  <strong style={{ fontSize: '12.5px' }}>{copy.history} ({snapshot.history.length})</strong>
+                  {snapshot.history.map((entry) => (
+                    <div key={entry.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '12px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '4px' }}>
+                      <span><strong>DEFCON {entry.level}</strong> · {entry.reason}</span>
+                      <time dateTime={entry.occurredAt} style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{formatTime(entry.occurredAt)}</time>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
         </div>
-      ) : null}
+      )}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState,useRef} from 'react';
 import {useParams} from 'next/navigation';
-import {Activity,Database,RefreshCw,Search} from 'lucide-react';
+import {Database,RefreshCw,Search} from 'lucide-react';
 import {AppShell} from '@/components/layout/AppShell';
 import {LoadingState,EmptyState,ErrorState} from '@/components/common/StateViews';
 import {apiClient} from '@/lib/api-client';
@@ -101,14 +101,14 @@ function JsocWorkspace({eventId}:{eventId:string}){
         <div><strong>{t('jsoc.participant')}</strong><p>{t('jsoc.participantHelp')}</p></div>
         {allowed&&<div><strong>{t('jsoc.excon')}</strong><p>{t('jsoc.exconHelp')}</p></div>}
       </section></details>
-      <header className={styles.heading}>
-        <div><h2><Activity size={18}/>{t('jsoc.events')}</h2>
-          <p>{t('jsoc.intro')}</p>
-        </div>
-        {allowed&&<button type="button" className="btn btn-primary" aria-expanded={showGenerator} onClick={()=>setShowGenerator(v=>!v)}>
-          <Database size={15}/>{t('jsoc.generate')}
-        </button>}
-      </header>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)' }}>{t('jsoc.intro')}</p>
+        {allowed && (
+          <button type="button" className="btn btn-primary" aria-expanded={showGenerator} onClick={() => setShowGenerator((v) => !v)}>
+            <Database size={15} /> {t('jsoc.generate')}
+          </button>
+        )}
+      </div>
       {allowed&&showGenerator&&<form className={styles.generator} onSubmit={e=>void generate(e)}>
         <h3>{t('jsoc.batch')}</h3>
         <p>{t('jsoc.batchHelp')}</p>
