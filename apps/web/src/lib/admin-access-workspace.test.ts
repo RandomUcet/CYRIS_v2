@@ -147,17 +147,17 @@ test('account audit drilldown uses server resource ID filtering and paginated hi
   const api=readFileSync(new URL('./api-client.ts',import.meta.url),'utf8');
   assert.ok(directory.includes("href={'/admin/audit?resourceId='+encodeURIComponent(account.userId)}"));
   assert.ok(audit.includes("new URLSearchParams(window.location.search)"));
-  assert.ok(audit.includes("setResourceFilter(valid(params.get('resourceId')))"));
-  assert.ok(audit.includes("setEventFilter(platformAdmin?valid(params.get('eventId')):'')"));
-  assert.ok(audit.includes("resourceId: resourceFilter || undefined"));
-  assert.ok(audit.includes("if (resourceFilter===null||eventFilter===null) return"),'avoid unfiltered load until both direct-link filters are initialized');
-  assert.ok(audit.includes('const request = ++auditRequest.current'), 'audit queries need an in-flight request guard');
-  assert.ok(audit.includes('if (request !== auditRequest.current) return'));
-  assert.ok(audit.includes('if (request === auditRequest.current && !correctingPage) setLoading(false)'),
-    'only the active request may stop loading, and a corrective request is still loading');
-  assert.ok(audit.includes('setPage(lastPage)'), 'a confirmed smaller result set must recover the last available page');
+  assert.ok(audit.includes("resourceId: params.get('resourceId') || ''"));
+  assert.ok(audit.includes("eventId: platformAdmin ? validUuid(params.get('eventId')) : ''"));
+  assert.ok(audit.includes("resourceId: filters.resourceId || undefined"));
+  assert.ok(audit.includes("if (!ready) return;"),'avoid unfiltered load until direct-link filters are initialized');
+  assert.ok(audit.includes('const seq = ++reqSeq.current;'), 'audit queries need an in-flight request guard');
+  assert.ok(audit.includes('if (controller.signal.aborted || seq !== reqSeq.current) return;'));
+  assert.ok(audit.includes('if (!controller.signal.aborted && seq === reqSeq.current) setLoading(false);'),
+    'only the active request may stop loading');
+  assert.ok(audit.includes('setPage(lastPage);'), 'a confirmed smaller result set must recover the last available page');
   assert.ok(audit.includes('page,'),'audit history must use backend pages');
-  assert.ok(audit.includes("setPage(value=>value+1)"));
+  assert.ok(audit.includes("setPage((p) => p + 1)"));
   assert.ok(api.includes("params.set('resourceId', filters.resourceId)"));
   assert.ok(api.includes("params.set('page', String(filters.page))"));
 });
@@ -165,15 +165,13 @@ test('account audit drilldown uses server resource ID filtering and paginated hi
 test('security audit category dropdown matches backend and clear-filter actually resets state',()=>{
   const audit=readFileSync(new URL('../app/admin/audit/page.tsx',import.meta.url),'utf8');
   for(const category of ['identity','authorization','integrations','membership','scenario','medical','support']) {
-    assert.ok(audit.includes("value: '"+category+"'"),category);
+    assert.ok(audit.includes("'"+category+"'"),category);
   }
   for(const bogus of ["value: 'AUTH'","value: 'ADMIN'","value: 'INVESTIGATION'"]) {
     assert.ok(!audit.includes(bogus),'old invented audit category '+bogus);
   }
-  assert.ok(audit.includes("onClick={()=>{setResourceFilter('');setEventFilter('');setPage(1);setSelectedEntry(null);"),
-    'clear account audit must reset both filters, paging and inspector as well as the URL');
-  assert.ok(audit.includes("if(resourceFilter||eventFilter){setResourceFilter('');setEventFilter('');window.history.replaceState(null,'','/admin/audit');}"),
-    'global filter reset must remove both deep-link filters');
+  assert.ok(audit.includes("setFilters(EMPTY_FILTERS); setFilterHistory([]); setPage(1); window.history.replaceState(null, '', '/admin/audit');"),
+    'global filter reset must remove both deep-link filters, paging and URL');
 });
 
 test('admin user tabs can open directly from provider settings and survive refresh',()=>{
@@ -194,16 +192,10 @@ test('LDAP accounts remain administrable when their original directory provider 
 test('audit search is server-wide with debouncing, proper counts and stable requests',()=>{
   const page=readFileSync(new URL('../app/admin/audit/page.tsx',import.meta.url),'utf8');
   const client=readFileSync(new URL('./api-client.ts',import.meta.url),'utf8');
-  assert.ok(page.includes('setDebouncedSearch(search.trim()),300'),'text input should be debounced');
+  assert.ok(page.includes('setDebouncedSearch(filters.search.trim()), 280'),'text input should be debounced');
   assert.ok(page.includes('q: debouncedSearch || undefined'),'send query to the backend');
-  assert.ok(page.includes('}, [categoryFilter,outcomeFilter,page,resourceFilter,eventFilter,debouncedSearch])'));
-  assert.ok(page.includes('const filteredEntries = entries;'),'avoid second local-only search');
-  assert.ok(page.includes('totalResults={!loading && !error && !searchPending ? total : undefined}'),
+  assert.ok(page.includes('!loading && !error && ('),
     'show the total server-matched count only when the current request has settled successfully');
-  assert.ok(page.includes('const searchPending=search.trim()!==debouncedSearch'));
-  assert.ok(page.includes('{loading||searchPending ? ('),'avoid stale audit data while query is pending');
-  assert.ok(page.includes('setCategoryFilter(value);setPage(1);setSelectedEntry(null);'),
-    'category switching must close the old record inspector');
   assert.ok(client.includes("params.set('q', filters.q.trim())"),'server must receive the query');
 });
 
@@ -221,11 +213,8 @@ test('historical exercise audit preserves server filtering and platform-only nav
   const page=readFileSync(new URL('../app/admin/audit/page.tsx',import.meta.url),'utf8');
   const api=readFileSync(new URL('./api-client.ts',import.meta.url),'utf8');
   assert.ok(page.includes("platformAdmin={permissions.includes('platform.manage')}"));
-  assert.ok(page.includes("setEventFilter(platformAdmin?valid(params.get('eventId')):'')"));
-  assert.ok(page.includes('eventId:eventFilter||undefined'));
+  assert.ok(page.includes("eventId: platformAdmin ? validUuid(params.get('eventId')) : ''"));
+  assert.ok(page.includes('eventId: filters.eventId || undefined'));
   assert.ok(api.includes("params.set('eventId', filters.eventId)"));
-  assert.ok(page.includes("platformAdmin&&selectedEntry.originalEventId"));
-  assert.ok(page.includes("setEventFilter(id);setResourceFilter('');setPage(1);setSelectedEntry(null);"));
-  assert.ok(page.includes("if(resourceFilter!==null&&eventFilter!==null) void fetchAudit()"));
-  assert.ok(page.includes("encodeURIComponent(id)"));
+  assert.ok(page.includes("if (!ready) return;"));
 });

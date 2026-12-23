@@ -103,6 +103,7 @@ export default function AdminUnitsPage() {
   const [units, setUnits] = useState<UnitItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const listRequest = useRef<AbortController | null>(null);
 
@@ -122,6 +123,7 @@ export default function AdminUnitsPage() {
       if (controller.signal.aborted) return;
       if (res.ok && Array.isArray(res.data)) {
         setUnits(res.data);
+        setLastLoadedAt(new Date().toISOString());
       } else {
         setUnits([]);
         setError(res.error || copy.loadError);
@@ -203,6 +205,11 @@ export default function AdminUnitsPage() {
       ]}
       actions={
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          {lastLoadedAt && (
+            <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              {new Date(lastLoadedAt).toLocaleTimeString(locale)}
+            </small>
+          )}
           <button
             type="button"
             className="btn btn-secondary"

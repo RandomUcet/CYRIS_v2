@@ -411,7 +411,7 @@ function AuditWorkspace({ platformAdmin }: { platformAdmin: boolean }) {
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', border: '1px solid var(--border-default)', borderRadius: '3px', background: 'var(--bg-surface)' }}>
             <select aria-label={c.category} value={filters.category} onChange={(e) => { setFilters((f) => ({ ...f, category: e.target.value })); setPage(1); }}>
               <option value="">{c.allCategories}</option>
-              {['auth', 'authorization', 'identity', 'membership', 'unit', 'role', 'event', 'registry', 'briefing', 'command', 'evidence', 'task', 'scenario', 'medical', 'support', 'system'].map((cat) => (
+              {['auth', 'authorization', 'identity', 'integrations', 'membership', 'unit', 'role', 'event', 'registry', 'briefing', 'command', 'evidence', 'task', 'scenario', 'medical', 'support', 'system'].map((cat) => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>

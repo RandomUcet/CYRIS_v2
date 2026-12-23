@@ -647,6 +647,28 @@ export default function AdminUsersPage() {
             </button>
           )}
         </div>
+        {tab === 'ldap' && (
+          <div className="roster-toolbar">
+            <label className="roster-event-label">
+              {copy.operationLabel}
+              <select
+                aria-label={copy.selectOpAria}
+                value={currentEvent?.id ?? ''}
+                onChange={(event) => selectEvent(event.target.value)}
+                disabled={loadingEvents || mutationBusy}
+              >
+                <option value="" disabled={tab!=='ldap'}>
+                  {copy.allLdapOption}
+                </option>
+                {events.map((event) => (
+                  <option key={event.id} value={event.id}>
+                    {event.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
         {tab === 'participants' && (
         <div className="roster-toolbar">
           {tab==='participants' && (
@@ -1079,14 +1101,19 @@ export default function AdminUsersPage() {
                             className="btn btn-secondary"
                             style={{ fontSize: '12px', minHeight: '28px' }}
                             onClick={() => {
-                              if (!window.confirm(`${locale === 'cs' ? 'Odebrat z týmu' : 'Remove from team'}: ${u.name}?`)) return;
-                              void apiClient.removeUnitMembership(eventId, u.id, detailMember.id).then((r) => {
-                                if (r.ok) {
-                                  setRevision((v) => v + 1);
-                                  setDetailMember(null);
-                                } else {
-                                  setActionError(r.error || 'Failed');
-                                }
+                              setConfirmError('');
+                              setConfirmDialog({
+                                message: `${locale === 'cs' ? 'Odebrat z týmu' : locale === 'de' ? 'Aus Team entfernen' : locale === 'pl' ? 'Usuń z zespołu' : 'Remove from team'}: ${u.name}?`,
+                                onConfirm: async () => {
+                                  const r = await apiClient.removeUnitMembership(eventId, u.id, detailMember.id);
+                                  if (r.ok) {
+                                    setRevision((v) => v + 1);
+                                    setDetailMember(null);
+                                    return true;
+                                  }
+                                  setConfirmError(r.error || 'Failed');
+                                  return false;
+                                },
                               });
                             }}
                           >

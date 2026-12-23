@@ -160,16 +160,17 @@ export default function AdminRolesPage() {
   tRef.current = t;
 
   const eventId = currentEvent?.id;
-  const canReview = isPlatformAdmin && !viewAs;
+  const canReview=isPlatformAdmin&&!viewAs;
   const canManage = !viewAs && Boolean(eventId && hasPermission('role.manage', eventId));
 
   const [section, setSection] = useState<'catalog' | 'review' | 'check'>('catalog');
-  const activeSection = !canReview && section === 'review' ? 'catalog' : section;
+  const activeSection=canReview?section:'catalog';
   const [expanded, setExpanded] = useState<string | null>(null);
   const [roles, setRoles] = useState<RoleResponse[]>([]);
   const [memberships, setMemberships] = useState<MembershipResponse[]>([]);
   const [units, setUnits] = useState<Array<{ id: string; name: string }>>([]);
   const [loadedEvent, setLoadedEvent] = useState('');
+  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -218,6 +219,7 @@ export default function AdminRolesPage() {
         setMemberships(mRes.ok && Array.isArray(mRes.data) ? mRes.data : []);
         setUnits(uRes.ok && Array.isArray(uRes.data) ? uRes.data.map((u: any) => ({ id: u.id, name: u.name })) : []);
         setLoadedEvent(eventId);
+        setLastLoadedAt(new Date().toISOString());
       })
       .catch((err) => {
         if (alive) setError(err instanceof Error ? err.message : String(err));
@@ -229,7 +231,7 @@ export default function AdminRolesPage() {
       alive = false;
       controller.abort();
     };
-  }, [eventId, revision]);
+  }, [currentEvent?.id, revision]);
 
   function openNewRole() {
     setEditorError('');
@@ -390,6 +392,11 @@ export default function AdminRolesPage() {
       ]}
       actions={
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          {lastLoadedAt && loadedEvent === eventId && (
+            <small style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              {new Date(lastLoadedAt).toLocaleTimeString(locale)}
+            </small>
+          )}
           <button type="button" className="btn btn-secondary" disabled={!eventId || loading} onClick={() => setRevision((v) => v + 1)}>
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('action.refresh')}
           </button>
@@ -416,8 +423,10 @@ export default function AdminRolesPage() {
           </button>
         </div>
 
-        {activeSection === 'review' && eventId && canReview && (
-          <TeamRoleReview key={eventId} eventId={eventId} onApplied={() => setRevision((v) => v + 1)} />
+        {currentEvent?.id&&canReview&& (
+          <div hidden={activeSection !== 'review'}>
+            <TeamRoleReview key={currentEvent.id} eventId={currentEvent.id} onApplied={() => setRevision((v) => v + 1)} />
+          </div>
         )}
 
         {activeSection === 'check' && eventId && (
@@ -432,7 +441,7 @@ export default function AdminRolesPage() {
           />
         )}
 
-        <div hidden={activeSection !== 'catalog'} className={styles.catalog}>
+        <div hidden={activeSection!=='catalog'} className={styles.catalog}>
           {eventId && (
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-panel)', minWidth: 'min(300px, 100%)' }}>

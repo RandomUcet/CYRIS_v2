@@ -49,18 +49,15 @@ export default function SystemHealthPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [, setClock] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock((n) => n + 1), 10000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const [,setClock]=useState(0);
+  useEffect(()=>{const timer=window.setInterval(()=>setClock(n=>n+1),10000);return()=>window.clearInterval(timer);},[]);
   const request = useRef(0);
   useEffect(() => {
     if (sessionLoading || !isPlatformAdmin || viewAs) return;
     let live = true;
     let waiting = false;
     async function refresh() {
-      if (waiting || document.hidden) return;
+      if(waiting||document.hidden)return;
       waiting = true;
       setBusy(true);
       const ticket = ++request.current;
@@ -100,9 +97,9 @@ export default function SystemHealthPage() {
   }, [isPlatformAdmin, sessionLoading, viewAs, locale, revision]);
 
   const blocked = !sessionLoading && (!isPlatformAdmin || Boolean(viewAs));
-  const stale = Boolean(snapshot && (!isFresh(snapshot) || snapshot.problem));
-  const ready = snapshot?.readiness;
-  const dep = ready?.dependencies;
+  const stale=Boolean(snapshot&&(!isFresh(snapshot)||snapshot.problem));
+  const ready=snapshot?.readiness;
+  const dep=ready?.dependencies;
   const severityOrder = (k: Key, s?: string) => {
     if (stale) return 1;
     if (s === 'down') return 0;
@@ -112,8 +109,8 @@ export default function SystemHealthPage() {
   const states = keys
     .map((key) => ({ key, status: dep?.[key]?.status, latency: dep?.[key]?.latencyMs }))
     .sort((a, b) => severityOrder(a.key, a.status) - severityOrder(b.key, b.status));
-  const healthy = Boolean(snapshot && !stale && !snapshot.problem && snapshot.health?.status === 'ok' && ready?.status === 'ok');
-  const partial = Boolean(snapshot && !stale && !snapshot.problem && snapshot.health?.status === 'ok' && ready?.status === 'down');
+  const healthy=Boolean(snapshot&&!stale&&!snapshot.problem&&snapshot.health?.status==='ok'&&ready?.status==='ok');
+  const partial=Boolean(snapshot&&!stale&&!snapshot.problem&&snapshot.health?.status==='ok'&&ready?.status==='down');
 
   return (
     <AppShell
@@ -125,7 +122,7 @@ export default function SystemHealthPage() {
       ]}
       actions={
         !blocked && !sessionLoading ? (
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRevision((n) => n + 1)}>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setRevision(n=>n+1)}>
             <RefreshCw size={14} aria-hidden="true" className={busy ? 'animate-spin' : ''} /> {t('action.refresh')}
           </button>
         ) : undefined
@@ -161,6 +158,7 @@ export default function SystemHealthPage() {
                 {healthy ? tr('Systém připraven', 'System ready', 'System bereit', 'System gotowy') : partial ? tr('Omezená dostupnost', 'Reduced availability', 'Eingeschränkt', 'Ograniczona dostępność') : tr('Neověřeno', 'Unverified', 'Nicht geprüft', 'Niezweryfikowano')}
               </strong>
               <span>{tr('Verze', 'Version', 'Version', 'Wersja')}: <strong>{snapshot?.health?.version ?? '—'}</strong></span>
+              <span>API: <strong>{!stale&&snapshot?.health?.status==='ok' ? tr('Dostupné', 'Online', 'Verfügbar', 'Dostępne') : tr('Neověřeno', 'Unverified', 'Nicht geprüft', 'Niezweryfikowano')}</strong></span>
               <span>{tr('Běží', 'Uptime', 'Laufzeit', 'Czas pracy')}: <strong>{snapshot?.health ? duration(snapshot.health.uptime) : '—'}</strong></span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--text-secondary)', marginInlineStart: 'auto' }}>
                 <Clock3 size={13} /> {snapshot ? formatTime(snapshot.checkedAt.toISOString()) : '—'}
