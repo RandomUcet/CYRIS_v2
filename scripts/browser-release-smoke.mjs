@@ -1351,7 +1351,9 @@ try{
   const outgoing=requester.page.locator('.my-work-item').filter({has:requester.page.getByText(analysis.analysisNumber,{exact:true})});
   await outgoing.waitFor();
   const requestedQueue=eventRoot+'/my-work?view=requested';
-  const outgoingHref='/events/'+fixture.event+'/forensics/'+analysis.id+'?view=requested&from=my-work';
+  const approvedFor=await read(requester.context);
+  assert.ok(approvedFor.currentRevision?.id,'Approved forensic report must carry an active revision id');
+  const outgoingHref='/events/'+fixture.event+'/forensics/'+analysis.id+'?view=requested&from=my-work&revision='+approvedFor.currentRevision.id;
   assert.equal(await outgoing.getAttribute('href'),outgoingHref);
   await outgoing.getByText('Approved report',{exact:false}).waitFor();
   await outgoing.click();
