@@ -23,7 +23,11 @@ import {
   users,
   previewTeamAccounts,
 } from '@cyris/db';
-import { Permissions, PermissionScopes, generateId } from '@cyris/shared';
+import {
+  Permissions,
+  PermissionScopes,
+  generateId,
+} from '@cyris/shared';
 import type { AuthenticatedUser } from '../auth/session.service.js';
 import type {
   CreateEventRequest,
@@ -35,7 +39,10 @@ import type {
   CreateRoleRequest,
   UpdateRoleRequest,
   AssignRoleRequest,
+  ProvisionTeamRequest,
+  ProvisionTeamResponse,
 } from '@cyris/contracts';
+import { CAPABILITY_CATALOG } from '@cyris/contracts';
 
 type RoleTransaction=Parameters<Parameters<DatabaseService['client']['transaction']>[0]>[0];
 
@@ -557,15 +564,28 @@ export class EventsService {
 
     if (units.length === 0) return [];
 
-    const allCaps = await this.db
-      .select()
-      .from(unitCapabilities)
-      .where(
-        inArray(
-          unitCapabilities.unitId,
-          units.map((u) => u.id)
+    const unitIds = units.map((u) => u.id);
+    const [allCaps, memberCounts] = await Promise.all([
+      this.db
+        .select()
+        .from(unitCapabilities)
+        .where(inArray(unitCapabilities.unitId, unitIds)),
+      this.db
+        .select({
+          unitId: membershipUnitAssignments.unitId,
+          cnt: sql<number>`count(distinct ${membershipUnitAssignments.membershipId})::int`,
+        })
+        .from(membershipUnitAssignments)
+        .innerJoin(eventMemberships, eq(eventMemberships.id, membershipUnitAssignments.membershipId))
+        .where(
+          and(
+            inArray(membershipUnitAssignments.unitId, unitIds),
+            eq(eventMemberships.eventId, eventId),
+            eq(eventMemberships.status, 'ACTIVE')
+          )
         )
-      );
+        .groupBy(membershipUnitAssignments.unitId),
+    ]);
 
     const capsByUnit = new Map<string, string[]>();
     for (const c of allCaps) {
@@ -573,10 +593,15 @@ export class EventsService {
       list.push(c.capabilityKey);
       capsByUnit.set(c.unitId, list);
     }
+    const countByUnit = new Map<string, number>();
+    for (const row of memberCounts) {
+      countByUnit.set(row.unitId, Number(row.cnt));
+    }
 
     return units.map((u) => ({
       ...u,
       capabilities: capsByUnit.get(u.id) ?? [],
+      memberCount: countByUnit.get(u.id) ?? 0,
     }));
   }
 
@@ -769,6 +794,523 @@ export class EventsService {
     });
   }
 
+  async removeMembershipFromUnit(
+    eventId: string,
+    unitId: string,
+    membershipId: string,
+    actorUserId?: string,
+    requestId?: string
+  ) {
+    return this.db.transaction(async (tx) => {
+      const [unit] = await tx
+        .select({ id: organizationalUnits.id, name: organizationalUnits.name })
+        .from(organizationalUnits)
+        .where(and(eq(organizationalUnits.id, unitId), eq(organizationalUnits.eventId, eventId)))
+        .limit(1);
+      if (!unit) throw new NotFoundException('Unit not found in this event');
+
+      const [membership] = await tx
+        .select({ id: eventMemberships.id, userId: eventMemberships.userId })
+        .from(eventMemberships)
+        .where(and(eq(eventMemberships.id, membershipId), eq(eventMemberships.eventId, eventId)))
+        .limit(1);
+      if (!membership) throw new NotFoundException('Membership not found in this event');
+
+      const deleted = await tx
+        .delete(membershipUnitAssignments)
+        .where(
+          and(
+            eq(membershipUnitAssignments.unitId, unitId),
+            eq(membershipUnitAssignments.membershipId, membershipId)
+          )
+        )
+        .returning();
+
+      if (deleted.length === 0) {
+        return { removed: false, unitId, membershipId };
+      }
+
+      await this.auditService.record({
+        action: 'membership.unit_removed',
+        category: 'membership',
+        eventId,
+        resourceType: 'unit',
+        resourceId: unitId,
+        actorUserId,
+        requestId,
+        metadata: {
+          unitName: unit.name,
+          membershipId,
+          userId: membership.userId,
+        },
+        txClient: tx,
+      });
+
+      return { removed: true, unitId, membershipId };
+    });
+  }
+
+  /**
+   * Atomic team provisioning wizard endpoint.
+   * Creates the unit, sets agenda capabilities, optionally creates custom event roles,
+   * optionally adds memberships (requires MEMBERSHIP_MANAGE), assigns members to the unit,
+   * and binds roles in a single PostgreSQL transaction. Idempotent on retry/double-click.
+   */
+  async provisionTeam(
+    eventId: string,
+    data: ProvisionTeamRequest,
+    actorUserId?: string,
+    requestId?: string
+  ): Promise<ProvisionTeamResponse> {
+    const allowedCaps = new Set(CAPABILITY_CATALOG.map((c) => c.key));
+    const uniqueCaps = Array.from(new Set(data.capabilityKeys.filter(Boolean)));
+    for (const cap of uniqueCaps) {
+      if (!allowedCaps.has(cap as (typeof CAPABILITY_CATALOG)[number]['key'])) {
+        throw new BadRequestException(`Unknown capability key '${cap}'`);
+      }
+    }
+
+    // Validate all new role permissions before starting transaction
+    const newRoleTempKeys = new Set<string>();
+    for (const nr of data.newRoles) {
+      if (newRoleTempKeys.has(nr.tempKey)) {
+        throw new BadRequestException(`Duplicate temporary role key '${nr.tempKey}'`);
+      }
+      newRoleTempKeys.add(nr.tempKey);
+      validateEventRolePermissions(nr.permissions ?? []);
+    }
+
+    for (const member of data.members) {
+      if (member.newRoleTempKey && !newRoleTempKeys.has(member.newRoleTempKey)) {
+        throw new BadRequestException(`Unknown temporary role key '${member.newRoleTempKey}'`);
+      }
+    }
+
+    const sortPerms = (perms: Array<{ permissionKey: string; scope: string }>) =>
+      [...perms].sort((a, b) => `${a.permissionKey}:${a.scope}`.localeCompare(`${b.permissionKey}:${b.scope}`));
+    const samePerms = (
+      a: Array<{ permissionKey: string; scope: string }>,
+      b: Array<{ permissionKey: string; scope: string }>
+    ) => {
+      const sa = sortPerms(a);
+      const sb = sortPerms(b);
+      return sa.length === sb.length && sa.every((item, i) => item.permissionKey === sb[i]!.permissionKey && item.scope === sb[i]!.scope);
+    };
+
+    const result = await this.db.transaction(async (tx) => {
+      const [event] = await tx.select({ id: events.id }).from(events).where(eq(events.id, eventId)).limit(1);
+      if (!event) throw new NotFoundException('Event not found');
+
+      // Serialize provisioning retries for the same event + unit slug
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`event-provision:${eventId}:${data.slug}`}))`);
+
+      const needsRoleDelegation = data.newRoles.length > 0 || data.members.some((m) => Boolean(m.roleId || m.newRoleTempKey));
+      const needsMembershipManage = data.members.some((m) => m.createMembership);
+
+      // Verify actor's event authority inside transaction
+      let roleAuthority: ReadonlySet<string> | null = null;
+      if (needsRoleDelegation) {
+        roleAuthority = await this.roleDelegationAuthority(tx, eventId, actorUserId);
+        for (const nr of data.newRoles) {
+          this.assertDelegable(roleAuthority, nr.permissions ?? []);
+        }
+      }
+
+      if (needsMembershipManage) {
+        if (!actorUserId) throw new ForbiddenException('An authenticated user is required');
+        const platformPerms = await tx
+          .select({ key: rolePermissions.permissionKey })
+          .from(roleAssignments)
+          .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+          .innerJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
+          .where(
+            and(
+              eq(roleAssignments.userId, actorUserId),
+              isNull(roleAssignments.membershipId),
+              isNull(roleAssignments.unitId),
+              isNull(roles.eventId),
+              eq(rolePermissions.scope, 'PLATFORM')
+            )
+          );
+        let canManageMembers = platformPerms.some((p) => p.key === Permissions.PLATFORM_MANAGE || p.key === Permissions.MEMBERSHIP_MANAGE);
+        if (!canManageMembers) {
+          const [actorMembership] = await tx
+            .select({ id: eventMemberships.id })
+            .from(eventMemberships)
+            .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, actorUserId), eq(eventMemberships.status, 'ACTIVE')))
+            .limit(1);
+          if (actorMembership) {
+            const actorActiveUnits = new Set(
+              (
+                await tx
+                  .select({ id: organizationalUnits.id })
+                  .from(membershipUnitAssignments)
+                  .innerJoin(organizationalUnits, eq(organizationalUnits.id, membershipUnitAssignments.unitId))
+                  .where(
+                    and(
+                      eq(membershipUnitAssignments.membershipId, actorMembership.id),
+                      eq(organizationalUnits.eventId, eventId),
+                      isNull(organizationalUnits.archivedAt)
+                    )
+                  )
+              ).map((r) => r.id)
+            );
+            const evGrants = await tx
+              .select({ key: rolePermissions.permissionKey, unitId: roleAssignments.unitId })
+              .from(roleAssignments)
+              .innerJoin(roles, eq(roles.id, roleAssignments.roleId))
+              .innerJoin(rolePermissions, eq(rolePermissions.roleId, roles.id))
+              .where(
+                and(
+                  eq(roleAssignments.membershipId, actorMembership.id),
+                  isNull(roleAssignments.userId),
+                  eq(roles.eventId, eventId),
+                  eq(rolePermissions.scope, 'EVENT'),
+                  eq(rolePermissions.permissionKey, Permissions.MEMBERSHIP_MANAGE)
+                )
+              );
+            canManageMembers = evGrants.some((g) => !g.unitId || actorActiveUnits.has(g.unitId));
+          }
+        }
+        if (!canManageMembers) {
+          throw new ForbiddenException('Missing permission to add new members to this operation');
+        }
+      }
+
+      if (data.parentUnitId) {
+        const [parent] = await tx
+          .select({ id: organizationalUnits.id })
+          .from(organizationalUnits)
+          .where(and(eq(organizationalUnits.id, data.parentUnitId), eq(organizationalUnits.eventId, eventId)))
+          .limit(1);
+        if (!parent) throw new BadRequestException('Parent unit does not exist in this event');
+      }
+
+      // Check existing unit by slug for idempotent replay vs conflict
+      const [existingUnit] = await tx
+        .select()
+        .from(organizationalUnits)
+        .where(and(eq(organizationalUnits.eventId, eventId), eq(organizationalUnits.slug, data.slug)))
+        .limit(1);
+
+      let unit = existingUnit;
+      let createdUnit = false;
+      let changedAnything = false;
+
+      if (!unit) {
+        const [created] = await tx
+          .insert(organizationalUnits)
+          .values({
+            eventId,
+            parentUnitId: data.parentUnitId ?? null,
+            name: data.name,
+            slug: data.slug,
+            kind: data.kind ?? 'TEAM',
+            description: data.description,
+          })
+          .returning();
+        unit = created!;
+        createdUnit = true;
+        changedAnything = true;
+
+        await this.auditService.record({
+          action: 'unit.created',
+          category: 'unit',
+          eventId,
+          resourceType: 'unit',
+          resourceId: unit.id,
+          actorUserId,
+          requestId,
+          metadata: {
+            name: unit.name,
+            slug: unit.slug,
+            kind: unit.kind,
+            parentUnitId: unit.parentUnitId,
+          },
+          txClient: tx,
+        });
+      } else {
+        // Conflict if name differs significantly from an already existing unit
+        if (unit.name !== data.name) {
+          throw new ConflictException(`Unit with slug '${data.slug}' already exists in this event`);
+        }
+      }
+
+      // Capabilities: check current caps for idempotent replay
+      const existingCapsRows = await tx
+        .select({ capabilityKey: unitCapabilities.capabilityKey })
+        .from(unitCapabilities)
+        .where(eq(unitCapabilities.unitId, unit.id));
+      const existingCapsSorted = existingCapsRows.map((c) => c.capabilityKey).sort();
+      const desiredCapsSorted = [...uniqueCaps].sort();
+      const capsMatch =
+        existingCapsSorted.length === desiredCapsSorted.length &&
+        existingCapsSorted.every((k, idx) => k === desiredCapsSorted[idx]);
+
+      if (!capsMatch) {
+        await tx.delete(unitCapabilities).where(eq(unitCapabilities.unitId, unit.id));
+        if (uniqueCaps.length > 0) {
+          await tx.insert(unitCapabilities).values(
+            uniqueCaps.map((key) => ({
+              id: generateId(),
+              unitId: unit!.id,
+              capabilityKey: key,
+              configuration: null,
+            }))
+          );
+        }
+        changedAnything = true;
+        await this.auditService.record({
+          action: 'unit.capabilities_updated',
+          category: 'unit',
+          eventId,
+          resourceType: 'unit',
+          resourceId: unit.id,
+          actorUserId,
+          requestId,
+          metadata: {
+            unitName: unit.name,
+            capabilities: uniqueCaps,
+          },
+          changes: {
+            capabilities: { from: existingCapsSorted, to: desiredCapsSorted },
+          },
+          txClient: tx,
+        });
+      }
+
+      // New roles
+      const tempKeyToRoleId = new Map<string, string>();
+      const createdRoleIds: string[] = [];
+
+      for (const nr of data.newRoles) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`event-role:${eventId}:${nr.slug}`}))`);
+        const [existingRole] = await tx
+          .select()
+          .from(roles)
+          .where(and(eq(roles.eventId, eventId), eq(roles.slug, nr.slug)))
+          .limit(1)
+          .for('update');
+
+        if (existingRole) {
+          const existingRolePerms = await tx
+            .select({ permissionKey: rolePermissions.permissionKey, scope: rolePermissions.scope })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.roleId, existingRole.id));
+          if (existingRole.name === nr.name && samePerms(existingRolePerms, nr.permissions ?? [])) {
+            tempKeyToRoleId.set(nr.tempKey, existingRole.id);
+            continue;
+          }
+          throw new ConflictException(`Role slug '${nr.slug}' already exists in this event`);
+        }
+
+        const [createdRole] = await tx
+          .insert(roles)
+          .values({
+            eventId,
+            name: nr.name,
+            slug: nr.slug,
+            description: nr.description,
+          })
+          .returning();
+
+        if (nr.permissions?.length) {
+          await tx.insert(rolePermissions).values(
+            nr.permissions.map((p) => ({
+              roleId: createdRole!.id,
+              permissionKey: p.permissionKey,
+              scope: p.scope,
+            }))
+          );
+        }
+
+        tempKeyToRoleId.set(nr.tempKey, createdRole!.id);
+        createdRoleIds.push(createdRole!.id);
+        changedAnything = true;
+
+        await this.auditService.record({
+          action: 'role.created',
+          category: 'role',
+          eventId,
+          resourceType: 'role',
+          resourceId: createdRole!.id,
+          actorUserId,
+          requestId,
+          metadata: {
+            name: createdRole!.name,
+            slug: createdRole!.slug,
+            permissionCount: nr.permissions?.length ?? 0,
+            permissions: nr.permissions ?? [],
+          },
+          txClient: tx,
+        });
+      }
+
+      // Members & role assignments
+      let assignedMemberCount = 0;
+      let assignedRoleCount = 0;
+      const seenUserIds = new Set<string>();
+
+      for (const member of data.members) {
+        if (seenUserIds.has(member.userId)) continue;
+        seenUserIds.add(member.userId);
+
+        const [userRow] = await tx
+          .select({ id: users.id, status: users.status, displayName: users.displayName })
+          .from(users)
+          .where(eq(users.id, member.userId))
+          .limit(1);
+        if (!userRow || userRow.status !== 'ACTIVE') {
+          throw new BadRequestException(`Active user '${member.userId}' is required`);
+        }
+
+        let [membership] = await tx
+          .select()
+          .from(eventMemberships)
+          .where(and(eq(eventMemberships.eventId, eventId), eq(eventMemberships.userId, member.userId)))
+          .limit(1)
+          .for('update');
+
+        if (!membership) {
+          if (!member.createMembership) {
+            throw new BadRequestException(
+              `User '${userRow.displayName}' is not a member of this operation. Enable adding membership explicitly.`
+            );
+          }
+          const [createdMem] = await tx
+            .insert(eventMemberships)
+            .values({ eventId, userId: member.userId, status: 'ACTIVE' })
+            .returning();
+          membership = createdMem!;
+          changedAnything = true;
+          await this.auditService.record({
+            action: 'membership.created',
+            category: 'membership',
+            eventId,
+            resourceType: 'membership',
+            resourceId: membership.id,
+            actorUserId,
+            requestId,
+            metadata: { userId: member.userId, status: 'ACTIVE' },
+            txClient: tx,
+          });
+        } else if (membership.status !== 'ACTIVE') {
+          throw new BadRequestException(`Membership for '${userRow.displayName}' is not active`);
+        }
+
+        const insertedUnitAssign = await tx
+          .insert(membershipUnitAssignments)
+          .values({ membershipId: membership.id, unitId: unit.id })
+          .onConflictDoNothing()
+          .returning();
+        if (insertedUnitAssign.length > 0) {
+          assignedMemberCount++;
+          changedAnything = true;
+          await this.auditService.record({
+            action: 'membership.unit_assigned',
+            category: 'membership',
+            eventId,
+            resourceType: 'unit',
+            resourceId: unit.id,
+            actorUserId,
+            requestId,
+            metadata: { unitName: unit.name, membershipId: membership.id, userId: member.userId },
+            txClient: tx,
+          });
+        }
+
+        const resolvedRoleId = member.newRoleTempKey
+          ? tempKeyToRoleId.get(member.newRoleTempKey)
+          : member.roleId;
+
+        if (resolvedRoleId) {
+          const [roleRow] = await tx
+            .select()
+            .from(roles)
+            .where(and(eq(roles.id, resolvedRoleId), eq(roles.eventId, eventId)))
+            .limit(1)
+            .for('update');
+          if (!roleRow) {
+            throw new NotFoundException(`Role '${resolvedRoleId}' not found in this event`);
+          }
+          const rolePerms = await tx
+            .select({ permissionKey: rolePermissions.permissionKey, scope: rolePermissions.scope })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.roleId, roleRow.id));
+          validateEventRolePermissions(rolePerms);
+          this.assertDelegable(roleAuthority, rolePerms);
+
+          const targetUnitId = member.roleBinding === 'EVENT' ? null : unit.id;
+          const [existingAssign] = await tx
+            .select({ id: roleAssignments.id })
+            .from(roleAssignments)
+            .where(
+              and(
+                eq(roleAssignments.roleId, roleRow.id),
+                eq(roleAssignments.membershipId, membership.id),
+                isNull(roleAssignments.userId),
+                targetUnitId ? eq(roleAssignments.unitId, targetUnitId) : isNull(roleAssignments.unitId)
+              )
+            )
+            .limit(1);
+
+          if (!existingAssign) {
+            const [assignment] = await tx
+              .insert(roleAssignments)
+              .values({
+                roleId: roleRow.id,
+                userId: null,
+                membershipId: membership.id,
+                unitId: targetUnitId,
+              })
+              .returning();
+            assignedRoleCount++;
+            changedAnything = true;
+            await this.auditService.record({
+              action: 'role.assigned',
+              category: 'role',
+              eventId,
+              resourceType: 'role_assignment',
+              resourceId: assignment!.id,
+              actorUserId,
+              requestId,
+              metadata: {
+                roleId: roleRow.id,
+                roleName: roleRow.name,
+                roleSlug: roleRow.slug,
+                userId: member.userId,
+                membershipId: membership.id,
+                unitId: targetUnitId,
+                unitName: targetUnitId ? unit.name : null,
+              },
+              txClient: tx,
+            });
+          }
+        }
+      }
+
+      if (createdUnit) {
+        await this.searchIndexerService.emitSearchUpsert('unit', unit.id, tx);
+      }
+      for (const rId of createdRoleIds) {
+        await this.searchIndexerService.emitSearchUpsert('role', rId, tx);
+      }
+
+      return {
+        unitId: unit.id,
+        unitName: unit.name,
+        unitSlug: unit.slug,
+        createdUnit,
+        createdRoleIds,
+        assignedMemberCount,
+        assignedRoleCount,
+        idempotentReplay: !createdUnit && !changedAnything,
+      };
+    });
+
+    return result;
+  }
+
   async getUnitCapabilities(eventId: string, unitId: string) {
     await this.getEvent(eventId);
 
@@ -861,29 +1403,53 @@ export class EventsService {
     const roleRows = await this.db
       .select()
       .from(roles)
-      .where(eq(roles.eventId, eventId));
+      .where(eq(roles.eventId, eventId))
+      .orderBy(roles.name);
 
-    return Promise.all(
-      roleRows.map(async (r) => {
-        const perms = await this.db
-          .select({
-            permissionKey: rolePermissions.permissionKey,
-            scope: rolePermissions.scope,
-          })
-          .from(rolePermissions)
-          .where(eq(rolePermissions.roleId, r.id));
+    if (roleRows.length === 0) return [];
+    const roleIds = roleRows.map((r) => r.id);
 
-        return {
-          id: r.id,
-          eventId: r.eventId,
-          name: r.name,
-          slug: r.slug,
-          description: r.description,
-          permissions: perms,
-          createdAt: r.createdAt.toISOString(),
-        };
-      })
-    );
+    const [permRows, assignCounts] = await Promise.all([
+      this.db
+        .select({
+          roleId: rolePermissions.roleId,
+          permissionKey: rolePermissions.permissionKey,
+          scope: rolePermissions.scope,
+        })
+        .from(rolePermissions)
+        .where(inArray(rolePermissions.roleId, roleIds)),
+      this.db
+        .select({
+          roleId: roleAssignments.roleId,
+          cnt: sql<number>`count(*)::int`,
+        })
+        .from(roleAssignments)
+        .where(and(inArray(roleAssignments.roleId, roleIds), isNull(roleAssignments.userId)))
+        .groupBy(roleAssignments.roleId),
+    ]);
+
+    const permsByRole = new Map<string, Array<{ permissionKey: string; scope: string }>>();
+    for (const p of permRows) {
+      const list = permsByRole.get(p.roleId) ?? [];
+      list.push({ permissionKey: p.permissionKey, scope: p.scope });
+      permsByRole.set(p.roleId, list);
+    }
+    const countByRole = new Map<string, number>();
+    for (const c of assignCounts) {
+      countByRole.set(c.roleId, Number(c.cnt));
+    }
+
+    return roleRows.map((r) => ({
+      id: r.id,
+      eventId: r.eventId,
+      name: r.name,
+      slug: r.slug,
+      description: r.description,
+      permissions: permsByRole.get(r.id) ?? [],
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+      assignmentCount: countByRole.get(r.id) ?? 0,
+    }));
   }
 
   /** Reusable role definitions can be assigned anywhere in the event.
@@ -959,9 +1525,23 @@ export class EventsService {
       const [role] = await tx.select().from(roles)
         .where(and(eq(roles.id, roleId), eq(roles.eventId, eventId))).limit(1).for('update');
       if (!role) throw new NotFoundException('Role not found in this event');
-      const existingGrants=await tx.select({permissionKey:rolePermissions.permissionKey}).from(rolePermissions).where(eq(rolePermissions.roleId,roleId));
-      this.assertDelegable(authority,existingGrants);
-      this.assertDelegable(authority,data.permissions??[]);
+      const existingGrants = await tx
+        .select({ permissionKey: rolePermissions.permissionKey, scope: rolePermissions.scope })
+        .from(rolePermissions)
+        .where(eq(rolePermissions.roleId, roleId));
+      if (data.expectedUpdatedAt) {
+        const expectedMs = new Date(data.expectedUpdatedAt).getTime();
+        const actualMs = role.updatedAt.getTime();
+        if (Math.abs(expectedMs - actualMs) > 1) {
+          throw new ConflictException({
+            code: 'ROLE_CONFLICT',
+            message: 'Role was modified by another administrator. Reload and review the latest version.',
+            currentUpdatedAt: role.updatedAt.toISOString(),
+          });
+        }
+      }
+      this.assertDelegable(authority, existingGrants);
+      this.assertDelegable(authority, data.permissions ?? []);
       const changes: Record<string, { from: unknown; to: unknown }> = {};
       if (data.name !== undefined && data.name !== role.name) changes.name = { from: role.name, to: data.name };
       if (data.description !== undefined && data.description !== role.description) changes.description = { from: role.description, to: data.description };
@@ -971,13 +1551,20 @@ export class EventsService {
         updatedAt: new Date(),
       }).where(and(eq(roles.id, roleId), eq(roles.eventId, eventId)));
       if (data.permissions) {
+        const sortFmt = (items: Array<{ permissionKey: string; scope: string }>) =>
+          items.map((p) => `${p.permissionKey}:${p.scope}`).sort();
+        const fromList = sortFmt(existingGrants);
+        const toList = sortFmt(data.permissions);
         await tx.delete(rolePermissions).where(eq(rolePermissions.roleId, roleId));
         if (data.permissions.length) await tx.insert(rolePermissions).values(data.permissions.map((permission) => ({ roleId, ...permission })));
-        changes.permissionsUpdated = { from: false, to: true };
+        if (fromList.join('|') !== toList.join('|')) {
+          changes.permissions = { from: fromList, to: toList };
+        }
       }
       await this.auditService.record({
         action: 'role.updated', category: 'role', eventId, resourceType: 'role', resourceId: roleId,
-        actorUserId, requestId, changes: Object.keys(changes).length ? changes : null, txClient: tx,
+        actorUserId, requestId, metadata: { name: data.name ?? role.name, slug: role.slug },
+        changes: Object.keys(changes).length ? changes : null, txClient: tx,
       });
       await this.searchIndexerService.emitSearchUpsert('role', roleId, tx);
       return tx.select().from(roles).where(and(eq(roles.id, roleId), eq(roles.eventId, eventId))).limit(1);

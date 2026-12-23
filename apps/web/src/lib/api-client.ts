@@ -742,20 +742,47 @@ export class CyrisApiClient {
   }
 
   // Administration
-  async getAudit(filters?: { limit?: number; page?: number; offset?: number; eventId?: string; action?: string; category?: string; resourceId?: string; q?: string; outcome?:string }) {
+  async getAudit(filters?: { limit?: number; page?: number; offset?: number; eventId?: string; action?: string; category?: string; resourceId?: string; resourceType?: string; actorUserId?: string; from?: string; to?: string; q?: string; outcome?: string }, signal?: AbortSignal) {
     const params = new URLSearchParams();
     if (filters?.limit) params.set('limit', String(filters.limit));
     // API paging is 1-based; keep legacy offset callers mapped to a page.
     if (filters?.page) params.set('page', String(filters.page));
     else if (filters?.offset) params.set('page', String(Math.floor(filters.offset / (filters.limit ?? 20)) + 1));
     if (filters?.resourceId) params.set('resourceId', filters.resourceId);
+    if (filters?.resourceType) params.set('resourceType', filters.resourceType);
+    if (filters?.actorUserId) params.set('actorUserId', filters.actorUserId);
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
     if (filters?.q?.trim()) params.set('q', filters.q.trim());
     if (filters?.eventId) params.set('eventId', filters.eventId);
     if (filters?.action) params.set('action', filters.action);
     if (filters?.category) params.set('category', filters.category);
-    if (filters?.outcome) params.set('outcome',filters.outcome);
+    if (filters?.outcome) params.set('outcome', filters.outcome);
     const q = params.toString() ? `?${params.toString()}` : '';
-    return this.fetchJson<{ items: any[]; total: number }>(`/audit${q}`);
+    return this.fetchJson<{ items: any[]; total: number; page?: number; limit?: number }>(`/audit${q}`, signal);
+  }
+  async provisionUnit(eventId: string, data: import('@cyris/contracts').ProvisionTeamRequest) {
+    return this.postJson<import('@cyris/contracts').ProvisionTeamResponse>(`/events/${encodeURIComponent(eventId)}/units/provision`, data);
+  }
+  async assignMembershipToUnit(eventId: string, unitId: string, membershipId: string) {
+    return this.postJson<any>(`/events/${encodeURIComponent(eventId)}/units/${encodeURIComponent(unitId)}/memberships`, { membershipId });
+  }
+  async removeUnitMembership(eventId: string, unitId: string, membershipId: string) {
+    return this.deleteJson<{ removed: boolean; unitId: string; membershipId: string }>(
+      `/events/${encodeURIComponent(eventId)}/units/${encodeURIComponent(unitId)}/memberships/${encodeURIComponent(membershipId)}`
+    );
+  }
+  async checkAccess(eventId: string, data: import('@cyris/contracts').AccessCheckRequest) {
+    return this.postJson<import('@cyris/contracts').AccessCheckResponse>(
+      `/events/${encodeURIComponent(eventId)}/authorization/check`,
+      data
+    );
+  }
+  async getEffectiveUserAccess(eventId: string, userId: string, signal?: AbortSignal) {
+    return this.fetchJson<import('@cyris/contracts').EffectiveUserAccessResponse>(
+      `/events/${encodeURIComponent(eventId)}/authorization/effective/${encodeURIComponent(userId)}`,
+      signal
+    );
   }
   async getUnits(eventId: string, signal?: AbortSignal) {
     return this.fetchJson<any[]>(`/events/${eventId}/units`, signal);
@@ -897,7 +924,7 @@ export class CyrisApiClient {
     }
   }
 
-  private async patchJson<T>(path: string, payload: unknown): Promise<{ ok: boolean; data?: T; error?: string }> {
+  private async patchJson<T>(path: string, payload: unknown): Promise<{ ok: boolean; data?: T; error?: string; status?: number; code?: string; currentUpdatedAt?: string }> {
     try {
       const res = await this.request(`${this.baseUrl}${path}`, {
         method: 'PATCH',
@@ -906,8 +933,14 @@ export class CyrisApiClient {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as { message?: string };
-        return { ok: false, error: errJson.message || `HTTP ${res.status}` };
+        const errJson = (await res.json().catch(() => ({}))) as { message?: string; code?: string; currentUpdatedAt?: string };
+        return {
+          ok: false,
+          status: res.status,
+          code: errJson.code,
+          currentUpdatedAt: errJson.currentUpdatedAt,
+          error: errJson.message || `HTTP ${res.status}`,
+        };
       }
       const data = (await res.json()) as T;
       return { ok: true, data };

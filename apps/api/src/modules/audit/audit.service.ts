@@ -4,7 +4,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { DatabaseService } from '../database/database.service.js';
 import {
   auditEvents,
-  users, resources, persons, organisations, locations, vehicles, devices, licences, incidents, cases, evidence, operationalTasks, documents, medicalEncounters, labAnalyses, forensicAnalyses, courtCases,
+  users, roles, organizationalUnits, resources, persons, organisations, locations, vehicles, devices, licences, incidents, cases, evidence, operationalTasks, documents, medicalEncounters, labAnalyses, forensicAnalyses, courtCases,
   outboxEvents,
   AuditActorType,
   AuditOutcome,
@@ -131,39 +131,84 @@ export class AuditService {
     const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const ids=[...new Set(rows.filter(r=>!r.resourceDisplayName&&r.eventId&&r.resourceId&&uuid.test(r.resourceId)).map(r=>r.resourceId!.toLowerCase()))];
     if(!ids.length)return rows;
-    const labels=await this.databaseService.client.select({
-      id:resources.id,eventId:resources.eventId,type:resources.resourceType,
-      label:sql<string|null>`case ${resources.resourceType}
-        when 'person' then nullif(concat_ws(' · ', ${persons.identifier},${persons.displayName}),'')
-        when 'organisation' then nullif(concat_ws(' · ',${organisations.identifier},${organisations.name}),'')
-        when 'location' then nullif(concat_ws(' · ',${locations.identifier},${locations.name}),'')
-        when 'vehicle' then nullif(concat_ws(' · ',${vehicles.identifier},${vehicles.label}),'')
-        when 'device' then nullif(concat_ws(' · ',${devices.identifier},${devices.label}),'')
-        when 'licence' then nullif(concat_ws(' · ',${licences.identifier},${licences.title}),'')
-        when 'incident' then nullif(concat_ws(' · ',${incidents.incidentNumber},${incidents.title}),'')
-        when 'case' then nullif(concat_ws(' · ',${cases.caseNumber},${cases.title}),'')
-        when 'evidence' then nullif(concat_ws(' · ',${evidence.evidenceNumber},${evidence.title}),'')
-        when 'operational_task' then nullif(concat_ws(' · ',${operationalTasks.taskNumber},${operationalTasks.title}),'')
-        when 'document' then ${documents.documentNumber}
-        when 'medical_encounter' then ${medicalEncounters.medicalNumber}
-        when 'lab_analysis' then ${labAnalyses.analysisNumber}
-        when 'forensic_analysis' then ${forensicAnalyses.analysisNumber}
-        when 'court_case' then ${courtCases.courtCaseNumber}
-        else null end`,
-    }).from(resources)
-      .leftJoin(persons,eq(persons.id,resources.id)).leftJoin(organisations,eq(organisations.id,resources.id))
-      .leftJoin(locations,eq(locations.id,resources.id)).leftJoin(vehicles,eq(vehicles.id,resources.id))
-      .leftJoin(devices,eq(devices.id,resources.id)).leftJoin(licences,eq(licences.id,resources.id))
-      .leftJoin(incidents,eq(incidents.id,resources.id)).leftJoin(cases,eq(cases.id,resources.id))
-      .leftJoin(evidence,eq(evidence.id,resources.id)).leftJoin(operationalTasks,eq(operationalTasks.id,resources.id))
-      .leftJoin(documents,eq(documents.id,resources.id)).leftJoin(medicalEncounters,eq(medicalEncounters.id,resources.id))
-      .leftJoin(labAnalyses,eq(labAnalyses.id,resources.id)).leftJoin(forensicAnalyses,eq(forensicAnalyses.id,resources.id))
-      .leftJoin(courtCases,eq(courtCases.id,resources.id)).where(inArray(resources.id,ids));
+    const [labels, roleRows, unitRows] = await Promise.all([
+      this.databaseService.client.select({
+        id:resources.id,eventId:resources.eventId,type:resources.resourceType,
+        label:sql<string|null>`case ${resources.resourceType}
+          when 'person' then nullif(concat_ws(' · ', ${persons.identifier},${persons.displayName}),'')
+          when 'organisation' then nullif(concat_ws(' · ',${organisations.identifier},${organisations.name}),'')
+          when 'location' then nullif(concat_ws(' · ',${locations.identifier},${locations.name}),'')
+          when 'vehicle' then nullif(concat_ws(' · ',${vehicles.identifier},${vehicles.label}),'')
+          when 'device' then nullif(concat_ws(' · ',${devices.identifier},${devices.label}),'')
+          when 'licence' then nullif(concat_ws(' · ',${licences.identifier},${licences.title}),'')
+          when 'incident' then nullif(concat_ws(' · ',${incidents.incidentNumber},${incidents.title}),'')
+          when 'case' then nullif(concat_ws(' · ',${cases.caseNumber},${cases.title}),'')
+          when 'evidence' then nullif(concat_ws(' · ',${evidence.evidenceNumber},${evidence.title}),'')
+          when 'operational_task' then nullif(concat_ws(' · ',${operationalTasks.taskNumber},${operationalTasks.title}),'')
+          when 'document' then ${documents.documentNumber}
+          when 'medical_encounter' then ${medicalEncounters.medicalNumber}
+          when 'lab_analysis' then ${labAnalyses.analysisNumber}
+          when 'forensic_analysis' then ${forensicAnalyses.analysisNumber}
+          when 'court_case' then ${courtCases.courtCaseNumber}
+          else null end`,
+      }).from(resources)
+        .leftJoin(persons,eq(persons.id,resources.id)).leftJoin(organisations,eq(organisations.id,resources.id))
+        .leftJoin(locations,eq(locations.id,resources.id)).leftJoin(vehicles,eq(vehicles.id,resources.id))
+        .leftJoin(devices,eq(devices.id,resources.id)).leftJoin(licences,eq(licences.id,resources.id))
+        .leftJoin(incidents,eq(incidents.id,resources.id)).leftJoin(cases,eq(cases.id,resources.id))
+        .leftJoin(evidence,eq(evidence.id,resources.id)).leftJoin(operationalTasks,eq(operationalTasks.id,resources.id))
+        .leftJoin(documents,eq(documents.id,resources.id)).leftJoin(medicalEncounters,eq(medicalEncounters.id,resources.id))
+        .leftJoin(labAnalyses,eq(labAnalyses.id,resources.id)).leftJoin(forensicAnalyses,eq(forensicAnalyses.id,resources.id))
+        .leftJoin(courtCases,eq(courtCases.id,resources.id)).where(inArray(resources.id,ids)),
+      this.databaseService.client.select({ id: roles.id, eventId: roles.eventId, name: roles.name, slug: roles.slug })
+        .from(roles).where(inArray(roles.id, ids)),
+      this.databaseService.client.select({ id: organizationalUnits.id, eventId: organizationalUnits.eventId, name: organizationalUnits.name, slug: organizationalUnits.slug })
+        .from(organizationalUnits).where(inArray(organizationalUnits.id, ids)),
+    ]);
     const byId=new Map(labels.map(row=>[row.id,row]));
+    const rolesById=new Map(roleRows.map(row=>[row.id,row]));
+    const unitsById=new Map(unitRows.map(row=>[row.id,row]));
     return rows.map(row=>{
+      const metaName = typeof row.metadata?.name === 'string' && row.metadata.name.trim()
+        ? row.metadata.name.trim()
+        : typeof row.metadata?.unitName === 'string' && row.metadata.unitName.trim()
+          ? row.metadata.unitName.trim()
+          : typeof row.metadata?.roleName === 'string' && row.metadata.roleName.trim()
+            ? row.metadata.roleName.trim()
+            : typeof row.metadata?.title === 'string' && row.metadata.title.trim()
+              ? row.metadata.title.trim()
+              : null;
       if(row.resourceDisplayName||!row.resourceId||!row.eventId)return row;
-      const label=byId.get(row.resourceId.toLowerCase());
-      return label?.eventId===row.eventId&&label.type===row.resourceType&&label.label?{...row,resourceDisplayName:label.label}:row;
+      const lowerId = row.resourceId.toLowerCase();
+      if (row.resourceType === 'role') {
+        const roleRow = rolesById.get(lowerId);
+        if (roleRow && roleRow.eventId === row.eventId) {
+          return {
+            ...row,
+            resourceDisplayName: roleRow.name,
+            ...(metaName && metaName !== roleRow.name ? { historicalResourceLabel: metaName } : {}),
+          };
+        }
+      }
+      if (row.resourceType === 'unit' || row.resourceType === 'organizational_unit') {
+        const unitRow = unitsById.get(lowerId);
+        if (unitRow && unitRow.eventId === row.eventId) {
+          return {
+            ...row,
+            resourceDisplayName: unitRow.name,
+            ...(metaName && metaName !== unitRow.name ? { historicalResourceLabel: metaName } : {}),
+          };
+        }
+      }
+      const label=byId.get(lowerId);
+      if (label?.eventId===row.eventId&&label.type===row.resourceType&&label.label) {
+        return {
+          ...row,
+          resourceDisplayName: label.label,
+          ...(metaName && metaName !== label.label ? { historicalResourceLabel: metaName } : {}),
+        };
+      }
+      return metaName ? { ...row, historicalResourceLabel: metaName } : row;
     });
   }
 

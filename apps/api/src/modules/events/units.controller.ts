@@ -4,6 +4,7 @@ import {
   Post,
   Put,
   Patch,
+  Delete,
   Param,
   Body,
   UseGuards,
@@ -19,6 +20,7 @@ import {
   UpdateUnitRequestSchema,
   AssignMembershipUnitRequestSchema,
   SetUnitCapabilitiesRequestSchema,
+  ProvisionTeamRequestSchema,
 } from '@cyris/contracts';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -35,6 +37,21 @@ export class UnitsController {
   @RequirePermission(Permissions.UNIT_READ, PermissionScopes.EVENT)
   async listUnits(@Param('eventId') eventId: string) {
     return this.eventsService.listUnits(eventId);
+  }
+
+  @Post('provision')
+  @RequirePermission(Permissions.UNIT_MANAGE, PermissionScopes.EVENT)
+  async provisionTeam(
+    @Param('eventId') eventId: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: CyrisRequest
+  ) {
+    const parse = ProvisionTeamRequestSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.errors[0]?.message ?? 'Invalid team provisioning payload');
+    }
+    return this.eventsService.provisionTeam(eventId, parse.data, user.id, req.id);
   }
 
   @Post()
@@ -82,6 +99,18 @@ export class UnitsController {
       throw new BadRequestException(parse.error.errors[0]?.message ?? 'Invalid payload');
     }
     return this.eventsService.assignMembershipToUnit(eventId, unitId, parse.data.membershipId);
+  }
+
+  @Delete(':unitId/memberships/:membershipId')
+  @RequirePermission(Permissions.UNIT_MANAGE, PermissionScopes.EVENT)
+  async removeMembershipFromUnit(
+    @Param('eventId') eventId: string,
+    @Param('unitId') unitId: string,
+    @Param('membershipId') membershipId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: CyrisRequest
+  ) {
+    return this.eventsService.removeMembershipFromUnit(eventId, unitId, membershipId, user.id, req.id);
   }
 
   @Get(':unitId/capabilities')
