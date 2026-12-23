@@ -102,10 +102,11 @@ function PickerWorkspace({
     return()=>{controller.abort();window.clearTimeout(timer);};
   },[eventId,types,value,selected?.canonicalId]);
 
+  const courtBrowseOpen = Boolean(courtRequestKind && open);
   useEffect(()=>{
     setResults([]);setResultQuery('');setSearchFailure(null);
     if(disabled||value||(!courtRequestKind && query.trim().length<2)){setLoading(false);return;}
-    if(courtRequestKind && !open && query.trim().length<2){setLoading(false);return;}
+    if(courtRequestKind && !courtBrowseOpen && query.trim().length<2){setLoading(false);return;}
     setLoading(true);
     const controller=new AbortController();
     const searchQuery = query.trim();
@@ -148,7 +149,7 @@ function PickerWorkspace({
       finally{if(!controller.signal.aborted)setLoading(false);}
     },courtRequestKind && !searchQuery ? 40 : 220);
     return()=>{controller.abort();window.clearTimeout(timer);};
-  },[eventId,query,types,courtRequestKind,open,value,disabled,t,searchAttempt]);
+  },[eventId,query,types,courtRequestKind,courtBrowseOpen,value,disabled,t,searchAttempt]);
 
   const visibleResults=resultQuery===query.trim()?results:[];
   const visibleSelection=selected?.canonicalId===value?selected:null;
