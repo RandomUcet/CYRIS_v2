@@ -61,7 +61,7 @@ const LINK_TYPE_OPTIONS: Array<{ value: CourtLinkableResourceType; label: Record
   { value: 'medical_encounter', label: { cs: 'Lékařský záznam', en: 'Medical record', de: 'Medizinischer Bericht', pl: 'Dokumentacja medyczna' } },
 ];
 
-export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId }: { eventId: string; courtCaseId: string; onChanged?:()=>void; requestedId?: string | null }) {
+export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId,composeOnly = false }: { eventId: string; courtCaseId: string; composeOnly?: boolean; onChanged?:()=>void; requestedId?: string | null }) {
   const { hasPermission, viewAs } = useAuth();
   const { locale, formatTime } = usePreferences();
   const tr = (key: Parameters<typeof ct>[1]) => ct(locale, key);
@@ -70,6 +70,8 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
   const [requests, setRequests] = useState<EnrichedCourtRequest[]>([]);
   const [units, setUnits] = useState<UnitResponse[]>([]);
   const [kind, setKind] = useState<CreateCourtRequest['kind']>('EVIDENCE');
+  const [writing, setWriting] = useState(false);
+  const composing = mayCreate && (composeOnly || writing);
   const [subject, setSubject] = useState('');
   const [details, setDetails] = useState('');
   const [unitId, setUnitId] = useState('');
@@ -99,7 +101,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void Promise.all([apiClient.listCourtRequests(eventId, courtCaseId), apiClient.getUnits(eventId)])
+    void Promise.all([composeOnly ? Promise.resolve({ok:true, data:[]}) : apiClient.listCourtRequests(eventId, courtCaseId), apiClient.getUnits(eventId)])
       .then(([items, teams]) => {
         if (!active) return;
         if (!items.ok || !Array.isArray(items.data)) throw new Error('Unable to load requests');
@@ -124,7 +126,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
     return () => {
       active = false;
     };
-  }, [eventId, courtCaseId, refresh]);
+  }, [eventId, courtCaseId, refresh, composeOnly]);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -142,6 +144,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
         dueAt: dueAt ? new Date(dueAt).toISOString() : undefined,
       });
       if (!result.ok) throw new Error(result.error || 'Request failed');
+      setWriting(false);
       setSubject('');
       setDetails('');
       setUnitId('');
@@ -254,22 +257,26 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
     if (!linkedIdToFocus || focusedRequest.current === linkedIdToFocus || !linkedRequestRef.current) return;
     linkedRequestRef.current.focus();
     focusedRequest.current = linkedIdToFocus;
-  }, [requestedId, linkedIdToFocus]);
+  }, [requestedId, linkedIdToFocus, composing]);
 
   return (
     <section className={styles.workspace} aria-label={tr('requests.title')}>
-      <header className={styles.header}>
+      {!composeOnly && <header className={styles.header}>
         <div>
           <h2>
             <FileSearch size={19} aria-hidden /> {tr('requests.title')}
           </h2>
-          <p>{tr('requests.subtitle')}</p>
+
         </div>
+        {mayCreate && <button type="button" className={writing ? 'btn btn-secondary' : 'btn btn-primary'}
+          disabled={busy} aria-expanded={writing} onClick={() => setWriting(v => !v)}>
+          {!writing && <Plus size={15} aria-hidden />}{tr(writing ? 'action.close' : 'requests.new')}
+        </button>}
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setRefresh((n) => n + 1)}>
           <RefreshCw size={15} aria-hidden /> {tr('docket.refresh')}
         </button>
-      </header>
-      {mayCreate && (
+      </header>}
+      {composing && (
         <form className={styles.form} onSubmit={(e) => void create(e)}>
           <h3>
             <Plus size={16} aria-hidden /> {tr('requests.new')}
@@ -343,6 +350,7 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
         </p>
       )}
       {!loading && listFailed && <p className={styles.error} role="alert">{tr('requests.loadFailed')}</p>}
+      {!composeOnly && !composing && <>
       {!loading && !listFailed && requestedId && !linkedRequest && <p className={styles.note} role="status">{tr('requests.linkUnavailable')}</p>}
       {!listFailed && <div className={styles.queueTools}>
         <span>
@@ -371,24 +379,27 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
               tabIndex={req.id === linkedIdToFocus ? -1 : undefined}
               aria-label={req.id === linkedIdToFocus ? req.subject : undefined}>
               {req.id === linkedIdToFocus && <p className={styles.note}>{tr('requests.openedFromInbox')}</p>}
-              <div className={styles.row}>
-                <div>
+              <details open={req.id === linkedIdToFocus || req.id === activeReply || undefined}>
+              <summary style={{cursor: 'pointer'}}>
+              <span className={styles.row} style={{display:"inline-flex",width:"calc(100% - 24px)",verticalAlign:"top"}}>
+                <span>
                   <strong>{req.subject}</strong>
-                  <p className={styles.sub}>
+                  <span style={{display: 'block'}} className={styles.sub}>
                     {legalRequestLabel(locale,req.kind)} · {formatTime(req.createdAt)}
                     {req.requestedFromUnitName ? ` · → ${req.requestedFromUnitName}` : ''}
                     {req.requestedByDisplayName ? ` · ${req.requestedByDisplayName}` : ''}
-                  </p>
-                </div>
+                  </span>
+                </span>
                 <span className={styles.status}>{legalRequestLabel(locale,req.status)}</span>
-              </div>
-              <p className={styles.description}>{req.details}</p>
+              </span>
               {req.dueAt && (
-                <p className={styles.sub}>
+                <span className={styles.sub}>
                   {tr('requests.deadline')}: {formatTime(req.dueAt)}
                   {requestOverdue(req, now) ? ` · ${tr('requests.overdue')}` : ''}
-                </p>
+                </span>
               )}
+              </summary>
+              <p className={styles.description}>{req.details}</p>
               {req.response && (
                 <div className={styles.response}>
                   <strong>
@@ -514,10 +525,12 @@ export function CourtRequestsPanel({ eventId, courtCaseId,onChanged,requestedId 
                     {tr('requests.respond')}
                   </button>
                 ))}
+              </details>
             </article>
           ))}
         </div>
       )}
+      </>}
     </section>
   );
 }

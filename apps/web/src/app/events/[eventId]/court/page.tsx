@@ -256,7 +256,10 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
         <header className={workStyles.header}>
           <div className={workStyles.heading}>
             <h1>{tr('docket.title')}</h1>
-            <p>{tr('docket.subtitle')}</p>
+            <details style={{fontSize: 13, color: 'var(--text-secondary)'}}>
+              <summary style={{cursor: 'pointer'}}><Shield size={13} aria-hidden /> {tr(roleProfile.labelKey)}</summary>
+              <p>{tr('role.boundaryNote')}</p>
+            </details>
           </div>
           <div className={workStyles.actions}>
             <button
@@ -270,7 +273,6 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
-              {tr('docket.refresh')}
             </button>
             {!viewAs &&
               (hasPermission('court.read', eventId) ||
@@ -312,24 +314,6 @@ function CourtDocketWorkspace({ eventId }: { eventId: string }) {
           </div>
         </header>
 
-        <div
-          style={{
-            padding: '8px 12px',
-            marginBottom: '10px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            flexWrap: 'wrap',
-            fontSize: '12.5px',
-            background: 'var(--bg-panel)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 'var(--radius-sm)',
-          }}
-        >
-          <Shield size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} aria-hidden />
-          <strong>{tr(roleProfile.labelKey)}</strong>
-          <span style={{ color: 'var(--text-secondary)' }}>{tr('role.boundaryNote')}</span>
-        </div>
 
         <FilterBar
           searchValue={search}

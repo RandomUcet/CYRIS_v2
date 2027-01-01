@@ -31,7 +31,6 @@ import {
   Play,
   Check,
   Ban,
-  Shield,
   Briefcase,
   Gavel,
   Download,
@@ -87,7 +86,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
   const workReturnLabel = myWorkReturnLabel[resolveParticipantLocale(locale)];
   const tr = (key: CourtMessageKey) => ct(locale, key);
 
-  const [activeTab, setActiveTab] = useState<
+  const [selectedTab, setActiveTab] = useState<
     | 'overview'
     | 'parties'
     | 'charges'
@@ -633,6 +632,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
   }
 
   const isClosed = courtCase.status === 'CLOSED';
+  const activeTab = selectedTab === 'requests' && !canReadRequests ? 'overview' : selectedTab;
   const tabs: TabItem[] = [
     { id: 'overview', label: tr('tab.overview'), icon: <Award size={14} /> },
     { id: 'parties', label: tr('tab.parties'), count: courtCase.parties?.length || 0, icon: <Users size={14} /> },
@@ -645,6 +645,23 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
     ...(canReadRequests ? [{ id: 'requests', label: tr('tab.requests'), icon: <FileText size={14} /> }] : []),
     { id: 'timeline', label: tr('tab.timeline'), icon: <Clock size={14} /> },
   ];
+
+  const material = tabs.filter(t => ['exhibits', 'filings', 'disclosures'].includes(t.id));
+  const processTabs = tabs.filter(t => ['parties', 'charges', 'hearings', 'decisions'].includes(t.id));
+  const sections: TabItem[] = [
+    ...tabs.filter(t => t.id === 'overview'),
+    { id: 'material', label: tr('nav.material') },
+    { id: 'process', label: tr('nav.process') },
+    ...tabs.filter(t => t.id === 'requests' || t.id === 'timeline'),
+  ];
+  const section = material.some(t => t.id === activeTab) ? 'material'
+    : processTabs.some(t => t.id === activeTab) ? 'process' : activeTab;
+  const pending = courtCase.exhibits?.filter(e => e.status === 'SUBMITTED').length ?? 0;
+  const hearing = courtCase.hearings?.find(h => h.status === 'IN_SESSION')
+    ?? courtCase.hearings?.filter(h => h.status === 'SCHEDULED')
+      .sort((a,b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0];
+  const admitted = courtCase.exhibits?.filter(e => e.status === 'ADMITTED').length ?? 0;
+  const selectTab = (next: string) => setActiveTab(next as typeof activeTab);
 
   return (
     <AppShell
@@ -676,6 +693,9 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
               <Link className="btn btn-secondary" href={`/events/${eventId}/court`}>
                 <ArrowLeft size={14} aria-hidden="true" /> {tr('docket.back')}
               </Link>
+              <details>
+                <summary className="btn btn-secondary" style={{cursor:'pointer'}}>{tr('nav.outputs')}</summary>
+                <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:6}}>
               <Link
                 className="btn btn-secondary"
                 href={`/events/${eventId}/court/${courtCaseId}/print`}
@@ -687,6 +707,75 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
               <button type="button" className="btn btn-secondary" onClick={() => void handleExportJson()}>
                 <Download size={14} /> {tr('action.exportJson')}
               </button>
+                </div>
+              </details>
+            </div>
+          }
+        />
+
+        {bannerError && (
+          <div
+            role="alert"
+            style={{
+              padding: '10px 14px',
+              marginBottom: '12px',
+              borderRadius: '4px',
+              background: 'rgba(239, 68, 68, 0.1)',
+              border: '1px solid var(--color-danger)',
+              color: 'var(--color-danger)',
+              fontSize: '13px',
+            }}
+          >
+            {bannerError}
+          </div>
+        )}
+        {bannerNotice && (
+          <div
+            role="status"
+            style={{
+              padding: '10px 14px',
+              marginBottom: '12px',
+              borderRadius: '4px',
+              border: '1px solid var(--border-default)',
+              fontSize: '13px',
+            }}
+          >
+            {bannerNotice}
+          </div>
+        )}
+
+        <RecordTabs tabs={sections} activeTab={section} onChange={next => {
+          if (next === section) return;
+          if (next === 'material') setActiveTab('exhibits');
+          else if (next === 'process') setActiveTab(isClosed || courtCase.status === 'DECIDED' || courtCase.status === 'DELIBERATION'
+            ? 'decisions' : courtCase.status === 'ACTIVE' ? 'hearings' : 'parties');
+          else selectTab(next);
+        }} />
+        {(section === 'material' || section === 'process') && (
+          <RecordTabs tabs={section === 'material' ? material : processTabs}
+            ariaLabel={tr(section === 'material' ? 'nav.material' : 'nav.process')}
+            activeTab={activeTab} onChange={selectTab} />
+        )}
+
+        <div style={{ marginTop: '16px' }}>
+          {activeTab === 'requests' && canReadRequests && (
+            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} requestedId={requestId} />
+          )}
+
+          {/* OVERVIEW */}
+          {activeTab === 'overview' && (
+            <>
+            <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',marginBottom:12}}>
+              {canDecideExhibit && !isClosed && pending > 0 && (
+                <button type="button" className="btn btn-primary" onClick={() => setActiveTab('exhibits')}>
+                  {tr('nav.review')} ({pending})
+                </button>
+              )}
+              {canCreateDecision && courtCase.status === 'DELIBERATION' && (
+                <button type="button" className="btn btn-primary" onClick={() => setActiveTab('decisions')}>
+                  {tr('tab.decisions')}
+                </button>
+              )}
               {courtCase.status === 'PREPARATION' && canUpdateCourt && (
                 <button
                   className="btn btn-primary"
@@ -736,66 +825,6 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                 </button>
               )}
             </div>
-          }
-        />
-
-        <div
-          className="card"
-          style={{
-            padding: '10px 14px',
-            marginBottom: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            fontSize: '13px',
-          }}
-        >
-          <Shield size={15} style={{ color: 'var(--color-accent-ops)', flexShrink: 0 }} aria-hidden />
-          <strong>{tr(roleProfile.labelKey)}</strong>
-          <span style={{ color: 'var(--color-text-dim)' }}>{tr('role.boundaryNote')}</span>
-        </div>
-
-        {bannerError && (
-          <div
-            role="alert"
-            style={{
-              padding: '10px 14px',
-              marginBottom: '12px',
-              borderRadius: '4px',
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid var(--color-danger)',
-              color: 'var(--color-danger)',
-              fontSize: '13px',
-            }}
-          >
-            {bannerError}
-          </div>
-        )}
-        {bannerNotice && (
-          <div
-            role="status"
-            style={{
-              padding: '10px 14px',
-              marginBottom: '12px',
-              borderRadius: '4px',
-              border: '1px solid var(--border-default)',
-              fontSize: '13px',
-            }}
-          >
-            {bannerNotice}
-          </div>
-        )}
-
-        <RecordTabs tabs={tabs} activeTab={activeTab} onChange={(next) => setActiveTab(next as typeof activeTab)} />
-
-        <div style={{ marginTop: '16px' }}>
-          {activeTab === 'requests' && canReadRequests && (
-            <CourtRequestsPanel key={courtCaseId} eventId={eventId} courtCaseId={courtCaseId} requestedId={requestId} />
-          )}
-
-          {/* OVERVIEW */}
-          {activeTab === 'overview' && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
               <div className="card" style={{ padding: '20px' }}>
                 <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '12px' }}>
@@ -820,42 +849,25 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
                 )}
               </div>
 
-              <div className="card" style={{ padding: '16px' }}>
-                <h4 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-bright)', marginBottom: '12px' }}>
-                  {tr('overview.statsTitle')}
-                </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.partiesCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>{courtCase.parties?.length || 0}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.chargesCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>{courtCase.charges?.length || 0}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.exhibitsCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>
-                      {courtCase.exhibits?.filter((e) => e.status === 'ADMITTED').length || 0} /{' '}
-                      {courtCase.exhibits?.length || 0}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.hearingsCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>{courtCase.hearings?.length || 0}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.filingsCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>{courtCase.filings?.length || 0}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--color-text-dim)' }}>{tr('overview.decisionsCount')}:</span>
-                    <span style={{ fontWeight: 500 }}>{courtCase.decisions?.length || 0}</span>
+              {!isClosed && (hearing || (canManageHearing && courtCase.status === 'ACTIVE')) && (
+                <div className="card" style={{padding:20,overflowWrap:'anywhere'}}>
+                  <h3 style={{fontSize:15,marginBottom:10}}>{tr('hearings.title')}</h3>
+                  {hearing && <>
+                    <strong>{hearing.title}</strong>
+                    <p style={{marginBlock:8}}>{formatTime(hearing.scheduledAt)} {hearing.locationName}</p>
+                    <StatusBadge status={hearing.status} />
+                  </>}
+                  <div style={{marginTop:10}}>
+                    <button className="btn btn-secondary" type="button" onClick={() => {
+                      if (hearing) setActiveTab('hearings');
+                      else { setHearingError(''); setShowHearingModal(true); }
+                    }}>{tr(hearing ? 'nav.openHearings' : 'hearings.schedule')}</button>
                   </div>
                 </div>
-              </div>
-              <CaseLegalNotes eventId={eventId} targetType="COURT_CASE" targetId={courtCaseId} />
+              )}
             </div>
+            <CaseLegalNotes eventId={eventId} targetType="COURT_CASE" targetId={courtCaseId} />
+            </>
           )}
 
           {/* PARTIES */}
@@ -991,7 +1003,7 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div>
                   <h3 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--color-text-bright)' }}>{tr('exhibits.title')}</h3>
-                  <p style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>{tr('exhibits.subtitle')}</p>
+                  <p style={{ fontSize: '13px', color: 'var(--color-text-dim)' }}>{tr('nav.admitted')}: {admitted} / {courtCase.exhibits?.length ?? 0}</p>
                 </div>
                 {canSubmitExhibit && !isClosed && (
                   <button className="btn btn-primary" onClick={() => { setExhibitError(''); setShowExhibitModal(true); }}>
@@ -1003,7 +1015,8 @@ function CourtCaseWorkspace({ eventId, courtCaseId }: { eventId: string; courtCa
 
               {courtCase.exhibits && courtCase.exhibits.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {courtCase.exhibits.map((ex) => (
+                  {[...courtCase.exhibits].sort((a,b) => canDecideExhibit && !isClosed
+                    ? Number(b.status === 'SUBMITTED') - Number(a.status === 'SUBMITTED') : 0).map((ex) => (
                     <div key={ex.id} className="card" style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
