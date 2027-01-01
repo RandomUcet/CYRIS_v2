@@ -8,6 +8,12 @@ export function normalizeCourtLocale(locale: string | undefined | null): CourtLo
 }
 
 export const COURT_MESSAGES = {
+  'nav.openHearings': { cs: 'Otevřít jednání', en: 'View hearings', de: 'Verhandlungen anzeigen', pl: 'Zobacz rozprawy' },
+  'nav.material': { cs: 'Podklady', en: 'Case materials', de: 'Unterlagen', pl: 'Materiały' },
+  'nav.process': { cs: 'Řízení', en: 'Proceedings', de: 'Verfahren', pl: 'Postępowanie' },
+  'nav.outputs': { cs: 'Tisk a export', en: 'Print and export', de: 'Druck und Export', pl: 'Druk i eksport' },
+  'nav.review': { cs: 'Důkazy k posouzení', en: 'Exhibits to review', de: 'Beweismittel zur Prüfung', pl: 'Dowody do oceny' },
+  'nav.admitted': { cs: 'Přijaté důkazy', en: 'Admitted exhibits', de: 'Zugelassene Beweise', pl: 'Dopuszczone dowody' },
   // Navigation & docket
   'breadcrumb.event': { cs: 'Operace', en: 'Operation', de: 'Einsatz', pl: 'Operacja' },
   'breadcrumb.court': { cs: 'Soudní řízení', en: 'Court & Legal', de: 'Gericht & Recht', pl: 'Sąd i prawo' },

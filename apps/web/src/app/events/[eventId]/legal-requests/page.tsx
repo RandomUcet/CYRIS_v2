@@ -125,6 +125,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
   const detail = useRef<HTMLElement>(null);
   const [requests,setRequests]=useState<InboxRequest[]>([]);
   const [loading,setLoading]=useState(true),[error,setError]=useState<'unavailable' | 'denied' | null>(null);
+  const [moreFilters,setMoreFilters] = useState(false);
   const [status,setStatus]=useState('ALL'),[query,setQuery]=useState('');
   const [refresh,setRefresh]=useState(0);
   const reload = () => { setLoading(true); setRefresh(value => value + 1); };
@@ -217,10 +218,6 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         <div>
           <h2 style={{display:'flex',gap:9,alignItems:'center',fontSize:16}}><FileText size={22}/>
             {tr4('Žádosti státního zástupce a soudu','Prosecution and court requests','Anfragen von Staatsanwaltschaft und Gericht','Wnioski prokuratury i sądu')}</h2>
-          <p>{tr4('Důkazy, posudky, zprávy a dokumenty napříč soudními spisy.',
-          'Evidence, expert opinions, reports and documents across judicial cases.',
-          'Beweise, Gutachten, Berichte und Dokumente über Gerichtsakten hinweg.',
-          'Dowody, opinie biegłych, raporty i dokumenty w sprawach sądowych.')}</p>
         </div>
         <div className="legal-inbox-actions">
           {workReturnHref && <Link className="btn btn-secondary" href={workReturnHref}>
@@ -248,21 +245,32 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
             : <p>{caseSearch ? picker.noMatches : tr4('Nemáte dostupný otevřený soudní spis.','No accessible open judicial case.','Keine zugängliche offene Gerichtsakte.','Brak dostępnej otwartej sprawy sądowej.')} <Link href={'/events/'+eventId+'/court'}>{tr4('Otevřít soudní agendu','Open court workspace','Gerichtsbereich öffnen','Otwórz moduł sądowy')}</Link></p>
         )}
         {hasMoreCases && !caseError && <button type="button" className="btn btn-secondary" disabled={caseLoading} onClick={() => { setCaseLoading(true); setCasePage(v => v + 1); }}>{picker.more}</button>}
-        {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} onChanged={reload}/>}
+        {caseId&&cases?.some(row=>row.id===caseId)&&<CourtRequestsPanel key={caseId} eventId={eventId} courtCaseId={caseId} composeOnly onChanged={reload}/>}
       </section>}
-      <div className="legal-inbox-shortcuts" role="group" aria-label={tr4('Rychlé filtry','Quick filters','Schnellfilter','Szybkie filtry')}>
+      <div style={{display: composer && !error ? 'none' : 'contents'}}>
+      <div className="legal-inbox-shortcuts"  role="group" aria-label={tr4('Rychlé filtry','Quick filters','Schnellfilter','Szybkie filtry')}>
         {shortcuts.map(({label,count,key})=><button type="button" key={key} className="btn btn-secondary"
           aria-pressed={key==='OVERDUE' ? deadline==='OVERDUE' && (status==='ALL'||status==='PENDING') : status===key&&deadline==='ALL'}
           onClick={()=>{setStatus(key==='OVERDUE'?'PENDING':key);setDeadline(key==='OVERDUE'?'OVERDUE':'ALL');}}>
           {label}{!loading&&!error ? ' · '+count : ''}
         </button>)}
       </div>
-      <div className="legal-inbox-filters">
-        <label className="legal-inbox-search">
+      <div className="legal-inbox-actions">
+        <label className="legal-inbox-search" style={{display:"grid",gap:4,flex:"1 1 16rem",minWidth:0}}>
           {tr4('Hledat','Search','Suchen','Szukaj')}
           <input ref={searchField} className="field-input" value={query} type="search" onChange={e=>setQuery(e.target.value)}
             placeholder={tr4('Předmět nebo typ žádosti…','Request subject or type…','Betreff oder Art der Anfrage…','Temat lub rodzaj wniosku…')}/>
         </label>
+        <button type="button" className="btn btn-secondary" aria-expanded={moreFilters} aria-controls="legal-extra-filters"
+          onClick={() => setMoreFilters(v => !v)}>
+          {tr4('Další filtry','More filters','Weitere Filter','Więcej filtrów')}
+          {!moreFilters && [status !== 'ALL', kind !== 'ALL', deadline !== 'ALL'].some(Boolean) &&
+            ' · ' + [status, kind, deadline].filter(v => v !== 'ALL').map(v => v === 'OVERDUE' ? overdueLabel : display(v)).join(' · ')}
+        </button>
+        {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
+      </div>
+      <div id="legal-extra-filters" hidden={!moreFilters}>
+        <div className="legal-inbox-filters">
         <label>
           <span id="legal-filter-status">{tr4('Stav','Status','Status','Status')}</span>
           <select aria-labelledby="legal-filter-status" className="field-input" value={status} onChange={e=>selectStatus(e.target.value)}>
@@ -272,7 +280,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
         </label>
         <label><span id="legal-filter-kind">{tr4('Typ podkladu','Material type','Unterlagenart','Rodzaj materiału')}</span><select aria-labelledby="legal-filter-kind" className="field-input" value={kind} onChange={e=>setKind(e.target.value)}>{['ALL','EVIDENCE','DOCUMENT','FORENSIC_REPORT','LAB_REPORT','MEDICAL_REPORT','EXPERT_OPINION','OTHER'].map(value=><option key={value} value={value}>{display(value)}</option>)}</select></label>
         <label><span id="legal-filter-deadline">{tr4('Termín','Deadline','Frist','Termin')}</span><select aria-labelledby="legal-filter-deadline" className="field-input" value={deadline} onChange={e=>selectDeadline(e.target.value)}><option value="ALL">{display('ALL')}</option><option value="OVERDUE">{overdueLabel}</option></select></label>
-        {hasFilters && visible.length > 0 && <button type="button" className="btn btn-secondary" onClick={clearFilters}>{copy.clear}</button>}
+        </div>
       </div>
       {!loading&&!error&&<p role="status">{visible.length} / {counts.total} {tr4('žádostí','requests','Anfragen','wniosków')}</p>}
       {!loading&&error&&<div role="alert" className="legal-inbox-empty"><strong>{loadCopy[error]}</strong>{error==='unavailable'&&<>{hasSavedRows&&<p>{cachedNotice}</p>}<button type="button" className="btn btn-secondary" onClick={reload}>{loadCopy.retry}</button></>}</div>}
@@ -361,6 +369,7 @@ function LegalRequestInbox({eventId}:{eventId:string}) {
           )}
         </section>
       </div>}
+      </div>
     </div>
   </AppShell>;
 }
